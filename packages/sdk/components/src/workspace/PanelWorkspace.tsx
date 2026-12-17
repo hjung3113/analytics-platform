@@ -194,7 +194,8 @@ export type PanelWorkspaceProps = {
   persistence?: PanelWorkspacePersistence;
   /**
    * Optional layout identity inside the platform's user, menu and persistKey. A change reads that scope's saved layout into the open
-   * workspace; panels stay mounted (#3128). The last eight scopes
+   * workspace. Panels stay mounted (#3128), applied edits stay with the departing scope, and in-flight separator resizes
+   * and add-panel placements are cancelled. The last eight scopes
    * written per key are retained. An unused scope starts with the unscoped preference, if one exists.
    */
   persistenceScope?: string;
@@ -838,16 +839,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     dispatch({ type: 'activate', panelId: id }, { type: 'move', panelId: id, target, added: true });
   }, [dispatch]);
   const [placement, setPlacement] = useState<{ id: string; target: PanelAddPlacement; scope: object } | null>(null);
+  const addScope = useMemo(() => ({ dragScope, persistenceScope }), [dragScope, persistenceScope]);
   let addBlocked: string | undefined;
   if (narrow) addBlocked = m('panelAddDropNarrow');
   else if (maximizedId) addBlocked = m('panelAddDropMaximized');
-  const addDrag = usePanelAddDrag(fitSlot, { layout: docked, scope: dragScope, blocked: addBlocked,
-    place: (id, target) => { setPlacement({ id, target, scope: dragScope }); } });
+  const addDrag = usePanelAddDrag(fitSlot, { layout: docked, scope: addScope, blocked: addBlocked,
+    place: (id, target) => { setPlacement({ id, target, scope: addScope }); } });
   useLayoutEffect(() => {
     if (!placement) return;
     setPlacement(null);
-    if (panelAddDrag && !addBlocked && placement.scope === dragScope) moveAdded(placement.id, placement.target);
-  }, [placement, panelAddDrag, addBlocked, dragScope, moveAdded]);
+    if (panelAddDrag && !addBlocked && placement.scope === addScope) moveAdded(placement.id, placement.target);
+  }, [placement, panelAddDrag, addBlocked, addScope, moveAdded]);
   const moveBelow = (id: string) => {
     dispatch({ type: 'moveBelow', panelId: id });
     return revealRow(id);
@@ -1101,6 +1103,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
+              layoutScope={persistenceScope}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}

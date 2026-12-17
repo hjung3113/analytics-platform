@@ -35,6 +35,7 @@ import { useDockMove, type DockMovePress } from './useDockMove';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
+  layoutScope?: string;
   /** What the engine shows: `layout`, or the one-group stack of the narrow display. */
   display: DockNode;
   drawing: Layout;
@@ -327,7 +328,7 @@ type SashGesture = {
 
 export default function DockEngine({
   panels, layout, display: root, drawing, addressLayout, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating, pointerMove,
+  containerRef, instanceId, rows, floating, pointerMove, layoutScope,
 }: DockEngineProps) {
   const display = root;
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -346,6 +347,7 @@ export default function DockEngine({
   const pending = useRef<DockEdit | null>(null);
   const pendingPointerDrop = useRef(false);
   const dragging = useRef<SashGesture | null>(null);
+  const appliedScope = useRef(layoutScope);
   const released = useRef(false);
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frozen = useRef<HTMLElement[]>([]);
@@ -671,15 +673,15 @@ export default function DockEngine({
     const focusedMenuPanel = focusedBefore instanceof HTMLElement && focusedBefore.matches('[data-dock-group-menu]')
       ? focusedBefore.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive : undefined;
     const focusedTabId = focusedBefore instanceof HTMLElement ? focusedBefore.closest<HTMLElement>('[role="tab"]')?.dataset.tabPanelId ?? focusedMenuPanel : undefined;
-    if (dragging.current) {
-      cancelNativeSash();
-      endDrag();
-    }
     // `fromJSON` replaces the tab nodes; a drag whose source is gone never delivers its `dragend` to the window, so the strip would stay (#2508).
     setTabDrag(false);
     setDropOver(false);
     applying.current = true;
     try {
+      if (dragging.current) {
+        cancelNativeSash();
+        endDrag();
+      }
       if (target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       target.fromJSON(toEngineLayout(wanted, wantedPanels, minimum, box, live.current.floating?.panels, THEME.gap) as unknown as SerializedLayout, { reuseExistingPanels: true });
       if (!applied.current || pendingPointerDrop.current) {
@@ -715,12 +717,12 @@ export default function DockEngine({
 
   const resizeLayout = useCallback((target: DockviewApi, box: { width: number; height: number }, restore = false) => {
     const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta, floating: currentFloating } = live.current;
-    if (dragging.current) {
-      cancelNativeSash();
-      endDrag();
-    }
     applying.current = true;
     try {
+      if (dragging.current) {
+        cancelNativeSash();
+        endDrag();
+      }
       if (restore) target.exitMaximizedGroup();
       if (restore || target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       const drawn = toEngineLayout(wanted, wantedPanels, minimum, box, currentFloating?.panels, THEME.gap);
@@ -739,10 +741,18 @@ export default function DockEngine({
 
   // Apply measured px on every extent change. Dockview must not scale an earlier draw to a new viewport.
   useLayoutEffect(() => {
+    const scopeChanged = appliedScope.current !== layoutScope;
+    appliedScope.current = layoutScope;
     if (!api) return;
     const answer = pending.current;
     pending.current = null;
     const previous = applied.current;
+    if (scopeChanged && dragging.current) {
+      // The old sash may have changed live tracks even when the two stored layouts are equal.
+      if (previous?.key === key && previous.meta === meta) resizeLayout(api, { width, height });
+      else applyLayout(api, { width, height });
+      return;
+    }
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
     const pressed = settlingPress.current && api.getPanel(settlingPress.current);
     if (pressed && previous && !geometryChanged && key !== previous.key
@@ -771,7 +781,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, width, height, epoch, applyLayout, resizeLayout, selectSettlingBody]);
+  }, [api, key, meta, width, height, layoutScope, epoch, applyLayout, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
@@ -1024,7 +1034,7 @@ export default function DockEngine({
     {moveEnabled && <p role="status" className="sr-only">{dockMoveStatus?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below
       className={`sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed text-sm ${dropOver ? 'border-accent-primary bg-surface-row-hover text-text-primary' : 'border-border-strong bg-surface-card text-text-muted'}`}>{rows?.dropBelowLabel}</div>}
-    {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} />}
+    {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} layoutScope={layoutScope} />}
   </DockChartHeadProvider></EngineContext.Provider>;
 }
 

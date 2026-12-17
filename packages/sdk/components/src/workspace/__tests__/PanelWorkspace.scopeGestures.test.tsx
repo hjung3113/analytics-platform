@@ -1,0 +1,209 @@
+import { createContext, useContext, useState } from 'react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { DockviewApi } from 'dockview-react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { column, group, row } from '../../dock/__tests__/harness';
+import { PanelAddMenu } from '../PanelAdd';
+import { PanelWorkspace } from '../PanelWorkspace';
+import { applyCommand } from '../state/commands';
+import { initializedWorkspace } from '../state/read';
+import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
+import { ScopeProviders, sizeScopedPanes } from './scope-concurrent/test-support';
+import { allPanels, indexKey, keys, pagehide, readScope, tab } from './test-support';
+
+const label = { ko: 'Workspace', en: 'Workspace' };
+const split = row([50, 50], group(['a']), group(['b']));
+const request = { panelId: 'b', position: 'bottom' } as const;
+const PlatformChange = createContext<'query' | 'session' | undefined>(undefined);
+
+vi.mock(import('@ap/kernel'), async importOriginal => {
+  const original = await importOriginal();
+  return { ...original, usePlatformOptional: () => {
+    const platform = original.usePlatformOptional();
+    const change = useContext(PlatformChange);
+    if (!platform || !change) return platform;
+    if (change === 'query') return { ...platform, scope: { ...platform.scope, scopeId: 'other-query-scope' } };
+    return { ...platform, revision: platform.revision + 1 };
+  } };
+});
+
+function pointer(type: string, target: EventTarget, clientX: number, clientY: number) {
+  target.dispatchEvent(Object.assign(new MouseEvent(type, {
+    bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+  }), { pointerId: 1 }));
+}
+
+async function mount(mode: 'fit' | 'stack') {
+  const restoreSize = sizeScopedPanes();
+  const preset = { id: 'base', label, layout: mode === 'fit' ? split : column([50, 50], group(['a']), group(['b'])) };
+  const presets = [preset];
+  const ctx = { spec: { panelIds: ['a', 'b'], primaryId: 'a', initialPreset: 'base', presets }, viewport: null };
+  let initial = initializedWorkspace(ctx, { mode });
+  if (mode === 'stack') {
+    initial = applyCommand(initial, { type: 'resizeRow', index: 0, px: 300 }, ctx);
+    initial = applyCommand(initial, { type: 'resizeRow', index: 1, px: 300 }, ctx);
+  }
+  for (const scope of ['A', 'B']) writeWorkspacePreference(keys, initial, scopedWorkspaceStorage(scope));
+  const onAdd = vi.fn();
+  function Workspace({ scope }: { scope: string }) {
+    const [added, setAdded] = useState(false);
+    const panels = added ? allPanels : allPanels.slice(0, 2);
+    return <PanelWorkspace panels={panels} presets={presets} initialPreset="base" initialMode={mode}
+      label={label} persistKey="scope-interleaving" persistenceScope={scope} panelAddDrag
+      toolbarActions={<PanelAddMenu items={allPanels} shown={panels.map(panel => panel.id)} onAdd={id => {
+        onAdd(id);
+        setAdded(true);
+      }} />} />;
+  }
+  const view = (scope: string, change?: 'query' | 'session') => (
+    <ScopeProviders><PlatformChange.Provider value={change}><Workspace scope={scope} /></PlatformChange.Provider></ScopeProviders>
+  );
+  const draws = vi.spyOn(DockviewApi.prototype, 'fromJSON');
+  const mounted = render(view('A'));
+  await screen.findByRole('tab', { name: 'b' });
+  const body = mounted.container.querySelector('[data-panel-workspace]');
+  expect(body).toBeInTheDocument();
+  await waitFor(() => expect(mounted.container.querySelectorAll('input')).toHaveLength(2));
+  const panels = Array.from(mounted.container.querySelectorAll('input'));
+  return {
+    initial, onAdd, draws,
+    api: draws.mock.contexts[0] as DockviewApi,
+    switchScope: () => { mounted.rerender(view('B')); },
+    changePlatform: (change: 'query' | 'session') => { mounted.rerender(view('A', change)); },
+    expectMounted: () => {
+      expect(mounted.container.querySelector('[data-panel-workspace]')).toBe(body);
+      for (const panel of panels) expect(mounted.container.querySelector(`input[aria-label="${panel.getAttribute('aria-label')}"]`)).toBe(panel);
+    },
+    restoreSize,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  localStorage.removeItem(indexKey);
+});
+
+it('stops a stack row resize at the scope boundary and saves the already applied height to the old scope', async () => {
+  const workspace = await mount('stack');
+  const separator = () => document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+  const height = () => Number(separator().getAttribute('aria-valuenow'));
+  const capture = vi.fn();
+  const release = vi.fn();
+  Object.defineProperties(separator(), {
+    setPointerCapture: { value: capture },
+    hasPointerCapture: { value: () => true },
+    releasePointerCapture: { value: release },
+  });
+  try {
+    expect(height()).toBe(300);
+    act(() => pointer('pointerdown', separator(), 0, 300));
+    act(() => pointer('pointermove', separator(), 0, 324));
+    expect(height()).toBe(324);
+    workspace.switchScope();
+    expect(height()).toBe(300);
+    workspace.expectMounted();
+
+    act(() => pointer('pointermove', separator(), 0, 360));
+    act(() => pointer('pointerup', separator(), 0, 360));
+    expect(height()).toBe(300);
+    expect(release).toHaveBeenCalledWith(1);
+    pagehide();
+    expect(readScope('A')?.layout).toMatchObject({ rows: [{ px: 324 }, { px: 300 }] });
+    expect(readScope('B')).toEqual(workspace.initial);
+
+    act(() => pointer('pointerdown', separator(), 0, 300));
+    act(() => pointer('pointermove', separator(), 0, 336));
+    act(() => pointer('pointerup', separator(), 0, 336));
+    pagehide();
+    expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+  } finally {
+    workspace.restoreSize();
+  }
+});
+
+it.each(['pressed', 'released'] as const)('cancels a %s native sash when both scopes have identical fit layouts', async phase => {
+  const workspace = await mount('fit');
+  const sash = () => document.querySelector<HTMLElement>('.dv-sash')!;
+  const width = () => workspace.api.getPanel('a')!.group.width;
+  const dock = sash().closest('[data-dock-layout]');
+  try {
+    const start = width();
+    const draws = workspace.draws.mock.calls.length;
+    act(() => pointer('pointerdown', sash(), start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    expect(width()).toBe(start + 60);
+    expect(dock).toHaveAttribute('data-dock-resizing');
+
+    if (phase === 'released') {
+      act(() => {
+        pointer('pointerup', document, start + 60, 0);
+        workspace.switchScope();
+      });
+    } else {
+      workspace.switchScope();
+      act(() => pointer('pointermove', document, start + 90, 0));
+      act(() => pointer('pointerup', document, start + 90, 0));
+    }
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    pagehide();
+    expect(readScope('B')).toEqual(workspace.initial);
+    expect(readScope('A')).toEqual(workspace.initial);
+    expect(width()).toBe(start);
+    expect(dock).not.toHaveAttribute('data-dock-resizing');
+    expect(workspace.draws).toHaveBeenCalledTimes(draws);
+    workspace.expectMounted();
+
+    act(() => pointer('pointerdown', sash(), start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await waitFor(() => {
+      pagehide();
+      expect(readScope('B')?.layout).toMatchObject({ root: { sizes: [550000, 450000] } });
+    });
+  } finally {
+    workspace.restoreSize();
+  }
+});
+
+it.each(['layout', 'query', 'session'] as const)('cancels the active add-panel preview on a %s change and allows a fresh placement', async boundary => {
+  const workspace = await mount('fit');
+  const detail = tab('b');
+  const target = detail.closest('.dv-groupview')!;
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 100, 300, 300));
+  const hit = vi.fn(() => detail);
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit });
+  const user = userEvent.setup();
+  const preview = () => document.querySelector('[data-panel-add-preview]');
+  const start = (item: HTMLElement) => {
+    act(() => pointer('pointerdown', item, 700, 45));
+    act(() => pointer('pointermove', window, 420, 350));
+    expect(preview()).toHaveAttribute('data-panel-add-preview', request.position);
+  };
+  try {
+    screen.getByRole('button', { name: '패널 추가' }).focus();
+    await user.keyboard('{Enter}');
+    const item = await screen.findByRole('menuitem', { name: 'c' });
+    start(item);
+    if (boundary === 'layout') workspace.switchScope();
+    else workspace.changePlatform(boundary);
+    const scope = boundary === 'layout' ? 'B' : 'A';
+    expect(preview()).toBeNull();
+    act(() => pointer('pointerup', window, 420, 350));
+    expect(workspace.onAdd).not.toHaveBeenCalled();
+    workspace.expectMounted();
+    pagehide();
+    expect(readScope(scope)).toEqual(workspace.initial);
+
+    start(item);
+    act(() => pointer('pointerup', window, 420, 350));
+    expect(workspace.onAdd).toHaveBeenCalledExactlyOnceWith('c');
+    pagehide();
+    expect(readScope(scope)?.memory?.receivers?.c?.[0]).toBe(request.panelId);
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint');
+    workspace.restoreSize();
+  }
+});

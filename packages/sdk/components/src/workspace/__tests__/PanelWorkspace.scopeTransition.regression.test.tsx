@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { DockviewApi } from 'dockview-react';
 import { expect, it, vi } from 'vitest';
-import { groupsOnScreen } from '../../dock/__tests__/harness';
 import { chooseEdited, drawIds, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
 import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
 import { editedFit, ScopeProviders, ScopedPane, sizeScopedPanes } from './scope-concurrent/test-support';
@@ -35,15 +34,15 @@ it('C13 draws only the incoming panel set in a single fit draw', async () => {
   }
 });
 
-it('places a panel added in the same update as a scope switch once in the incoming layout', async () => {
+it('discards a departing placement while admitting a panel declared in the scope-switch update', async () => {
   const workspace = await mountScopes(false, [['A', fit()], ['B', fit()]]);
   try {
     workspace.update({ scope: 'B', ids: ['a', 'b', 'c'] }, placeAdded);
-    expect(groupsOnScreen()).toEqual([['a', 'b'], ['c']]);
+    expect(screen.getAllByRole('tab', { name: 'c' })).toHaveLength(1);
     pagehide();
     expect(readScope('A')).toEqual(fit());
-    expect(readScope('B')?.layout).toMatchObject({ root: { dir: 'column' } });
-    expect(workspace.writes()).toHaveLength(1);
+    expect(readScope('B')).toEqual(fit());
+    expect(workspace.writes()).toHaveLength(0);
   } finally {
     workspace.dispose();
   }
