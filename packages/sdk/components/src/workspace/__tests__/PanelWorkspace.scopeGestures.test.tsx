@@ -1,4 +1,5 @@
 import { createContext, useContext, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DockviewApi } from 'dockview-react';
@@ -167,6 +168,107 @@ it.each(['pressed', 'released'] as const)('cancels a %s native sash when both sc
     workspace.restoreSize();
   }
 });
+
+it('cancels a row press when focusing the separator commits an equal layout scope', async () => {
+  const workspace = await mount('stack');
+  const separator = document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+  const height = () => Number(separator.getAttribute('aria-valuenow'));
+  let captured: number | undefined;
+  Object.defineProperties(separator, {
+    setPointerCapture: { value: (id: number) => { captured = id; } },
+    hasPointerCapture: { value: (id: number) => captured === id },
+    releasePointerCapture: { value: () => { captured = undefined; } },
+  });
+  const switchScope = vi.fn(() => flushSync(workspace.switchScope));
+  separator.addEventListener('focus', switchScope, { once: true });
+  try {
+    expect(height()).toBe(300);
+    act(() => pointer('pointerdown', separator, 0, 300));
+    expect(switchScope).toHaveBeenCalledTimes(1);
+    const captureAfterPress = captured;
+    act(() => pointer('pointermove', separator, 0, 360));
+    act(() => pointer('pointerup', separator, 0, 360));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    pagehide();
+    expect(readScope('B')).toEqual(workspace.initial);
+    expect(readScope('A')).toEqual(workspace.initial);
+    expect(height()).toBe(300);
+    expect(captureAfterPress).toBeUndefined();
+    expect(separator).toHaveFocus();
+    workspace.expectMounted();
+
+    act(() => pointer('pointerdown', separator, 0, 300));
+    expect(captured).toBe(1);
+    act(() => pointer('pointermove', separator, 0, 336));
+    act(() => pointer('pointerup', separator, 0, 336));
+    expect(captured).toBeUndefined();
+    pagehide();
+    expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+    expect(readScope('A')).toEqual(workspace.initial);
+  } finally {
+    workspace.restoreSize();
+  }
+});
+
+it.each(['sash capture', 'resize end', 'resize end during another press'] as const)(
+  'cancels a native sash when %s commits an equal layout scope', async boundary => {
+    const workspace = await mount('fit');
+    const sash = document.querySelector<HTMLElement>('.dv-sash')!;
+    const dock = sash.closest('[data-dock-layout]')!;
+    const width = () => workspace.api.getPanel('a')!.group.width;
+    const start = width();
+    const draws = workspace.draws.mock.calls.length;
+    const switchScope = vi.fn(() => flushSync(workspace.switchScope));
+    try {
+      if (boundary === 'sash capture') {
+        // The SDK capture listener has run by here. Dockview's target listener is still ahead.
+        sash.parentElement!.addEventListener('pointerdown', switchScope, { capture: true, once: true });
+        act(() => pointer('pointerdown', sash, start, 0));
+        expect(switchScope).toHaveBeenCalledTimes(1);
+        act(() => pointer('pointermove', document, start + 60, 0));
+        const widthAfterMove = width();
+        act(() => pointer('pointerup', document, start + 60, 0));
+        expect(widthAfterMove).toBe(start);
+      } else {
+        dock.addEventListener('dock-resize-end', switchScope, { once: true });
+        act(() => pointer('pointerdown', sash, start, 0));
+        act(() => pointer('pointermove', document, start + 60, 0));
+        expect(width()).toBe(start + 60);
+        if (boundary === 'resize end') {
+          act(() => pointer('pointerup', document, start + 60, 0));
+        } else {
+          act(() => {
+            pointer('pointerup', window, start + 60, 0);
+            pointer('pointerdown', sash, start + 60, 0);
+          });
+          expect(switchScope).toHaveBeenCalledTimes(1);
+          act(() => pointer('pointermove', document, start + 90, 0));
+          act(() => pointer('pointerup', document, start + 90, 0));
+        }
+      }
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+      expect(switchScope).toHaveBeenCalledTimes(1);
+      pagehide();
+      expect(readScope('B')).toEqual(workspace.initial);
+      expect(readScope('A')).toEqual(workspace.initial);
+      expect(width()).toBe(start);
+      expect(dock).not.toHaveAttribute('data-dock-resizing');
+      expect(workspace.draws).toHaveBeenCalledTimes(draws);
+      workspace.expectMounted();
+
+      act(() => pointer('pointerdown', sash, start, 0));
+      act(() => pointer('pointermove', document, start + 60, 0));
+      act(() => pointer('pointerup', document, start + 60, 0));
+      await waitFor(() => {
+        pagehide();
+        expect(readScope('B')?.layout).toMatchObject({ root: { sizes: [550000, 450000] } });
+      });
+      expect(readScope('A')).toEqual(workspace.initial);
+    } finally {
+      workspace.restoreSize();
+    }
+  },
+);
 
 it.each(['layout', 'query', 'session'] as const)('cancels the active add-panel preview on a %s change and allows a fresh placement', async boundary => {
   const workspace = await mount('fit');

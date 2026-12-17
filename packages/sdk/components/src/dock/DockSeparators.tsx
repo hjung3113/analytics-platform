@@ -23,7 +23,7 @@ const EDGE_SCROLL_MAX = 24;
 const EDGE_SCROLL_STEP_REDUCED = 12;
 
 /** What one row-separator drag remembers: the px formula is `startPx + (clientY − startY) + (scrollTop − startScroll)`. */
-type RowDrag = { source: HTMLElement; pointerId: number; index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame: number };
+type RowDrag = { source: HTMLElement; pointerId: number; index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame?: number };
 
 function union(ids: readonly string[], rects: Readonly<Record<string, DockRect>>): DockRect | undefined {
   const found = ids.map(id => rects[id]).filter((rect): rect is DockRect => rect !== undefined);
@@ -80,7 +80,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
     const active = drag.current;
     if (!active) return;
     drag.current = null;
-    cancelAnimationFrame(active.frame);
+    if (active.frame !== undefined) cancelAnimationFrame(active.frame);
     if (active.source.hasPointerCapture?.(active.pointerId)) active.source.releasePointerCapture(active.pointerId);
   }, []);
   useLayoutEffect(() => stop, [layoutScope, stop]);
@@ -135,11 +135,18 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
           if (event.button !== 0) return;
           event.preventDefault();
           stop();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          event.currentTarget.focus();
+          const active: RowDrag = { source: event.currentTarget, pointerId: event.pointerId, index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, container: null, page: null };
+          // Focus can synchronously commit a layout scope. Register before focus so cleanup owns the capture.
+          drag.current = active;
+          active.source.setPointerCapture(active.pointerId);
+          if (drag.current !== active) return;
+          active.source.focus();
+          if (drag.current !== active) return;
           const root = containerRef.current;
-          const container = root ? scrollContainerOf(root) : null;
-          drag.current = { source: event.currentTarget, pointerId: event.pointerId, index, startY: event.clientY, startPx: now, startScroll: container?.scrollTop ?? 0, lastY: event.clientY, applied: now, container, page: root?.closest('[data-platform-page]') ?? null, frame: requestAnimationFrame(tick) };
+          active.container = root ? scrollContainerOf(root) : null;
+          active.startScroll = active.container?.scrollTop ?? 0;
+          active.page = root?.closest('[data-platform-page]') ?? null;
+          active.frame = requestAnimationFrame(tick);
         }}
         onPointerMove={event => {
           const d = drag.current;
