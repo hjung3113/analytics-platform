@@ -275,7 +275,7 @@ function useDevChecks(props: PanelWorkspaceProps) {
  *   toolbar and the same commands go to the host's menu.
  * - **Compact.** Under `compactBelow`, use either `compactPreset` or `compactLayout` to project a temporary arrangement. Edits belong to
  *   that arrangement and the stored layout returns on widening. With neither declaration the panels stack into one tab group.
- * - **Local preference.** `platform:workspace:v2:<user>:<menu>:<persistKey>` in `localStorage` (written 300 ms after a change, flushed on
+ * - **Local preference.** A tuple of user, menu and persistKey in `localStorage` (written 300 ms after a change, flushed on
  *   unmount and `pagehide`); read once on mount and again when `persistenceScope` changes, never by a query. Without a user or a routed menu it stays in memory. Two panes showing
  *   the same menu and `persistKey` share it; the last writer wins. Maximize is never stored.
  * - **Standalone.** Without a `PlatformProvider` (an app outside the platform, under `I18nProvider`) the layout stays in memory unless
@@ -295,24 +295,22 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   useDevChecks(props);
   const persistenceScope = platform ? props.persistenceScope : undefined;
   const scopedStorage = useMemo(() => persistenceScope === undefined ? undefined : scopedWorkspaceStorage(persistenceScope), [persistenceScope]);
+  const registry = platform?.registry;
+  const userId = session?.user.id;
+  const menuId = platform?.route?.menu.id;
+  const standaloneKey = platform ? undefined : props.persistence?.key;
+  const keys = useMemo(() => {
+    if (registry && userId && menuId) return workspaceStorageKeys(userId, menuId, props.persistKey, registry);
+    return standaloneKey ? standaloneWorkspaceKeys(standaloneKey) : null; // O-1 owner decision
+  }, [registry, userId, menuId, props.persistKey, standaloneKey]);
   const [firstPanel] = props.panels;
   if (!firstPanel) return null;
   const primaryId = (props.panels.find(panel => panel.primary) ?? firstPanel).id;
-  let keys: ReturnType<typeof workspaceStorageKeys> | null;
-  let storage: WorkspaceStorageTarget;
-  if (platform) {
-    const userId = platform.session.user.id;
-    const menuId = platform.route?.menu.id;
-    keys = userId && menuId ? workspaceStorageKeys(userId, menuId, props.persistKey) : null; // O-1 owner decision
-    storage = scopedStorage;
-  } else {
-    keys = props.persistence?.key ? standaloneWorkspaceKeys(props.persistence.key) : null; // O-1 owner decision
-    storage = props.persistence?.storage;
-  }
+  const storage = platform ? scopedStorage : props.persistence?.storage;
   // A persistKey (or menu, or user, or standalone key) change is a different workspace: its body remounts and restores that key's state on its own.
   // A layout scope change (a saved view) keeps the body and its panels mounted; the body reads that scope's layout in place (#3128).
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
-  const bodyKey = keys?.current ?? `memory:${props.persistKey}`;
+  const bodyKey = keys ? JSON.stringify(['stored', keys.current]) : JSON.stringify(['memory', props.persistKey]);
   return <WorkspaceBody key={bodyKey} {...props} primaryId={primaryId} persistenceScope={persistenceScope} keys={keys} storage={storage} dragScope={dragScope} canHoldSelection={canHoldSelection} />;
 }
 

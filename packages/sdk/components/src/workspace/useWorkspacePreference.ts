@@ -17,6 +17,7 @@ export function useWorkspacePreference({
   const { scope, departure } = session;
   const pending = useRef<(() => void) | null>(null);
   const keyId = keys?.current;
+  const legacy = keys?.legacy;
   const { storage } = resolveWorkspaceStorage(storageTarget);
 
   useLayoutEffect(() => {
@@ -37,8 +38,8 @@ export function useWorkspacePreference({
     if (!departure || departure.edit.consumed || keyId === undefined) return;
     departure.edit.consumed = true;
     const target = departure.scope === undefined ? storage : scopedWorkspaceStorage(departure.scope, storage);
-    writeWorkspacePreference({ current: keyId }, departure.state, target);
-  }, [departure, keyId, storage]);
+    writeWorkspacePreference({ current: keyId, legacy }, departure.state, target);
+  }, [departure, keyId, legacy, storage]);
 
   useLayoutEffect(() => {
     const state = owedPreference({ session, state: stored, edit, declaredIds, writable: keyId !== undefined && !readOnly });
@@ -49,7 +50,7 @@ export function useWorkspacePreference({
       clearTimeout(timer);
       if (edit.consumed) return;
       edit.consumed = true;
-      writeWorkspacePreference({ current: keyId }, state, target);
+      writeWorkspacePreference({ current: keyId, legacy }, state, target);
     };
     const timer = setTimeout(flush, WORKSPACE_WRITE_DELAY_MS);
     pending.current = flush;
@@ -57,5 +58,5 @@ export function useWorkspacePreference({
       clearTimeout(timer);
       pending.current = null;
     };
-  }, [session, stored, edit, declaredIds, keyId, scope, storage, readOnly]);
+  }, [session, stored, edit, declaredIds, keyId, legacy, scope, storage, readOnly]);
 }

@@ -1412,7 +1412,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(rail).toHaveCount(0);
     await expect(peek).toBeVisible();
     await expect.poll(async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .some(([key, value]) => storedPercent({ getItem: () => value }, key)?.floating?.some(panel => panel.panelId === 'summary'))).toBe(true); // O-1 owner decision
     await page.reload();
     await expect(workspace(page)).toBeVisible();
@@ -1466,7 +1466,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
         const original = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
           original.call(this, key, value);
-          if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) count++;
+          if (this === localStorage && /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)) count++;
         };
         return () => count;
       });
@@ -1517,7 +1517,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       const original = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
         original.call(this, key, value);
-        if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) writes.push(value);
+        if (this === localStorage && /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)) writes.push(value);
       };
       return writes;
     });
@@ -1705,7 +1705,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(CYCLE);
     const stored = async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
     await workspaceReady(page);
     // workspaceReady switches the fresh (stacked) workspace to fit; the preference is written 300 ms after each change while the
@@ -1718,7 +1718,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       last = now;
       return settled;
     }, { message: 'the fit-mode preference stops changing before the clear', intervals: [400], timeout: 10_000 }).toBe(true);
-    await page.evaluate(() => { Object.keys(localStorage).filter(key => key.startsWith('platform:workspace:v2:')).forEach(key => { localStorage.removeItem(key); }); }); // O-1 owner decision
+    await page.evaluate(() => { Object.keys(localStorage).filter(key => key.startsWith('platform:workspace:preference:v2:')).forEach(key => { localStorage.removeItem(key); }); }); // O-1 owner decision
     expect(await stored()).toEqual([]);
     const before = await verticalSash(workspace(page));
     await dragSashBy(page, before.sash, 120);
@@ -1745,7 +1745,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await page.getByRole('menuitem', { name: '숨기기' }).click();
     await expect(page.getByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
     const stored = async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
     // The preference is written 300 ms after the change.
     await expect.poll(stored).toMatchObject([{ preset: 'focus', hidden: ['distribution'] }]);
@@ -1839,7 +1839,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     };
     await expectMerged();
     const stored = () => page.evaluate(() => {
-      const value = Object.entries(localStorage).find(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key))?.[1];
+      const value = Object.entries(localStorage).find(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key))?.[1];
       return value ? JSON.parse(value).layout : null;
     });
     await expect.poll(stored).toMatchObject({
@@ -1940,7 +1940,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     const boardTabLabels = () => page.locator('[role="tab"][data-tab-panel-id][aria-label^="칸 "]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')));
     const innerTabLabels = () => workspace(page).getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.textContent?.trim()));
     const stored = () => page.evaluate(() => JSON.stringify(Object.entries(localStorage)
-      .filter(([key]) => key.startsWith('platform:board:v2:') || key.startsWith('platform:workspace:v2:')).sort(([a], [b]) => a.localeCompare(b)))); // O-1 owner decision
+      .filter(([key]) => key.startsWith('platform:board:v2:') || key.startsWith('platform:workspace:preference:v2:')).sort(([a], [b]) => a.localeCompare(b)))); // O-1 owner decision
     await expect(boardTab(1)).toBeVisible();
     await expect(boardTab(2)).toBeVisible();
     // Nothing happens: let the debounced layout saves (300 ms) land, so the snapshot holds the settled state.
@@ -1977,7 +1977,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
 test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   const CYCLE = `/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`;
-  const STORE = /^platform:workspace:v2:.+:cycle-time:drilldown$/; // O-1 owner decision
+  const STORE = /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/; // O-1 owner decision
   const TITLES = { summary: '사이클타임 요약', trend: '사이클타임 추세', distribution: '사이클타임 분포', slow: '느린 실행' } as const;
   const ROUNDING = 2;
   /** A row created from a panel takes that panel's `preferredHeight` plus the 40px strip (ADR-0130, cycle time's declarations). */
@@ -2446,7 +2446,7 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 // tolerances from browser measurements (`ROUNDING` is a placeholder for the engine's pixel rounding, not a measurement).
 test.describe('쌓기 기본값과 상호작용 (#701)', () => {
   const CYCLE = `/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`;
-  const STORE = /^platform:workspace:v2:.+:cycle-time:drilldown$/; // O-1 owner decision
+  const STORE = /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/; // O-1 owner decision
   const TITLES = { summary: '사이클타임 요약', trend: '사이클타임 추세', distribution: '사이클타임 분포', slow: '느린 실행' } as const;
   const ROUNDING = 2;
 

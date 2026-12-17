@@ -1,6 +1,7 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type GroupDef, type ModuleMenuEntry } from '@ap/kernel';
+import * as kernel from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -33,6 +34,8 @@ const props: PanelWorkspaceProps = {
 };
 const oldRecord = JSON.stringify({ v: 1, preset: 'saved', layout: group(['b', 'a']) });
 const oldPlatformKey = 'platform:workspace:v1:u1:home:v2-only';
+const legacyPlatformKey = 'platform:workspace:v2:u1:home:v2-only';
+const platformKey = 'platform:workspace:preference:v2:["u1","home","v2-only"]';
 
 function memory(entries: [string, string][] = []) {
   const values = new Map(entries);
@@ -47,7 +50,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   localStorage.removeItem(oldPlatformKey);
   localStorage.removeItem(`${oldPlatformKey}:scopes`);
-  localStorage.removeItem('platform:workspace:v2:u1:home:v2-only:scopes');
+  localStorage.removeItem(`${legacyPlatformKey}:scopes`);
+  localStorage.removeItem(`${platformKey}:scopes`);
 });
 
 it.each(['fit', 'stack'] as const)('opens the declared %s default without reading v1 platform keys and writes nothing', async (initialMode) => {
@@ -68,7 +72,7 @@ it.each(['fit', 'stack'] as const)('opens the declared %s default without readin
   if (initialMode === 'stack') expect(mounted.container.querySelectorAll('[data-dock-row-separator]')).toHaveLength(2);
   mounted.unmount();
   expect(read.mock.calls.filter(([key]) => key.startsWith('platform:workspace:'))).toEqual([
-    ['platform:workspace:v2:u1:home:v2-only:scopes'], ['platform:workspace:v2:u1:home:v2-only'],
+    [`${platformKey}:scopes`], [`${legacyPlatformKey}:scopes`], [platformKey], [legacyPlatformKey],
   ]);
   const workspaceWrites = write.mock.calls.filter(([key]) => key.startsWith('platform:workspace:'));
   expect(workspaceWrites).toEqual([]);
@@ -97,5 +101,107 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   expect(readWorkspacePreference(keys, storage)).toEqual(base);
   expect(readWorkspacePreference(keys, scoped)).toEqual(saved);
   expect(readWorkspacePreference(keys, scopedWorkspaceStorage('old', storage))).toEqual(base);
-  expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:v2:'))).toBe(true);
+  expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:') && !key.startsWith('platform:workspace:v1:'))).toBe(true);
+});
+
+it.each([false, true])('restores a colon menu only when its legacy owner is unique (overlap: %s)', async overlap => {
+  const menuId = 'module:screen';
+  const moduleGroup: GroupDef = { id: 'module:main', module: 'module', label: label('Module'), icon: House, space: spaceId('mars') };
+  const primary: ModuleMenuEntry = {
+    id: menuId, path: '/fixture', primary: true, label: label('Module'), description: label('Module'), icon: House,
+    module: 'module', group: 'module:main', permission: 'module:view', features: testMenu().features,
+    query: { mode: 'live' }, pageType: 'analysis', context: testMenu().context, requiresScope: false, pageKeys: [],
+    moduleScreen: () => null,
+  };
+  const menus = [testMenu(), primary, ...(overlap ? [testMenu({ id: 'screen', primary: false, path: '/screen' })] : [])];
+  const catalog = createRegistry({ spaces: registry.spaces, groups: [...registry.groups, moduleGroup], menus });
+  const user = '00000000-0000-4000-8000-000000000001';
+  const current = testSession(['platform:view', 'module:view'], { user: { id: user } });
+  const key = `platform:workspace:v2:${user}:${menuId}:v2-only`;
+  const saved = JSON.stringify({ version: 2, preset: 'saved', layout: { mode: 'fit', root: group(['b', 'a']) } });
+  const storage = memory([[key, saved]]);
+  vi.stubGlobal('localStorage', storage);
+  window.history.replaceState(null, '', '/fixture');
+  try {
+    const view = render(<I18nProvider><PlatformProvider registry={catalog} adapter={testAdapter({ session: () => current })}>
+      <PanelWorkspace {...props} />
+    </PlatformProvider></I18nProvider>);
+    await screen.findByRole('tab', { name: 'A' });
+    expect(screen.getByRole('radio', { name: overlap ? 'Declared default' : 'Stored preset' })).toBeChecked();
+    view.unmount();
+    if (!overlap) expect(storage.getItem).toHaveBeenCalledWith(key);
+    expect(storage.getItem(key)).toBe(saved);
+    expect(storage.setItem.mock.calls.filter(([name]) => name.startsWith('platform:workspace:'))).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, '', '/');
+  }
+});
+
+it.each([
+  { retiredId: 'retired:alias', user: 'operator:retired:alias', isUnique: false },
+  { retiredId: 'retired:alias:home', user: 'operator:retired:alias', isUnique: false },
+  { retiredId: ':', user: '::', isUnique: false },
+  { retiredId: 'unrelated', user: 'operator:retired:alias', isUnique: true },
+])(
+  'checks the registry roster for retired id $retiredId and user $user when a legacy record exists',
+  ({ retiredId, user, isUnique }) => {
+    const catalog = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: registry.menus,
+      retiredMenus: [{ id: retiredId, successor: 'home' }],
+    });
+    const candidateLookup = vi.spyOn(catalog, 'successorOf');
+    const keys = workspaceStorageKeys(user, 'home', 'main', catalog);
+    const state: WorkspaceState = { version: 2, preset: 'saved', layout: { mode: 'fit', root: group(['a'], 'a') } };
+    const base = `platform:workspace:v2:${user}:home:main`;
+    const bytes = JSON.stringify(state);
+    const index = JSON.stringify([['saved', bytes]]);
+    const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
+    const target = scopedWorkspaceStorage('saved', storage);
+
+    expect(readWorkspacePreference(keys, storage)).toEqual(isUnique ? state : null);
+    expect(readWorkspacePreference(keys, target)).toEqual(isUnique ? state : null);
+    expect(candidateLookup.mock.calls.length).toBe(0);
+    expect(storage.getItem(base)).toBe(bytes);
+    expect(storage.getItem(`${base}:scopes`)).toBe(index);
+  },
+);
+
+it('remounts a live workspace when two identities had the same legacy key', async () => {
+  const catalog = createRegistry({ spaces: [testSpace({ homeMenuId: 'module:screen' })], groups: registry.groups, menus: [
+    testMenu({ id: 'module:screen', path: '/' }),
+    testMenu({ id: 'screen', path: '/screen', primary: false }),
+  ] });
+  let identity = { id: 'operator', path: '/' };
+  const usePlatformOptional = kernel.usePlatformOptional;
+  vi.spyOn(kernel, 'usePlatformOptional').mockImplementation(() => {
+    const platform = usePlatformOptional();
+    return platform && {
+      ...platform, route: catalog.matchRoute(identity.path),
+      session: { ...platform.session, user: { ...platform.session.user, id: identity.id } },
+    };
+  });
+  const tree = () => {
+    return <I18nProvider><PlatformProvider registry={catalog} adapter={adapter}>
+      <PanelWorkspace {...props} />
+    </PlatformProvider></I18nProvider>;
+  };
+  window.history.replaceState(null, '', '/');
+  const view = render(tree());
+  try {
+    await screen.findByRole('tab', { name: 'A' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Stored preset' }));
+    const before = screen.getByRole('tab', { name: 'A' });
+    fireEvent(window, new Event('pagehide'));
+    identity = { id: 'operator:module', path: '/screen' };
+    view.rerender(tree());
+    expect(await screen.findByRole('tab', { name: 'A' })).not.toBe(before);
+    expect(screen.getByRole('radio', { name: 'Declared default' })).toBeChecked();
+  } finally {
+    view.unmount();
+    localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  }
 });

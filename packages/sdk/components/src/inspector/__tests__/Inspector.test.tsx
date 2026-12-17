@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import * as kernel from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { Inspector, type InspectorProps, type InspectorSection } from '../Inspector';
 
@@ -33,12 +34,63 @@ const platformShell = (props: Partial<InspectorProps> = {}, user = 'u1') => {
   const session = testSession(['platform:view'], { user: { id: user, name: user, title: { ko: user, en: user } } });
   return <I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><Inspector {...BASE} {...props} /></PlatformProvider></I18nProvider>;
 };
-const SCOPED = (persistKey: string, user = 'u1', menuId = 'home') => `platform:inspector-expanded:v1:${user}:${menuId}:${persistKey}`;
+const SCOPED = (persistKey: string, user = 'u1', menuId = 'home') => `platform:inspector-expanded:v2:${JSON.stringify([user, menuId, persistKey])}`;
 
 beforeEach(() => { for (const key of Object.keys(mounts)) delete mounts[key]; vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 const header = (name: string) => screen.getByRole('button', { name });
+
+it.each(['module:aux', 'module:other'])('restores a legacy empty Inspector set only for a unique owner (%s)', menuId => {
+  const catalog = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [
+    ...registry.menus, menu(menuId, '/module'),
+  ] });
+  const user = '00000000-0000-4000-8000-000000000001';
+  const session = testSession(['platform:view'], { user: { id: user } });
+  const legacy = `platform:inspector-expanded:v1:${user}:${menuId}:sections`;
+  localStorage.setItem(legacy, '[]');
+  window.history.replaceState(null, '', '/module');
+  const tree = <I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={catalog}>
+    <Inspector {...BASE} persistKey="sections" />
+  </PlatformProvider></I18nProvider>;
+  const mounted = render(tree);
+  expect(header('범례')).toHaveAttribute('aria-expanded', menuId === 'module:aux' ? 'false' : 'true');
+  fireEvent.click(header('범례'));
+  mounted.unmount();
+  render(tree);
+  expect(header('범례')).toHaveAttribute('aria-expanded', menuId === 'module:aux' ? 'true' : 'false');
+  expect(localStorage.getItem(legacy)).toBe('[]');
+});
+
+it('remounts the Inspector stack when the old composite key stays the same', () => {
+  const catalog = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [
+    ...registry.menus, menu('module:other', '/module'),
+  ] });
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  let identity = { id: 'operator', path: '/module' };
+  const usePlatformOptional = kernel.usePlatformOptional;
+  vi.spyOn(kernel, 'usePlatformOptional').mockImplementation(() => {
+    const platform = usePlatformOptional();
+    return platform && {
+      ...platform, route: catalog.matchRoute(identity.path),
+      session: { ...platform.session, user: { ...platform.session.user, id: identity.id } },
+    };
+  });
+  const tree = () => {
+    return <I18nProvider><PlatformProvider adapter={adapter} registry={catalog}>
+      <Inspector {...BASE} persistKey="sections" />
+    </PlatformProvider></I18nProvider>;
+  };
+  window.history.replaceState(null, '', '/module');
+  const mounted = render(tree());
+  const first = header('범례');
+  fireEvent.click(first);
+  identity = { id: 'operator:module', path: '/other' };
+  mounted.rerender(tree());
+  expect(header('범례')).not.toBe(first);
+  expect(header('범례')).toHaveAttribute('aria-expanded', 'true');
+});
 
 describe('Inspector stack (APG accordion)', () => {
   it('puts each button in a heading with aria-expanded and aria-controls; all sections start open', () => {

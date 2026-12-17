@@ -149,6 +149,8 @@ export type Registry = {
   has: (menuId: string) => boolean;
   /** The menu that opens in place of a retired id (`createRegistry({ retiredMenus })`, #2330), or null when the id is not retired. Never throws. */
   successorOf: (menuId: string) => MenuSuccessor | null;
+  /** All retired IDs in declaration order. Supplied by createRegistry; optional for existing Registry implementations. */
+  readonly retiredMenuIds?: readonly string[];
   /**
    * Declared missing `linkTargets` (06 §22, ADR-0158), followed by any additional missing lending sources. With the default check only
    * `optional` entries appear (an unregistered `required` one is rejected); with `linkTargetCheck: 'report'` both do.
@@ -752,7 +754,7 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     return value;
   };
 
-  return { panels, lentPanels, panelsReading, panelsWriting, groups, menus, spaces, carrySets, permissions, groupById, spaceById, spaceOf, carrySetOf, menuById, has, successorOf, missingLinkTargets, objectDestinations, platformHome, matchRoute, canonicalHref, safeReturnTo };
+  return { panels, lentPanels, panelsReading, panelsWriting, groups, menus, spaces, carrySets, permissions, groupById, spaceById, spaceOf, carrySetOf, menuById, has, successorOf, retiredMenuIds: [...retiredById.keys()], missingLinkTargets, objectDestinations, platformHome, matchRoute, canonicalHref, safeReturnTo };
 }
 
 /** Parameter names declared by route segments, in route order. */

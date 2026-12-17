@@ -117,15 +117,50 @@ const SAVE_BLOCKED = { ok: false, reason: 'invalid', code: 'blocked' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 const selectionKey = (userId: string, menuId: string, paneId: string | null) => paneId === null
-  ? `platform:saved-view:selected:${userId}:${menuId}`
+  ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId])}`
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
+
+function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
+  if (!menuId) return null;
+  const owner = `${userId}:${menuId}`;
+  for (let i = owner.indexOf(':'); i >= 0 && i < owner.length - 1; i = owner.indexOf(':', i + 1)) {
+    if (i === userId.length) continue;
+    const candidate = owner.slice(i + 1);
+    if (registry.has(candidate) || registry.successorOf(candidate)) return null;
+  }
+  return `platform:saved-view:selected:${owner}`;
+}
 
 // The main screen and each pane keep separate selections in the tab's sessionStorage (06 §21.3).
 const memory = new Map<string, string>();
-function readSelected(key: string): string | null {
+function readSelected(
+  key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'],
+): string | null {
+  if (paneId === null) {
+    try {
+      const storage = window.sessionStorage;
+      const current = memory.get(key) ?? storage.getItem(key);
+      if (current !== null) return current || null;
+      const legacy = legacySelectionKey(userId, menuId, registry);
+      return legacy === null ? null : storage.getItem(legacy);
+    } catch {
+      return memory.get(key) || null;
+    }
+  }
   try { return window.sessionStorage.getItem(key); } catch { return memory.get(key) ?? null; }
 }
-function writeSelected(key: string, id: string | null) {
+function writeSelected(key: string, paneId: string | null, id: string | null) {
+  if (paneId === null) {
+    // A clear shadows the legacy selection even across a remount. A refused write shadows it in this runtime.
+    const value = id ?? '';
+    try {
+      window.sessionStorage.setItem(key, value);
+      memory.delete(key);
+    } catch {
+      memory.set(key, value);
+    }
+    return;
+  }
   try { if (id === null) window.sessionStorage.removeItem(key); else window.sessionStorage.setItem(key, id); } catch { if (id === null) memory.delete(key); else memory.set(key, id); }
 }
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
@@ -216,7 +251,7 @@ function useSavedViewController(
   const enabled = policy !== null && store !== undefined && menu?.features.savedView === true && support !== undefined;
   // An address the contract rejects (06 §6.4) is neither rewritten by a default nor replaced by a pick: the error and the original address stay.
   const blocked = host.contractError !== null;
-  const identity = `${userId}\0${menuId}`;
+  const identity = JSON.stringify([userId, menuId]);
   // One generation per store, session, permission revision, Scope state, menu and menu declaration: everything read or started in an older one is hidden or dropped (kernel guidance, 06 §21.2).
   const { session, revision, paneId, isCurrentGeneration } = host;
   const readSaveBlocks = useCallback(() =>
@@ -236,8 +271,9 @@ function useSavedViewController(
   const entryGen = useMemo(() => ({}), [identity, enabled, paneId, entryPath]);
 
   const key = policy === null ? null : selectionKey(userId, menuId, paneId);
-  const [selection, setSelection] = useState(() => ({ key, id: key === null ? null : readSelected(key) }));
-  if (selection.key !== key) setSelection({ key, id: key === null ? null : readSelected(key) });
+  const readSelection = () => key === null ? null : readSelected(key, paneId, userId, menuId, host.registry);
+  const [selection, setSelection] = useState(() => ({ key, id: readSelection() }));
+  if (selection.key !== key) setSelection({ key, id: readSelection() });
   const selectedId = selection.key === key ? selection.id : null;
   const currentScope = host.global.scopeId;
   const deliverSelection = useCallback((delivery: SelectionDelivery) => {
@@ -248,7 +284,7 @@ function useSavedViewController(
         if (delivery.kind === 'clear') panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
         slots?.select(id);
         panelSlots?.select(id);
-        if (key !== null) writeSelected(key, id);
+        if (key !== null) writeSelected(key, paneId, id);
         setSelection({ key, id });
         break;
       }
@@ -267,7 +303,7 @@ function useSavedViewController(
         break;
       }
     }
-  }, [key, slots, panelSlots]);
+  }, [key, paneId, slots, panelSlots]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);

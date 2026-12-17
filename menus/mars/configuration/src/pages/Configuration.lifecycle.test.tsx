@@ -1278,7 +1278,7 @@ it('keeps the comparison target when closing the original returns focus to anoth
 });
 
 it('clears kept dock places when closing trend, HW Time trend, and comparison from their bodies (#3466)', async () => {
-  const key = 'platform:workspace:v2:u1:configuration:configuration-analysis';
+  const key = 'platform:workspace:preference:v2:["u1","configuration","configuration-analysis"]';
   const storage = memoryStorage();
   vi.stubGlobal('localStorage', storage);
   storage.setItem(key, JSON.stringify({

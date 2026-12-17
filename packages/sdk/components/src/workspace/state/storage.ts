@@ -1,3 +1,7 @@
+import { isRecord } from '@ap/contracts';
+import type { Registry } from '@ap/kernel';
+import { legacyMenuPreferenceOwner } from '../../legacyMenuPreference';
+import { WORKSPACE_ID } from '../../dock/workspaceGeometry';
 import { hasDeletedPanelEntries } from './commands';
 import { parseStoredWorkspace } from './read';
 import type { Ctx, WorkspaceState } from './types';
@@ -7,15 +11,51 @@ export type PanelWorkspaceStorage = { getItem(key: string): string | null; setIt
 export const WORKSPACE_WRITE_DELAY_MS = 300;
 const recentScopeLimit = 8;
 
-type WorkspaceKeys = { current: string };
+type LegacyRegistry = Pick<Registry, 'has' | 'successorOf'> & Partial<Pick<Registry, 'menus' | 'retiredMenuIds'>>;
+type LegacyWorkspace = { userId: string; menuId: string; persistKey: string; registry?: LegacyRegistry };
+type WorkspaceKeys = { current: string; legacy?: LegacyWorkspace };
 const scopeTarget = Symbol('workspace scope');
 type ScopedWorkspaceTarget = { [scopeTarget]: string; storage?: PanelWorkspaceStorage };
 export type WorkspaceStorageTarget = PanelWorkspaceStorage | ScopedWorkspaceTarget | undefined;
 export type PreferenceWrite = { scope: string | undefined; state: WorkspaceState };
 
-export function workspaceStorageKeys(userId: string, menuId: string, persistKey: string): WorkspaceKeys {
+function hasUniqueLegacyOwner(owner: string, { userId, menuId, registry }: LegacyWorkspace): boolean {
+  if (!registry) return legacyMenuPreferenceOwner(userId, menuId) !== null;
+  const firstBoundary = owner.indexOf(':');
+  if (firstBoundary === userId.length && owner.indexOf(':', firstBoundary + 1) === -1) return true;
+
+  const { menus, retiredMenuIds } = registry;
+  if (menus && retiredMenuIds) {
+    const isAlternate = (id: string) => {
+      const suffixBoundary = owner.length - id.length - 1;
+      // A suffix can move the user boundary. An inner menu can leave a colon-bearing
+      // persistKey that an older workspace could write past the static-key diagnostic.
+      // The old inner-menu check also considered a delimiter at offset zero.
+      return (suffixBoundary > 0 && suffixBoundary !== userId.length && owner.endsWith(`:${id}`))
+        || owner.includes(`:${id}:`);
+    };
+    return !menus.some(menu => isAlternate(menu.id)) && !retiredMenuIds.some(isAlternate);
+  }
+
+  // Older Registry implementations can only answer membership queries.
+  for (let start = firstBoundary; start >= 0 && start < owner.length - 1; start = owner.indexOf(':', start + 1)) {
+    for (let end = owner.indexOf(':', start + 1); end >= 0; end = owner.indexOf(':', end + 1)) {
+      const candidate = owner.slice(start + 1, end);
+      if (registry.has(candidate) || registry.successorOf(candidate)) return false;
+    }
+    if (start === 0 || start === userId.length) continue;
+    const candidate = owner.slice(start + 1);
+    if (registry.has(candidate) || registry.successorOf(candidate)) return false;
+  }
+  return true;
+}
+
+export function workspaceStorageKeys(
+  userId: string, menuId: string, persistKey: string, registry?: LegacyRegistry,
+): WorkspaceKeys {
   return {
-    current: `platform:workspace:v2:${userId}:${menuId}:${persistKey}`,
+    current: `platform:workspace:preference:v2:${JSON.stringify([userId, menuId, persistKey])}`,
+    legacy: { userId, menuId, persistKey, registry },
   };
 }
 
@@ -27,7 +67,18 @@ export function scopedWorkspaceStorage(scope: string, storage?: PanelWorkspaceSt
   return { [scopeTarget]: scope, storage };
 }
 
-function parseScopeIndex(value: string | null): Map<string, string> {
+function legacyScopeValue(value: string): string {
+  try {
+    const raw: unknown = JSON.parse(value);
+    if (isRecord(raw) && raw.version === 2 && isRecord(raw.layout)
+      && (raw.layout.mode === 'fit' || raw.layout.mode === 'stack')) return value;
+  } catch {
+    // A selected unreadable scope still uses the declared default until its entry is evicted.
+  }
+  return 'null';
+}
+
+function parseScopeIndex(value: string | null, migrating = false): Map<string, string> {
   const index = new Map<string, string>();
   if (value === null) return index;
   try {
@@ -36,7 +87,7 @@ function parseScopeIndex(value: string | null): Map<string, string> {
       for (const entry of parsed) {
         if (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string'
           && typeof entry[1] === 'string' && !index.has(entry[0])) {
-          index.set(entry[0], entry[1]);
+          index.set(entry[0], migrating ? legacyScopeValue(entry[1]) : entry[1]);
           if (index.size === recentScopeLimit) break;
         }
       }
@@ -82,13 +133,13 @@ export function holdWorkspacePreference(keys: WorkspaceKeys, target?: WorkspaceS
   };
 }
 
-function stored(storage: PanelWorkspaceStorage, key: string): string | null {
-  try {
-    return storage.getItem(key);
-  } catch {
-    // An unavailable persisted value falls back to the held value or the default.
-    return null;
-  }
+function readLegacy(storage: PanelWorkspaceStorage, legacy: LegacyWorkspace | undefined, scoped: boolean): string | null {
+  if (!legacy || !WORKSPACE_ID.test(legacy.persistKey)) return null;
+  // Only the base can also be a standalone workspace's `<key>:v2` record.
+  if (!scoped && legacy.persistKey === 'v2') return null;
+  const owner = `${legacy.userId}:${legacy.menuId}`;
+  const value = storage.getItem(`platform:workspace:v2:${owner}:${legacy.persistKey}${scoped ? ':scopes' : ''}`);
+  return value !== null && hasUniqueLegacyOwner(owner, legacy) ? value : null;
 }
 
 function serializePreference(state: WorkspaceState, persistMaximize = false): string {
@@ -106,8 +157,20 @@ function putScope(index: Map<string, string>, scope: string, serialized: string)
   return updated;
 }
 
-function currentIndex(storage: PanelWorkspaceStorage, key: string, entry: Held | undefined): Map<string, string> {
-  let index = parseScopeIndex(stored(storage, key));
+function scopeIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, migrating: boolean): Map<string, string> {
+  try {
+    // The JSON tuple ends in ], so the suffix cannot equal any platform workspace's base key.
+    const current = storage.getItem(`${keys.current}:scopes`);
+    return current === null
+      ? parseScopeIndex(readLegacy(storage, keys.legacy, true), migrating)
+      : parseScopeIndex(current);
+  } catch {
+    return new Map();
+  }
+}
+
+function currentIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, entry: Held | undefined, migrating = false): Map<string, string> {
+  let index = scopeIndex(storage, keys, migrating);
   if (entry) {
     // Each retained put changed the effective index. A matching stale entry cannot restore its old recency.
     for (const scope of entry.scopes.keys()) index.delete(scope);
@@ -116,8 +179,13 @@ function currentIndex(storage: PanelWorkspaceStorage, key: string, entry: Held |
   return index;
 }
 
-function currentBase(storage: PanelWorkspaceStorage, key: string, entry: Held | undefined): string | null {
-  return entry?.base ?? stored(storage, key);
+function currentBase(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, entry: Held | undefined): string | null {
+  try {
+    return entry?.base ?? storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false);
+  } catch {
+    // An unavailable persisted value falls back to the declared default.
+    return null;
+  }
 }
 
 export function resolveWorkspaceStorage(target: WorkspaceStorageTarget) {
@@ -139,11 +207,11 @@ export function readWorkspacePreference(
   try {
     let scopedValue: string | undefined;
     if (scope !== undefined) {
-      const index = currentIndex(storage, `${keys.current}:scopes`, entry);
+      const index = currentIndex(storage, keys, entry);
       const projected = after && after.scope !== undefined ? putScope(index, after.scope, serializePreference(after.state)) : index;
       scopedValue = projected.get(scope);
     }
-    const value = scopedValue ?? (after && after.scope === undefined ? serializePreference(after.state) : currentBase(storage, keys.current, entry));
+    const value = scopedValue ?? (after && after.scope === undefined ? serializePreference(after.state) : currentBase(storage, keys, entry));
     return value === null ? null : JSON.parse(value) as unknown;
   } catch {
     // An unreadable preference falls back to the declared layout.
@@ -163,7 +231,7 @@ export function writeWorkspacePreference(
   const serialized = serializePreference(state, persistMaximize);
   if (scope !== undefined) {
     const key = `${keys.current}:scopes`;
-    const index = currentIndex(storage, key, entry);
+    const index = currentIndex(storage, keys, entry, true);
     const next = putScope(index, scope, serialized);
     if (next === index && !entry?.scopes.size) return;
     try {
@@ -180,7 +248,7 @@ export function writeWorkspacePreference(
       }
     }
   } else {
-    if (entry?.base === undefined && currentBase(storage, keys.current, entry) === serialized) return;
+    if (entry?.base === undefined && currentBase(storage, keys, entry) === serialized) return;
     try {
       storage.setItem(keys.current, serialized);
       if (entry) delete entry.base;

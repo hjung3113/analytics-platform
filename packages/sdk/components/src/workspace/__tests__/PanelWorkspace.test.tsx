@@ -104,7 +104,7 @@ const PRESETS: PanelWorkspaceProps['presets'] = [
   { id: 'stack', label: { ko: '쌓기', en: 'Stack' }, layout: group(['trend', 'kpi', 'selector', 'detail'], 'detail') },
 ];
 const BASE: PanelWorkspaceProps = { panels: PANELS, presets: PRESETS, initialPreset: 'balanced', initialMode: 'fit', persistKey: 'main', label: { ko: '작업 영역 패널', en: 'Analysis panels' } };
-const KEY = (persistKey = 'main') => `platform:workspace:v2:u1:home:${persistKey}`; // O-1 owner decision
+const KEY = (persistKey = 'main') => `platform:workspace:preference:v2:${JSON.stringify(['u1', 'home', persistKey])}`;
 const storedValue = ([key, value]: [string, string]) => storedPercent({ getItem: () => value }, key)!; // O-1 owner decision
 
 let storage: Storage;
@@ -761,7 +761,7 @@ describe('PanelWorkspace: local preference', () => {
     expect(storedValue([`${KEY()}:scopes`, state]).preferredSeen).toEqual({ detail: 420 }); // O-1 owner decision
   });
 
-  it('writes under platform:workspace:v2:<user>:<menu>:<persistKey> once, 300 ms after the last of several changes', async () => { // O-1 owner decision
+  it('writes under the workspace tuple key once, 300 ms after the last of several changes', async () => {
     mountWorkspace();
     await ready();
     await choose('집중');

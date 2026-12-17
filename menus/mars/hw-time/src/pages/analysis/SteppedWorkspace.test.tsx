@@ -77,7 +77,7 @@ describe('HW Time saved view panels', () => {
   }
   function flushLayout() { fireEvent(window, new Event('pagehide')); }
   function savedLayout(viewId: string) {
-    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v2:u1:hw-time:hw-time-v2:scopes') ?? '[]'); // O-1 owner decision
+    const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:preference:v2:["u1","hw-time","hw-time-v2"]:scopes') ?? '[]'); // O-1 owner decision
     return entries.find(([scope]) => scope === JSON.stringify(['MEM', viewId]))?.[1];
   }
 
@@ -186,7 +186,7 @@ describe('HW Time saved view panels', () => {
     expect(visible(donutTitle)).toBe(true);
     await command(donutTitle, '오른쪽으로 나누기');
     const unboundLayout = () => {
-      const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:v2:u1:hw-time:hw-time-v2:scopes') ?? '[]');
+      const entries: [string, string][] = JSON.parse(layoutStorage.getItem('platform:workspace:preference:v2:["u1","hw-time","hw-time-v2"]:scopes') ?? '[]');
       return entries.find(([scope]) => scope === JSON.stringify(['MEM', undefined]))?.[1];
     };
     if (timing === 'flushed') {
@@ -250,7 +250,7 @@ describe('HW Time saved view panels', () => {
       memory: { marked: ['trend', 'default-trend'] },
     };
     layoutStorage.setItem(
-      'platform:workspace:v2:u1:hw-time:hw-time-v2:scopes',
+      'platform:workspace:preference:v2:["u1","hw-time","hw-time-v2"]:scopes',
       JSON.stringify([[JSON.stringify(['MEM', 'A']), JSON.stringify(seededStep4)]]),
     );
     await real(createFakeSavedViewStore([step4Saved]));

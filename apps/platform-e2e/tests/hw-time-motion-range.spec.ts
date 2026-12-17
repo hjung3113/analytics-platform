@@ -239,7 +239,7 @@ test.describe('overwriting an undrawable Brush', () => {
   }
 });
 
-const layoutKey = 'platform:workspace:v2:admin:hw-time:hw-time-v2';
+const layoutKey = 'platform:workspace:preference:v2:["admin","hw-time","hw-time-v2"]';
 const layoutMenu = (page: Page) => page.getByRole('button', { name: '배치', exact: true });
 
 test('offers one preset and preserves an edited layout through the drawer and reload', async ({ page }) => {
