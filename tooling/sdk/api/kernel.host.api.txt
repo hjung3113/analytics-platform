@@ -54,6 +54,7 @@ useAnalysisSelectionHoverTarget | function | function useAnalysisSelectionHoverT
 useAnalysisSelectionLabels | function | function useAnalysisSelectionLabels(platform: Pick<@ap/kernel#MenuPlatform, 'registry' | 'route'>): (key: string) => @ap/contracts#Text | undefined
 useAnalysisSelectionSourceHighlighted | function | function useAnalysisSelectionSourceHighlighted(panelId: string): boolean
 useArrivalFocus | function | function useArrivalFocus(arrive: (request: @ap/kernel/host#PageFocus) => void, { enabled, rereadKey }?: @ap/kernel/host#ArrivalFocusOptions): void
+useChartAnnotationList | function | function useChartAnnotationList(ref: @ap/contracts#AnnotationQuery, enabled: boolean): { query: @ap/kernel#QueryState<{ items: readonly @ap/contracts#ChartAnnotation[]; }>; refreshAfterWrite: () => void; }
 useChartInstanceSelectionOutput | function | function useChartInstanceSelectionOutput(key: string | undefined, instanceId: string | undefined): null | undefined | { dimension: string; key: string; shape: @ap/contracts#AnalysisSelectionShape; }
 useCustomGroupList | function | function useCustomGroupList(scopeId: null | string, enabled: boolean): @ap/kernel/host#CustomGroupList
 useEndpointWatchSnapshot | function | function useEndpointWatchSnapshot(endpointIds: readonly string[]): string

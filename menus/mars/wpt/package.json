@@ -2,7 +2,7 @@
   "name": "@ap/menu-wpt",
   "private": true,
   "version": "0.1.1",
-  "ap": { "sdk": ">=0.64.0 <0.65.0" },
+  "ap": { "sdk": ">=0.65.0 <0.66.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
