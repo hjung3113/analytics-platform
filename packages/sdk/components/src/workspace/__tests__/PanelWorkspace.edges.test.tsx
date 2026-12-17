@@ -296,6 +296,108 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
       expect(line.queryByRole('button', { name: /^숨긴 패널/ })).not.toBeInTheDocument();
       await waitFor(() => expect(chip('selector')).toHaveFocus());
     });
+
+    describe('a step switch withdrawing the focused hidden panel (#4371)', () => {
+      const extra = { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> };
+      const detail = { id: 'detail', title: { ko: '상세', en: 'Detail' }, render: () => <div>detail</div> };
+      const label = PROPS.presets[0]!.label;
+      const registerToolbar = () => () => {};
+
+      function Host({ step, focusOutside, inContextLine }: { step: 'a' | 'b'; focusOutside: boolean; inContextLine: boolean }) {
+        const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+        const [parameterTarget, setParameterTarget] = useState<HTMLDivElement | null>(null);
+        const outside = useRef<HTMLButtonElement>(null);
+        useLayoutEffect(() => { if (focusOutside) outside.current?.focus(); }, [focusOutside]);
+        const line = inContextLine ? { status: null, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget,
+          line: { active: true, extension: null, notes: [], noticeStatus: null, summary: [], pending: '', issues: '', registerToolbar } } : null;
+        const panels = step === 'a' ? [...PROPS.panels, extra, detail] : [...PROPS.panels, detail];
+        const workspace = <PanelWorkspace {...PROPS} panels={panels}
+          presets={[{ id: 'balanced', label, layout: step === 'a' ? group(['trend', 'extra', 'detail']) : group(['trend', 'detail']) }]}
+          persistKey="away-focus" awayPanels={step === 'a' ? undefined : ['extra']} />;
+        return <>
+          <div role="region" aria-label="Global Context" ref={setToolbarTarget} />
+          {line ? <WorkspaceQueryBarContext.Provider value={line}>{workspace}</WorkspaceQueryBarContext.Provider> : workspace}
+          <button ref={outside}>Outside</button>
+        </>;
+      }
+
+      /** Step A hides `hidden` (the first is `extra`); step B withdraws `extra` to `awayPanels` and focuses its first item before leaving. */
+      const mountWithdrawn = async ({ hiddenCount = 2, focusOutside = false, inContextLine = true }: { hiddenCount?: number; focusOutside?: boolean; inContextLine?: boolean } = {}) => {
+        const hidden = hiddenCount === 1 ? ['extra'] : ['extra', 'detail'];
+        const presets = [{ id: 'balanced', label: PROPS.presets[0]!.label, layout: group(['trend', 'extra', 'detail']) }];
+        seedWorkspacePreference({ ...SPEC, panelIds: [...SPEC.panelIds, 'extra', 'detail'], presets }, { commands: hidden.map((id): Command => ({ type: 'hide', panelId: id })) },
+          { storage, key: 'away-focus', platform: { user: 'u1', menu: 'home' } });
+        const host = (step: 'a' | 'b') => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Host step={step} focusOutside={step === 'b' && focusOutside} inContextLine={inContextLine} /></PlatformProvider></I18nProvider>;
+        const view = render(host('a'));
+        await screen.findAllByRole('tab');
+        const trigger = screen.getByRole('button', { name: `숨긴 패널 ${hiddenCount}` });
+        trigger.focus();
+        await userEvent.keyboard('{Enter}');
+        const menu = await screen.findByRole('menu');
+        expect(await within(menu).findAllByRole('menuitem')).toHaveLength(hiddenCount);
+        await waitFor(() => expect(within(menu).getByRole('menuitem', { name: '추가 다시 보기' })).toHaveFocus());
+        return { trigger, menu, withdraw: () => view.rerender(host('b')), back: () => view.rerender(host('a')) };
+      };
+
+      it('moves focus to the first surviving item of the open menu and keeps it usable', async () => {
+        const { trigger, menu, withdraw } = await mountWithdrawn();
+        withdraw();
+        const remaining = within(menu).getByRole('menuitem', { name: '상세 다시 보기' });
+        await waitFor(() => expect(remaining).toHaveFocus());
+        expect(trigger).toHaveAccessibleName('숨긴 패널 1');
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        await userEvent.keyboard('{ArrowDown}{Home}');
+        expect(remaining).toHaveFocus();
+        await userEvent.keyboard('{Enter}');
+        await waitFor(() => expect(menu).not.toBeInTheDocument());
+        await waitFor(() => expect(screen.getByRole('tab', { name: '상세' })).toHaveFocus());
+      });
+
+      it('closes the emptied menu and focuses the primary tab in the Context line', async () => {
+        const { menu, withdraw } = await mountWithdrawn({ hiddenCount: 1 });
+        withdraw();
+        await waitFor(() => expect(menu).not.toBeInTheDocument());
+        expect(screen.queryByRole('button', { name: /^숨긴 패널/ })).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.getByRole('tab', { name: '추세' })).toHaveFocus());
+      });
+
+      it('disables the emptied standalone trigger and focuses the primary tab', async () => {
+        const { trigger, menu, withdraw } = await mountWithdrawn({ hiddenCount: 1, inContextLine: false });
+        withdraw();
+        await waitFor(() => expect(menu).not.toBeInTheDocument());
+        expect(trigger).toBeDisabled();
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        await waitFor(() => expect(screen.getByRole('tab', { name: '추세' })).toHaveFocus());
+      });
+
+      it('keeps focus on a surviving item', async () => {
+        const { menu, withdraw } = await mountWithdrawn();
+        const remaining = within(menu).getByRole('menuitem', { name: '상세 다시 보기' });
+        await userEvent.keyboard('{End}');
+        expect(remaining).toHaveFocus();
+        withdraw();
+        await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+        expect(remaining).toHaveFocus();
+      });
+
+      it('keeps focus the host assigned elsewhere', async () => {
+        const { withdraw } = await mountWithdrawn({ focusOutside: true });
+        withdraw();
+        await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+        expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+      });
+
+      it('brings the withdrawn panel back to the hidden list with its placement when the step returns', async () => {
+        const { trigger, menu, withdraw, back } = await mountWithdrawn();
+        withdraw();
+        await waitFor(() => expect(within(menu).getByRole('menuitem', { name: '상세 다시 보기' })).toHaveFocus());
+        back();
+        await waitFor(() => expect(within(menu).getByRole('menuitem', { name: '추가 다시 보기' })).toBeInTheDocument());
+        expect(trigger).toHaveAccessibleName('숨긴 패널 2');
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.queryByRole('tab', { name: '추가' })).toBeNull();
+      });
+    });
   });
 
   it.each([

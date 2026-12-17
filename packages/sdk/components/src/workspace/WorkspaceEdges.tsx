@@ -42,11 +42,14 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
     const inMenu = menu?.contains(source);
     const itemId = inMenu ? source.closest<HTMLElement>('[data-workspace-hidden-panel]')?.dataset.workspaceHiddenPanel : undefined;
     const restoredId = itemId && !hiddenIds.includes(itemId) && edgeOf(itemId) ? itemId : undefined;
+    // The focused item left the list without returning to its chip (a step switch withdrew its panel, #4371).
+    const withdrawnId = itemId && !hiddenIds.includes(itemId) && previous.hiddenIds.includes(itemId) ? itemId : undefined;
     if (hiddenIds.length === 0 && (inMenu || source === hiddenTrigger.current)) {
       const id = restoredId ?? previous.hiddenIds.find(panelId => edgeOf(panelId));
       if (id) return { source, target: 'chip', id };
     }
     if (menu && restoredId) return { source, target: 'menu', menu };
+    if (withdrawnId) return hiddenIds.length > 0 && menu ? { source, target: 'menu', menu } : { source, target: 'trigger' };
     return null;
   }
 
