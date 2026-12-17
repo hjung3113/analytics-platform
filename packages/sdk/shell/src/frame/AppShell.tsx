@@ -1,9 +1,9 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
-import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
+import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
@@ -37,6 +37,10 @@ const DOCKED_ASIDE_WIDTH = 'w-[clamp(360px,var(--detail-panel-width,440px),520px
 
 /** The analytics Scope selector a main screen draws at the start of its title row (#2727). */
 const SCOPE_CHIP = <PageScopeChip />;
+
+function bindMainScrollReset(main: HTMLElement | null) {
+  if (main) return registerMainScrollReset(main, () => motionScroll(main, () => { main.scrollTo({ top: 0 }); }));
+}
 
 /** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
@@ -133,7 +137,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area className="relative min-h-0 min-w-0 flex-1 [contain:paint]">
-        <main id="platform-main" tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
               <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>

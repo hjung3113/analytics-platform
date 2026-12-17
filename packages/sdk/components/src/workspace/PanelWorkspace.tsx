@@ -39,7 +39,7 @@ import { useWorkspacePreference } from './useWorkspacePreference';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
-import { alignUnderChrome, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight } from '../visibleArea';
+import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './state/types';
 export type { PanelWorkspaceStorage } from './state/storage';
@@ -571,16 +571,16 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [readViewport]);
   const savedScroll = useRef<number | null>(null);
   const cancelRestore = useRef<(() => void) | null>(null);
-  const rowAlignment = useRef(0);
-  const revealWatch = useRef<{ panelId: string; stop: () => void } | null>(null);
+  const rowAlignment = useRef<RowPlacement | null>(null);
+  useLayoutEffect(() => () => { rowAlignment.current?.cancel(); }, [dragScope, persistenceScope, stackActive]);
+  const revealWatch = useRef<({ panelId: string } & ReturnType<typeof focusRevealedTab>) | null>(null);
   const focusReveal = useCallback((panelId: string) => {
     const element = root.current;
     if (!element) return;
-    revealWatch.current?.stop();
+    revealWatch.current?.dispose();
     cancelRestore.current?.();
-    rowAlignment.current += 1;
-    const stop = focusRevealedTab(element, panelId, () => { revealWatch.current = null; });
-    revealWatch.current = { panelId, stop };
+    rowAlignment.current?.cancel();
+    revealWatch.current = { panelId, ...focusRevealedTab(element, panelId) };
   }, []);
 
   // A reveal persists like a user activation. The seq present at mount counts as handled.
@@ -613,10 +613,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     setDockReveal({ panelId, seq: seq ?? --localRevealSeq.current });
     if (focus) focusReveal(panelId);
   }, [dispatch, focusReveal]);
-  useLayoutEffect(() => () => { revealWatch.current?.stop(); }, [revealSeq, revealId, dragScope, persistenceScope]);
+  useLayoutEffect(() => () => { revealWatch.current?.stopWatching(); }, [revealSeq, revealId]);
+  useLayoutEffect(() => () => {
+    revealWatch.current?.dispose();
+    revealWatch.current = null;
+  }, [dragScope, persistenceScope, stackActive]);
   useLayoutEffect(() => {
     const watch = revealWatch.current;
-    if (watch && (!shown.includes(watch.panelId) || (maximizedId !== null && maximizedId !== watch.panelId))) watch.stop();
+    if (watch && (!shown.includes(watch.panelId) || (maximizedId !== null && maximizedId !== watch.panelId))) {
+      watch.dispose();
+      revealWatch.current = null;
+    }
   });
   useEffect(() => {
     if (revealSeq === undefined || revealId === undefined || revealSeq === handledSeq.current) return;
@@ -831,20 +838,33 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [placement, panelAddDrag, addBlocked, dragScope, moveAdded]);
   const moveBelow = (id: string) => {
     dispatch({ type: 'moveBelow', panelId: id });
-    revealRow(id);
+    return revealRow(id);
   };
   /** The new row's header goes under the sticky chrome once the engine has laid the row out (it grows the box over a few frames, so the alignment is repeated). */
   const revealRow = (panelId: string) => {
-    const alignment = ++rowAlignment.current;
-    for (const delay of [0, 40, 120, 300]) {
+    rowAlignment.current?.cancel();
+    const element = root.current;
+    const port = element ? scrollContainerOf(element) : null;
+    if (!element || !port) return;
+    const alignment: RowPlacement = {
+      isCurrent: () => rowAlignment.current === alignment && root.current === element
+        && element.isConnected && live.current.stackActive && scrollContainerOf(element) === port,
+      cancel: () => {
+        timers.forEach(timer => clearTimeout(timer));
+        release();
+        if (rowAlignment.current === alignment) rowAlignment.current = null;
+      },
+    };
+    const release = claimRowPlacement(port, alignment);
+    rowAlignment.current = alignment;
+    const timers = [0, 40, 120, 300].map(delay =>
       setTimeout(() => {
-        const element = root.current;
-        if (rowAlignment.current !== alignment || !element?.isConnected || !live.current.stackActive) return;
+        if (!alignment.isCurrent()) { alignment.cancel(); return; }
         const tab = Array.from(element.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === panelId);
         const header = tab?.closest<HTMLElement>('.dv-groupview');
         if (header) alignUnderChrome(header, element);
-      }, delay);
-    }
+      }, delay));
+    return alignment;
   };
 
   const display = stackActive ? layoutForDisplay(stored, ctx, caps) : undefined;
@@ -895,7 +915,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const element = root.current;
     const container = element ? scrollContainerOf(element) : null;
     if (maximizing && !was && element) {
-      rowAlignment.current += 1;
+      rowAlignment.current?.cancel();
       const toolbar = element.querySelector<HTMLElement>('[data-workspace-toolbar]');
       setMaximizeChrome(toolbar ? toolbar.getBoundingClientRect().height + (parseFloat(getComputedStyle(element).rowGap) || 0) : 0);
       alignUnderChrome(element, element);
@@ -979,7 +999,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       onMaximize={(maximize, fromMenu) => { if (!maximize && fromMenu) closeFocus.current = () => { focusTab(id); }; requestMaximized(maximize ? id : null); }}
       onSplit={position => { if (!menu.maximized && menu.split) { closeFocus.current = () => { focusTab(id); }; const target = menu.split; dispatch({ type: 'split', panelId: id, target: { panelId: target, position } }); } }}
       onMove={target => { closeFocus.current = () => { focusTab(id); }; dispatch({ type: 'move', panelId: id, target: { panelId: target, position: 'center' } }); }}
-      onMoveBelow={rows && canMoveBelow(docked, id) ? () => { closeFocus.current = () => { focusTab(id); }; moveBelow(id); } : undefined}
+      onMoveBelow={rows && canMoveBelow(docked, id) ? () => {
+        const alignment = moveBelow(id);
+        closeFocus.current = () => { focusTabSoon(() => root.current, id, alignment); };
+      } : undefined}
       hideBlocked={panel?.keep ? { reason: tx(panel.keep.reason) } : undefined}
       onRemove={id !== primaryId && panel?.onRemove ? () => {
         prepareToLeave();

@@ -13,6 +13,7 @@ export { isTransientReadError, useAdapterRequest, useEndpointWatchSnapshot, useK
 export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
 export { useScreenIdentity } from './platform/useScreenIdentity';
+export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
 export { BOARD_PATH, isImplementedMenu } from './registry/registry';
 export { hasDotSegment } from './context/location';

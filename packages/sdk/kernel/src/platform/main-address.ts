@@ -1,4 +1,5 @@
 import { useInsertionEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { scrollMain } from './main-scroll';
 import type { Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
 import { withHiddenState } from '../context/hiddenState';
@@ -112,10 +113,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
     for (const listener of listeners) listener();
     if (scroll && plan.visit.kind === 'write') scrollMain();
-  }
-
-  function scrollMain() {
-    document.getElementById('platform-main')?.scrollTo({ top: 0 });
   }
 
   function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {

@@ -21,6 +21,7 @@ import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock
 import { encodeV1Tree, movePanel } from '../../dock/percent';
 import type { DockFloating } from '../../dock/dockTypes';
 import { PageFlowContext } from '../../pageFlow';
+import { scrollContainerOf } from '../../visibleArea';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
 import { AnalysisPanelAddContext } from '../PanelAdd';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
@@ -2282,6 +2283,129 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
           await sleep(350); // Past the final 300 ms move-below alignment.
           expect(scroll.scrollport.scrollTop).toBe(460);
           expect(tab('detail')).toHaveFocus();
+        } finally { scroll.restore(); }
+      });
+
+      it('keeps Shift+Tab focus visible after a move-below alignment', async () => {
+        const layoutCase = cases[0]!;
+        seedCase(layoutCase, 'row');
+        render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const scroll = matrixScrollHarness('detail', { otherRow: { id: 'trend', top: 820 } });
+        const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+        const measure = rect.getMockImplementation()!;
+        rect.mockImplementation(function (this: HTMLElement) {
+          const row = tab('detail')?.closest('.dv-groupview');
+          if ((row && this !== row && row.contains(this)) || this.closest('[data-dock-panel=detail]')) {
+            return new DOMRect(0, 460 - scroll.scrollport.scrollTop, 120, 24);
+          }
+          return measure.call(this);
+        });
+        try {
+          await chooseFromMenu('추세 동작', '아래 새 줄로 옮기기');
+          await waitFor(() => expect(tab('trend') === document.activeElement).toBe(true));
+          expect(scroll.scrollport.scrollTop).toBe(820);
+          expect(fireEvent.keyDown(tab('trend'), { key: 'Tab', shiftKey: true })).toBe(false);
+          const focused = document.activeElement;
+          expect({
+            inDetail: tab('detail').closest('.dv-groupview')?.contains(focused) || !!focused?.closest('[data-dock-panel=detail]'),
+            panel: focused?.closest('[data-dock-panel]')?.getAttribute('data-dock-panel'),
+          }).toMatchObject({ inDetail: true });
+          expect(scroll.scrollport.scrollTop).toBe(460);
+          await sleep(350);
+          expect(scroll.scrollport.scrollTop).toBe(460);
+          expect(document.activeElement === focused).toBe(true);
+        } finally {
+          scroll.restore();
+        }
+      });
+
+      it('runs delayed alignment after the placed tab receives menu focus back', async () => {
+        const layoutCase = cases[0]!;
+        seedCase(layoutCase, 'row');
+        render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const row = { id: 'trend', top: 820 };
+        const scroll = matrixScrollHarness('detail', { otherRow: row });
+        try {
+          await chooseFromMenu('추세 동작', '아래 새 줄로 옮기기');
+          await waitFor(() => expect(tab('trend')).toHaveFocus());
+          expect(scroll.scrollport.scrollTop).toBe(820);
+          row.top = 940; // Dockview finishes sizing the placed row after focus has returned.
+          await sleep(350);
+          expect(scroll.scrollport.scrollTop).toBe(940);
+          expect(tab('trend')).toHaveFocus();
+        } finally { scroll.restore(); }
+      });
+
+      it('aligns only the latest of two drop placements queued in one turn', async () => {
+        const layoutCase = cases[0]!;
+        seedCase(layoutCase, 'row');
+        render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const scroll = matrixScrollHarness('detail', { otherRow: { id: 'trend', top: 820 } });
+        const write = vi.spyOn(scroll.scrollport, 'scrollTop', 'set');
+        try {
+          act(() => {
+            dockProps.current!.onEdit({ kind: 'drop', panels: ['trend'], whole: false, target: { below: 3 } });
+            dockProps.current!.onEdit({ kind: 'drop', panels: ['detail'], whole: false, target: { below: 3 } });
+          });
+          await sleep(350);
+          expect(scroll.scrollport.scrollTop).toBe(460);
+          expect(write).not.toHaveBeenCalledWith(820);
+        } finally {
+          write.mockRestore();
+          scroll.restore();
+        }
+      });
+
+      it.each(['scope', 'scrollport'] as const)('retires a row placement when the mounted workspace changes %s', async boundary => {
+        const layoutCase = cases[0]!;
+        const renderAt = (changed: boolean) => shell(
+          <div data-replacement-scrollport style={{ overflowY: 'auto' }}>
+            <div data-test-scrollport style={{ overflowY: 'auto' }}>
+              <PanelWorkspace {...BASE} panels={makePanels('row')} presets={presets} initialPreset="matrix"
+                initialMode="stack" compactBelow={0} persistenceScope={changed && boundary === 'scope' ? 'next' : 'first'} />
+            </div>
+          </div>
+        );
+        const view = render(renderAt(false));
+        await ready();
+        const workspace = document.querySelector('[data-panel-workspace]');
+        const scroll = matrixScrollHarness('detail', { otherRow: { id: 'trend', top: 820 } });
+        const replacement = document.querySelector<HTMLElement>('[data-replacement-scrollport]')!;
+        try {
+          act(() => { dockProps.current!.onEdit({ kind: 'drop', panels: ['trend'], whole: false, target: { below: 3 } }); });
+          await sleep(30);
+          expect(scroll.scrollport.scrollTop).toBe(820);
+          if (boundary === 'scope') view.rerender(renderAt(true));
+          else {
+            scroll.scrollport.style.overflowY = 'visible';
+            scroll.scrollport.scrollTop = 0;
+          }
+          expect(document.querySelector('[data-panel-workspace]') === workspace).toBe(true);
+          const port = boundary === 'scope' ? scroll.scrollport : replacement;
+          expect(scrollContainerOf(workspace as HTMLElement) === port).toBe(true);
+          port.scrollTop = 45;
+          await sleep(350);
+          expect(port.scrollTop).toBe(45);
+        } finally { scroll.restore(); }
+      });
+
+      it('keeps a delivered reveal in flight when its request prop is cleared', async () => {
+        applyMotionPreference('on');
+        const layoutCase = cases[0]!;
+        seedCase(layoutCase, 'row');
+        const view = render(renderMatrix(layoutCase, 'row'));
+        await ready();
+        const scroll = matrixScrollHarness('detail', { holdSmooth: true });
+        try {
+          view.rerender(renderMatrix(layoutCase, 'row', { panelId: 'detail', seq: 1, focus: true }));
+          await waitFor(() => expect(tab('detail')).toHaveFocus());
+          view.rerender(renderMatrix(layoutCase, 'row'));
+          act(() => applyMotionPreference('reduce'));
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(2);
+          expect(scroll.scrollport.scrollTop).toBe(460);
         } finally { scroll.restore(); }
       });
 

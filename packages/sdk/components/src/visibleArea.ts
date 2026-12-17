@@ -84,17 +84,31 @@ export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active:
   return height;
 }
 
+export type RowPlacement = { isCurrent: () => boolean; cancel: () => void };
+const rowPlacements = new WeakMap<HTMLElement, RowPlacement>();
+
+/** A later placement or dock focus on the same scrollport takes over alignment. */
+export function claimRowPlacement(port: HTMLElement, placement: RowPlacement): () => void {
+  rowPlacements.get(port)?.cancel();
+  rowPlacements.set(port, placement);
+  return () => {
+    if (rowPlacements.get(port) === placement) rowPlacements.delete(port);
+  };
+}
+
 /**
  * Brings `element` into view in the workspace's own scroll container only (`scrollContainerOf(workspaceRoot)`: `#platform-main` on a page, the pane
  * body on a board), `nearest` semantics, below the sticky page chrome. Never `scrollIntoView`: that would also move the engine's inner containers. An
  * element inside a dock panel counts by its rect clamped to the panel's. No-op for an element outside that container (a portaled menu, the rail)
  * or inside the sticky chrome. Reads layout.
  */
-export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTMLElement): void {
+export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTMLElement, placement?: RowPlacement): void {
   const container = scrollContainerOf(workspaceRoot);
   if (!container || !container.contains(element)) return;
   const page = workspaceRoot.closest('[data-platform-page]');
   if (stickyChromeOf(page).some(chrome => chrome.contains(element))) return;
+  const pending = rowPlacements.get(container);
+  if (pending && pending !== placement) pending.cancel();
   const own = element.getBoundingClientRect();
   const panel = element.closest('[data-dock-panel]')?.getBoundingClientRect();
   const rectTop = panel ? Math.max(own.top, panel.top) : own.top;
@@ -233,13 +247,15 @@ export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOM
 }
 
 /** Scrolls the workspace's scroll container so `element` sits directly under the sticky page chrome (a new row's header, the workspace top on maximize). Reads layout. */
-export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, behavior?: 'motion'): void {
+export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, ownsMotion?: () => boolean): (() => void) | undefined {
   const container = scrollContainerOf(workspaceRoot);
   if (!container) return;
   const top = container.getBoundingClientRect().top + stickyChromeHeight(workspaceRoot.closest('[data-platform-page]'));
   const next = container.scrollTop + element.getBoundingClientRect().top - top;
-  if (behavior === 'motion') motionScroll(container, 'scrollTo', { top: next });
-  else motionScroll(container, () => { container.scrollTop = next; });
+  if (ownsMotion) {
+    return motionScroll(container, 'scrollTo', { top: next }, () => ownsMotion() && scrollContainerOf(workspaceRoot) === container);
+  }
+  motionScroll(container, () => { container.scrollTop = next; });
 }
 
 /** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */
