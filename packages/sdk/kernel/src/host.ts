@@ -9,7 +9,7 @@ export { queryRecoveryEvidence } from './query/recovery-evidence';
 export { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './query/condition-preset';
 export { textFor } from './i18n';
 export { isChunkLoadFailure } from './error/chunkFailure';
-export { isTransientReadError, useAdapterRequest, useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from './query/query';
+export { isTransientReadError, useAdapterRequest, useChartAnnotationList, useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from './query/query';
 export { type PageFocus, type PageNavigation } from './context/pageNavigation';
 export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrivalFocus';
 export { useScreenIdentity } from './platform/useScreenIdentity';

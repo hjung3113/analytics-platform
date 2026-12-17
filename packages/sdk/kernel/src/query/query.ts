@@ -8,7 +8,7 @@ import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
 import { useScopeValidationId } from '../platform/hooks';
-import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
+import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
 import { readEquipmentFacts } from '../scope/equipment-facts-cache';
 import { readCustomGroupList } from '../saved-view/custom-group-list-cache';
@@ -74,6 +74,25 @@ export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiRes
   const requestRoute = screenReadRoute(route);
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
     async signal => ({ response: await run(signal), requestRoute }), enabled, refreshEpoch, null, undefined, { screen: {} });
+}
+
+/** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
+export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
+  const { chartId, scopeId, axisKind, from, to } = ref;
+  const { adapter, route } = useHostPlatform();
+  const { client, gen } = useQueryEngine();
+  const instance = useId();
+  const requestRoute = screenReadRoute(route);
+  const query = useQueryLifecycle(['chart-annotations', chartId, scopeId, instance, axisKind, from, to],
+    async signal => ({ response: await adapter.listAnnotations(ref, signal), requestRoute }),
+    enabled && scopeId !== null, 0, null, undefined, { screen: {} });
+
+  const refreshAfterWrite = useCallback(() => {
+    const filters = { queryKey: ['chart-annotations', gen, chartId, scopeId] };
+    // Cancel even a pending first read. Active lists then read after the write, including other axes and periods.
+    void client.cancelQueries(filters).then(() => client.invalidateQueries(filters, { cancelRefetch: false }));
+  }, [client, gen, chartId, scopeId]);
+  return { query, refreshAfterWrite };
 }
 
 /** A rejected read is transient only when the producer supplies an explicit platform error name. */

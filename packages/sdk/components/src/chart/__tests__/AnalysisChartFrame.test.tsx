@@ -5,6 +5,7 @@ import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDateTime, groupId, spaceId, type AnnotationInput, type ApiResponse, type AnnotationRef, type ChartAnnotation, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
+import { PaneScreenProvider } from '@ap/kernel/host';
 import userEvent from '@testing-library/user-event';
 import { AnalysisSectionContext } from '../../archetypes/AnalysisSectionContext';
 import { TransientOverlayScope } from '@ap/ui';
@@ -13,7 +14,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { assignNoteLevels } from '../annotationLayout';
 import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
+import { memoryStorage, noContext, settleQueries, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
@@ -981,6 +982,192 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
     const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
     return { promise, resolve, reject };
   }
+
+  it('refreshes after delete even while an earlier list is pending (#4368)', async () => {
+    const f = fixture();
+    const first = note('x1', 'Deleted note', true);
+    f.rows.push(first, note('x2', 'Next note', true), note('x3', 'Other chart note', true, { chartId: 'chart-2' }));
+    const stale = deferred<void>();
+    const deletion = deferred<void>();
+    const listRows = f.list.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    const switchChart = mountSwitchableChart(f.adapter);
+    await screen.findByRole('button', { name: '삭제: Deleted note' });
+    switchChart('chart-2');
+    await screen.findByRole('button', { name: '삭제: Other chart note' });
+
+    f.list.mockImplementationOnce(async ref => {
+      const snapshot = await listRows(ref);
+      await stale.promise;
+      return snapshot;
+    });
+    switchChart('chart-1');
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(3));
+    f.del.mockImplementationOnce(ref => deletion.promise.then(() => deleteRow(ref)));
+    fireEvent.click(screen.getByRole('button', { name: '삭제: Deleted note' }));
+    const confirm = screen.getByRole('button', { name: '삭제 확정' });
+    expect(confirm).toHaveFocus();
+    fireEvent.click(confirm);
+    expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: first.id });
+
+    await act(async () => { deletion.resolve(); });
+    expect.soft(f.list).toHaveBeenCalledTimes(4);
+    await act(async () => { stale.resolve(); });
+    await settleQueries();
+    expect.soft(f.list.mock.calls.map(([ref]) => ref.chartId)).toEqual(['chart-1', 'chart-2', 'chart-1', 'chart-1']);
+    expect.soft(screen.queryByText(/: Deleted note/)).toBeNull();
+    expect.soft(screen.queryByRole('group', { name: '삭제 확인: Deleted note' })).toBeNull();
+    const next = screen.getByRole('button', { name: '삭제: Next note' });
+    expect.soft(next).toHaveFocus();
+    fireEvent.click(next);
+    fireEvent.click(within(screen.getByRole('group', { name: '삭제 확인: Next note' })).getByRole('button', { name: '삭제 확정' }));
+    expect.soft(f.del).toHaveBeenNthCalledWith(2, { chartId: 'chart-1', scopeId: 'MEM', id: 'x2' });
+    await act(async () => {});
+  });
+
+  it('keeps the same chart and Scope isolated across session generations in one Provider (#4368)', async () => {
+    const old = fixture();
+    const current = fixture();
+    old.rows.push(note('old', 'Old session note', true));
+    current.rows.push(note('current', 'Current session note', true));
+    const deletion = deferred<void>();
+    const oldRead = deferred<void>();
+    const deleteRow = old.del.getMockImplementation()!;
+    old.del.mockImplementationOnce(ref => deletion.promise.then(() => deleteRow(ref)));
+    const oldList = old.list.getMockImplementation()!;
+    old.list.mockImplementationOnce(oldList).mockImplementationOnce(async ref => {
+      const snapshot = await oldList(ref);
+      await oldRead.promise;
+      return snapshot;
+    });
+    const currentSession = testSession(['platform:view', 'analytics:view'], { user: { id: 'current-user' } });
+    const currentAdapter = testAdapter({ ...current.adapter, session: () => currentSession });
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const tree = (adapter: PlatformAdapter) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="chart-1" title="Writer" series={series} unit="ea" />
+      <AnalysisChartFrame chartId="chart-1" title="Observer" series={series} unit="ea" />
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree(old.adapter));
+    const writer = within(screen.getByRole('region', { name: 'Writer' }));
+    fireEvent.click(await writer.findByRole('button', { name: '삭제: Old session note' }));
+    fireEvent.click(writer.getByRole('button', { name: '삭제 확정' }));
+    expect(old.del).toHaveBeenCalledTimes(1);
+    expect(old.list).toHaveBeenCalledTimes(2);
+
+    view.rerender(tree(currentAdapter));
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
+    expect(await screen.findAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2);
+    await act(async () => { deletion.resolve(); oldRead.resolve(); });
+    await settleQueries();
+
+    expect(current.list).toHaveBeenCalledTimes(2);
+    expect(old.list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
+    expect(screen.getAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2);
+  });
+
+  it.each(['save', 'delete'] as const)('refreshes only observers of the submitted target after %s and a chart switch (#4368)', async operation => {
+    const f = fixture();
+    const otherSession = fixture();
+    f.rows.push(note('x1', 'Shared note', true), note('x2', 'Other Scope note', true, { scopeId: 'FDRY' }));
+    otherSession.rows.push(note('s1', 'Other session note', true));
+    const write = deferred<void>();
+    const saveRow = f.save.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    f.save.mockImplementationOnce(input => write.promise.then(() => saveRow(input)));
+    f.del.mockImplementationOnce(ref => write.promise.then(() => deleteRow(ref)));
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
+    const tree = (chartId: string) => <I18nProvider>
+      <PlatformProvider adapter={f.adapter} registry={registry}>
+        <AnalysisChartFrame chartId={chartId} title="Writer" series={series} unit="ea" xType="time" />
+        <AnalysisChartFrame chartId="chart-1" title="Observer" series={series} unit="ea" xType="category" />
+        <PaneScreenProvider paneId="scope-pane" screen={{ menuId: 'home', params: {}, query: '?v=1&scopeId=FDRY' }} onChange={() => {}} onLeave={() => {}}>
+          <AnalysisChartFrame chartId="chart-1" title="Other Scope" series={series} unit="ea" />
+        </PaneScreenProvider>
+      </PlatformProvider>
+      <PlatformProvider adapter={otherSession.adapter} registry={registry}>
+        <AnalysisChartFrame chartId="chart-1" title="Other session" series={series} unit="ea" />
+      </PlatformProvider>
+    </I18nProvider>;
+    const view = render(tree('chart-1'));
+    const chart = (name: string) => within(screen.getByRole('region', { name }));
+    const writer = chart('Writer');
+    const observer = chart('Observer');
+    await writer.findByRole('button', { name: '삭제: Shared note' });
+    await observer.findByRole('button', { name: '삭제: Shared note' });
+    await chart('Other Scope').findByRole('button', { name: '삭제: Other Scope note' });
+    await chart('Other session').findByRole('button', { name: '삭제: Other session note' });
+    expect(f.list).toHaveBeenCalledTimes(3);
+    expect(otherSession.list).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(observer.getByRole('button', { name: '삭제: Shared note' }));
+    expect(writer.queryByRole('button', { name: '삭제 확정' })).toBeNull();
+    fireEvent.click(observer.getByRole('button', { name: '취소' }));
+    if (operation === 'save') {
+      fireEvent.click(writer.getByText('fake-brush'));
+      fireEvent.click(writer.getByRole('button', { name: '주석' }));
+      fireEvent.change(writer.getByLabelText('주석 내용'), { target: { value: 'New shared note' } });
+      fireEvent.click(writer.getByRole('button', { name: '저장' }));
+      expect(f.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chartId: 'chart-1', scopeId: 'MEM' }));
+    } else {
+      fireEvent.click(writer.getByRole('button', { name: '삭제: Shared note' }));
+      fireEvent.click(writer.getByRole('button', { name: '삭제 확정' }));
+      expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: 'x1' });
+      expect(observer.queryByRole('button', { name: '삭제 확정' })).toBeNull();
+    }
+    view.rerender(tree('chart-2'));
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(4));
+    await act(async () => { write.resolve(); });
+
+    expect.soft(f.list.mock.calls.slice(4).map(([ref]) => ref)).toEqual([
+      { chartId: 'chart-1', scopeId: 'MEM', axisKind: 'category', from: undefined, to: undefined },
+    ]);
+    if (operation === 'save') expect(await observer.findByText(/: New shared note/)).toBeVisible();
+    else await waitFor(() => expect(observer.queryByText(/: Shared note/)).toBeNull());
+    expect(writer.queryByText(/: (New shared note|Shared note)/)).toBeNull();
+    expect(chart('Other Scope').getByText(/: Other Scope note/)).toBeVisible();
+    expect(chart('Other session').getByText(/: Other session note/)).toBeVisible();
+    expect(otherSession.list).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['save', 'delete'] as const)('supersedes an overlapping %s refresh when the second write succeeds (#4368)', async first => {
+    const f = fixture();
+    f.rows.push(note('x1', 'Deleted note', true));
+    const saving = deferred<void>();
+    const deleting = deferred<void>();
+    const firstRefresh = deferred<void>();
+    const listRows = f.list.getMockImplementation()!;
+    const saveRow = f.save.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    f.save.mockImplementationOnce(input => saving.promise.then(() => saveRow(input)));
+    f.del.mockImplementationOnce(ref => deleting.promise.then(() => deleteRow(ref)));
+    mount(f.adapter, on);
+    await screen.findByRole('button', { name: '삭제: Deleted note' });
+    await brushAndOpenNote();
+    fireEvent.change(screen.getByLabelText('주석 내용'), { target: { value: 'Saved note' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제: Deleted note' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.del).toHaveBeenCalledTimes(1);
+    f.list.mockImplementationOnce(async ref => {
+      const snapshot = await listRows(ref);
+      await firstRefresh.promise;
+      return snapshot;
+    });
+
+    const [firstWrite, secondWrite] = first === 'save' ? [saving, deleting] : [deleting, saving];
+    await act(async () => { firstWrite.resolve(); });
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(2));
+    await act(async () => { secondWrite.resolve(); });
+    expect.soft(f.list).toHaveBeenCalledTimes(3);
+    await act(async () => { firstRefresh.resolve(); });
+    await settleQueries();
+    expect.soft(screen.queryByText(/: Deleted note/)).toBeNull();
+    expect(await screen.findByText(/: Saved note/)).toBeVisible();
+  });
 
   it('keeps the next chart’s confirmation and focus when the previous chart’s delete rejects (#3633)', async () => {
     const f = fixture();
