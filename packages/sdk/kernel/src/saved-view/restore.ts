@@ -1,5 +1,6 @@
 import { buildQuery, emptyGlobal, followHeldSets, RETURN_TO_KEY, sameGlobal, type MenuViewPanels, type GlobalContext, type Pair, type SavedView, type SavedViewContext, type SavedViewPatch, type SavedViewSupport } from '@ap/contracts';
 import { drillLevelChanged, drillLevelKeys } from '../context/drillReset';
+import { dropResetKeys } from '../context/paneContext';
 import { SITE_BOUND_FIELDS } from '../context/siteBound';
 import type { MenuEntry } from '../registry/registry';
 import { pagePairs, resolveContext, supportedFields, type Applied, type SavedState } from './capture';
@@ -91,10 +92,11 @@ export function comparableApplied(view: SavedView, applied: SavedState): SavedSt
 
 /**
  * Applies a view to the current address: supported keys are replaced by the view, unsupported ones are listed and left out, other page
- * keys and `extras` stay as they are except declared transient keys on a Context or drill change. A `default` source applies only to a bare
- * route. Pure: the caller writes `href` with one `replace` (default) or a push (picked).
+ * keys and `extras` stay as they are except declared transient keys on a Context or drill change. A condition-set pick also follows the
+ * menu's Context reset rule. A `default` source applies only to a bare route. Pure: the caller writes `href` with one `replace` (default)
+ * or a push (picked).
  */
-export function restoreSavedView(input: { view: SavedView; support: SavedViewSupport; current: Applied; extras: Pair[]; pathname: string; anchor: string | null; source: RestoreSource; explicitEntry?: boolean; menu?: Pick<MenuEntry, 'savedViewResetKeys' | 'drill'> }): RestoreResult {
+export function restoreSavedView(input: { view: SavedView; support: SavedViewSupport; current: Applied; extras: Pair[]; pathname: string; anchor: string | null; source: RestoreSource; explicitEntry?: boolean; menu?: Pick<MenuEntry, 'contextResetKeys' | 'savedViewResetKeys' | 'drill'> }): RestoreResult {
   const { view, support, current, menu } = input;
   if (view.kind === 'custom-group') return { ok: false, reason: 'wrong-menu' };
   if (view.kind === 'menu-view' && view.menuId !== support.menuId) return { ok: false, reason: 'wrong-menu' };
@@ -113,6 +115,8 @@ export function restoreSavedView(input: { view: SavedView; support: SavedViewSup
   let page = current.page;
   if (view.kind === 'menu-view') {
     page = [...current.page.filter(([key]) => !support.pageKeys.includes(key)), ...saved.page];
+  } else if (input.source === 'selected') {
+    page = dropResetKeys(menu, page, current.global, global);
   }
   if (menu?.savedViewResetKeys?.length) {
     const drillValues = Object.fromEntries(menu.drill?.levels.flatMap(drillLevelKeys).map(key => [key, page.find(([name]) => name === key)?.[1] ?? null]) ?? []);
