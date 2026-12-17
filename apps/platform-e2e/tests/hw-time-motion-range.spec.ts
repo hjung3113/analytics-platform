@@ -503,27 +503,23 @@ test.describe('raw table placement and reveal', () => {
     }
   });
 
-  for (const input of ['mouse', 'keyboard'] as const) {
-    test(`reveals a newly added table by ${input}`, async ({ page }, testInfo) => {
-      await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
-      await page.goto(drillPath);
-      await visibleAnswers(page);
-      await add(page).click();
-      const reveal = await main(page).evaluateHandle(node => {
-        const clampTop = (top: number) => Math.max(0, Math.min(node.scrollHeight - node.clientHeight, top));
-        const alignment = () => {
-          const row = node.querySelector('[data-tab-panel-id="table"]')?.closest('.dv-groupview');
-          if (!row) return null;
-          const page = row.closest('[data-platform-page]');
-          const chrome = ['[data-page-sticky-header]', '[data-query-bar][data-query-bar-collapsed]']
-            .reduce((height, selector) => height + (page?.querySelector(selector)?.getBoundingClientRect().height ?? 0), 0);
-          const top = node.scrollTop;
-          const underChrome = node.getBoundingClientRect().top + chrome;
-          const target = clampTop(top + row.getBoundingClientRect().top - underChrome);
-          return { top, target };
-        };
-        const attempts: { call: number; from: number; target: number; destination: number; immediate: number; positions: number[] }[] = [];
-        let calls = 0;
+  function observeRawTableReveal(page: Page, trackScrollCalls = false) {
+    return main(page).evaluateHandle((node, trackScrollCalls) => {
+      const clampTop = (top: number) => Math.max(0, Math.min(node.scrollHeight - node.clientHeight, top));
+      const alignment = () => {
+        const row = node.querySelector('[data-tab-panel-id="table"]')?.closest('.dv-groupview');
+        if (!row) return null;
+        const page = row.closest('[data-platform-page]');
+        const chrome = ['[data-page-sticky-header]', '[data-query-bar][data-query-bar-collapsed]']
+          .reduce((height, selector) => height + (page?.querySelector(selector)?.getBoundingClientRect().height ?? 0), 0);
+        const top = node.scrollTop;
+        const underChrome = node.getBoundingClientRect().top + chrome;
+        const target = clampTop(top + row.getBoundingClientRect().top - underChrome);
+        return { top, target };
+      };
+      const attempts: { call: number; from: number; target: number; destination: number; immediate: number; positions: number[] }[] = [];
+      let calls = 0;
+      if (trackScrollCalls) {
         const scroll = node.scrollTo;
         node.addEventListener('scroll', () => {
           const last = attempts.at(-1);
@@ -539,21 +535,34 @@ test.describe('raw table placement and reveal', () => {
           // Read in the scroll call's own stack so a later frame cannot hide an animation in Reduce.
           if (before) attempts.push({ call, from: before.top, target: before.target, destination, immediate: node.scrollTop, positions: [] });
         };
-        return { alignment, observe: () => ({ final: alignment(), calls, attempts }) };
-      });
+      }
+      return { alignment, observe: () => ({ final: alignment(), calls, attempts }) };
+    }, trackScrollCalls);
+  }
+
+  // The browser can round scroll offsets while Dockview positions rows at fractional pixels.
+  const tolerance = 1;
+
+  async function expectRawTableReveal(reveal: Awaited<ReturnType<typeof observeRawTableReveal>>) {
+    await expect.poll(() => reveal.evaluate(({ alignment }) => {
+      const current = alignment();
+      return current && current.top > 0 ? Math.abs(current.top - current.target) : Infinity;
+    }), { message: 'the raw-table reveal scrolls the row under the sticky chrome within the available scroll range' }).toBeLessThanOrEqual(tolerance);
+  }
+
+  for (const input of ['mouse', 'keyboard'] as const) {
+    test(`reveals a newly added table by ${input}`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
+      await page.goto(drillPath);
+      await visibleAnswers(page);
+      await add(page).click();
+      const reveal = await observeRawTableReveal(page, true);
       if (input === 'mouse') await choice(page).click();
       else await choice(page).press('Enter');
       await expect(rawTab(page)).toBeFocused();
       await expectRow(page);
+      await expectRawTableReveal(reveal);
       await expect(rawTab(page)).toBeInViewport();
-      // The browser can round scroll offsets while Dockview positions rows at fractional pixels.
-      const tolerance = 1;
-      await expect.poll(() => reveal.evaluate(({ alignment }) => {
-        const current = alignment();
-        return current ? Math.abs(current.top - current.target) : Infinity;
-      }), { message: 'the raw-table row aligns under the sticky chrome within the available scroll range' }).toBeLessThanOrEqual(tolerance);
-      // A tab can enter the viewport before the animated reveal scroll moves, so read the offset once aligned.
-      expect(await scrollTop(page), 'the reveal scrolls the main container').toBeGreaterThan(0);
       const observed = await reveal.evaluate(({ observe }) => observe());
       await testInfo.attach('raw-table-reveal-scroll', { body: JSON.stringify(observed), contentType: 'application/json' });
       const movements = observed.attempts.filter(({ from, target }) => Math.abs(from - target) > tolerance);
@@ -757,7 +766,7 @@ test.describe('raw table placement and reveal', () => {
     expect(await scrollTop(page)).toBeGreaterThan(0);
   });
 
-  test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }) => {
+  test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }, testInfo) => {
     await page.addInitScript(key => {
       localStorage.setItem(key, JSON.stringify({
         version: 2, preset: 'step',
@@ -792,12 +801,15 @@ test.describe('raw table placement and reveal', () => {
     await page.keyboard.press('Escape');
 
     // Reopen from Hidden Panels restores 480 px row height, focus and scroll.
+    const reveal = await observeRawTableReveal(page);
     await reopenFromHidden(page);
     await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-hidden-panels');
 
     // Delete (unpin + delete), scroll back to top, then reopen via Panel Add (new row gets 570 px while saved chart rows stay 420 / 270 px).
     await deleteRawTable(page);
@@ -809,7 +821,9 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-panel-add');
   });
 
   test('preserves L3 stored closed-stack chart heights across load, open, close and reopen', async ({ page }) => {
