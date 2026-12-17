@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import type { Command } from '../state/types';
@@ -210,6 +211,91 @@ describe('PanelWorkspace: only the enabled edges are collapse destinations (#359
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     await act(async () => { await vi.advanceTimersByTimeAsync(35); });
     expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+  });
+
+  describe('hidden panels in the global Context line', () => {
+    const hiddenPanels = [
+      { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> },
+      { id: 'detail', title: { ko: '상세', en: 'Detail' }, render: () => <div>detail</div> },
+    ];
+    const registerToolbar = () => () => {};
+
+    function Host({ focusOutside, children }: { focusOutside: boolean; children: ReactNode }) {
+      const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+      const [parameterTarget, setParameterTarget] = useState<HTMLDivElement | null>(null);
+      const outside = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => { if (focusOutside) outside.current?.focus(); }, [focusOutside]);
+      return <>
+        <div role="region" aria-label="Global Context" ref={setToolbarTarget} />
+        <WorkspaceQueryBarContext.Provider value={{ status: null, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget,
+          line: { active: true, extension: null, notes: [], noticeStatus: null, summary: [], pending: '', issues: '', registerToolbar } }}>
+          {children}
+        </WorkspaceQueryBarContext.Provider>
+        <button ref={outside}>Outside</button>
+      </>;
+    }
+
+    const openContextHiddenList = async ({ hiddenCount = 2, focusOutside = false } = {}) => {
+      const extras = hiddenPanels.slice(0, hiddenCount - 1);
+      const panels = [...PROPS.panels, ...extras];
+      const presets = [{ ...PROPS.presets[0]!, layout: group(['trend', ...extras.map(panel => panel.id)]) }];
+      const commands: Command[] = [collapseLeft, ...extras.map((panel): Command => ({ type: 'hide', panelId: panel.id }))];
+      seedWorkspacePreference({ ...SPEC, presets, panelIds: panels.map(panel => panel.id) }, { commands }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+      const host = (restore: boolean) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <Host focusOutside={restore && focusOutside}>
+          <PanelWorkspace {...PROPS} panels={panels} presets={presets} edges={restore ? ['left', 'top'] : ['top']} />
+        </Host>
+      </PlatformProvider></I18nProvider>;
+      const view = render(host(false));
+      await screen.findAllByRole('tab');
+      const line = within(screen.getByRole('region', { name: 'Global Context' }));
+      const trigger = line.getByRole('button', { name: `숨긴 패널 ${hiddenCount}` });
+      trigger.focus();
+      await userEvent.keyboard('{Enter}');
+      const menu = await screen.findByRole('menu');
+      expect(await within(menu).findAllByRole('menuitem')).toHaveLength(hiddenCount);
+      await waitFor(() => expect(within(menu).getByRole('menuitem', { name: '선택기 다시 보기' })).toHaveFocus());
+      return { line, menu, restoreEdge: () => view.rerender(host(true)) };
+    };
+
+    it('recovers focus on the remaining item and reopens its panel with the keyboard', async () => {
+      const { line, menu, restoreEdge } = await openContextHiddenList();
+      restoreEdge();
+      expect(line.getByRole('button', { name: '숨긴 패널 1' })).toHaveAttribute('aria-expanded', 'true');
+      expect(chip('selector')).not.toBeNull();
+      const remaining = within(menu).getByRole('menuitem', { name: '추가 다시 보기' });
+      await waitFor(() => expect(remaining).toHaveFocus());
+      await userEvent.keyboard('{ArrowDown}{Home}');
+      expect(remaining).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+      await waitFor(() => expect(menu).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('tab', { name: '추가' })).toHaveFocus());
+    });
+
+    it('preserves focus assigned outside as an item returns to its chip', async () => {
+      const { restoreEdge } = await openContextHiddenList({ focusOutside: true });
+      restoreEdge();
+      await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+      expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+    });
+
+    it('preserves focus on a surviving item', async () => {
+      const { menu, restoreEdge } = await openContextHiddenList({ hiddenCount: 3 });
+      const remaining = within(menu).getByRole('menuitem', { name: '상세 다시 보기' });
+      await userEvent.keyboard('{End}');
+      expect(remaining).toHaveFocus();
+      restoreEdge();
+      await act(async () => { await vi.advanceTimersByTimeAsync(35); });
+      expect(remaining).toHaveFocus();
+    });
+
+    it('closes the empty menu and restores focus to the chip', async () => {
+      const { line, menu, restoreEdge } = await openContextHiddenList({ hiddenCount: 1 });
+      restoreEdge();
+      await waitFor(() => expect(menu).not.toBeInTheDocument());
+      expect(line.queryByRole('button', { name: /^숨긴 패널/ })).not.toBeInTheDocument();
+      await waitFor(() => expect(chip('selector')).toHaveFocus());
+    });
   });
 
   it.each([

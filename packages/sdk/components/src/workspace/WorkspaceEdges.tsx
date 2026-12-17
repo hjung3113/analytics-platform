@@ -18,6 +18,7 @@ type EdgeFocusProps = {
 };
 type EdgeFocusSnapshot =
   | { source: HTMLElement; target: 'trigger' }
+  | { source: HTMLElement; target: 'menu'; menu: HTMLDivElement }
   | { source: HTMLElement; target: 'chip'; id: string };
 
 /** Capture ownership before React removes focused controls, including chips and menus rendered in portals. */
@@ -37,18 +38,22 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
     const fromEdge = chipId && edgeButtons.current.get(chipId)?.contains(source) ? chipId : inPeek ? peekId : undefined;
     if (fromEdge && hiddenIds.includes(fromEdge) && previous.edgeOf(fromEdge)) return { source, target: 'trigger' };
 
-    if (hiddenIds.length === 0 && (hiddenMenu.current?.contains(source) || source === hiddenTrigger.current)) {
-      const itemId = source.closest<HTMLElement>('[data-workspace-hidden-panel]')?.dataset.workspaceHiddenPanel;
-      const id = itemId && edgeOf(itemId) ? itemId : previous.hiddenIds.find(panelId => edgeOf(panelId));
+    const menu = hiddenMenu.current;
+    const inMenu = menu?.contains(source);
+    const itemId = inMenu ? source.closest<HTMLElement>('[data-workspace-hidden-panel]')?.dataset.workspaceHiddenPanel : undefined;
+    const restoredId = itemId && !hiddenIds.includes(itemId) && edgeOf(itemId) ? itemId : undefined;
+    if (hiddenIds.length === 0 && (inMenu || source === hiddenTrigger.current)) {
+      const id = restoredId ?? previous.hiddenIds.find(panelId => edgeOf(panelId));
       if (id) return { source, target: 'chip', id };
     }
+    if (menu && restoredId) return { source, target: 'menu', menu };
     return null;
   }
 
   override componentDidUpdate(_previous: EdgeFocusProps, _state: unknown, snapshot: EdgeFocusSnapshot | null) {
     if (!snapshot) return;
     this.cancel?.();
-    const { root, primaryId, hiddenTrigger, edgeButtons } = this.props;
+    const { root, primaryId, hiddenTrigger, hiddenMenu, edgeButtons } = this.props;
     const { source } = snapshot;
     const lostFocus = () => {
       const active = source.ownerDocument.activeElement;
@@ -58,6 +63,14 @@ export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
     // Let the dock, menu and parent effects settle before recovering focus.
     const timer = setTimeout(() => {
       if (!lostFocus()) return;
+      if (snapshot.target === 'menu') {
+        const { menu } = snapshot;
+        if (hiddenMenu.current === menu && hiddenTrigger.current?.getAttribute('aria-expanded') === 'true'
+          && menu.isConnected && !menu.closest('[inert], [hidden]')) {
+          menu.querySelector<HTMLElement>('[data-workspace-hidden-panel]:not([data-disabled])')?.focus();
+        }
+        return;
+      }
       const target = snapshot.target === 'trigger' ? hiddenTrigger.current : edgeButtons.current.get(snapshot.id);
       if (target?.isConnected && !target.matches(':disabled') && !target.closest('[inert], [hidden]')) {
         target.focus();
