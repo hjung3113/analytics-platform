@@ -26,6 +26,8 @@
 
 **`v0.64.0`(진행 중).** 범위는 [#4348](https://github.com/hjung3113/analytics-platform/issues/4348), [릴리스 기준](releases/v0.64.0.md).
 
+**`v0.65.0`(진행 중).** 범위는 [#4361](https://github.com/hjung3113/analytics-platform/issues/4361), [릴리스 기준](releases/v0.65.0.md). 공통 부품 결함 정리.
+
 - 움직임 점검 후속 #4337. 재현 시험부터 시작한다.
 - 데이터 선택 → 다음 분석 #4061의 남은 설계.
 - CI 간헐 시간 초과 시험 2개 #4345.
