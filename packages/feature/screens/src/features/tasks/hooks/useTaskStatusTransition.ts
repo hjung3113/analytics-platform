@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../../lib/api/client';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { updateTaskStatus } from '../../../lib/api/tasks';
@@ -39,6 +40,7 @@ type Delta = {
   taskId: string;
   scopeKey: string;
   token: number;
+  isSessionCurrent: () => boolean;
   previous: TaskDto;
   target: TaskStatus;
   sourceKey: QueryKey | null;
@@ -134,6 +136,7 @@ function locate(
 export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') {
   const client = useQueryClient();
   const { notifyError } = useHostSeam();
+  const isSessionCurrent = React.useMemo(() => captureApiSession(), []);
   const mutationTokens = React.useRef(new Map<string, number>());
   const pendingDeltas = React.useRef(new Set<Delta>());
   const queued = React.useRef<Reconciliation | null>(null);
@@ -146,10 +149,18 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   const flush = React.useCallback(() => {
     const batch = queued.current;
     if (!batch) return;
+    if (!isSessionCurrent()) {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+      queued.current = null;
+      pendingDeltas.current.clear();
+      return;
+    }
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     queued.current = null;
     for (const delta of pendingDeltas.current) {
+      if (!delta.isSessionCurrent()) continue;
       for (const key of delta.readKeys) batch.keys.set(hashKey(key), key);
     }
     reads.current += 1;
@@ -174,6 +185,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     void client.invalidateQueries({ queryKey: ['tasks'], refetchType: 'none' });
     const touched = activeKeys.map(async (active) => {
       await cancellations;
+      if (!isSessionCurrent()) return;
       const { queryKey } = active;
       if (queryKey[0] === 'task') {
         void client.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
@@ -181,12 +193,13 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       await client.refetchQueries(active);
     });
     void Promise.all(touched).finally(() => {
+      if (!isSessionCurrent()) return;
       reads.current -= 1;
       if (mounted.current && reads.current === 0 && !queued.current) {
         setIsReconciling(false);
       }
     });
-  }, [client]);
+  }, [client, isSessionCurrent]);
 
   React.useLayoutEffect(() => {
     currentBoard.current = { caches, scopeKey };
@@ -209,12 +222,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   React.useEffect(
     () =>
       client.getQueryCache().subscribe((event) => {
+        if (!isSessionCurrent()) return;
         if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual)
           return;
         // A deadline read may finish with moves still outstanding. Rebase each invocation's
         // delta on fresh server pages, so its later rollback undoes only the reapplied change.
         const key = event.query.queryHash;
         for (const delta of pendingDeltas.current) {
+          if (!delta.isSessionCurrent()) continue;
           if (mutationTokens.current.get(delta.taskId) !== delta.token) continue;
           if (delta.sourceKey && hashKey(delta.sourceKey) === key) {
             client.setQueryData<ColumnPages>(delta.sourceKey, (old) => {
@@ -262,10 +277,11 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
           }
         }
       }),
-    [client],
+    [client, isSessionCurrent],
   );
 
   function queueReconciliation(delta: Delta | undefined, { broad }: { broad: boolean }) {
+    if (!isSessionCurrent() || (delta !== undefined && !delta.isSessionCurrent())) return;
     const batch = (queued.current ??= { keys: new Map(), broad: false });
     batch.broad ||= broad || !mounted.current;
     for (const key of delta?.readKeys ?? []) batch.keys.set(hashKey(key), key);
@@ -289,6 +305,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   }
 
   function rollback(delta: Delta) {
+    if (!delta.isSessionCurrent()) return;
     if (delta.targetKey && delta.targetInserted) {
       client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
         if (!old) return old;
@@ -328,8 +345,10 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
 
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
-    mutationFn: ({ task, status }: { task: TaskDto; status: TaskStatus }) =>
-      updateTaskStatus(task.id, status, { ifMatch: task.updated_at, idempotencyKey: mintIdempotencyKey() }),
+    mutationFn: ({ task, status }: { task: TaskDto; status: TaskStatus }) => {
+      if (!isSessionCurrent()) throw new Error('Task status transition session ended');
+      return updateTaskStatus(task.id, status, { ifMatch: task.updated_at, idempotencyKey: mintIdempotencyKey() });
+    },
     onMutate: async ({ task, status }): Promise<Delta> => {
       const token = (mutationTokens.current.get(task.id) ?? 0) + 1;
       mutationTokens.current.set(task.id, token);
@@ -337,6 +356,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         taskId: task.id,
         scopeKey,
         token,
+        isSessionCurrent,
         previous: stripDetail(task),
         target: status,
         sourceKey: null,
@@ -350,6 +370,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         detailKey: null,
         readKeys: [['task', task.id]],
       };
+      if (!isSessionCurrent()) return delta;
       if (caches.mode !== 'detail') delta.readKeys.push(...summaryKeys(caches.summaryScope));
       if (caches.mode === 'open') {
         delta.readKeys.push(caches.openKey);
@@ -357,6 +378,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         if (beforeCancel?.items.some((item) => item.id === task.id)) {
           await client.cancelQueries({ queryKey: caches.openKey, exact: true });
         }
+        if (!isSessionCurrent()) return delta;
         const open = client.getQueryData<ListTasksResponse>(caches.openKey);
         const index = open?.items.findIndex((item) => item.id === task.id) ?? -1;
         const item = open?.items[index];
@@ -379,6 +401,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         if (client.getQueryData(caches.detailKey)) {
           await client.cancelQueries({ queryKey: caches.detailKey, exact: true });
         }
+        if (!isSessionCurrent()) return delta;
         const detail = client.getQueryData<TaskDetailDto>(caches.detailKey);
         if (detail) {
           delta.detailKey = caches.detailKey;
@@ -399,10 +422,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       const sourceBeforeLoad = client.getQueryData<ColumnPages>(sourceKey);
       if (!findPosition(sourceBeforeLoad, task.id) && !caches.includesFallback(task)) return delta;
       // A destination without data cannot render the moved card: load it before writing.
-      if (!client.getQueryData(targetKey)) await caches.ensureColumn(status);
+      if (!client.getQueryData(targetKey)) {
+        await caches.ensureColumn(status);
+        if (!isSessionCurrent()) return delta;
+      }
       await Promise.all([sourceKey, targetKey]
         .filter((key) => client.getQueryData(key) !== undefined)
         .map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
+      if (!isSessionCurrent()) return delta;
       const source = client.getQueryData<ColumnPages>(sourceKey);
       const position = findPosition(source, task.id);
       const current = position ? source?.pages[position.page]?.items[position.index] : undefined;
@@ -427,6 +454,10 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       return delta;
     },
     onError: (error, _variables, context) => {
+      if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) {
+        if (context) pendingDeltas.current.delete(context);
+        return;
+      }
       if (context) pendingDeltas.current.delete(context);
       const latest = context && mutationTokens.current.get(context.taskId) === context.token;
       if (context && latest) rollback(context);
@@ -435,11 +466,16 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         notifyError(mapUnknownError(error).message);
     },
     onSuccess: (data, _variables, context) => {
+      if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) {
+        if (context) pendingDeltas.current.delete(context);
+        return;
+      }
       if (context) pendingDeltas.current.delete(context);
       if (context?.detailKey) client.setQueryData(context.detailKey, data);
       void invalidateRecovery(client);
     },
     onSettled: (_data, error, _variables, context) => {
+      if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) return;
       const staleWrite = isStaleWrite(error);
       if (!staleWrite || queued.current) {
         queueReconciliation(context, { broad: caches.mode === 'detail' || staleWrite });
