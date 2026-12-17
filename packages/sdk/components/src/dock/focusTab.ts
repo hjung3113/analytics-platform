@@ -1,11 +1,10 @@
-import { prefersReducedMotion } from '@ap/ui';
-import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT } from '../visibleArea';
+import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
-export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean): void {
+export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
   element.focus({ preventScroll: true });
-  if (rowMode && layout) revealInScrollContainer(element, layout);
+  if (rowMode && layout) revealInScrollContainer(element, layout, placement);
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
@@ -43,11 +42,11 @@ function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (elem
  * moved to another group, so it retries for about 300 ms. Same retry as the board's `focusTabSoon`; the board keeps its own copy because the
  * dependency direction forbids `@ap/shell` importing it from here.
  */
-export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string): () => void {
+export function focusTabSoon(root: () => HTMLElement | null | undefined, panelId: string, placement?: RowPlacement): () => void {
   return focusWhenDrawn(() => workspaceTab(root(), panelId), tab => {
     const element = root();
-    focusRevealing(tab, element, element?.dataset.workspaceMode === 'stack');
-  }, () => root()?.isConnected === true);
+    focusRevealing(tab, element, element?.dataset.workspaceMode === 'stack', placement);
+  }, () => root()?.isConnected === true && (!placement || placement.isCurrent()));
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */
@@ -63,16 +62,16 @@ const shown = (element: Element | null | undefined): element is HTMLElement =>
 let activeWatch: (() => void) | null = null;
 
 /** A focused reveal takes over the chart addition's fallback watch, and only focuses the settled active tab. */
-export function focusRevealedTab(root: HTMLElement, panelId: string, done: () => void): () => void {
+export function focusRevealedTab(root: HTMLElement, panelId: string) {
   activeWatch?.();
   let cancelRetry: (() => void) | undefined;
+  let disposeMotion: (() => void) | undefined;
   const stop = () => {
     if (activeWatch !== stop) return;
     activeWatch = null;
     cancelRetry?.();
     document.removeEventListener('focusin', onFocus, true);
     USER_SCROLL_INPUT.forEach(type => document.removeEventListener(type, stop, true));
-    done();
   };
   function onFocus() {
     if (!isProgrammaticFocus()) stop();
@@ -86,11 +85,14 @@ export function focusRevealedTab(root: HTMLElement, panelId: string, done: () =>
   }, tab => {
     tab.focus({ preventScroll: true });
     const row = tab.closest<HTMLElement>('.dv-groupview');
-    if (row && root.dataset.workspaceMode === 'stack') {
-      alignUnderChrome(row, root, prefersReducedMotion() ? 'instant' : 'smooth');
+    if (row && root.isConnected && root.dataset.workspaceMode === 'stack') {
+      disposeMotion = alignUnderChrome(row, root, () => root.isConnected && root.dataset.workspaceMode === 'stack');
     }
   }, () => root.isConnected, stop);
-  return stop;
+  return {
+    stopWatching: stop,
+    dispose: () => { stop(); disposeMotion?.(); },
+  };
 }
 
 /**

@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from '@tailwindcss/node';
 import { expect, it } from 'vitest';
-import { POPPER_CONTENT_MOTION } from '../../utils/motion.js';
+import { POPPER_CONTENT_MOTION, TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
 /**
  * Consumer contract for the package's four design-system stylesheets (ADR-0058, moved from FeedbackOps by ADR-0046;
@@ -239,6 +239,22 @@ it(
     expect(css).toContain('animation-iteration-count: 1 !important;');
     expect(css).toContain('transition-duration: 0ms !important;');
     expect(css).toContain('scroll-behavior: auto !important;');
+  },
+  COMPILE_TIMEOUT,
+);
+
+it(
+  'documented imports compile the delayed tooltip entrance with shared timing',
+  async () => {
+    const css = await compileConsumerCss(TOOLTIP_CONTENT_MOTION.split(' '));
+    const delayed = String.raw`.data-\[state\=delayed-open\]\:`;
+    const state = '[data-state="delayed-open"]';
+
+    expect(css).toContain(`${delayed}animate-in${state} { animation: enter var(--tw-animation-duration,var(--tw-duration,.15s))var(--tw-ease,ease)`);
+    expect(css).toContain(`${delayed}fade-in-0${state} { --tw-enter-opacity: calc(0/100); --tw-enter-opacity: 0;`);
+    expect(css).toContain(`${delayed}animation-duration-base${state} { --tw-animation-duration: var(--motion-duration-base);`);
+    expect(css).toContain(`${delayed}ease-enter${state} { --tw-ease: var(--motion-ease-enter);`);
+    expect(css).not.toContain('[data-state="instant-open"]');
   },
   COMPILE_TIMEOUT,
 );

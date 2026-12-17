@@ -4,6 +4,7 @@ import * as React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { TAB_MARK_BASE } from '../internal/tabMark.js';
 import { cn } from '../utils/cn.js';
+import { CONTROL_COLOR_TRANSITION } from '../utils/motion.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './shadcn/dropdown-menu.js';
 import { TabsList as BaseTabsList, TabsTrigger as BaseTabsTrigger } from './shadcn/tabs.js';
 
@@ -88,7 +89,7 @@ function prefixThatFits(widths: number[], available: number, reserve: number, li
   return count;
 }
 
-const MENU_BUTTON_BASE = 'relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-none px-3 py-1.5 text-sm font-medium text-text-secondary ring-offset-surface-canvas transition-all hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0 focus-visible:-outline-offset-2';
+const MENU_BUTTON_BASE = 'relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-none px-3 py-1.5 text-sm font-medium text-text-secondary ring-offset-surface-canvas hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0 focus-visible:-outline-offset-2';
 const MENU_BUTTON_MARK = 'data-[selected]:font-semibold data-[selected]:text-text-primary data-[selected]:after:block';
 
 const MenuTabsList = React.forwardRef<
@@ -231,7 +232,7 @@ const MenuTabsList = React.forwardRef<
               tabIndex={selectedHidden ? 0 : -1}
               aria-label={selectedHidden ? `${moreLabel}: ${buttonLabel}` : undefined}
               data-selected={selectedHidden ? '' : undefined}
-              className={cn(MENU_BUTTON_BASE, TAB_MARK_BASE, MENU_BUTTON_MARK)}
+              className={cn(MENU_BUTTON_BASE, CONTROL_COLOR_TRANSITION, TAB_MARK_BASE, MENU_BUTTON_MARK)}
             >
               {buttonLabel}
               <ChevronDown aria-hidden className="size-4 shrink-0" />

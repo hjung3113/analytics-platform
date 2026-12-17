@@ -168,6 +168,13 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const pausedNow = useSurfacePaused();
   const paused = useRef(pausedNow);
   useInsertionEffect(() => { paused.current = pausedNow; });
+  const hasBeenVisible = useRef(false);
+  const [entryRetired, setEntryRetired] = useState(false);
+  useLayoutEffect(() => {
+    // Only retire the entrance after this mounted drawer has been shown.
+    if (!pausedNow) hasBeenVisible.current = true;
+    else if (hasBeenVisible.current) setEntryRetired(true);
+  }, [pausedNow]);
   // Read live by the close cleanup: an expanded panel's covered body (its opener) is inert until the slot collapses right after the close.
   const expandedValue = useContext(DetailPanelFullscreenContext)?.expanded === true;
   const expandedNow = useRef(expandedValue);
@@ -328,7 +335,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       movingTo.current = to instanceof HTMLElement ? to : null;
     }}
     onKeyDown={onKeyDown}
-    className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail group/detail-drawer', !pausedNow && 'detail-drawer-enter', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
+    className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail group/detail-drawer', !pausedNow && !entryRetired && 'detail-drawer-enter', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
     {owner && <HeldRegionGeometry key={`${typeof identity}:${identity}`} owner={owner} holding={concealed} paused={pausedNow} />}
     {!missing && !concealed && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
     <DetailPanelHeader id={concealed ? undefined : displayId} idTitle={concealed ? undefined : fullId} title={missing || concealed ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}

@@ -53,3 +53,28 @@ it('uses the DOM-free contract parser and browser key', async () => {
   localStorage.setItem(contract.MOTION_PREFERENCE_STORAGE_KEY, 'on');
   expect(readBrowserMotionPreference()).toBe('on');
 });
+
+it('disposing an older owned scroll leaves a newer relative scroll in charge', () => {
+  const scroller = document.createElement('div');
+  scroller.scrollLeft = 20;
+  scroller.scrollTo = vi.fn();
+  scroller.scrollBy = vi.fn();
+  applyMotionPreference('on');
+  const dispose = motionScroll(scroller, 'scrollTo', { left: 200 }, () => true);
+  motionScroll(scroller, 'scrollBy', { left: 50 });
+  dispose();
+  applyMotionPreference('reduce');
+  expect(scroller.scrollTo).toHaveBeenLastCalledWith({ left: 70, behavior: 'auto' });
+  expect(scroller.scrollTo).toHaveBeenCalledTimes(2);
+});
+
+it('does not replay a destination after an owned scroll loses its surface', () => {
+  const scroller = document.createElement('div');
+  scroller.scrollTo = vi.fn();
+  applyMotionPreference('on');
+  let ownsMotion = true;
+  motionScroll(scroller, 'scrollTo', { top: 320 }, () => ownsMotion);
+  ownsMotion = false;
+  applyMotionPreference('reduce');
+  expect(scroller.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 320, behavior: 'smooth' });
+});

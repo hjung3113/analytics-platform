@@ -30,7 +30,7 @@ import { menuAfterRebuild } from './focusTab';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 import { clampFloatingPanel, type DockNode } from './schema';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { DOCK_MOVE_POSITIONS, type MoveEdit } from './dockMoveGeometry';
+import { DOCK_MOVE_POSITIONS, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import { useDockMove, type DockMovePress } from './useDockMove';
 import './dock.css';
 
@@ -495,6 +495,8 @@ export default function DockEngine({
     [pointerMove?.scope, arrangement, gridDeclaration, width, height, moveEnabled]);
   const moveGeneration = useMemo(() => ({ gridGeneration, key, meta, stored: pointerMove?.stored }),
     [gridGeneration, key, meta, pointerMove?.stored]);
+  const settleGeneration = useMemo(() => ({ gridGeneration, meta }), [gridGeneration, meta]);
+  const settlingPress = useRef<string | undefined>(undefined);
   const landingDirections = {
     left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
   } as const;
@@ -503,10 +505,12 @@ export default function DockEngine({
     title: titleForMove(id),
     direction: m(landingDirections[position]),
   });
-  const dockMove = useDockMove({
+  const { press: pressDockMove, selectSettlingBody, status: dockMoveStatus } = useDockMove({
     root: containerRef,
     generation: moveGeneration,
     gridGeneration,
+    settleGeneration,
+    selectingDuringSettle: () => settlingPress.current !== undefined,
     project: pointerMove && (edit => {
       const next = pointerMove.project(edit);
       return next ? drawEngineLayout(next, panels, minPanelSize, { width, height }, THEME.gap).groups : null;
@@ -524,9 +528,14 @@ export default function DockEngine({
   const pressPointerMove = pointerMove?.press;
   useLayoutEffect(() => {
     if (!pressPointerMove) return;
-    pressPointerMove.current = dockMove.press;
+    pressPointerMove.current = (event, beforeMeasure) => pressDockMove(event, press => {
+      const root = containerRef.current;
+      if (root?.dataset.dockGesturing === 'settling') settlingPress.current = movableDockTab(press.target, root)?.dataset.tabPanelId;
+      try { beforeMeasure?.(press); }
+      finally { settlingPress.current = undefined; }
+    });
     return () => { pressPointerMove.current = null; };
-  }, [pressPointerMove, dockMove.press]);
+  }, [pressPointerMove, pressDockMove, containerRef]);
 
   const commitResize = useCallback((target: DockviewApi) => {
     const gesture = dragging.current;
@@ -735,6 +744,18 @@ export default function DockEngine({
     pending.current = null;
     const previous = applied.current;
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
+    const pressed = settlingPress.current && api.getPanel(settlingPress.current);
+    if (pressed && previous && !geometryChanged && key !== previous.key
+      && JSON.stringify(activateTree(JSON.parse(previous.key) as FreeNode, pressed.id)) === key) {
+      // A tab selection during the settle can update the existing group and its live overlay in
+      // place. Rebuilding this unchanged grid would discard the animations attached to it.
+      applying.current = true;
+      try { pressed.api.setActive(); }
+      finally { applying.current = false; }
+      selectSettlingBody(pressed.group.element);
+      applied.current = { ...previous, key };
+      return;
+    }
     const sizing = answer?.kind === 'resize' || answer?.kind === 'resizeBoundary';
     if (!geometryChanged && (sizing || (answer?.kind === 'activate' && key !== previous.key)) && !api.hasMaximizedGroup()) {
       const measured = readEngineStructure((api.toJSON() as unknown as EngineLayout).grid, live.current.root);
@@ -750,7 +771,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, width, height, epoch, applyLayout, resizeLayout]);
+  }, [api, key, meta, width, height, epoch, applyLayout, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
@@ -1000,7 +1021,7 @@ export default function DockEngine({
         onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
         disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
     </div>
-    {moveEnabled && <p role="status" className="sr-only">{dockMove.status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
+    {moveEnabled && <p role="status" className="sr-only">{dockMoveStatus?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below
       className={`sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed text-sm ${dropOver ? 'border-accent-primary bg-surface-row-hover text-text-primary' : 'border-border-strong bg-surface-card text-text-muted'}`}>{rows?.dropBelowLabel}</div>}
     {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} />}

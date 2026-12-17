@@ -179,6 +179,44 @@ describe('fit workspace pointer move', () => {
     write.mockRestore();
   });
 
+  it('hands off the held release pose before settle playback starts', () => {
+    const { move, onDrop, result, source } = setup();
+    const frame = source.closest<HTMLElement>('.dv-groupview')!;
+    const animate = vi.mocked(HTMLElement.prototype.animate);
+    move();
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).toHaveBeenCalledOnce();
+    expect(root.dataset.dockGesturing).toBe('settling');
+    const [playback] = frames.keys();
+    expect(playback).toBeDefined();
+
+    // jsdom has no layout or WAAPI playback. Model the pinned frame until its effects are cleared.
+    frame.getBoundingClientRect = () => DOMRect.fromRect({
+      ...box(root.dataset.dockGesturing === 'settling' ? 120 : 0, 296),
+    });
+    const down = pointer('pointerdown', 150, 18);
+    act(() => {
+      source.addEventListener('pointerdown', () => result.current.press(down), { once: true });
+      source.dispatchEvent(down);
+    });
+    expect(frames.has(playback!)).toBe(true);
+    expect(root.dataset.dockGesturing).toBe('settling');
+    animate.mockClear();
+    act(() => {
+      window.dispatchEvent(pointer('pointermove', 156, 18));
+      expect(frames.has(playback!)).toBe(false);
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(callback => callback(0));
+    });
+    expect(root.dataset.dockGesturing).toBe('held');
+    expect(animate.mock.calls.filter((_, index) => animate.mock.contexts[index] === frame))
+      .toContainEqual([
+        [{ transform: 'translate(126px, 0px)' }, { transform: 'translate(126px, 0px)' }],
+        { duration: 1, fill: 'both' },
+      ]);
+  });
+
   it.each(['Escape', 'pointercancel', 'blur', 'removed', 'generation', 'refused', 'changed'])(
     'T5 ends a %s move without committing', async reason => {
       const { move, source, onDrop, rerender, project, unmount } = setup({ allowed: reason !== 'refused' });

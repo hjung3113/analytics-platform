@@ -19,6 +19,7 @@ export * from './components/shadcn/tooltip';
 export { cn } from './utils/cn';
 // First consumer: EChartImpl forces echarts canvas animation off under the OS preference (#297, 06 §26).
 export { applyMotionPreference, parseMotionPreference, prefersReducedMotion, readBrowserMotionPreference, setBrowserMotionPreference, subscribeMotion, useMotionPreference, type MotionPreference } from './utils/motionPreference';
+export { motionScroll } from './utils/motionScroll';
 export { isDevelopment } from './utils/isDevelopment';
 export { isProductionEnv } from './utils/isProductionEnv';
 export { isMacPlatform, shortcutLabel } from './utils/platform';
