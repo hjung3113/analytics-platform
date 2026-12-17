@@ -508,21 +508,58 @@ test.describe('raw table placement and reveal', () => {
       await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
       await page.goto(drillPath);
       await visibleAnswers(page);
-      await main(page).evaluate(node => {
-        const scroll = node.scrollTo.bind(node);
-        Object.defineProperty(node, 'scrollTo', { value: (options: ScrollToOptions) => {
-          if (options.behavior) node.dataset.testScrollBehavior = options.behavior;
-          scroll(options);
-        } });
-      });
       await add(page).click();
+      const reveal = await main(page).evaluateHandle(node => {
+        const alignment = () => {
+          const row = node.querySelector('[data-tab-panel-id="table"]')?.closest('.dv-groupview');
+          if (!row) return null;
+          const page = row.closest('[data-platform-page]');
+          const chrome = ['[data-page-sticky-header]', '[data-query-bar][data-query-bar-collapsed]']
+            .reduce((height, selector) => height + (page?.querySelector(selector)?.getBoundingClientRect().height ?? 0), 0);
+          const top = node.scrollTop;
+          const underChrome = node.getBoundingClientRect().top + chrome;
+          const target = Math.max(0, Math.min(node.scrollHeight - node.clientHeight, top + row.getBoundingClientRect().top - underChrome));
+          return { top, target };
+        };
+        const attempts: { from: number; target: number; immediate: number; positions: number[] }[] = [];
+        const scroll = node.scrollTo;
+        const onScroll = () => { attempts.at(-1)?.positions.push(node.scrollTop); };
+        node.addEventListener('scroll', onScroll);
+        node.scrollTo = (...args: [options?: ScrollToOptions] | [x: number, y: number]) => {
+          const before = alignment();
+          Reflect.apply(scroll, node, args);
+          // Read in the scroll call's own stack so a later frame cannot hide an animation in Reduce.
+          if (before) attempts.push({ from: before.top, target: before.target, immediate: node.scrollTop, positions: [] });
+        };
+        return { alignment, attempts };
+      });
       if (input === 'mouse') await choice(page).click();
       else await choice(page).press('Enter');
       await expect(rawTab(page)).toBeFocused();
       await expectRow(page);
       await expect(rawTab(page)).toBeInViewport();
       expect(await scrollTop(page)).toBeGreaterThan(0);
-      await expect(main(page)).toHaveAttribute('data-test-scroll-behavior', input === 'keyboard' ? 'instant' : 'smooth');
+      // The browser can round scroll offsets while Dockview positions rows at fractional pixels.
+      const tolerance = 1;
+      await expect.poll(() => reveal.evaluate(({ alignment }) => {
+        const current = alignment();
+        return current ? Math.abs(current.top - current.target) : Infinity;
+      }), { message: 'the raw-table row aligns under the sticky chrome within the available scroll range' }).toBeLessThanOrEqual(tolerance);
+      const observed = await reveal.evaluate(({ alignment, attempts }) => ({ final: alignment(), attempts }));
+      await testInfo.attach('raw-table-reveal-scroll', { body: JSON.stringify(observed), contentType: 'application/json' });
+      const movements = observed.attempts.filter(({ from, target }) => Math.abs(from - target) > tolerance);
+      expect(movements, 'the reveal has a scroll destination away from its starting position').not.toHaveLength(0);
+      if (input === 'keyboard') {
+        for (const { target, immediate } of movements) {
+          expect(Math.abs(immediate - target), 'the Reduce reveal reaches its destination synchronously').toBeLessThanOrEqual(tolerance);
+        }
+      } else {
+        const progressed = movements.some(({ from, target, immediate, positions }) => (
+          Math.abs(immediate - from) <= tolerance
+          && positions.some(top => top > Math.min(from, target) + tolerance && top < Math.max(from, target) - tolerance)
+        ));
+        expect(progressed, 'the mouse reveal visits an intermediate scroll position before arriving').toBe(true);
+      }
       await evidence(page, testInfo, `raw-table-open-${input}`);
     });
   }
