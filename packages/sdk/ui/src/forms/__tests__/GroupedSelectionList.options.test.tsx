@@ -197,6 +197,59 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     expect(screen.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
   });
+  it('keeps the blur an owner makes while accepting the removal, and leaves no stale request', async () => {
+    const user = userEvent.setup();
+    function Owner({ label }: { label?: string }) {
+      const [value, onChange] = useState<string[]>(['a', 'b']);
+      return <GroupedSelectionList mode="multiple" groups={groups} value={value} aria-label={label ?? 'Choices'} selectionSummary="chips"
+        onChange={ids => { onChange(ids); (document.activeElement as HTMLButtonElement | null)?.blur(); }} />;
+    }
+    const { rerender } = render(<Owner />);
+    chip('Alpha').focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: 'Alpha 선택 해제' })).toBeNull();
+    expect(document.body).toHaveFocus();
+    rerender(<Owner label="Renamed" />);
+    expect(document.body).toHaveFocus();
+  });
+  // An activation whose chip button does not hold the focus (focus is on the document): `detail` is 0 and the click does not move focus.
+  const activateFromDocument = (label: string) => fireEvent.click(chip(label), { detail: 0 });
+  it('moves focus to the next chip when a detail=0 activation comes with focus on the document', () => {
+    render(<Chips initial={['a', 'b']} />);
+    expect(document.body).toHaveFocus();
+    activateFromDocument('Alpha');
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
+    expect(chip('Beta')).toHaveFocus();
+  });
+  it('falls back to the search field when a document-focused activation removes the last enabled chip', () => {
+    render(<Chips initial={['a', 'c']} />);
+    activateFromDocument('Alpha');
+    expect(screen.queryByRole('button', { name: 'Alpha 선택 해제' })).toBeNull();
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+  });
+  it('keeps the control the owner focuses during a document-focused activation', () => {
+    function Owner() {
+      const [value, onChange] = useState<string[]>(['a', 'b']);
+      const outside = useRef<HTMLButtonElement | null>(null);
+      return <>
+        <GroupedSelectionList mode="multiple" groups={groups} value={value} aria-label="Choices" selectionSummary="chips"
+          onChange={ids => { onChange(ids); outside.current?.focus(); }} />
+        <button type="button" ref={outside}>Outside</button>
+      </>;
+    }
+    render(<Owner />);
+    activateFromDocument('Alpha');
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
+  });
+  it('leaves focus on the document when the owner declines a document-focused activation, and leaves no stale request', () => {
+    const { rerender } = render(<Chips initial={['a', 'b']} accept={false} />);
+    activateFromDocument('Alpha');
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+    expect(chip('Alpha')).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+    rerender(<Chips initial={['a', 'b']} accept={false} label="Renamed" />);
+    expect(document.body).toHaveFocus();
+  });
   const catalog = [{ id: 'g', label: 'Group', items: [
     { id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }, { id: 'c', label: 'Gamma' }, { id: 'd', label: 'Delta' },
   ] }];
