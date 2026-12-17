@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type CSSProperties, type PointerEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { cn, motionScroll, prefersReducedMotion } from '@ap/ui';
 import { scrollContainerOf, stickyChromeHeight } from '../visibleArea';
@@ -23,7 +23,7 @@ const EDGE_SCROLL_MAX = 24;
 const EDGE_SCROLL_STEP_REDUCED = 12;
 
 /** What one row-separator drag remembers: the px formula is `startPx + (clientY − startY) + (scrollTop − startScroll)`. */
-type RowDrag = { index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame: number };
+type RowDrag = { source: HTMLElement; pointerId: number; index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame?: number };
 
 function union(ids: readonly string[], rects: Readonly<Record<string, DockRect>>): DockRect | undefined {
   const found = ids.map(id => rects[id]).filter((rect): rect is DockRect => rect !== undefined);
@@ -51,7 +51,7 @@ function place(boundary: DockBoundary, rects: Readonly<Record<string, DockRect>>
  * above it, in px: rows below keep their px and move, the layout grows or shrinks by the same amount. Pointer drag is this overlay's own (the
  * engine's sash between rows is inert, `dock.css`); the keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, onEdit, readPx }: {
+function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, onEdit, readPx, layoutScope }: {
   layout: DockNode;
   rects: Readonly<Record<string, DockRect>>;
   rows: DockRows;
@@ -61,6 +61,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
   label: (info: DockSeparatorInfo) => string;
   /** The layout root: the nearest scroll container of the workspace is found from it. */
   containerRef: RefObject<HTMLElement | null>;
+  layoutScope?: string;
 }) {
   const parts = topLevelRows(layout);
   const drag = useRef<RowDrag | null>(null);
@@ -75,8 +76,17 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
     return next;
   };
   const follow = (d: RowDrag) => { d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + ((d.container?.scrollTop ?? 0) - d.startScroll), d.startPx); };
-  const stop = () => { if (drag.current) cancelAnimationFrame(drag.current.frame); drag.current = null; };
-  useEffect(() => stop, []);
+  const stop = useCallback(() => {
+    const active = drag.current;
+    if (!active) return;
+    drag.current = null;
+    if (active.frame !== undefined) cancelAnimationFrame(active.frame);
+    if (active.source.hasPointerCapture?.(active.pointerId)) active.source.releasePointerCapture(active.pointerId);
+  }, []);
+  useLayoutEffect(() => stop, [layoutScope, stop]);
+  const stopPointer = (event: PointerEvent<HTMLElement>) => {
+    if (drag.current?.pointerId === event.pointerId && drag.current.source === event.currentTarget) stop();
+  };
   /** While the pointer is in the edge zone the page scrolls and the row keeps following the pointer; it stops when the row cannot change any more or the page cannot scroll. */
   const tick = () => {
     const d = drag.current;
@@ -98,6 +108,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
     if (clamped(d.index, d.startPx + (d.lastY - d.startY) + (c.scrollTop + dy - d.startScroll), d.startPx) === d.applied) return;
     // The row grows first (the page gets taller), then the page scrolls into the room it made; a page that stops short is followed again.
     d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + (c.scrollTop + dy - d.startScroll), d.startPx);
+    if (drag.current !== d) return;
     const before = c.scrollTop;
     motionScroll(c, () => { c.scrollTop = before + dy; });
     if (c.scrollTop !== before + dy) follow(d);
@@ -123,17 +134,29 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
         onPointerDown={event => {
           if (event.button !== 0) return;
           event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          event.currentTarget.focus();
           stop();
+          const active: RowDrag = { source: event.currentTarget, pointerId: event.pointerId, index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, container: null, page: null };
+          // Focus can synchronously commit a layout scope. Register before focus so cleanup owns the capture.
+          drag.current = active;
+          active.source.setPointerCapture(active.pointerId);
+          if (drag.current !== active) return;
+          active.source.focus();
+          if (drag.current !== active) return;
           const root = containerRef.current;
-          const container = root ? scrollContainerOf(root) : null;
-          drag.current = { index, startY: event.clientY, startPx: now, startScroll: container?.scrollTop ?? 0, lastY: event.clientY, applied: now, container, page: root?.closest('[data-platform-page]') ?? null, frame: requestAnimationFrame(tick) };
+          active.container = root ? scrollContainerOf(root) : null;
+          active.startScroll = active.container?.scrollTop ?? 0;
+          active.page = root?.closest('[data-platform-page]') ?? null;
+          active.frame = requestAnimationFrame(tick);
         }}
-        onPointerMove={event => { const d = drag.current; if (d) { d.lastY = event.clientY; follow(d); } }}
-        onPointerUp={stop}
-        onPointerCancel={stop}
-        onLostPointerCapture={stop}
+        onPointerMove={event => {
+          const d = drag.current;
+          if (d?.pointerId !== event.pointerId || d.source !== event.currentTarget) return;
+          d.lastY = event.clientY;
+          follow(d);
+        }}
+        onPointerUp={stopPointer}
+        onPointerCancel={stopPointer}
+        onLostPointerCapture={stopPointer}
         onKeyDown={event => {
           const target = event.key === 'ArrowDown' ? now + ROW_STEP : event.key === 'ArrowUp' ? now - ROW_STEP : event.key === 'Home' ? min : event.key === 'End' ? max : null;
           if (target === null) return;
@@ -154,7 +177,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
  * branch. They are an overlay positioned from the groups' rects on every engine layout event, so they move with the engine's sash; pointer
  * drag stays the engine's sash (the overlay ignores the pointer). Arrow keys move the boundary 5% of the pair, Home/End go to its limits.
  */
-export function DockSeparators({ layout, addressLayout, rects, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef }: {
+export function DockSeparators({ layout, addressLayout, rects, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef, layoutScope }: {
   layout: DockNode;
   addressLayout: Layout;
   rects: Readonly<Record<string, DockRect>>;
@@ -169,9 +192,10 @@ export function DockSeparators({ layout, addressLayout, rects, minPanelSize, pan
   rows?: DockRows;
   /** Row mode: the layout root (the scroll container of the page is found from it). */
   containerRef?: RefObject<HTMLElement | null>;
+  layoutScope?: string;
 }) {
   return <>
-    {rows && containerRef && <RowSeparators layout={layout} rects={rects} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} />}
+    {rows && containerRef && <RowSeparators layout={layout} rects={rects} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} layoutScope={layoutScope} />}
     {dockBoundaries(layout, minPanelSize, panelMinimums).map(boundary => {
       const address = layoutAddress(addressLayout, boundary.path);
       if (!address) return null;

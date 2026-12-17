@@ -35,6 +35,7 @@ import { useDockMove, type DockMovePress } from './useDockMove';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
+  layoutScope?: string;
   /** What the engine shows: `layout`, or the one-group stack of the narrow display. */
   display: DockNode;
   drawing: Layout;
@@ -256,12 +257,13 @@ const TAB_COMPONENTS = { tab: DockTab };
 const THEME = dockTheme;
 type SerializedLayout = Parameters<DockviewApi['fromJSON']>[0];
 
-// Dockview 8.10's group API sets a leaf size. A split can contain whole branches, so reach its
-// BranchNode sizing methods through the live grid. Keep this version-specific access here.
+// Dockview's group API sets a leaf size. A split can contain whole branches, so reach its
+// BranchNode sizing and sash lifecycle through the live grid. Keep this version-specific access here.
 type LiveBranch = {
   children: readonly LiveBranch[];
   getChildSize(index: number): number;
   resizeChild(index: number, size: number): void;
+  splitview: { onDidSashEnd(listener: () => void): { dispose(): void } };
 };
 type LiveDock = {
   component: {
@@ -316,7 +318,10 @@ function readSashTracks(root: EngineBranch, path: readonly number[]): number[] |
 }
 
 type SashGesture = {
-  pointerId: number;
+  press: PointerEvent;
+  phase: 'pressed' | 'released' | 'settling';
+  needsNativeShutdown: boolean;
+  nativeEndSubscription: { dispose(): void };
   axis: 'clientX' | 'clientY';
   path: number[];
   start: number;
@@ -327,7 +332,7 @@ type SashGesture = {
 
 export default function DockEngine({
   panels, layout, display: root, drawing, addressLayout, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating, pointerMove,
+  containerRef, instanceId, rows, floating, pointerMove, layoutScope,
 }: DockEngineProps) {
   const display = root;
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -346,7 +351,7 @@ export default function DockEngine({
   const pending = useRef<DockEdit | null>(null);
   const pendingPointerDrop = useRef(false);
   const dragging = useRef<SashGesture | null>(null);
-  const released = useRef(false);
+  const appliedScope = useRef({ value: layoutScope });
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frozen = useRef<HTMLElement[]>([]);
 
@@ -473,14 +478,22 @@ export default function DockEngine({
     root.removeAttribute('data-dock-resizing');
     root.dispatchEvent(new Event(RESIZE_END));
   }, [containerRef]);
-  // Clears the gesture without telling the parent: cancel (a caller-owned layout lands), dispose (unmount) and the tail of settling.
+  // Dockview's document cancel is shared by every active sash. Send it only when this sash still needs it.
   const cancelNativeSash = useCallback(() => {
+    const gesture = dragging.current;
+    if (!gesture?.needsNativeShutdown) return;
+    gesture.needsNativeShutdown = false;
+    // Scope can commit during capture before Dockview's target listener installs its document listeners.
+    if (gesture.press.eventPhase === Event.CAPTURING_PHASE) {
+      gesture.press.stopPropagation();
+      return;
+    }
     containerRef.current?.ownerDocument.dispatchEvent(new Event('pointercancel'));
   }, [containerRef]);
   const endDrag = useCallback(() => {
     clearTimeout(dragTimer.current);
+    dragging.current?.nativeEndSubscription.dispose();
     dragging.current = null;
-    released.current = false;
     thaw();
   }, [thaw]);
   const report = useCallback((edit: DockEdit) => {
@@ -539,9 +552,17 @@ export default function DockEngine({
 
   const commitResize = useCallback((target: DockviewApi) => {
     const gesture = dragging.current;
+    if (gesture?.phase !== 'released') return;
+    gesture.phase = 'settling';
+    cancelNativeSash();
+    if (dragging.current !== gesture) return;
+    // Keep the tracks owned until the synchronous resize-end listeners have returned. A scope
+    // commit there restores its tracks in place and clears this gesture before it can report.
+    thaw();
+    if (dragging.current !== gesture) return;
     endDrag();
     scheduleMeasure();
-    if (!gesture?.moved || !live.current.interactive || target.hasMaximizedGroup()) return;
+    if (!gesture.moved || !live.current.interactive || target.hasMaximizedGroup()) return;
     const { root: stored, addressLayout: currentLayout, minPanelSize: minimum } = live.current;
     const { path, before, index } = gesture;
     const address = layoutAddress(currentLayout, path);
@@ -552,7 +573,7 @@ export default function DockEngine({
     if (!px || before.length !== px.length || before.every((size, at) => size === px[at])) return;
     const limits = splitLimits(branch, group => engineGroupLimits(minimum, panelMinimums.get(group.active)));
     report({ kind: 'resize', path: address, px, index, limits });
-  }, [endDrag, scheduleMeasure, report, panelMinimums]);
+  }, [cancelNativeSash, thaw, endDrag, scheduleMeasure, report, panelMinimums]);
   const reportChangedFloats = useCallback((target: DockviewApi, json: EngineLayout) => {
     const current = live.current.floating;
     if (!current) return false;
@@ -574,7 +595,7 @@ export default function DockEngine({
   const check = useCallback((target: DockviewApi) => {
     if (applying.current) return;
     if (dragging.current) {
-      if (released.current) commitResize(target);
+      if (dragging.current.phase === 'released') commitResize(target);
       return;
     }
     scheduleMeasure();
@@ -603,31 +624,36 @@ export default function DockEngine({
     const container = containerRef.current;
     // Dockview publishes the final sash layout in a microtask after pointerup. The timer
     // also commits when the sash stopped sending notifications before release.
-    const settle = () => {
-      if (!released.current) return;
-      cancelNativeSash();
-      commitResize(api);
-    };
     const up = (event: PointerEvent) => {
-      if (dragging.current?.pointerId !== event.pointerId || released.current) return;
-      released.current = true;
+      const gesture = dragging.current;
+      if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
+      gesture.phase = 'released';
       clearTimeout(dragTimer.current);
-      dragTimer.current = setTimeout(settle, 0);
+      dragTimer.current = setTimeout(() => {
+        if (dragging.current === gesture) commitResize(api);
+      }, 0);
     };
     const move = (event: PointerEvent) => {
       const gesture = dragging.current;
-      if (gesture?.pointerId === event.pointerId && !released.current && event[gesture.axis] !== gesture.start) gesture.moved = true;
+      if (gesture?.phase === 'pressed' && gesture.press.pointerId === event.pointerId && event[gesture.axis] !== gesture.start) gesture.moved = true;
     };
     const down = (event: PointerEvent) => {
       const sash = event.target instanceof Element ? event.target.closest('.dv-sash') : null;
       if ((event.button !== undefined && event.button !== 0) || !live.current.interactive || api.hasMaximizedGroup() || !sash || sash.closest('[data-dock-layout]') !== container) return;
       // A press while the pointer of the running drag is still down is not a new drag: nothing is thawed or frozen again mid-gesture.
-      if (dragging.current && !released.current) {
+      if (dragging.current && dragging.current.phase !== 'released') {
         event.stopPropagation();
         return;
       }
       // A released drag still waiting for its timer is owed to the parent: settle it before the next one starts.
-      if (dragging.current) settle();
+      if (dragging.current) {
+        const scope = appliedScope.current;
+        commitResize(api);
+        if (appliedScope.current !== scope) {
+          event.stopPropagation();
+          return;
+        }
+      }
       const axis = sash.closest('.dv-horizontal, .dv-vertical')?.classList.contains('dv-vertical') ? 'clientY' : 'clientX';
       const index = Array.from(sash.parentElement?.children ?? []).indexOf(sash);
       const path: number[] = [];
@@ -641,7 +667,17 @@ export default function DockEngine({
       }
       const before = readSashTracks((api.toJSON() as unknown as EngineLayout).grid.root, path);
       if (!before) return;
-      dragging.current = { pointerId: event.pointerId, axis, path, start: event[axis], index, moved: false, before };
+      const { component } = api as unknown as LiveDock;
+      let branch: LiveBranch | undefined = component.gridview.root;
+      for (const child of path) branch = branch?.children[child];
+      const splitview = branch?.splitview;
+      if (!splitview) return;
+      const gesture: SashGesture = {
+        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, before,
+        // Dockview 8.11 emits this on the branch after removing its native document listeners.
+        nativeEndSubscription: splitview.onDidSashEnd(() => { gesture.needsNativeShutdown = false; }),
+      };
+      dragging.current = gesture;
       freeze();
     };
     container?.addEventListener('pointerdown', down, true);
@@ -671,15 +707,15 @@ export default function DockEngine({
     const focusedMenuPanel = focusedBefore instanceof HTMLElement && focusedBefore.matches('[data-dock-group-menu]')
       ? focusedBefore.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive : undefined;
     const focusedTabId = focusedBefore instanceof HTMLElement ? focusedBefore.closest<HTMLElement>('[role="tab"]')?.dataset.tabPanelId ?? focusedMenuPanel : undefined;
-    if (dragging.current) {
-      cancelNativeSash();
-      endDrag();
-    }
     // `fromJSON` replaces the tab nodes; a drag whose source is gone never delivers its `dragend` to the window, so the strip would stay (#2508).
     setTabDrag(false);
     setDropOver(false);
     applying.current = true;
     try {
+      if (dragging.current) {
+        cancelNativeSash();
+        endDrag();
+      }
       if (target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       target.fromJSON(toEngineLayout(wanted, wantedPanels, minimum, box, live.current.floating?.panels, THEME.gap) as unknown as SerializedLayout, { reuseExistingPanels: true });
       if (!applied.current || pendingPointerDrop.current) {
@@ -715,12 +751,12 @@ export default function DockEngine({
 
   const resizeLayout = useCallback((target: DockviewApi, box: { width: number; height: number }, restore = false) => {
     const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta, floating: currentFloating } = live.current;
-    if (dragging.current) {
-      cancelNativeSash();
-      endDrag();
-    }
     applying.current = true;
     try {
+      if (dragging.current) {
+        cancelNativeSash();
+        endDrag();
+      }
       if (restore) target.exitMaximizedGroup();
       if (restore || target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       const drawn = toEngineLayout(wanted, wantedPanels, minimum, box, currentFloating?.panels, THEME.gap);
@@ -739,10 +775,18 @@ export default function DockEngine({
 
   // Apply measured px on every extent change. Dockview must not scale an earlier draw to a new viewport.
   useLayoutEffect(() => {
+    const scopeChanged = appliedScope.current.value !== layoutScope;
+    if (scopeChanged) appliedScope.current = { value: layoutScope };
     if (!api) return;
     const answer = pending.current;
     pending.current = null;
     const previous = applied.current;
+    if (scopeChanged && dragging.current) {
+      // The old sash may have changed live tracks even when the two stored layouts are equal.
+      if (previous?.key === key && previous.meta === meta) resizeLayout(api, { width, height });
+      else applyLayout(api, { width, height });
+      return;
+    }
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
     const pressed = settlingPress.current && api.getPanel(settlingPress.current);
     if (pressed && previous && !geometryChanged && key !== previous.key
@@ -771,7 +815,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, width, height, epoch, applyLayout, resizeLayout, selectSettlingBody]);
+  }, [api, key, meta, width, height, layoutScope, epoch, applyLayout, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
@@ -1024,7 +1068,7 @@ export default function DockEngine({
     {moveEnabled && <p role="status" className="sr-only">{dockMoveStatus?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below
       className={`sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed text-sm ${dropOver ? 'border-accent-primary bg-surface-row-hover text-text-primary' : 'border-border-strong bg-surface-card text-text-muted'}`}>{rows?.dropBelowLabel}</div>}
-    {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} />}
+    {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} layoutScope={layoutScope} />}
   </DockChartHeadProvider></EngineContext.Provider>;
 }
 
