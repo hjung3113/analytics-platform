@@ -45,7 +45,7 @@ function mountAutoApply(store: FakeStore, Content = Probe, search = '', adapterO
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, ...adapterOverrides })} savedViews={store}><Content /></PlatformProvider></I18nProvider>);
   return replace;
 }
-const KEY = 'platform:saved-view:selected:u1:home';
+const KEY = 'platform:saved-view:main-selected:v2:["u1","home"]';
 beforeEach(() => window.sessionStorage.clear());
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
 
@@ -480,7 +480,7 @@ it('checks a recovered selection on a new parameterized pathname and preserves i
   act(() => { host.setGlobal({ lineNames: ['L2'] }); });
   expect(views.selected?.view.id).toBe('l1');
   act(() => { host.navigate('/items/b' + query(['L2'])); });
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
   expect(views.selected).toBeNull();
 });
 
@@ -866,7 +866,7 @@ it('a reload drops the selection when the explicit address differs from the save
   window.sessionStorage.setItem(KEY, 'l1');
   mount(store, `/${query(['L2'])}`);
   await waitFor(() => expect(views.status).toBe('ready'));
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
   expect(window.location.search).toBe(query(['L2']));
   expect(views.selected).toBeNull();
 });
@@ -884,7 +884,7 @@ it('in-page changes after picking show 수정됨 and keep the selection; Back to
   act(() => window.history.forward());
   await waitFor(() => expect(host.global.lineNames).toEqual(['L2']));
   await waitFor(() => expect(views.selected).toBeNull());
-  expect(window.sessionStorage.getItem(KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(KEY)).toBe('');
 });
 
 describe('Context reset on saved-view selection', () => {
@@ -1444,7 +1444,7 @@ it.each([
   expect(outcome).toEqual({ ok: false, reason });
   expect(window.location.search).toBe(query(['L1']));
   expect(views.selected).toBeNull();
-  expect(window.sessionStorage.getItem(KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(KEY)).toBe('');
 });
 it('a view saved for an older menu schema is refused without touching the address', async () => {
   const stale = viewOf({ id: 'old', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 0, context: {}, page: [], chartOptions: {}, layout: null, panels: null } as never);
@@ -1845,7 +1845,7 @@ it('a permission notification that revokes the selected view drops the selection
   live.notify();
   // `selected` is hidden while the new generation loads; the stored selection is dropped only when the list answer lacks the view.
   await waitFor(() => expect(views.selected).toBeNull());
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
 });
 
 it('a restore started under one menu declaration is dropped when the declaration is replaced meanwhile', async () => {

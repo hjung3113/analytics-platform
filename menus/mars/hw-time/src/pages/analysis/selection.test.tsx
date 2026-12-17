@@ -622,7 +622,7 @@ it('reveals a persisted hidden following table when a hold makes the pair (#3080
   pressTab(tableTab());
   fireEvent.click(await panelMenu('원본 표', '숨기기'));
   await waitFor(() => expect(writes.mock.calls.some(([key, value]) => { // O-1 owner decision
-    if (!key.startsWith('platform:workspace:v2:') || !key.endsWith(':scopes')) return false; // O-1 owner decision
+    if (!key.startsWith('platform:workspace:preference:v2:') || !key.endsWith(':scopes')) return false; // O-1 owner decision
     const scopes: [string, string][] = JSON.parse(value); // O-1 owner decision
     return scopes.some(([scope, stored]) => JSON.stringify(storedPercent({ getItem: () => stored }, scope)?.hidden) === '["table"]'); // O-1 owner decision
   })).toBe(true)); // O-1 owner decision

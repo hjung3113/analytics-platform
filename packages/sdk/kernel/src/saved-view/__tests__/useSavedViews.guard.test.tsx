@@ -58,7 +58,7 @@ it.each(['revision', 'account', 'menu', 'newer'] as const)('KER-18 invalidates h
   if (change === 'newer') await act(async () => { await views.select('c'); });
   act(() => original.confirm());
   await act(async () => {});
-  expect(window.sessionStorage.getItem('platform:saved-view:selected:u1:home')).toBe('a');
+  expect(window.sessionStorage.getItem('platform:saved-view:main-selected:v2:["u1","home"]')).toBe('a');
   expect(views.selected?.view.id).not.toBe('b');
   if (change === 'newer') { act(() => request!.confirm()); await waitFor(() => expect(views.selected?.view.id).toBe('c')); }
 });

@@ -11,7 +11,7 @@ import { readHistoryIdx } from '../../platform/navigationGuard';
 import { useMainScreenPanelSlots, useSavedViewPanels } from '../useSavedViewPanels';
 import type { ViewSlots } from '../table-slots';
 
-const key = 'platform:saved-view:selected:u1:home';
+const key = 'platform:saved-view:main-selected:v2:["u1","home"]';
 const period = { from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' };
 const label = { ko: '조회', en: 'Query' };
 const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: ['level', 'filter'] };
@@ -72,7 +72,7 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     replace(state, unused, url);
   });
   vi.spyOn(window.history, 'pushState').mockImplementation((state, unused, url) => { writes.push('push'); push(state, unused, url); });
-  const clears = vi.spyOn(Storage.prototype, 'removeItem');
+  const writesToStorage = vi.spyOn(Storage.prototype, 'setItem');
   const calls: [string, string | null, string, string | null][] = [];
   const panelOpens = vi.fn();
   let host!: ReturnType<typeof useHostPlatform>;
@@ -110,7 +110,7 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     ready: () => waitFor(() => expect(views.status).toBe('ready')),
     selection: (id: string | null) => expect(views.selected?.view.id ?? null).toBe(id),
     quiet: ({ clearCount = 0, addressWrites = [] }: { clearCount?: number; addressWrites?: string[] } = {}) => {
-      expect(clears.mock.calls.filter(([name]) => name === key)).toHaveLength(clearCount);
+      expect(writesToStorage.mock.calls.filter(([name, value]) => name === key && value === '')).toHaveLength(clearCount);
       expect(writes).toEqual(addressWrites);
       expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(0);
     },

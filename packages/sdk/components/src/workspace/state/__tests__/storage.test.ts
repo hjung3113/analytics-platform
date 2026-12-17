@@ -1,7 +1,7 @@
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import { expect, it, vi } from 'vitest';
-import { readWorkspacePreference, standaloneWorkspaceKeys, workspaceStorageKeys, writeWorkspacePreference } from '../storage';
+import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, writeWorkspacePreference } from '../storage';
 import type { Ctx, WorkspaceState } from '../types';
 
 const root = { type: 'group' as const, panels: ['a'], active: 'a' };
@@ -16,14 +16,73 @@ function memory(entries: [string, string][] = []) {
   };
 }
 
-it('uses a present v2 value even when the old value exists or the v2 value cannot be used', () => {
+it('separates colliding legacy identities, even when a persist key ends in the old index suffix', () => {
+  const keys = workspaceStorageKeys('a', 'module:screen', 'main');
+  const other = workspaceStorageKeys('a:module', 'screen', 'main');
+  const suffix = workspaceStorageKeys('a', 'module:screen', 'main:scopes');
+  const storage = memory();
+  const edited = { ...state, preset: 'edited' };
+  const scope = scopedWorkspaceStorage('s', storage);
+  writeWorkspacePreference(keys, state, scope);
+  writeWorkspacePreference(suffix, edited, storage);
+  expect(readWorkspacePreference(keys, scope)).toEqual(state);
+  expect(readWorkspacePreference(suffix, storage)).toEqual(edited);
+  expect(readWorkspacePreference(other, scope)).toBeNull();
+});
+
+it('inherits the legacy base and scope index until their tuple records take precedence', () => {
+  const keys = workspaceStorageKeys('u1', 'home', 'main');
+  const base = 'platform:workspace:v2:u1:home:main';
+  const scoped = { ...state, preset: 'scope' };
+  const legacyIndex = JSON.stringify(Array.from({ length: 8 }, (_, i) => [String(i), JSON.stringify(scoped)]));
+  const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
+  const target = (scope: string) => scopedWorkspaceStorage(scope, storage);
+  expect(readWorkspacePreference(keys, target('7'))).toEqual(scoped);
+  expect(readWorkspacePreference(keys, target('new'))).toEqual(state);
+
+  const edited = { ...state, preset: 'edited' };
+  writeWorkspacePreference(keys, edited, target('new'));
+  writeWorkspacePreference(keys, edited, storage);
+  expect(readWorkspacePreference(keys, target('new'))).toEqual(edited);
+  expect(readWorkspacePreference(keys, target('0'))).toEqual(scoped);
+  expect(readWorkspacePreference(keys, target('7'))).toEqual(edited);
+  expect(storage.getItem(`${base}:scopes`)).toBe(legacyIndex);
+  expect(storage.getItem(base)).toBe(JSON.stringify(state));
+});
+
+it('keeps an unreadable legacy scope on the declared default when migrating the index', () => {
+  const keys = workspaceStorageKeys('u1', 'home', 'main');
+  const base = 'platform:workspace:v2:u1:home:main';
+  const legacyIndex = JSON.stringify([['unreadable', '{']]);
+  const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
+  const blocked = scopedWorkspaceStorage('unreadable', storage);
+  expect(readWorkspacePreference(keys, blocked)).toBeNull();
+  writeWorkspacePreference(keys, state, scopedWorkspaceStorage('edited', storage));
+  expect(readWorkspacePreference(keys, blocked)).toBeNull();
+  expect(storage.getItem(`${keys.current}:scopes`)).toBe(JSON.stringify([['edited', JSON.stringify(state)], ['unreadable', 'null']]));
+  expect(storage.getItem(`${base}:scopes`)).toBe(legacyIndex);
+});
+
+it('does not adopt a legacy record an older workspace could have written with a nonstatic persist key', () => {
+  const keys = workspaceStorageKeys('u1', 'module:screen', 'main', {
+    has: id => ['module', 'module:screen'].includes(id),
+    successorOf: () => null,
+  });
+  const legacy = 'platform:workspace:v2:u1:module:screen:main';
+  const storage = memory([[legacy, JSON.stringify(state)]]);
+  expect(readWorkspacePreference(keys, storage)).toBeNull();
+  expect(storage.getItem(legacy)).toBe(JSON.stringify(state));
+});
+
+it('uses the present tuple record even when it is unreadable and an old value exists', () => {
   const keys = workspaceStorageKeys('u1', 'home', 'main');
   const storage = memory([
     ['platform:workspace:v1:u1:home:main', JSON.stringify(legacy)], // O-1 owner decision
-    ['platform:workspace:v2:u1:home:main', '{'],
+    ['platform:workspace:v2:u1:home:main', JSON.stringify(state)],
+    [keys.current, '{'],
   ]);
   expect(readWorkspacePreference(keys, storage)).toBeNull();
-  expect(storage.getItem.mock.calls).toEqual([['platform:workspace:v2:u1:home:main']]);
+  expect(storage.getItem.mock.calls).toEqual([[keys.current]]);
 });
 
 it('K15 persists a declared maximize snapshot and exits it on a structural command', () => {

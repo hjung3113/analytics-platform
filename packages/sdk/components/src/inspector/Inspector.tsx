@@ -7,7 +7,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
-import { INSPECTOR_ID, inspectorStorageKey, normalizeExpanded, readExpanded, writeExpanded } from './inspectorState';
+import { INSPECTOR_ID, inspectorStorageKeys, normalizeExpanded, readExpanded, writeExpanded } from './inspectorState';
 
 /** One auxiliary section. `render` is the caller's content; the Inspector never reads data for it (see {@link Inspector}). */
 export type InspectorSection = {
@@ -26,7 +26,7 @@ export type InspectorProps = {
   form: 'stack' | 'rail';
   /** Accessible name of the inspector. */
   label: Text;
-  /** Remembers the expanded set of an uncontrolled `stack` (`platform:inspector-expanded:v1:<user>:<menu>:<persistKey>`). A static id; an invalid one is not stored. Without a user or a routed menu the set stays in memory. */
+  /** Remembers the expanded set of an uncontrolled `stack` per user and menu. A static id; an invalid one is not stored. Without a user or a routed menu the set stays in memory. */
   persistKey?: string;
   /** Optional controlled expanded set. While given, the Inspector neither keeps nor stores its own. */
   expanded?: readonly string[];
@@ -71,20 +71,23 @@ export function Inspector(props: InspectorProps) {
   const userId = platform?.session.user.id;
   const menuId = platform?.route?.menu.id;
   // A persistKey (or menu, or user) change is a different preference: the body remounts and restores that identity's set.
-  const storeKey = props.persistKey !== undefined && INSPECTOR_ID.test(props.persistKey) && userId && menuId ? inspectorStorageKey(userId, menuId, props.persistKey) : null;
+  const keys = props.persistKey !== undefined && INSPECTOR_ID.test(props.persistKey) && userId && menuId
+    ? inspectorStorageKeys(userId, menuId, props.persistKey, platform?.registry)
+    : null;
   return <TooltipProvider delayDuration={200}>
     {props.form === 'stack'
-      ? <InspectorStack key={`stack:${storeKey ?? ''}`} {...props} label={tx(props.label)} known={known} storeKey={storeKey} />
+      ? <InspectorStack key={keys?.current ?? 'stack'} {...props} label={tx(props.label)} known={known} keys={keys} />
       : <InspectorRail key="rail" {...props} label={tx(props.label)} />}
   </TooltipProvider>;
 }
 
 type Shared = { sections: readonly InspectorSection[]; label: string };
 
-function InspectorStack({ sections, label, known, storeKey, expanded: controlled, onExpandedChange, defaultExpanded }: Shared & Pick<InspectorProps, 'expanded' | 'onExpandedChange' | 'defaultExpanded'> & { known: readonly string[]; storeKey: string | null }) {
+function InspectorStack({ sections, label, known, keys, expanded: controlled, onExpandedChange, defaultExpanded }: Shared & Pick<InspectorProps, 'expanded' | 'onExpandedChange' | 'defaultExpanded'> & { known: readonly string[]; keys: ReturnType<typeof inspectorStorageKeys> | null }) {
   const { tx } = useI18n();
   const base = useId().replaceAll(':', '');
-  const [own, setOwn] = useState<string[]>(() => (storeKey && controlled === undefined ? readExpanded(storeKey, known) : null) ?? normalizeExpanded(defaultExpanded ?? known, known));
+  const [own, setOwn] = useState<string[]>(() => (keys && controlled === undefined ? readExpanded(keys, known) : null) ?? normalizeExpanded(defaultExpanded ?? known, known));
+  const storeKey = keys?.current;
   const open = controlled === undefined ? own : normalizeExpanded(controlled, known);
   const toggle = useCallback((id: string) => {
     const wanted = open.includes(id) ? open.filter(item => item !== id) : [...open, id];
