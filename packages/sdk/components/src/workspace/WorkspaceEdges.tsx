@@ -1,9 +1,89 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Component, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, buttonVariants, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import type { PanelEdge } from '../dock/schema';
+import { focusTabSoon } from '../dock/focusTab';
 
 export type WorkspaceEdgeItem = { id: string; title: string; summary: string; icon?: LucideIcon };
+
+type EdgeFocusProps = {
+  root: RefObject<HTMLDivElement | null>;
+  primaryId: string;
+  edgeButtons: RefObject<Map<string, HTMLButtonElement>>;
+  hiddenTrigger: RefObject<HTMLButtonElement | null>;
+  hiddenMenu: RefObject<HTMLDivElement | null>;
+  hiddenIds: readonly string[];
+  peekId?: string;
+  edgeOf: (id: string) => PanelEdge | null;
+};
+type EdgeFocusSnapshot =
+  | { source: HTMLElement; target: 'trigger' }
+  | { source: HTMLElement; target: 'menu'; menu: HTMLDivElement }
+  | { source: HTMLElement; target: 'chip'; id: string };
+
+/** Capture ownership before React removes focused controls, including chips and menus rendered in portals. */
+export class WorkspaceEdgeFocus extends Component<EdgeFocusProps> {
+  private cancel?: () => void;
+
+  override getSnapshotBeforeUpdate(previous: EdgeFocusProps): EdgeFocusSnapshot | null {
+    const { root, edgeButtons, hiddenIds, hiddenTrigger, hiddenMenu, edgeOf } = this.props;
+    if (previous.hiddenIds.length === hiddenIds.length && previous.hiddenIds.every((id, index) => id === hiddenIds[index])) return null;
+    const source = root.current?.ownerDocument.activeElement;
+    if (!(source instanceof HTMLElement)) return null;
+    const chipId = source.closest<HTMLElement>('[data-workspace-edge-panel]')?.dataset.workspaceEdgePanel;
+    const peekId = previous.peekId;
+    const inPeek = peekId && source.closest('[data-panel-workspace]') === root.current
+      && (source.closest<HTMLElement>('[data-dock-floating]')?.dataset.dockFloating === peekId
+        || source.closest<HTMLElement>('[data-dock-panel]')?.dataset.dockPanel === peekId);
+    const fromEdge = chipId && edgeButtons.current.get(chipId)?.contains(source) ? chipId : inPeek ? peekId : undefined;
+    if (fromEdge && hiddenIds.includes(fromEdge) && previous.edgeOf(fromEdge)) return { source, target: 'trigger' };
+
+    const menu = hiddenMenu.current;
+    const inMenu = menu?.contains(source);
+    const itemId = inMenu ? source.closest<HTMLElement>('[data-workspace-hidden-panel]')?.dataset.workspaceHiddenPanel : undefined;
+    const restoredId = itemId && !hiddenIds.includes(itemId) && edgeOf(itemId) ? itemId : undefined;
+    if (hiddenIds.length === 0 && (inMenu || source === hiddenTrigger.current)) {
+      const id = restoredId ?? previous.hiddenIds.find(panelId => edgeOf(panelId));
+      if (id) return { source, target: 'chip', id };
+    }
+    if (menu && restoredId) return { source, target: 'menu', menu };
+    return null;
+  }
+
+  override componentDidUpdate(_previous: EdgeFocusProps, _state: unknown, snapshot: EdgeFocusSnapshot | null) {
+    if (!snapshot) return;
+    this.cancel?.();
+    const { root, primaryId, hiddenTrigger, hiddenMenu, edgeButtons } = this.props;
+    const { source } = snapshot;
+    const lostFocus = () => {
+      const active = source.ownerDocument.activeElement;
+      return active === source.ownerDocument.body || active === null
+        || (active === source && source.matches(':disabled'));
+    };
+    // Let the dock, menu and parent effects settle before recovering focus.
+    const timer = setTimeout(() => {
+      if (!lostFocus()) return;
+      if (snapshot.target === 'menu') {
+        const { menu } = snapshot;
+        if (hiddenMenu.current === menu && hiddenTrigger.current?.getAttribute('aria-expanded') === 'true'
+          && menu.isConnected && !menu.closest('[inert], [hidden]')) {
+          menu.querySelector<HTMLElement>('[data-workspace-hidden-panel]:not([data-disabled])')?.focus();
+        }
+        return;
+      }
+      const target = snapshot.target === 'trigger' ? hiddenTrigger.current : edgeButtons.current.get(snapshot.id);
+      if (target?.isConnected && !target.matches(':disabled') && !target.closest('[inert], [hidden]')) {
+        target.focus();
+      } else {
+        this.cancel = focusTabSoon(() => lostFocus() ? root.current : null, primaryId);
+      }
+    }, 0);
+    this.cancel = () => clearTimeout(timer);
+  }
+
+  override componentWillUnmount() { this.cancel?.(); }
+  override render() { return null; }
+}
 
 const TOP_ROW_SPACING = 'gap-1 px-1.5';
 const TOP_CHIP = 'max-w-80 min-w-0 shrink-0';
