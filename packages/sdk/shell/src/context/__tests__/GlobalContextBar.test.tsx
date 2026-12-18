@@ -245,17 +245,20 @@ describe('Global Context priority overflow (#56)', () => {
     return text;
   };
   it.each([
-    ['same month and day', ['2025-09-25T09:00:00', '2026-09-26T09:00:00'], ['2026-09-25T09:00:00', '2026-09-26T09:00:00']],
-    ['across a year boundary', ['2025-12-31T00:00:00', '2026-01-01T00:00:00'], ['2026-12-31T00:00:00', '2027-01-01T00:00:00']],
-  ] as const)('shows a different period chip for periods in different years (%s)', (_name, first, second) => {
+    // Both rows read the same without years: `09-25 → 09-27 (2일)` and `12-26 → 01-01 (7일)`.
+    ['same month and day', ['2025-09-25T09:00:00', '2025-09-26T09:00:00'], ['2026-09-25T09:00:00', '2026-09-26T09:00:00'],
+      '2025-09-25 → 2025-09-27 (2일)참조만', '2026-09-25 → 2026-09-27 (2일)참조만'],
+    ['across a year boundary', ['2025-12-26T00:00:00', '2026-01-02T00:00:00'], ['2026-12-26T00:00:00', '2027-01-02T00:00:00'],
+      '2025-12-26 → 2026-01-01 (7일)참조만', '2026-12-26 → 2027-01-01 (7일)참조만'],
+  ] as const)('shows a different period chip for periods in different years (%s)', (_name, first, second, firstText, secondText) => {
     const a = chipText(...(first as readonly [string, string]));
     const b = chipText(...(second as readonly [string, string]));
     expect(a).not.toBe(b);
-    for (const text of [a, b]) expect(text).toMatch(/^\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}( \(\d+일\))?/);
+    expect(a).toBe(firstText);
+    expect(b).toBe(secondText);
   });
-  it('names both years of a period that crosses a year boundary', () => {
+  it('shows the inclusive end day of a one-day period on December 31', () => {
     expect(chipText('2025-12-31T00:00:00', '2026-01-01T00:00:00')).toBe('2025-12-31 → 2025-12-31 (1일)참조만');
-    expect(chipText('2025-12-26T00:00:00', '2026-01-02T00:00:00')).toBe('2025-12-26 → 2026-01-01 (7일)참조만');
   });
 
   it('counts explicit empty as applied and edits the same Selection setter from the overflow', async () => {
