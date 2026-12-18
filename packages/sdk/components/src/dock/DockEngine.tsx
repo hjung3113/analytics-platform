@@ -24,7 +24,7 @@ import type { DockDrop, DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloa
 import { drawEngineLayout, engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
 import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTarget, DockChartPaneEngaged, DockChartPaneId, useDockChartSlot } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
-import { WorkspacePanelLayoutContext, WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { DOCK_RESIZE_END, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { menuAfterRebuild } from './focusTab';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
@@ -45,7 +45,6 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   readOnly: boolean;
   /** Effective maximized panel (null in the narrow display). */
   maximizedPanelId: string | null;
-  fitMaximize: boolean;
   /** Panels whose content is on screen; everything else is inert and its overlays are closed. */
   visible: ReadonlySet<string>;
   minPanelSize: { width: number; height: number };
@@ -64,7 +63,6 @@ type Context = {
   instanceId: string;
   /** A tab drag can move a panel of this dock now. */
   movable: boolean;
-  fitMaximize: boolean;
   panels: ReadonlyMap<string, DockPanel>;
   visible: ReadonlySet<string>;
   active: ReadonlySet<string>;
@@ -96,10 +94,6 @@ function PanelHost({ api }: IDockviewPanelProps) {
   const id = api.id;
   const parentVisible = useContext(WorkspacePanelVisibleContext);
   const visible = engine.visible.has(id);
-  const parentLayout = useContext(WorkspacePanelLayoutContext);
-  // Floating panels keep their geometry; all grid groups either expand or are covered until restore.
-  const layoutMode = engine.fitMaximize && !engine.floating?.panels.some(panel => panel.panelId === id)
-    ? `${parentLayout}/${visible ? 'expanded' : 'covered'}` : `${parentLayout}/`;
   const panel = engine.panels.get(id);
   // The retained body is outside its header strip and can contain controls beside the chart.
   const trackEngagement = engine.mergeChartHead && parentVisible && visible;
@@ -153,9 +147,7 @@ function PanelHost({ api }: IDockviewPanelProps) {
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) engine.onEdit({ kind: 'activate', panelId: id, user: true });
     }}>
     {/* A panel is a page-flow boundary: a workspace stacked inside it scrolls inside the panel and never changes the page around the dock. */}
-    <WorkspacePanelLayoutContext.Provider value={layoutMode}>
-      <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={engine.mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelBoundary render={panel?.render} /></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>
-    </WorkspacePanelLayoutContext.Provider>
+    <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={engine.mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelBoundary render={panel?.render} /></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>
   </div>;
 }
 
@@ -184,8 +176,6 @@ function DockTab({ api }: IDockviewPanelHeaderProps) {
   </span>;
 }
 
-/** Fired on the layout root when a sash drag ends and the panel contents are released. */
-const RESIZE_END = 'dock-resize-end';
 const PEEK_TOP = 48;
 const PEEK_HEIGHT = 440;
 const HEADER_HEIGHT = 42;
@@ -209,7 +199,7 @@ function GroupActions({ activePanel, panels, group: engineGroup }: IDockviewHead
     publishStripWidth(chartStripWidth);
     return () => { publishStripWidth(undefined); };
   }, [publishStripWidth, chartStripWidth]);
-  useLayoutEffect(() => (engine.movable ? watchGripFit(engineGroup.element, RESIZE_END) : undefined), [engine.movable, engineGroup]);
+  useLayoutEffect(() => (engine.movable ? watchGripFit(engineGroup.element, DOCK_RESIZE_END) : undefined), [engine.movable, engineGroup]);
   // Registering the workspace actions changes the chart context; keep the host's action props stable across that update.
   const actions = useMemo(() => group && renderGroupActions?.(group, { stripWidth: stripWidth ?? 0 }), [group, renderGroupActions, stripWidth]);
   // The header strip is the slot's container; its width is what the host fits the tabs and its own content into.
@@ -220,10 +210,10 @@ function GroupActions({ activePanel, panels, group: engineGroup }: IDockviewHead
     const root = strip.closest('[data-dock-layout]');
     const measure = () => { if (!root?.hasAttribute('data-dock-resizing')) setStripWidth(Math.floor(strip.getBoundingClientRect().width + 0.5)); };
     measure();
-    root?.addEventListener(RESIZE_END, measure);
+    root?.addEventListener(DOCK_RESIZE_END, measure);
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(strip);
-    return () => { observer?.disconnect(); root?.removeEventListener(RESIZE_END, measure); };
+    return () => { observer?.disconnect(); root?.removeEventListener(DOCK_RESIZE_END, measure); };
   }, [drawn]);
   useLayoutEffect(() => {
     const own = slot.current;
@@ -340,7 +330,7 @@ type SashGesture = {
 
 export default function DockEngine({
   panels, layout, display: root, drawing, addressLayout, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating, pointerMove, layoutScope, fitMaximize,
+  containerRef, instanceId, rows, floating, pointerMove, layoutScope,
 }: DockEngineProps) {
   const display = root;
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -484,7 +474,7 @@ export default function DockEngine({
     }
     frozen.current = [];
     root.removeAttribute('data-dock-resizing');
-    root.dispatchEvent(new Event(RESIZE_END));
+    root.dispatchEvent(new Event(DOCK_RESIZE_END));
   }, [containerRef]);
   // Dockview's document cancel is shared by every active sash. Send it only when this sash still needs it.
   const cancelNativeSash = useCallback(() => {
@@ -1064,8 +1054,8 @@ export default function DockEngine({
     const collect = (node: DockNode) => { if (node.type === 'group') active.add(node.active); else node.children.forEach(collect); };
     collect(display);
     floating?.panels.forEach(panel => { active.add(panel.panelId); });
-    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable, fitMaximize };
-  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable, fitMaximize]);
+    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable };
+  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable]);
 
   return <EngineContext.Provider value={context}><DockChartHeadProvider>
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
@@ -1079,4 +1069,3 @@ export default function DockEngine({
     {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} layoutScope={layoutScope} />}
   </DockChartHeadProvider></EngineContext.Provider>;
 }
-

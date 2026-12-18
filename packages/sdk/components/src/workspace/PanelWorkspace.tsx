@@ -1158,7 +1158,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
                 dispatch({ type: 'engineEdit', edit });
               }}
               maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
-              renderGroupActions={groupActions} mergeChartHead fitMaximize
+              renderGroupActions={groupActions} mergeChartHead
               separatorLabel={({ dir, before: [before], after: [after] }) => {
                 if (before === undefined) return m('workspaceLayout');
                 if (after === undefined) return m('workspaceSeparatorRowBottom', { before: titleOf(before) });

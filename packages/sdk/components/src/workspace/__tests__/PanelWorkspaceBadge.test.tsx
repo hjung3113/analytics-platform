@@ -1,4 +1,4 @@
-import { useContext, useEffect, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -9,7 +9,6 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
-import { WorkspacePanelLayoutContext } from '../panelContext';
 
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(1200, 600); });
@@ -76,15 +75,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace panel badge: tab', () => {
-  it.each(['', '/expanded'])('tracks the active tab and retained sibling through restore (ancestor mode: %s)', async parentMode => {
-    function Mode({ id }: { id: string }) {
-      return <div data-testid={id} data-mode={useContext(WorkspacePanelLayoutContext)} />;
-    }
+  it.each([false, true])('tracks the active tab and retained sibling through restore (nested: %s)', async nested => {
     const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['trend', 'selector'], 'trend'), group(['detail'], 'detail')] };
-    render(<WorkspacePanelLayoutContext.Provider value={parentMode}>
-      {ui({ panels: PANELS.map(panel => ({ ...panel, render: () => <Mode id={panel.id} /> })), presets: [{ ...PRESETS[0]!, layout }] })}
-    </WorkspacePanelLayoutContext.Provider>);
+    const inner = <PanelWorkspace {...BASE} persistKey="inner"
+      panels={PANELS.map(panel => ({ ...panel, render: () => <div data-testid={panel.id} /> }))} presets={[{ ...PRESETS[0]!, layout }]} />;
+    const enclosing: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [75, 25], children: [group(['outer']), group(['other'])] };
+    render(nested ? ui({ panels: [{ id: 'outer', title: { ko: '바깥', en: 'Outer' }, primary: true, render: () => inner },
+      { id: 'other', title: { ko: '다른 패널', en: 'Other' }, render: () => null }], presets: [{ ...PRESETS[0]!, layout: enclosing }] }) : shell(inner));
     await ready();
+    if (nested) await userEvent.click(screen.getByRole('button', { name: '바깥 최대화' }));
     const next = screen.getByTestId('selector');
     const sibling = screen.getByTestId('detail');
     await userEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
@@ -92,14 +91,10 @@ describe('PanelWorkspace panel badge: tab', () => {
     expect(tab('selector')).toHaveAttribute('aria-selected', 'true');
     expect(next.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
     expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'false');
-    expect(next).toHaveAttribute('data-mode', `${parentMode}/expanded`);
-    expect(sibling).toHaveAttribute('data-mode', `${parentMode}/covered`);
     observer.resize(1320, 600);
-    await userEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    await userEvent.click(within(next.closest('[data-dock-layout]') as HTMLElement).getByRole('button', { name: '원래 크기로' }));
     expect(screen.getByTestId('selector')).toBe(next);
     expect(screen.getByTestId('detail')).toBe(sibling);
-    expect(next).toHaveAttribute('data-mode', `${parentMode}/`);
-    expect(sibling).toHaveAttribute('data-mode', `${parentMode}/`);
     expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
   });
 
