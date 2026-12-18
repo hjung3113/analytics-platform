@@ -59,7 +59,7 @@ export function shapeRunScatter(data: Pick<HwTimeRuns, 'points' | 'bounds'>, req
     const group = groups.get(groupColorKey) ?? { id: groupColorKey, color: runColor(groupColorKey, groups.size, settings.color), judgements: [] };
     group.judgements.push(judgement);
     groups.set(groupColorKey, group);
-    return { id: point.id, category: categoryOf(point, settings.axis), groupColorKey, value, status: htmStatusView(judgement, lang),
+    return { id: point.id, label: point.at.replace('T', ' '), category: categoryOf(point, settings.axis), groupColorKey, value, status: htmStatusView(judgement, lang),
       motion, x: null, y: value, group: groupColorKey };
   });
   const legendGroups = [...groups.values()].map(({ id, color, judgements }) => ({

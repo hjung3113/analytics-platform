@@ -122,7 +122,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const scatter: ScatterSpec = {
     kind: 'scatter', density: 'quiet', xUnit: '', xLabel: axisLabel, yLabel: settings.value === 'motion' ? m('motionTime') : m('moduleTime'),
     groups: projected.scatter.groups,
-    points: projected.scatter.points.map(point => ({ id: point.id, x: null, y: point.y, group: point.group, category: point.category,
+    points: projected.scatter.points.map(point => ({ id: point.id, label: point.label, x: null, y: point.y, group: point.group, category: point.category,
       status: htmEmphasisStatus(point.status) })),
     xCategories: projected.scatter.xCategories,
   };
