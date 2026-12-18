@@ -75,6 +75,81 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace panel badge: tab', () => {
+  it.each(['keyboard', 'pointer'])('reconciles clipping and keeps dismissal during the same %s interaction', async input => {
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);
+    try {
+      render(ui());
+      await ready();
+      const selected = tab('trend');
+      const label = within(selected).getByText('추세');
+      const user = userEvent.setup();
+      if (input === 'keyboard') {
+        for (let i = 0; i < 20 && document.activeElement !== selected; i++) await user.tab();
+        expect(selected).toHaveFocus();
+      } else await user.hover(label);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      const resize = (width: number) => { client.mockReturnValue(width); observer.resize(1200, 600); };
+      resize(20);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('추세');
+      resize(120);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+      resize(20);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('추세');
+      await user.keyboard('{Escape}');
+      resize(120);
+      resize(20);
+      await settle();
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      expect(selected).toHaveAccessibleName('추세');
+      if (input === 'keyboard') expect(selected).toHaveFocus();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reveals a clipped inactive title on hover without focusing or activating it', async () => {
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(20);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);
+    try {
+      render(ui());
+      await ready();
+      const selected = tab('trend');
+      const previous = tab('selector');
+      await userEvent.hover(within(previous).getByText('선택기'));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('선택기');
+      expect(previous).toHaveAccessibleName('선택기');
+      expect(previous).toHaveAttribute('tabindex', '-1');
+      expect(selected).toHaveAttribute('aria-selected', 'true');
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+    } finally {
+      client.mockRestore();
+      scroll.mockRestore();
+    }
+  });
+
+  it('reveals a clipped title on the existing keyboard stop and removes the tip when it fits', async () => {
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(20);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);
+    try {
+      render(ui());
+      await ready();
+      const selected = tab('trend');
+      const keyboard = userEvent.setup();
+      for (let i = 0; i < 20 && document.activeElement !== selected; i++) await keyboard.tab();
+      expect(selected).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('추세');
+      await keyboard.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+      expect(selected).toHaveFocus();
+      client.mockReturnValue(120);
+      observer.resize(1200, 600);
+      await keyboard.hover(within(selected).getByText('추세'));
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    } finally {
+      client.mockRestore();
+      scroll.mockRestore();
+    }
+  });
   it('draws the count, a warning icon with the count, and 99+ above 99; the title text and the tab name are unchanged', async () => {
     const plain = render(ui());
     await ready();

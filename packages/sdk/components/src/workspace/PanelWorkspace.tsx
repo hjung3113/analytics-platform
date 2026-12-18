@@ -5,7 +5,7 @@ import { useCompactPageDensity } from '../pageDensity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { cn } from '@ap/ui';
+import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
@@ -43,6 +43,51 @@ import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContain
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './state/types';
 export type { PanelWorkspaceStorage } from './state/storage';
+
+function WorkspaceTabTitle({ title }: { title: string }) {
+  const label = useRef<HTMLSpanElement>(null);
+  const clipped = useIsTruncated(label);
+  const [open, setOpen] = useState(false);
+  const attachedTab = useRef<Element | null>(null);
+  const hovered = useRef(false);
+
+  // Dockview owns keyboard focus and may reparent this label into a new tab after a move.
+  useLayoutEffect(() => {
+    const tab = label.current?.closest('[role="tab"]') ?? null;
+    const focus = () => setOpen(tab?.matches(':focus-visible') ?? false);
+    const close = () => setOpen(false);
+    if (attachedTab.current !== tab) {
+      attachedTab.current = tab;
+      hovered.current = false;
+      focus();
+    }
+    if (!tab) return;
+    tab.addEventListener('focus', focus);
+    tab.addEventListener('blur', close);
+    tab.addEventListener('dragstart', close);
+    return () => {
+      tab.removeEventListener('focus', focus);
+      tab.removeEventListener('blur', close);
+      tab.removeEventListener('dragstart', close);
+    };
+  });
+  // If the portal was hovered when it disappeared, the Radix grace area no longer tracks that pointer.
+  useLayoutEffect(() => {
+    if (!clipped && !hovered.current && !attachedTab.current?.matches(':focus-visible')) setOpen(false);
+  }, [clipped]);
+
+  // The tab already has the full accessible name; the tooltip is a visual way to recover the clipped label.
+  return <Tooltip open={clipped && open} onOpenChange={setOpen}>
+    <TooltipTrigger asChild data-state={undefined} aria-describedby={undefined}
+      onPointerMove={event => { if (event.pointerType !== 'touch') hovered.current = true; }}
+      onPointerLeave={() => {
+        hovered.current = false;
+        if (!clipped && !attachedTab.current?.matches(':focus-visible')) setOpen(false);
+      }}
+      onPointerDown={() => setOpen(false)}><span ref={label} className="min-w-0 truncate">{title}</span></TooltipTrigger>
+    {clipped && <TooltipContent portal side="bottom" align="start" className="max-w-xs wrap-anywhere">{title}</TooltipContent>}
+  </Tooltip>;
+}
 
 /**
  * Where a workspace outside a `PlatformProvider` keeps its local preference (#1953). `key` names the preference without `persistKey`: two
@@ -816,20 +861,18 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const ids = new Set<string>(JSON.parse(dockIds));
     return dockDeclarations.filter(panel => ids.has(panel.id));
   }, [dockDeclarations, dockIds]);
-  // Badges reach the tab through these two callbacks; their identity follows the badges alone, so other changes do not rebuild the tabs.
-  const badgeSignature = JSON.stringify(panels.map(panel => [panel.id, panel.badge ? [panel.badge.count ?? null, panel.badge.tone ?? 'neutral', tx(panel.badge.description), tx(panel.title)] : null]));
-  const badges = useMemo(() => new Map((JSON.parse(badgeSignature) as [string, [number | null, 'neutral' | 'warning', string, string] | null][]).flatMap(([id, badge]) => (badge ? [[id, badge] as const] : []))), [badgeSignature]);
-  const renderTab = useMemo(() => {
-    if (badges.size === 0) return undefined;
-    return (panelId: string) => {
-      const badge = badges.get(panelId);
-      return badge ? <><span className="truncate">{badge[3]}</span><PanelBadge count={badge[0] ?? undefined} tone={badge[1]} description={badge[2]} /></> : undefined;
-    };
-  }, [badges]);
-  const tabA11y = useMemo(() => {
-    if (badges.size === 0) return undefined;
-    return (panelId: string) => { const badge = badges.get(panelId); return badge ? { description: badge[2] } : undefined; };
-  }, [badges]);
+  // Only labels and badges change the tab renderer; panel body updates do not rebuild it.
+  type TabLabel = [title: string, badge: [count: number | null, tone: 'neutral' | 'warning', description: string] | null];
+  const tabSignature = JSON.stringify(panels.map(panel => [panel.id, [tx(panel.title), panel.badge ? [panel.badge.count ?? null, panel.badge.tone ?? 'neutral', tx(panel.badge.description)] : null]]));
+  const tabLabels = useMemo(() => new Map(JSON.parse(tabSignature) as [string, TabLabel][]), [tabSignature]);
+  const renderTab = useCallback((panelId: string) => {
+    const [title, badge] = tabLabels.get(panelId) ?? [panelId, null];
+    return <><WorkspaceTabTitle title={title} />{badge && <PanelBadge count={badge[0] ?? undefined} tone={badge[1]} description={badge[2]} />}</>;
+  }, [tabLabels]);
+  const tabA11y = useCallback((panelId: string) => {
+    const badge = tabLabels.get(panelId)?.[1];
+    return badge ? { description: badge[2] } : undefined;
+  }, [tabLabels]);
   const reading = readingOrder(docked);
   const focusTab = (panelId: string) => { focusTabSoon(() => root.current, panelId); };
   const closeFocus = useRef<DockChartCloseFocus | null>(null);
@@ -1100,7 +1143,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           style={{ '--workspace-free-start': `${railPx}px` } as CSSProperties}>
           <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
-            <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
+            <WorkspaceQueryHeads><TooltipProvider><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               layoutScope={persistenceScope}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
@@ -1121,7 +1164,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
                 if (after === undefined) return m('workspaceSeparatorRowBottom', { before: titleOf(before) });
                 return m(dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(before), after: titleOf(after) });
               }}
-              narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
+              narrow={compactSpec ? false : narrow} /></TooltipProvider></WorkspaceQueryHeads>
             {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} onPress={rememberSelectionDragPress} />}
             {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
           </div>
