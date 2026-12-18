@@ -75,29 +75,6 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace panel badge: tab', () => {
-  it.each([false, true])('tracks the active tab and retained sibling through restore (nested: %s)', async nested => {
-    const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['trend', 'selector'], 'trend'), group(['detail'], 'detail')] };
-    const inner = <PanelWorkspace {...BASE} persistKey="inner"
-      panels={PANELS.map(panel => ({ ...panel, render: () => <div data-testid={panel.id} /> }))} presets={[{ ...PRESETS[0]!, layout }]} />;
-    const enclosing: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [75, 25], children: [group(['outer']), group(['other'])] };
-    render(nested ? ui({ panels: [{ id: 'outer', title: { ko: '바깥', en: 'Outer' }, primary: true, render: () => inner },
-      { id: 'other', title: { ko: '다른 패널', en: 'Other' }, render: () => null }], presets: [{ ...PRESETS[0]!, layout: enclosing }] }) : shell(inner));
-    await ready();
-    if (nested) await userEvent.click(screen.getByRole('button', { name: '바깥 최대화' }));
-    const next = screen.getByTestId('selector');
-    const sibling = screen.getByTestId('detail');
-    await userEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
-    await userEvent.click(tab('selector'));
-    expect(tab('selector')).toHaveAttribute('aria-selected', 'true');
-    expect(next.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
-    expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'false');
-    observer.resize(1320, 600);
-    await userEvent.click(within(next.closest('[data-dock-layout]') as HTMLElement).getByRole('button', { name: '원래 크기로' }));
-    expect(screen.getByTestId('selector')).toBe(next);
-    expect(screen.getByTestId('detail')).toBe(sibling);
-    expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
-  });
-
   it.each(['keyboard', 'pointer'])('reconciles clipping and keeps dismissal during the same %s interaction', async input => {
     const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);

@@ -7,7 +7,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
-import { DOCK_RESIZE_END, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -523,13 +523,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
   const visible = useContext(WorkspacePanelVisibleContext);
-  const inWorkspace = useInWorkspacePanel();
   const heatmapGrid = useContext(HeatmapGridContext);
   useLayoutEffect(() => {
     if (axisViewport === null || !visible) columnAxis.current?.clear();
   }, [axisViewport, visible]);
   const pendingSize = useRef<{ width: number; height: number } | null>(null);
-  const sashBox = useRef<{ width: number; height: number } | null>(null);
   const pendingResizeNotify = useRef(false);
   const pendingOption = useRef(false);
   const optionFrameRef = useRef<number | null>(null);
@@ -573,7 +571,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     return () => { heatmapColumnAxisHostByDom.delete(plot); };
   }, [hasAxisHost, visible, unavailable]);
 
-  const draw = useCallback(({ capture = false, flush = false, notify = true } = {}) => {
+  const draw = useCallback(({ capture = false, flush = false } = {}) => {
     const backend = chart.current;
     const element = el.current;
     if (!backend || !element || (!visible && !capture)) return;
@@ -690,49 +688,18 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // Initial mount reports its size through onReady, not onResize.
       pendingResizeNotify.current = false;
       onReady?.(instance);
-    } else if (!capture && notify && pendingResizeNotify.current && !pendingSize.current) {
+    } else if (!capture && pendingResizeNotify.current && !pendingSize.current) {
       pendingResizeNotify.current = false;
       latest.current.onResize?.(instance.getWidth());
     }
   }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame, axisViewport, completeLayout]);
 
-  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, inWorkspace, draw });
+  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw });
   // ResizeObserver and image capture can run before this commit's passive effects.
   useLayoutEffect(() => {
-    latest.current = { onInit, onResize, onMeasureWidth, visible, inWorkspace, draw };
-    if (!visible) {
-      sashBox.current = null;
-      cancelOptionFrame();
-    }
-  }, [onInit, onResize, onMeasureWidth, visible, inWorkspace, draw, cancelOptionFrame]);
-
-  useLayoutEffect(() => {
-    const instance = chart.current?.instance;
-    const node = el.current;
-    if (!inWorkspace || !instance || !node || !visible || node.closest('[data-dock-frozen]')) return;
-    // A fill commit can change both axes (e.g. when a scrollbar appears). Fit the committed box before paint.
-    const { clientWidth: width, clientHeight: height } = node;
-    if (width <= 0 || height <= 0 || (width === instance.getWidth() && height === instance.getHeight())) return;
-    pendingSize.current = { width, height };
-    latest.current.draw();
-  }, [height, inWorkspace, visible]);
-
-  useEffect(() => {
-    const node = el.current;
-    if (!inWorkspace || !node) return;
-    const onSashEnd = (event: Event) => {
-      const instance = chart.current?.instance;
-      if (!instance || !latest.current.visible || !(event.target instanceof Element) || !event.target.contains(node)) return;
-      // Batch the actual box released by the native sash, not a time window after pointerup.
-      const { clientWidth: width, clientHeight: height } = node;
-      sashBox.current = width !== instance.getWidth() || height !== instance.getHeight() ? { width, height } : null;
-    };
-    node.ownerDocument.addEventListener(DOCK_RESIZE_END, onSashEnd, true);
-    return () => {
-      node.ownerDocument.removeEventListener(DOCK_RESIZE_END, onSashEnd, true);
-      sashBox.current = null;
-    };
-  }, [inWorkspace]);
+    latest.current = { onInit, onResize, onMeasureWidth, visible, draw };
+    if (!visible) cancelOptionFrame();
+  }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
   useEffect(() => {
     const node = el.current;
@@ -798,8 +765,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // A detached overlay can report zero. Keep the last useful box for image capture and remeasure on attachment.
       if (rect.width <= 0 || rect.height <= 0) return;
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
-      const fromSash = sashBox.current?.width === size.width && sashBox.current?.height === size.height;
-      sashBox.current = null;
       const resized = size.width !== instance.getWidth() || size.height !== instance.getHeight();
       pendingSize.current = resized ? size : null;
       current.onMeasureWidth?.(size.width);
@@ -809,15 +774,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         return;
       }
       pendingResizeNotify.current = true;
-      if (current.visible && current.inWorkspace && !fromSash && !node.closest('[data-dock-frozen]')) {
-        // Fit the surface now without calling consumer resize handlers during observer delivery.
-        current.draw({ notify: !current.onResize });
-      }
-      if (current.visible && (pendingSize.current || pendingResizeNotify.current) && resizeFrame === null) {
+      if (current.visible && resizeFrame === null) {
         // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = null;
-          if (pendingSize.current || pendingResizeNotify.current) latest.current.draw();
+          if (pendingSize.current) latest.current.draw();
         });
       }
     }) : null;
