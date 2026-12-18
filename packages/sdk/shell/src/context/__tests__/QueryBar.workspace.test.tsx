@@ -648,6 +648,16 @@ function mountReadOnlyDisclosure() {
   };
 }
 
+it('exposes folded review conditions as visible labeled summaries without edit controls', () => {
+  const { disclosure, trigger } = mountReadOnlyDisclosure();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  const content = within(disclosure());
+  expect(content.queryAllByRole('button')).toHaveLength(0);
+  expect(content.getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
+  expect(content.getByRole('group', { name: '집계 시간' })).toBeVisible();
+});
+
 it('returns focus on Escape while an earlier read-only disclosure close is still pending', () => {
   vi.useFakeTimers();
   try {
