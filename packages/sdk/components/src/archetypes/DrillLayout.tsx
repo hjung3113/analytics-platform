@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
-import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillTrailStep } from '@ap/kernel';
+import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import {
   Button, cn,
@@ -19,6 +19,8 @@ export type DrillSiblings = Readonly<Record<string, readonly DrillSibling[]>>;
 
 export type DrillPathProps = {
   siblings?: DrillSiblings;
+  /** Options for the path bar’s own write, computed on activation from the destination path. */
+  stepOptions?: (trail: readonly DrillTrailStep[]) => DrillNavigationOptions | undefined;
   /** One line beside the path bar, hidden at level 0. A string is ellipsized and its full text goes into `title`; a ReactNode keeps its own title. */
   summary?: ReactNode;
 };
@@ -112,7 +114,7 @@ export function DrillPath(props: DrillPathProps): import("react").JSX.Element | 
 }
 
 function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeof useWorkspaceEdgeSlotHost>, 'hasChips' | 'setHost'> }) {
-  const { siblings, summary, edgeSlot } = props;
+  const { siblings, summary, edgeSlot, stepOptions } = props;
   const drill = useDrill();
   const { route } = usePlatform();
   const { t, tx, lang } = useI18n();
@@ -136,6 +138,8 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
     return `${value} · ${typeof basis.label === 'function' ? basis.label(lang) : basis.label}`;
   };
 
+  const goTo = (depth: number) => drill.goTo(depth, stepOptions?.(drill.trail.slice(0, depth)));
+
   const chipFor = (index: number) => {
     const step = drill.trail[index];
     if (!step) return null;
@@ -143,12 +147,15 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
     const options = siblings?.[step.key];
     const current = index === drill.depth - 1;
     return <DrillStep key={step.key} name={name} step={step} stepValueText={stepValue(step)} current={current} options={options}
-      onSelectStep={() => drill.goTo(index + 1)} onSwitchSibling={value => drill.enter(step.key, value)} scopeRef={nav} />;
+      onSelectStep={() => goTo(index + 1)} onSwitchSibling={value => {
+        const options = stepOptions?.([...drill.trail.slice(0, index), { ...step, value, valueLabel: undefined }]);
+        drill.enter(step.key, value, options);
+      }} scopeRef={nav} />;
   };
 
   const navigation = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
     className={cn(hasPath ? 'flex' : 'hidden', 'flex-wrap items-center gap-1 text-xs', (hasSummary || hasChips) && 'min-w-0')}>
-    <button type="button" onClick={() => drill.goTo(0)} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">{t('all')}</button>
+    <button type="button" onClick={() => goTo(0)} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">{t('all')}</button>
     {hidden.length > 0 && <>
       <ChevronRight className="size-3 text-text-muted" aria-hidden />
       <DropdownMenu>
@@ -156,7 +163,7 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
           <button type="button" aria-label={m('drillMiddleSteps')} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">…</button>
         </DropdownMenuTrigger>
         <DropdownMenuContent onCloseAutoFocus={event => { if (wentUp.current) { event.preventDefault(); wentUp.current = false; focusDrillDestination(nav.current); } }} align="start" className="w-56">
-          {hidden.map((step, index) => <DropdownMenuItem key={step.key} className={cn(focusRing, step.basis && 'break-keep')} onSelect={() => { wentUp.current = true; drill.goTo(index + 1); }}>
+          {hidden.map((step, index) => <DropdownMenuItem key={step.key} className={cn(focusRing, step.basis && 'break-keep')} onSelect={() => { wentUp.current = true; goTo(index + 1); }}>
             {tx(step.label)}: {stepValue(step)}
           </DropdownMenuItem>)}
         </DropdownMenuContent>
@@ -197,11 +204,11 @@ function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeo
  * The Registry throws if a drill level key is missing from the menu's `contextResetKeys`.
  */
 export function DrillLayout(props: DrillLayoutProps) {
-  const { siblings, notFound, children, fill } = props;
+  const { siblings, notFound, children, fill, stepOptions } = props;
   // Preserve the summary layout even while the consumer is waiting for data.
   const pathProps: DrillPathProps = 'summary' in props ? { siblings, summary: props.summary } : { siblings };
   const slot = useWorkspaceEdgeSlotHost();
-  const path = <DrillPathRow {...pathProps} edgeSlot={slot} />;
+  const path = <DrillPathRow {...pathProps} stepOptions={stepOptions} edgeSlot={slot} />;
   const drill = useDrill();
   const { invalid } = drill;
   const { lang } = useI18n();

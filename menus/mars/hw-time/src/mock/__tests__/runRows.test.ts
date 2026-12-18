@@ -84,6 +84,14 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect(page).toHaveLength(Math.min(7, total));
   });
 
+  it('returns only the seven fields of the selected Motion run', async () => {
+    const { rows: page } = await rows(drill);
+    expect(page).toHaveLength(PAGE.pageSize);
+    for (const row of page) {
+      expect(Object.keys(row).sort()).toEqual(['at', 'equipmentId', 'id', 'judgement', 'moduleId', 'motion', 'seconds']);
+    }
+  });
+
   it('answers an empty result with total 0 and no rows', async () => {
     const params = { ...drill, motionEquipment: few, fromDate: '2026-09-26', toDate: '2026-09-26' };
     const response = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', { ...PAGE, ...params, verdict: 'over' });

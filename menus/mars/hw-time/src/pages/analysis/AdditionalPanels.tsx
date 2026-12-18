@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useI18n, useMenuQuery, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { PlatformDataTable, QueryView, RowAction, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
@@ -45,8 +45,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
 }
 
 
-export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filter: HwTimeFilter }) {
-  const { setPage } = usePlatform();
+export function MotionTablePanel({ moduleId, filter, onMotion }: { moduleId: string; filter: HwTimeFilter; onMotion: (motion: string) => void }) {
   const { tx } = useI18n();
   const type = filter.moduleType;
   const exclusion = type && filterExclusion(filter, type.id, moduleId, null);
@@ -54,7 +53,7 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   if (!type) return <PanelNotice title={tx(P.noTypeData)} />;
   if (exclusion) return <FilteredPanelNotice exclusions={exclusion} />;
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
-    onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
+    onMotion={onMotion} />}</QueryView>;
 }
 type RunQueryPanelProps = {
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null;

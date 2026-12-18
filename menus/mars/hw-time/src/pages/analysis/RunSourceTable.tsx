@@ -7,7 +7,7 @@ import { HW_TIME_UNIT, hwTimeOverview, type HwTimeRunParams, type HwTimeRunRow, 
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import { htmStatusText } from '../../shared/htm';
-import { useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
+import { MotionRangeFailure, useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
 import type { MotionRangeLink } from './motionRangeSelection';
 import { useRunPeriod } from './SelectionSummary';
 
@@ -21,7 +21,7 @@ export function RunSourceTable({ link, query, params, onBack }: {
   const o = useMessages(O);
   const { lang } = useI18n();
   const pages = useMenuFetch(hwTimeOverview.runRows);
-  const { range, dragUpdate, loading, equipment, response } = useMotionPopulation(query, link);
+  const { range, dragUpdate, loading, failure, equipment, response } = useMotionPopulation(query, link);
   const period = useRunPeriod(range, params.date);
   const population = equipment === undefined ? period : `${m('equipment', { count: formatNumber(equipment, lang) })} · ${period}`;
   const request = { ...params, ...(range && { fromDate: range.from, toDate: range.to }) };
@@ -38,7 +38,8 @@ export function RunSourceTable({ link, query, params, onBack }: {
     <header className="flex shrink-0 justify-end px-2 py-1">
       <Button variant="ghost" size="toolbar" onClick={onBack}>{m('back')}</Button>
     </header>
-    {dragUpdate || loading || !pages.ready ? <LoadingBlock />
+    {failure ? <MotionRangeFailure failure={failure} />
+      : dragUpdate || loading || !pages.ready ? <LoadingBlock />
       : response && response.outcome !== 'ok' && response.outcome !== 'empty'
         ? <OutcomeView compact response={response} onRetry={query.refetch}>{() => null}</OutcomeView>
         : <PlatformDataTable<HwTimeRunRow> key={key} fill compact title={m('source')} ariaLabel={m('rows')} columns={columns}

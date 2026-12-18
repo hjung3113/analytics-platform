@@ -312,7 +312,9 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
       const inDay = (at: string) => (fromDate === undefined || at.slice(0, 10) >= fromDate) && (toDate === undefined || at.slice(0, 10) <= toDate);
       const sorted = sortRunRows(runPopulation(selectedEquipment(equipment, params, params.moduleType), run, context)
         .filter(point => inDay(point.at)), params.sorting);
-      return { rows: sorted.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: sorted.length };
+      const rows = sorted.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize)
+        .map(({ id, equipmentId, moduleId, motion, at, seconds, judgement }) => ({ id, equipmentId, moduleId, motion, at, seconds, judgement }));
+      return { rows, total: sorted.length };
     },
     isEmpty: data => data.rows.length === 0,
   }),

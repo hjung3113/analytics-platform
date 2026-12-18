@@ -291,7 +291,7 @@ async function expectRuns(period: string, runs: number) {
   await waitFor(() => expect(summary().getByText(new RegExp(`${runs}회차`)).textContent).toContain(period));
 }
 
-it.each(['error', 'empty', 'no candidates'] as const)('uses motionDays when a shared Brush meets a trend with %s', async outcome => {
+it.each(['error', 'empty', 'no candidates'] as const)('settles a shared Brush for a trend with %s', async outcome => {
   let complete: (() => void) | undefined;
   let retry = false;
   await renderOverview(moduleStep + '&trendRange=09-20/09-20', request => {
@@ -305,11 +305,15 @@ it.each(['error', 'empty', 'no candidates'] as const)('uses motionDays when a sh
   for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('status')).toBeTruthy();
   expect(summary().queryByText(/\d회차/)).toBeNull();
   await act(async () => complete?.());
-  await expectRuns('2026-09-19 → 2026-09-27', 3);
   if (outcome === 'error') {
+    await summary().findByText(/회차 수를 불러올 수 없습니다/);
+    expect(summary().queryByText(/\d회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
+    for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('alert')).toBeTruthy();
     retry = true;
     fireEvent.click(within(screen.getByRole('region', { name: 'panel default-trend' })).getByRole('button', { name: '다시 시도' }));
     await expectRuns('2026-09-20 ·', 2);
+  } else {
+    await expectRuns('2026-09-19 → 2026-09-27', 3);
   }
 });
 
@@ -326,7 +330,8 @@ it('withdraws the Brush date map when the trend response is replaced by a failur
   await expectRuns('2026-09-20 ·', 2);
   replace = true;
   fireEvent.click(screen.getByRole('button', { name: 'Refresh fixture trend' }));
-  await expectRuns('2026-09-19 → 2026-09-27', 3);
+  await summary().findByText(/회차 수를 불러올 수 없습니다/);
+  expect(summary().queryByText(/\d회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
 });
 
 it.each(['empty', 'ok'] as const)('shows empty answer panels in A for a motionDays response of %s', async outcome => {

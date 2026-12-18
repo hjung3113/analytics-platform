@@ -418,6 +418,21 @@ describe('drill.resetKeys (06 §6.4)', () => {
     expect(drill!.trail.map(step => step.value)).toEqual(['PHOTO']);
   });
 
+  it('writes extra page keys together with enter and goTo while keeping drill keys under kernel control', () => {
+    mount('/mars/rows?v=1&drillRoom=PHOTO&row=r1');
+    const push = vi.spyOn(window.history, 'pushState');
+    act(() => { drill!.enter('drillRoom', 'ETCH', { page: { row: 'r2' } }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(location.search).get('row')).toBe('r2');
+    act(() => { drill!.goTo(0, { page: { row: 'r3' } }); });
+    expect(push).toHaveBeenCalledTimes(2);
+    expect(new URLSearchParams(location.search).get('row')).toBe('r3');
+    expect(drill!.trail).toEqual([]);
+    expect(() => drill!.enter('drillRoom', 'ETCH', { page: { drillRoom: 'PHOTO' } })).toThrow();
+    expect(() => drill!.goTo(0, { page: { drillRoom: 'PHOTO' } })).toThrow();
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
   it('a direct setPage that changes a level value drops the reset key; an unchanged level keeps it', () => {
     mount('/mars/rows?v=1&drillRoom=PHOTO&row=r1');
     act(() => { host!.setPage({ drillRoom: 'PHOTO', sort: 'name' }); });

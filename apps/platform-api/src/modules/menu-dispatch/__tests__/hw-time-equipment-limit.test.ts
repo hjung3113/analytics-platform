@@ -19,6 +19,7 @@ const HW_TIME_OVERVIEW_CAPPED = [
   { id: 'hwTime.motionStats', params: { moduleType: 'PM', drillModule: 'PM1' } },
   { id: 'hwTime.runs', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' } },
   { id: 'hwTime.distribution', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' } },
+  { id: 'hwTime.runRows', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck', page: 0, pageSize: 25, sorting: [] } },
   { id: 'hwTime.motionDays', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' } },
   { id: 'hwTime.equipmentDays', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' } },
 ] as const;
@@ -40,6 +41,9 @@ const timeDomainAssertions = [{ site: 'MEM', timeDomainId: 'KR-WALL', validFrom:
 describe('core menu-dispatch enforces HW Time overview maxEquipment: 64 (#4057)', () => {
   it('snapshot endpoints.json declares limits.maxEquipment: 64 on the overview endpoints only', () => {
     const byId = new Map(hwTimeSnapshotEndpoints.map((entry) => [entry.id, entry]));
+    expect(HW_TIME_OVERVIEW_CAPPED.map(({ id }) => id).sort()).toEqual(
+      hwTimeSnapshotEndpoints.filter(entry => entry.limits?.maxEquipment === 64).map(entry => entry.id).sort(),
+    );
     for (const { id } of HW_TIME_OVERVIEW_CAPPED) {
       expect(byId.get(id)?.limits).toEqual({ maxEquipment: 64 });
     }

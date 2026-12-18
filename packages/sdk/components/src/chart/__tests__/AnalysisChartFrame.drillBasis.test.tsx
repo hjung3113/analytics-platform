@@ -215,6 +215,25 @@ it('also offers available bases from the next-analysis drill action', async () =
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Recipe' }));
   expect(window.location.search).toBe('?v=1&motion=Vent&motionBasis=recipe');
 });
+it.each(['point basis menu', 'next analysis'] as const)('carries page keys in the same chart drill write via %s', async entry => {
+  mount({ withReset: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: value => ({ page: { row: value } }) },
+  } });
+  await screen.findByRole('img');
+  const push = vi.spyOn(history, 'pushState');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  fireEvent.click(await screen.findByRole(entry === 'point basis menu' ? 'menuitemradio' : 'menuitem', { name: 'Recipe' }));
+  expect(push).toHaveBeenCalledTimes(1);
+  const written = new URL(String(push.mock.calls[0]?.[2]), location.origin).searchParams;
+  expect(written.get('motion')).toBe('Vent');
+  expect(written.get('motionBasis')).toBe('recipe');
+  expect(written.get('row')).toBe('Vent');
+});
+
 it('calls normal point activation for a next level without bases', async () => {
   const { onActivate } = mount({ withBases: false });
   await screen.findByRole('img');

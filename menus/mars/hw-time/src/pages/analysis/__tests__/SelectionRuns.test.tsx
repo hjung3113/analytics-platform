@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { MenuQuery } from '@ap/contracts';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { MenuQuery, Pair } from '@ap/contracts';
 import { usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
+import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates } from '../motionRangeSelection';
 import { answer, chartRenders, renderOverview, requests, settle } from '../test-support';
 
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
@@ -233,4 +234,165 @@ it.each([
   await settle();
   expect(line().queryAllByRole('status')).toHaveLength(0);
   expect(screen.queryAllByText(/^선택 미적용/)).not.toHaveLength(0);
+});
+
+const motionStep = '&moduleType=PM&drillMotion=Chuck';
+const savedRange = '&trendRange=09-20/09-20';
+const hiddenPairs = (state: { apHidden?: { pairs: Pair[] } } | null): Pair[] => state?.apHidden?.pairs ?? [];
+const historyPairs = () => [...new URLSearchParams(location.search), ...hiddenPairs(history.state)].sort();
+const pathUp = () => fireEvent.click(screen.getByRole('button', { name: 'Motion: Chuck' }));
+const chooseModule = (id: string) => fireEvent.click(within(screen.getByRole('tree')).getByText(id, { exact: true }));
+
+it.each(['saved', 'direct'] as const)('writes the complete %s range in the breadcrumb history push', async source => {
+  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+  await renderOverview(step + (source === 'saved' ? savedRange : ''), respond);
+  if (source === 'direct') {
+    act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
+      .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+    expect(line().getByText(/61회차/)).toBeTruthy();
+  }
+  const before = historyPairs();
+  const departure = location.href;
+  const push = vi.spyOn(history, 'pushState');
+  const replace = vi.spyOn(history, 'replaceState');
+  pathUp();
+  await settle();
+  const expected = new URLSearchParams(before);
+  expected.delete('drillModule');
+  expected.set('trend', 'PM1/Chuck');
+  expected.set('trendRange', '09-20/09-20');
+  expect(push).toHaveBeenCalledTimes(1);
+  const [state, , href] = push.mock.calls[0]!;
+  expect([...new URL(String(href), location.origin).searchParams, ...hiddenPairs(state)].sort()).toEqual([...expected].sort());
+  // The kernel can stamp the departing entry for its navigation guard. It must never rewrite either entry's page keys.
+  for (const [departureState, , departureUrl] of replace.mock.calls) {
+    const url = new URL(String(departureUrl), location.origin);
+    expect(url.href).toBe(departure);
+    expect([...url.searchParams, ...hiddenPairs(departureState)].sort()).toEqual(before);
+  }
+  expect(historyPairs()).toEqual([...expected].sort());
+});
+
+it('restores the complete unfiltered Motion entry after drilling and dragging under StrictMode', async () => {
+  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+  await renderOverview(motionStep, respond, { strict: true });
+  const motion = historyPairs();
+  chooseModule('PM1');
+  await waitFor(() => expect(line().getByText(/82회차/)).toBeTruthy());
+  const module = historyPairs();
+  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
+    .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+  expect(line().getByText(/61회차/)).toBeTruthy();
+  const push = vi.spyOn(history, 'pushState');
+  const replace = vi.spyOn(history, 'replaceState');
+  act(() => history.back());
+  await waitFor(() => expect(line().getByText('회차를 보려면 Module과 Motion을 고르세요.')).toBeTruthy());
+  expect(historyPairs()).toEqual(motion);
+  act(() => history.forward());
+  await waitFor(() => expect(line().getByText(/82회차/)).toBeTruthy());
+  expect(historyPairs()).toEqual(module);
+  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it('restores both complete Module entries when the range text is identical', async () => {
+  function RestoreSecondModule() {
+    const { setPage } = usePlatform();
+    return <>
+      <button onClick={() => setPage({ drillModule: 'PM2', trend: 'PM2/Chuck', row: second })}>Open second module</button>
+      <button onClick={() => setPage({ trendRange: '09-20/09-20' }, { replace: true })}>Set second range</button>
+    </>;
+  }
+  await renderOverview(step + savedRange + `&row=${first}&trend=PM1/Chuck`, respond, { children: <RestoreSecondModule /> });
+  const pm1 = historyPairs();
+  fireEvent.click(screen.getByRole('button', { name: 'Open second module' }));
+  await waitFor(() => expect(new URLSearchParams(location.search).get('drillModule')).toBe('PM2'));
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Set second range' }));
+  await settle();
+  const pm2 = historyPairs();
+  expect(new Map(pm2).get('trendRange')).toBe('09-20/09-20');
+  const push = vi.spyOn(history, 'pushState');
+  const replace = vi.spyOn(history, 'replaceState');
+  act(() => history.back());
+  await screen.findByRole('button', { name: 'Module: PM1' });
+  expect(historyPairs()).toEqual(pm1);
+  act(() => history.forward());
+  await screen.findByRole('button', { name: 'Module: PM2' });
+  expect(historyPairs()).toEqual(pm2);
+  expect(line().queryByText(/추세 대상이 바뀌어/)).toBeNull();
+  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it.each(['too_large', 'error'] as const)('blocks source reads on a %s trend and retries the trend before resolving the range', async failure => {
+  let ready = false;
+  await renderOverview(step + savedRange, request => {
+    if (request.endpoint !== 'hwTime.runs' || ready) return respond(request);
+    if (failure === 'error') return Promise.reject(new Error('synthetic trend transport failure'));
+    return { ...answer(request), outcome: failure, data: null };
+  });
+  expect(line().queryByText(/82회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
+  expect(line().getByText(/회차 수를 불러올 수 없습니다/)).toBeTruthy();
+  expect(distribution().queryByTestId('hw-motion-distribution')).toBeNull();
+  open();
+  const outcome = failure === 'too_large' ? '조회 범위가 너무 큽니다' : '데이터를 불러오지 못했습니다';
+  expect(await table().findByText(outcome)).toBeTruthy();
+  expect(runRequests()).toHaveLength(0);
+  const reads = requests.filter(request => request.endpoint === 'hwTime.runs').length;
+  ready = true;
+  fireEvent.click(table().getByRole('button', { name: '다시 시도' }));
+  expect(await table().findByText(/61건 ·/)).toBeTruthy();
+  expect(requests.filter(request => request.endpoint === 'hwTime.runs')).toHaveLength(reads + 1);
+  expect(runRequests()).toHaveLength(1);
+  expect(runRequests()[0]?.params).toMatchObject({ fromDate: end, toDate: end });
+});
+
+it('explains a successful absence and reads the full period only after projection settles', async () => {
+  await renderOverview(step + '&trendRange=09-01/09-02', respond);
+  expect(line().getByText(/82회차/)).toBeTruthy();
+  expect(line().getByText(/현재 추세에 선택한 구간이 없어/)).toBeTruthy();
+  open();
+  expect(await table().findByText(/82건 ·/)).toBeTruthy();
+  expect(runRequests()).toHaveLength(1);
+  expect(runRequests()[0]?.params).not.toHaveProperty('fromDate');
+  expect(runRequests()[0]?.params).not.toHaveProperty('toDate');
+});
+
+it('keeps a settled trend read without a response in the failed projection state', () => {
+  const refetch = vi.fn();
+  const store = createMotionRangeSelection();
+  function Probe() {
+    const trendDates = useTrendRangeDates({ status: 'done', response: null, missing: [], completedAt: null, refetch });
+    const { failure } = useMotionRangeSelection({ store, brush: { from: '09-20', to: '09-20' }, trendDates,
+      clearBrush: vi.fn(), distributionLinked: true, toggleDistributionLink: vi.fn() });
+    return <button onClick={failure?.refetch}>{failure ? 'Retry trend' : 'No projection failure'}</button>;
+  }
+  render(<Probe />);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry trend' }));
+  expect(refetch).toHaveBeenCalledOnce();
+});
+
+it('exits trend failure when the saved range is cleared and leaves a detached distribution available', async () => {
+  await renderOverview(step + savedRange + '&distributionLink=detached', request => request.endpoint === 'hwTime.runs'
+    ? { ...answer(request), outcome: 'forbidden', data: null } : respond(request));
+  expect(histogram()[0]?.count).toBe(82);
+  open();
+  expect(await table().findByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy();
+  expect(runRequests()).toHaveLength(0);
+  fireEvent.click(line().getByRole('button', { name: '구간 지우기' }));
+  expect(await table().findByText(/82건 ·/)).toBeTruthy();
+  expect(runRequests()[0]?.params).not.toHaveProperty('fromDate');
+});
+
+it('shows the explicit range-drop notice once and clears it for both history arrivals', async () => {
+  await renderOverview(step + savedRange, respond);
+  chooseModule('PM2');
+  expect(await line().findByText(/추세 대상이 바뀌어/)).toBeTruthy();
+  act(() => history.back());
+  await screen.findByRole('button', { name: 'Module: PM1' });
+  expect(line().queryByText(/추세 대상이 바뀌어/)).toBeNull();
+  act(() => history.forward());
+  await screen.findByRole('button', { name: 'Module: PM2' });
+  expect(line().queryByText(/추세 대상이 바뀌어/)).toBeNull();
 });

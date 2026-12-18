@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { formatNumber, formatPeriod } from '@ap/contracts';
 import { useI18n, useMessages, useQueryContext } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../messages';
+import { HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../messages';
 import type { MotionDateRange } from './motionRangeData';
 import { useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
 import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
@@ -50,8 +50,9 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget, 
 }) {
   const m = useMessages(R);
   const { lang, t } = useI18n();
+  const rangeMessages = useMessages(HW_TIME_RANGE_MESSAGES);
   const reasonId = useId();
-  const { range, dragUpdate, runs, equipment: count, loading, result } = useMotionPopulation(query, link);
+  const { range, dragUpdate, runs, equipment: count, loading, failure, result } = useMotionPopulation(query, link);
   const period = useRunPeriod(range, date);
   const selected = equipment.join(', ');
   const equipmentText = selected || (count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) }));
@@ -61,12 +62,13 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget, 
   const missing = missingEquipment || (count !== undefined && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
   const dragging = !!dragUpdate;
   const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
-  const showDroppedRange = useSettledLine(requestedRange && !range && !loading, dragging);
+  const showDroppedRange = useSettledLine(requestedRange && !range && !loading && !failure, dragging);
   const showMissing = useSettledLine(missing, dragging);
   return <section aria-label={m('selection')} className="shrink-0 px-2">
     <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
       <span aria-live="polite" className="min-w-0 truncate" title={summary}>{summary}</span>
       <Button variant="secondary" size="toolbar" disabled={!link} aria-describedby={link ? undefined : reasonId} onClick={onOpen}>{m('open')}</Button>
+      {failure && link && <Button variant="secondary" size="toolbar" onClick={() => { link.store.setLocal(null); link.clearBrush(); }}>{rangeMessages('rangeClear')}</Button>}
       {!link && <span id={reasonId}>{m(targetExcluded ? 'targetExcluded' : 'needTarget')}</span>}
     </div>
     {showChangedTarget && <p role="status" className="t-caption text-text-secondary">{m('changedTarget')}</p>}

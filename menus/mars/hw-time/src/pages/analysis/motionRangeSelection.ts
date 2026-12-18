@@ -1,23 +1,28 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import type { MenuQueryState } from '@ap/kernel';
-import type { HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
+import { analysisSelectionParam, type MenuQueryState } from '@ap/kernel';
+import type { HwTimeModuleType, HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
+import { TREND_RANGE_OUTPUT } from '../../panels';
+import { resolveTrendTarget } from '../../shared/hierarchy';
 import type { MotionDateRange } from './motionRangeData';
 import { trendDateKeys } from './runTrendData';
 
 export type TrendQuery = MenuQueryState<HwTimeRunQueryParams, HwTimeRuns>;
-type TrendDates = { kind: 'pending' | 'failed' | 'none' }
+type TrendDates = { kind: 'pending' | 'none' }
+  | { kind: 'failed'; response: TrendQuery['response']; refetch: TrendQuery['refetch'] }
   | { kind: 'ready'; source: HwTimeRuns['daily']; labels: ReadonlyMap<string, string> };
 
 export function useTrendRangeDates(query: TrendQuery): TrendDates {
+  const { status, refetch } = query;
   const response = query.showingPrevious ? null : query.response;
   const source = response?.outcome === 'ok' ? response.data?.daily : undefined;
   return useMemo(() => {
-    if (!response && (query.status === 'loading' || query.status === 'refreshing')) return { kind: 'pending' };
-    if (response && response.outcome !== 'ok' && response.outcome !== 'empty') return { kind: 'failed' };
+    const failed = response ? response.outcome !== 'ok' && response.outcome !== 'empty' : status === 'done';
+    if ((!response && status !== 'done') || (failed && status === 'refreshing')) return { kind: 'pending' };
+    if (failed) return { kind: 'failed', response, refetch };
     if (!source?.length) return { kind: 'none' };
     const { dates, dayKey } = trendDateKeys(source);
     return { kind: 'ready', source, labels: new Map(dates.map(date => [dayKey(date), date])) };
-  }, [query.status, response, source]);
+  }, [status, response, source, refetch]);
 }
 
 type RangeSnapshot = {
@@ -56,6 +61,36 @@ export function createMotionRangeSelection() {
   };
 }
 
+export function motionRangeDrillPatch(types: readonly HwTimeModuleType[],
+  next: { type: string | null; motion: string | null; module: string | null },
+  current: {
+    target: string | null;
+    resolved: ReturnType<typeof resolveTrendTarget>;
+    brush: string | null;
+    snapshot: RangeSnapshot;
+    dates: TrendDates;
+  },
+) {
+  const { target, resolved, brush, snapshot: { local, projected }, dates } = current;
+  const { type, motion, module } = next;
+  const carriesTarget = target && resolved && (!type || resolved.type.id === type) && (!motion || resolved.motionId === motion)
+    && (!module || resolved.moduleId === module) && resolveTrendTarget(types, target, type)?.type.id === resolved.type.id;
+  let range: ReturnType<typeof analysisSelectionParam> | null = null;
+  if (carriesTarget) {
+    const labels = dates.kind === 'ready' ? (projected?.source === dates.source ? projected.labels : dates.labels) : undefined;
+    if (local && labels) {
+      const keys = new Map([...labels].map(([key, date]) => [date, key]));
+      const from = keys.get(local.from), to = keys.get(local.to);
+      if (from && to) range = analysisSelectionParam({ shape: 'range', from, to });
+    }
+    range ??= brush;
+  }
+  return {
+    page: { trend: range && !module ? target : null, [TREND_RANGE_OUTPUT.key]: range },
+    dropped: !!(local || brush) && !range,
+  };
+}
+
 export type MotionRangeLink = {
   store: ReturnType<typeof createMotionRangeSelection>;
   brush: MotionDateRange | null;
@@ -67,13 +102,15 @@ export type MotionRangeLink = {
 
 export function useMotionRangeSelection(link?: MotionRangeLink) {
   const { local, dragUpdate, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  if (!link?.brush || local) return { range: local, dragUpdate, waiting: false };
+  if (!link?.brush) return { range: local, dragUpdate, waiting: false, failure: null };
   const { brush, trendDates: dates } = link;
-  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending' };
+  if (dates.kind === 'failed') return { range: null, dragUpdate: undefined, waiting: false, failure: dates };
+  if (local) return { range: local, dragUpdate, waiting: false, failure: null };
+  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', failure: null };
   const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
   const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
   const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false };
+  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, failure: null };
 }
 
 const fallbackSubscribe = () => () => {};

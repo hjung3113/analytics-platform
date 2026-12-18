@@ -14,7 +14,15 @@ export type DrillTrailStep = DrillLevelState & { value: string };
 /** First value after an empty step, or a basis without a step value (06 §6.4 format errors). */
 export type DrillInvalid = DrillTrailStep;
 
-type DrillEntryOptions = { basis: string | undefined };
+type DrillBasisOptions = { basis?: string | undefined };
+
+export type DrillNavigationOptions = {
+  /** Extra declared page keys in the drill write. Drill level and basis keys are reserved. */
+  page?: Parameters<MenuPlatform['setPage']>[0];
+  /** Runs once when the write reaches the address (see setPage). */
+  onWritten?: () => void;
+};
+type DrillEntryOptions = DrillBasisOptions & DrillNavigationOptions;
 
 export type DrillState = {
   levels: DrillLevelState[];
@@ -31,10 +39,10 @@ export type DrillState = {
    */
   enter: (key: string, value: string, options?: DrillEntryOptions) => void;
   /** Keep the first `n` steps and clear the rest (push, `drill.resetKeys` cleared too when a step changes). `n === 0` is the summary. */
-  goTo: (n: number) => void;
+  goTo: (n: number, options?: DrillNavigationOptions) => void;
 };
 
-function drillEntryPatch(levels: readonly DrillLevel[], page: readonly Pair[], key: string, value: string, options?: DrillEntryOptions) {
+function drillEntryPatch(levels: readonly DrillLevel[], page: readonly Pair[], key: string, value: string, options?: DrillBasisOptions) {
   const index = levels.findIndex(level => level.key === key);
   if (index < 0) throw new Error(`drill enter "${key}" is not a declared level`);
   if (levels.slice(0, index).some(level => !page.find(([name]) => name === level.key)?.[1])) {
@@ -54,7 +62,7 @@ function drillEntryPatch(levels: readonly DrillLevel[], page: readonly Pair[], k
 }
 
 /** The page pairs that entering this drill would write, including basis and reset keys, without navigating. */
-export function drillEntryPage({ route, page }: Pick<MenuPlatform, 'route' | 'page'>, key: string, value: string, options?: DrillEntryOptions): Pair[] {
+export function drillEntryPage({ route, page }: Pick<MenuPlatform, 'route' | 'page'>, key: string, value: string, options?: DrillBasisOptions): Pair[] {
   const menu = route?.menu;
   const patch = dropDrillResetKeys(menu, page, drillEntryPatch(menu?.drill?.levels ?? [], page, key, value, options));
   return [
@@ -103,18 +111,25 @@ export function useDrill(): DrillState {
     return { key, label, value: gap.value, ...(valueLabel === undefined ? {} : { valueLabel }) };
   }, [declared, page, levels]);
 
-  const enter = useCallback<DrillState['enter']>((key, value, options) => {
-    const patch = drillEntryPatch(declared ?? [], page, key, value, options);
-    setPage(patch, drillLevelChanged(route?.menu, page, patch) ? { focus: 'drill' } : undefined);
+  const write = useCallback((patch: Record<string, string | null>, options?: DrillNavigationOptions) => {
+    const { page: extra, onWritten } = options ?? {};
+    const reserved = extra && (declared ?? []).flatMap(drillLevelKeys).find(key => Object.hasOwn(extra, key));
+    if (reserved !== undefined) throw new Error(`drill page key "${reserved}" is reserved`);
+    const focus = drillLevelChanged(route?.menu, page, patch) ? 'drill' : undefined;
+    setPage(extra ? { ...patch, ...extra } : patch, focus || onWritten ? { ...(focus && { focus }), ...(onWritten && { onWritten }) } : undefined);
   }, [declared, page, route, setPage]);
 
-  const goTo = useCallback((n: number) => {
+  const enter = useCallback<DrillState['enter']>((key, value, options) => {
+    write(drillEntryPatch(declared ?? [], page, key, value, options), options);
+  }, [declared, page, write]);
+
+  const goTo = useCallback<DrillState['goTo']>((n, options) => {
     const list = declared ?? [];
     if (!Number.isInteger(n) || n < 0 || n > list.length) throw new Error(`drill goTo ${n} is outside 0..${list.length}`);
     const patch = Object.create(null) as Record<string, string | null>;
     for (const key of list.slice(n).flatMap(drillLevelKeys)) patch[key] = null;
-    setPage(patch, drillLevelChanged(route?.menu, page, patch) ? { focus: 'drill' } : undefined);
-  }, [declared, page, route, setPage]);
+    write(patch, options);
+  }, [declared, write]);
 
   return { levels, depth, trail, invalid, rejectedBasis: screen?.rejectedBasis ?? null, enter, goTo };
 }

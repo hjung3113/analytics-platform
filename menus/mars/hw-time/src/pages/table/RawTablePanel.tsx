@@ -108,7 +108,7 @@ const NO_SERIES: readonly string[] = [];
 const FOCUS_RULE = [{ key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
-export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table', onOpenFocus }: PageProps & {
+export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table', onOpenFocus, onDrill }: PageProps & {
   linked?: boolean;
   equipment?: readonly string[];
   highlightedRowIds?: readonly string[];
@@ -118,6 +118,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   addressFocusOwner?: 'table' | 'workspace';
   /** Told on each row open when the workspace renders the drawer, so a repeated open of the same row registers it again (#3662). */
   onOpenFocus?: () => void;
+  /** The analysis workspace owns the range and writes it with the destination drill. */
+  onDrill?: (id: string) => void;
 }) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
@@ -195,9 +197,13 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     const selectedMotion = pageParam('drillMotion');
     const motion = selectedMotion && modulesForMotion(type, selectedMotion).includes(value) ? selectedMotion : null;
     // A Module needs a Motion now: first open its type when no compatible Motion has been chosen.
+    if (onDrill) {
+      onDrill(motion ? `${typeId}/${motion}/${value}` : typeId);
+      return;
+    }
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
-  }, [filter, pageParam, responseType, setPage]);
+  }, [filter, onDrill, pageParam, responseType, setPage]);
   const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;

@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
-import { ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
-import { formatNumber } from '@ap/contracts';
-import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
-import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
+import { AlertTriangle, ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
+import { formatNumber, readQueryRecovery } from '@ap/contracts';
+import { errorGuidance, useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
+import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
 import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
 import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
@@ -78,21 +78,21 @@ type MotionDaysParams = HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION
 export type MotionDaysQuery = MenuQueryState<MotionDaysParams, HwTimeMotionDays>;
 
 export function useMotionPopulation(query: MotionDaysQuery, link?: MotionRangeLink) {
-  const { range, dragUpdate, waiting } = useMotionRangeSelection(link);
+  const { range, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
   const response = useMemo(() => {
     const reply = query.response;
     if (reply?.outcome !== 'ok' || isHwTimeMotionDays(reply.data)) return reply;
     return { ...reply, outcome: 'error' as const, data: null, message: 'contract_violation: invalid HW Time motionDays' };
   }, [query.response]);
   const loading = waiting || query.showingPrevious || query.status === 'loading' || query.status === 'refreshing';
-  const data = !loading && response?.outcome === 'ok' ? response.data : null;
+  const data = !loading && !failure && response?.outcome === 'ok' ? response.data : null;
   const full = useMemo(() => data ? summarizeMotionRange(data, null) : undefined, [data]);
   const { from, to } = range ?? {};
   const result = useMemo(() => from && to && data ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
   return {
-    range, dragUpdate, response: loading ? null : response, loading, data, full, result,
-    runs: result?.runs ?? (response?.outcome === 'empty' && !loading ? 0 : undefined),
-    equipment: result?.rows.length ?? (response?.outcome === 'empty' && !loading ? 0 : undefined),
+    range, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
+    runs: result?.runs ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
+    equipment: result?.rows.length ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
   };
 }
 
@@ -104,7 +104,8 @@ export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
-  const { response, loading, data, result, full, dragUpdate } = useMotionPopulation(query, link);
+  const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, link);
+  if (failure) return <MotionRangeFailure failure={failure} />;
   if (loading) return <LoadingBlock />;
   if (!response) return <QueryView fill compact query={query}>{() => null}</QueryView>;
   return <OutcomeView compact response={response} onRetry={query.refetch}>{() => {
@@ -115,6 +116,24 @@ export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
       case EQUIPMENT: return <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />;
     }
   }}</OutcomeView>;
+}
+
+export function MotionRangeFailure({ failure: { response, refetch } }: {
+  failure: NonNullable<ReturnType<typeof useMotionRangeSelection>['failure']>;
+}) {
+  const { t } = useI18n();
+  const retry = <Button type="button" size="sm" variant="secondary" onClick={refetch}>{t('retry')}</Button>;
+  if (!response) return <StateMessage compact tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />}
+    title={t('stateError')} action={retry} />;
+  const recovery = readQueryRecovery(response.recovery);
+  const guidance = errorGuidance(response.message);
+  const retryInOutcome = (response.outcome === 'error' || response.outcome === 'timeout') && recovery?.retryable === true
+    && recovery.maxHours === undefined && !recovery.affectedEquipmentIds && !recovery.authorizedEquipmentIds
+    && !guidance.blocked && guidance.label !== 'sharedOutcomeCannotAggregate';
+  return <>
+    <OutcomeView compact response={response} onRetry={refetch}>{() => null}</OutcomeView>
+    {!retryInOutcome && <div className="px-3 pb-3">{retry}</div>}
+  </>;
 }
 
 type Summary = ReturnType<typeof summarizeMotionRange>;
