@@ -153,6 +153,8 @@ export type ScatterPoint = {
 };
 export type ScatterSpec = ChartReferenceOptions & {
   kind: 'scatter'; points: ScatterPoint[]; xUnit: string; xLabel: string; yLabel: string;
+  /** Display text for a non-null y reading, without its unit. Coordinates, bounds, status and CSV stay raw. */
+  valueFormat?: (v: number) => string;
   selectedId?: string | null;
   /** Opt-in calmer dense scatter; table, CSV and summary remain unchanged. */
   density?: 'default' | 'quiet';

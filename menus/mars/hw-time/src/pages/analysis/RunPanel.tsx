@@ -6,6 +6,7 @@ import { parseAnalysisSelection, useAnalysisSelectionOutput, useI18n, useMessage
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { HW_TIME_UNIT, type HtmJudgement, type HwTimeRunObservation, type HwTimeRuns } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
+import { formatSeconds } from '../../shared/format';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { trendFrameTargets, useFrameMarks } from '../../shared/useFrameMarks';
 import { applyRunPanelFilters, changeRunPanelFilters, runPanelFilterFields, validatePanelFilters } from './runPanelFilters';
@@ -121,6 +122,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   // Out-of-bound points only carry a status (same rule as the bar pieces): a neutral `판정 불가` on every point would drown the emphasis.
   const scatter: ScatterSpec = {
     kind: 'scatter', density: 'quiet', xUnit: '', xLabel: axisLabel, yLabel: settings.value === 'motion' ? m('motionTime') : m('moduleTime'),
+    valueFormat: value => formatSeconds(value, lang),
     groups: projected.scatter.groups,
     points: projected.scatter.points.map(point => ({ id: point.id, label: point.label, x: null, y: point.y, group: point.group, category: point.category,
       status: htmEmphasisStatus(point.status) })),
