@@ -261,6 +261,29 @@ it.each([
   }
 });
 
+it.each(['point basis menu', 'next analysis'] as const)('keeps the address when an offered basis becomes unavailable before activation from the %s', async entry => {
+  let row: string | null = 'r1';
+  const onWritten = vi.fn();
+  mount({ withReset: true, keepRow: true, layout: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: () => ({ page: { row }, onWritten }) },
+  } });
+  await screen.findByRole('img');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  const restricted = screen.getByRole(entry === 'point basis menu' ? 'menuitemradio' : 'menuitem', { name: 'Restricted' });
+  const push = vi.spyOn(window.history, 'pushState');
+  const before = location.href;
+  row = null;
+  fireEvent.click(restricted);
+  expect(location.href).toBe(before);
+  expect(push).not.toHaveBeenCalled();
+  expect(onWritten).not.toHaveBeenCalled();
+  expect(screen.getByText(/나누기 기준을 사용할 수 없어/)).toBeInTheDocument();
+});
+
 it('calls normal point activation for a next level without bases', async () => {
   const { onActivate } = mount({ withBases: false });
   await screen.findByRole('img');

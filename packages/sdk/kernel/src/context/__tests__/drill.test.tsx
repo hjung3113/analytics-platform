@@ -321,6 +321,22 @@ describe('alternative drill bases', () => {
     expect(drill!.rejectedBasis).toBeNull();
   });
 
+  it('refuses an unavailable basis without writing the address and reports it until the next move', () => {
+    mountBases(from);
+    const push = vi.spyOn(window.history, 'pushState');
+    vi.mocked(window.history.replaceState).mockClear();
+    const onWritten = vi.fn();
+    act(() => { drill!.enter('drillStgroup', 'B', { basis: 'denied', page: { row: 'r2' }, onWritten }); });
+    expect(url()).toBe(from);
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.replaceState).not.toHaveBeenCalled();
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup' });
+    act(() => { drill!.enter('drillStgroup', 'B', { basis: 'other' }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(drill!.rejectedBasis).toBeNull();
+  });
+
   it('recovers the first rejected basis before reporting a later orphan basis', () => {
     mountBases(`${path}?v=1&drillRoom=PHOTO&roomBasis=denied&groupBasis=alt`);
     expect(url()).toBe(`${path}?v=1`);
@@ -439,6 +455,13 @@ describe('drill.resetKeys (06 §6.4)', () => {
     expect(url()).toBe('/mars/rows?v=1&row=r1&drillRoom=PHOTO&sort=name');
     act(() => { host!.setPage({ drillRoom: 'ETCH' }); });
     expect(url()).toBe('/mars/rows?v=1&sort=name&drillRoom=ETCH');
+  });
+
+  it('reads only the enumerable keys of a patch', () => {
+    const start = '/mars/rows?v=1&drillRoom=PHOTO&row=r1';
+    mount(start);
+    act(() => { host!.setPage(Object.defineProperty({ sort: 'name' }, 'drillRoom', { value: 'ETCH' })); });
+    expect(url()).toBe(`${start}&sort=name`);
   });
 
   it('a menu without resetKeys keeps unrelated keys on a drill step', () => {
