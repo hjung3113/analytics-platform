@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
 import { EQUIPMENT } from '@ap/mock-server';
+import type { HwTimeBoundHistoryEvent } from '../endpoints';
 import { hasModuleType } from './moduleTypes';
-import { htmBounds } from './htm';
 import { equipmentDays, hwTimeNewPanelMock } from './newPanels';
 import { overviewRuns } from './overview';
 const context = { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' };
@@ -31,20 +31,38 @@ describe('new panel server data', () => {
     const endpoint = hwTimeNewPanelMock.find(endpoint => endpoint.spec.id === 'hwTime.boundHistory')!;
     const lks = EQUIPMENT.filter(item => hasModuleType(item.equipmentId, 'LK')).slice(0, 1);
     expect(endpoint.handle({ equipment: lks, params: { moduleType: 'LK' }, context, actor: 'engineer' })).toMatchObject([
-      { id: 'synthetic-htm-bound-retired-0', action: 'update', actor: 'synthetic-engineer', actorName: { ko: '합성 작업자', en: 'Synthetic engineer' }, target: { scopeId: 'MEM', type: 'htm-bound', id: 'LK/LK1/Pump' }, changes: { upper: ['4.7', '4.4'], lower: ['2.1', '2.2'] }, htm: { maker: lks[0]!.maker, model: lks[0]!.model, module: 'LK1', motion: 'Pump' } },
-      { id: 'synthetic-htm-bound-change-0', changes: { upper: ['4.4', '4'], lower: ['2.2', '2.4'] } },
+      { at: '2026-09-19T00:00:00Z', action: 'update', actor: 'synthetic-engineer', actorName: { ko: '합성 작업자', en: 'Synthetic engineer' }, target: { scopeId: 'MEM', type: 'htm-bound', id: 'LK/LK1/Pump' }, changes: { upper: ['4.7', '4.4'], lower: ['2.1', '2.2'] }, htm: { maker: lks[0]!.maker, model: lks[0]!.model, module: 'LK1', motion: 'Pump' } },
+      { at: '2026-09-25T23:59:59Z', changes: { upper: ['4.4', '4'], lower: ['2.2', '2.4'] } },
     ]);
   });
   it.each(['Pump', 'Vent'])('ends the %s history on the bound the judgements apply', motion => {
     const endpoint = hwTimeNewPanelMock.find(endpoint => endpoint.spec.id === 'hwTime.boundHistory')!;
     const lks = EQUIPMENT.filter(item => hasModuleType(item.equipmentId, 'LK')).slice(0, 1);
-    const applied = htmBounds('LK', motion)!;
-    const events = endpoint.handle({ equipment: lks, params: { moduleType: 'LK', drillModule: 'LK1', drillMotion: motion }, context, actor: 'engineer' }) as { at: string; changes: Record<string, [string | null, string | null]> }[];
+    const params = { moduleType: 'LK', drillModule: 'LK1', drillMotion: motion };
+    const runs = overviewRuns(lks.map(item => item.equipmentId), params, context, { sample: false });
+    expect(runs.total).toBeGreaterThan(0);
+    const [applied] = runs.bounds;
+    const events = endpoint.handle({ equipment: lks, params, context, actor: 'engineer' }) as HwTimeBoundHistoryEvent[];
     const latest = [...events].sort((a, b) => b.at.localeCompare(a.at))[0]!;
-    expect(latest.changes.upper![1]).toBe(String(applied.upper));
-    expect(latest.changes.lower![1]).toBe(String(applied.lower));
-    expect(Date.parse(latest.at)).toBeGreaterThanOrEqual(Date.parse(`${context.from}Z`));
-    expect(Date.parse(latest.at)).toBeLessThan(Date.parse(`${context.to}Z`));
+    expect(latest.changes?.upper?.[1]).toBe(String(applied!.upper));
+    expect(latest.changes?.lower?.[1]).toBe(String(applied!.lower));
+  });
+  it.each([
+    ['MEM', '2026-09-19T15:00:00Z'],
+    ['XIA', '2026-09-19T16:00:00Z'],
+  ])('keeps only the current transition at the inclusive start of a one-second period in %s', (site, at) => {
+    const endpoint = hwTimeNewPanelMock.find(endpoint => endpoint.spec.id === 'hwTime.boundHistory')!;
+    const item = EQUIPMENT.find(item => item.site === site && hasModuleType(item.equipmentId, 'LK'))!;
+    const narrow = { ...context, scopeId: site, from: '2026-09-20T00:00:00', to: '2026-09-20T00:00:01' };
+    expect(endpoint.handle({ equipment: [item], params: { moduleType: 'LK' }, context: narrow, actor: 'engineer' })).toMatchObject([
+      { at, changes: { upper: ['4.4', '4'], lower: ['2.2', '2.4'] } },
+    ]);
+  });
+  it('returns no history for an absent Module–Motion pair', () => {
+    const endpoint = hwTimeNewPanelMock.find(endpoint => endpoint.spec.id === 'hwTime.boundHistory')!;
+    const pms = EQUIPMENT.filter(item => hasModuleType(item.equipmentId, 'PM')).slice(0, 1);
+    const data = endpoint.handle({ equipment: pms, params: { moduleType: 'PM', drillModule: 'PM4', drillMotion: 'Vent' }, context, actor: 'engineer' });
+    expect(endpoint.isEmpty?.(data)).toBe(true);
   });
   it('gives an unjudged type a history that ends without a bound', () => {
     const endpoint = hwTimeNewPanelMock.find(endpoint => endpoint.spec.id === 'hwTime.boundHistory')!;

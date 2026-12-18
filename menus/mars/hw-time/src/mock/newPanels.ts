@@ -1,7 +1,7 @@
 import { applicableMotionsFor, equipmentWithType, hasModuleMotion, hasModuleType, MOCK_MODULE_TYPES } from './moduleTypes';
 import { parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
-import { hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimePanelParams } from '../endpoints';
+import { hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimeHtmKey, type HwTimePanelParams } from '../endpoints';
 import { htmBounds, rollUp } from './htm';
 import { overviewRuns } from './overview';
 import { overviewEquipmentIds } from './syntheticEquipment';
@@ -33,40 +33,52 @@ export function equipmentDays(equipment: readonly Equipment[], params: HwTimePan
     return { equipmentId, date, judgement: rollUp(value, judgements) };
   }) };
 }
-/**
- * Mock history lives behind the same permission/Scope/Context endpoint gate as the other panels. It follows the bound
- * `judge` applies to the same Motion: one event per Maker + Model of the population, newest at the start of the query
- * period, the one before it a week earlier with the retired values. Synthetic values have no PPID·Recipe split.
- */
+const SECOND_MS = 1_000;
+const WEEK_MS = 7 * 24 * 3600 * SECOND_MS;
+// Synthetic world clocks: KR-WALL (MEM, FDRY) and CN-XIA (XIA). Scope resolution keeps the equipment in one Site.
+const FIXTURE_OFFSET_MS = new Map([['MEM', 9 * 3600 * SECOND_MS], ['FDRY', 9 * 3600 * SECOND_MS], ['XIA', 8 * 3600 * SECOND_MS]]);
+
+/** The mock makes an in-period transition to the bound used by the selected Motion in the same resolved population. */
 function history(equipment: readonly Equipment[], params: HwTimePanelParams, context: GlobalContext): HwTimeBoundHistoryEvent[] {
-  const ids = overviewEquipmentIds(equipment);
+  const site = equipment[0]?.site;
+  if (site === undefined) return [];
   const type = params.moduleType ? MOCK_MODULE_TYPES.find(type => type.id === params.moduleType)
-    : MOCK_MODULE_TYPES.find(type => equipmentWithType(ids, type.id).length > 0);
+    : MOCK_MODULE_TYPES.find(type => equipment.some(item => hasModuleType(item.equipmentId, type.id)));
   if (!type) return [];
-  const motion = params.drillMotion ?? (params.drillModule ? applicableMotionsFor(type, params.drillModule)[0] : type.motions[0])!;
-  const module = params.drillModule ?? type.modules.find(id => hasModuleMotion(type.id, id, motion))!;
+  const motion = params.drillMotion ?? (params.drillModule ? applicableMotionsFor(type, params.drillModule)[0] : type.motions[0]);
+  if (motion === undefined) return [];
+  const module = params.drillModule ?? type.modules.find(id => hasModuleMotion(type.id, id, motion));
+  if (module === undefined || !hasModuleMotion(type.id, module, motion)) return [];
+
+  const offset = FIXTURE_OFFSET_MS.get(site);
+  if (offset === undefined) throw new Error(`No synthetic audit clock for ${site}`);
+  const from = parseDateTime(context.from!, 'from').getTime();
+  const current = parseDateTime(context.to!, 'to').getTime() - SECOND_MS;
+  if (current < from) return [];
+  const prior = Math.max(from, current - WEEK_MS);
+  const instant = (wallClock: number) => `${new Date(wallClock - offset).toISOString().slice(0, 19)}Z`;
+
   const bounds = htmBounds(type.id, motion);
-  const shift = (value: number, by: number) => Number((value + by).toFixed(2));
-  const retired = bounds ? { upper: shift(bounds.upper, 0.4), lower: shift(bounds.lower, -0.2) } : null;
-  const older = retired ? { upper: shift(retired.upper, 0.3), lower: shift(retired.lower, -0.1) } : null;
-  const at = parseDateTime(context.from!, 'from').getTime();
-  const instant = (offset: number) => `${new Date(at - offset).toISOString().slice(0, 19)}Z`;
+  const shift = (value: number, by: number) => String(Number((value + by).toFixed(2)));
+  const retired = bounds && { upper: shift(bounds.upper, 0.4), lower: shift(bounds.lower, -0.2) };
+  const older = bounds && { upper: shift(bounds.upper, 0.7), lower: shift(bounds.lower, -0.3) };
+  const transition = (before: typeof retired, after: typeof retired): HwTimeBoundHistoryEvent['changes'] => ({
+    upper: [before?.upper ?? null, after?.upper ?? null], lower: [before?.lower ?? null, after?.lower ?? null],
+  });
+  const latest = bounds && { upper: String(bounds.upper), lower: String(bounds.lower) };
   const target = { type: 'htm-bound', id: [type.id, module, motion].join('/'), scopeId: context.scopeId };
-  const text = (value: string | number | null): string | null => value === null ? null : String(value);
-  const pair = (before: string | number | null, after: string | number | null): [string | null, string | null] => [text(before), text(after)];
-  const changes = bounds
-    ? { upper: pair(retired!.upper, bounds.upper), lower: pair(retired!.lower, bounds.lower) }
-    : { upper: pair(null, null), lower: pair(null, null) };
   const actor = { actor: 'synthetic-engineer', source: 'user' as const, actorName: { ko: '합성 작업자', en: 'Synthetic engineer' } };
-  const models = new Map<string, { maker: string; model: string; module: string; motion: string }>();
-  for (const item of equipment) {
-    if (hasModuleType(item.equipmentId, type.id)) models.set(`${item.maker}/${item.model}`, { maker: item.maker, model: item.model, module, motion });
+  const models = new Map<string, HwTimeHtmKey>();
+  for (const { equipmentId, maker, model } of equipment) {
+    if (hasModuleType(equipmentId, type.id)) models.set(JSON.stringify([maker, model]), { maker, model, module, motion });
   }
-  return [...models.values()].flatMap((htm, index) => [
-    { id: `synthetic-htm-bound-retired-${index}`, at: instant(7 * 24 * 3600_000), action: 'update' as const, ...actor, target, htm,
-      changes: older ? { upper: pair(older.upper, retired!.upper), lower: pair(older.lower, retired!.lower) } : changes },
-    { id: `synthetic-htm-bound-change-${index}`, at: instant(0), action: 'update' as const, ...actor, target, htm, changes },
-  ]);
+  return [...models.values()].flatMap(htm => {
+    const id = [site, type.id, htm.maker, htm.model, module, motion].map(encodeURIComponent).join('/');
+    const base = { action: 'update' as const, ...actor, target, htm };
+    const event = { ...base, id: `synthetic-htm-bound-change/${id}`, at: instant(current), changes: transition(retired, latest) };
+    if (prior === current) return [event];
+    return [{ ...base, id: `synthetic-htm-bound-retired/${id}`, at: instant(prior), changes: transition(older, retired) }, event];
+  });
 }
 export const hwTimeNewPanelMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(hwTimeOverview.equipmentDays, { validate: ({ params }) => validate(params),

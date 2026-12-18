@@ -6,7 +6,6 @@ import { HTM_STATUSES, HW_TIME_UNIT, hwTimeOverview, verdictCodec, type HtmStatu
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import { DISTRIBUTION_LINK_KEY } from '../../shared/workbenchAddress';
-import type { HwTimeHtmKey } from '../../endpoints';
 import type { FilterExclusion, HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { heatmapVerdict, hiddenMatrixPopulation, paretoItems, VERDICT_CATEGORIES, verdictCounts } from './newPanelData';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice } from './PanelNotice';
@@ -79,15 +78,6 @@ export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, ma
           valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setDate(next === date ? null : next) } }} />}</QueryView>}
   </div>;
 }
-/** The HTM key of the history's bounds: shown only when the reply carries it; PPID and Recipe only when the bound has them. */
-function HtmKeys({ keys }: { keys: readonly HwTimeHtmKey[] }) {
-  const m = useMessages(N);
-  const unique = [...new Set(keys.map(key => [key.maker, key.model, key.module, key.motion, key.ppid, key.recipe].filter(value => value != null).join(' · ')))];
-  if (!unique.length) return null;
-  return <ul aria-label={m('htmKey')} className="t-mono mb-3 space-y-1 text-xs">
-    {unique.map(key => <li key={key}>{key}</li>)}
-  </ul>;
-}
 export function BoundHistoryPanel({ input }: { input: HwTimePanelParams }) {
   const m = useMessages(N);
   const { lang } = useI18n();
@@ -97,7 +87,14 @@ export function BoundHistoryPanel({ input }: { input: HwTimePanelParams }) {
     const number = Number(value);
     return Number.isFinite(number) ? `${formatSeconds(number, lang)} ${HW_TIME_UNIT[lang]}` : String(value);
   };
-  return <QueryView fill query={query}>{events => events.length === 0 ? <EmptyPanelNotice /> : <section aria-label={m('syntheticHistory')}><HtmKeys keys={events.flatMap(event => event.htm ? [event.htm] : [])} /><AuditTimeline events={events}
+  return <QueryView fill query={query}>{events => events.length === 0 ? <EmptyPanelNotice /> : <section aria-label={m('syntheticHistory')}><AuditTimeline events={events}
+    renderRowMetadata={({ htm }) => {
+      if (!htm) return null;
+      const parts = [htm.maker, htm.model, htm.module, htm.motion];
+      if (htm.ppid != null) parts.push(`PPID: ${htm.ppid}`);
+      if (htm.recipe != null) parts.push(`Recipe: ${htm.recipe}`);
+      return <span className="t-mono wrap-anywhere">{`${m('htmKey')}: ${parts.join(' · ')}`}</span>;
+    }}
     fields={{ upper: { label: O.upper, format: seconds }, lower: { label: O.lower, format: seconds } }}
     actorName={actor => { const name = events.find(event => event.actor === actor && event.actorName)?.actorName; return name ? formatText(name, lang) : undefined; }} /></section>}</QueryView>;
 }
