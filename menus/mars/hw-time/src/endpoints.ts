@@ -224,7 +224,7 @@ export type HwTimeMatrix = {
   cells: HwTimeMatrixCell[]; limits: { maxRows: number };
 };
 export type HwTimeMotionStats = { rows: { motion: string; judgement: HtmJudgement }[] };
-/** Run timestamps support panel period narrowing only; scatter x is categorical. Daily records use wall-clock day start. */
+/** Run timestamps are source wall-clock values used for display and period narrowing. Daily records use wall-clock day start. */
 export type HwTimeRunObservation = {
   id: string; equipmentId: string; moduleId: string; motion: string; at: string; seconds: number;
   judgement: HtmJudgement;

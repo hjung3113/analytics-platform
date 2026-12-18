@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, cleanup, screen, fireEvent, act } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
 import { scatterData } from '../analysisChartKinds';
@@ -152,6 +152,50 @@ describe('scatter categories (#2332)', () => {
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Check');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); expect(screen.getByRole('table')).toHaveTextContent('상한');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' })); fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' })); expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['상태', '하한', '상한']), expect.arrayContaining([expect.arrayContaining(['◆ Check · Inspect'])]));
+  });
+});
+
+describe.each(['categorical', 'numeric'] as const)('%s scatter with the same timestamp on two points', mode => {
+  const timestamp = '2026-09-20 23:15:07';
+  const ids = ['run-0', 'run-1'];
+  const categorical = mode === 'categorical';
+  const pointDetail = categorical ? `${timestamp} · PM1 · 하한: 3 s · 상한: 4 s` : timestamp;
+
+  async function showRunTable() {
+    const spec: ScatterSpec = {
+      ...plain,
+      xLabel: 'Module',
+      xUnit: 'index',
+      points: ids.map(id => ({ id, label: timestamp, category: 'PM1', x: 1, y: 3.5, group: 'g' })),
+      xCategories: categorical ? { order: ['PM1'], bounds: new Map([['PM1', { lower: 3, upper: 4 }]]) } : undefined,
+    };
+    render(<I18nProvider><AnalysisChart chartId="simultaneous-runs" title="Runs" unit="s" spec={spec} /></I18nProvider>);
+    await screen.findByRole('img');
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    return ids.map(id => within(screen.getByRole('row', { name: new RegExp(`^${id} `) })));
+  }
+
+  it('includes each ID in its checkbox name without changing the ID, Name or value cells', async () => {
+    const rows = await showRunTable();
+    for (const [i, id] of ids.entries()) {
+      const row = itemAt(rows, i);
+      expect(row.getAllByRole('cell').slice(0, -1).map(cell => cell.textContent)).toEqual([
+        id, timestamp, 'G', categorical ? 'PM1' : '1 index', '3.5 s', ...(categorical ? ['3', '4'] : []),
+      ]);
+      expect(row.getByRole('checkbox')).toHaveAccessibleName(`선택 ${id} · ${pointDetail}`);
+    }
+  });
+
+  it('identifies the selected run in each single-point summary', async () => {
+    const rows = await showRunTable();
+    const summary = screen.getByRole('region', { name: '선택 요약' });
+    for (const [i, id] of ids.entries()) {
+      const checkbox = itemAt(rows, i).getByRole('checkbox');
+      fireEvent.click(checkbox);
+      expect(checkbox).toBeChecked();
+      expect(summary).toHaveTextContent(`${id} · ${pointDetail} · 1개 선택`);
+      fireEvent.click(checkbox);
+    }
   });
 });
 
