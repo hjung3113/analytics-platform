@@ -62,6 +62,8 @@ check_port() {
 database_for() {
   local suffix=$1
   [[ "$suffix" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail 'database name suffix must use letters, digits, underscore, or hyphen' 2
+  # The template env (env.verify.template, written by `up`) is never a reset target: no other command may take its name.
+  [[ "$suffix" != template ]] || fail "'template' is reserved for the template environment file (verify-db.sh up)" 2
   DB_NAME=platform_$suffix
   [[ "$DB_NAME" == platform_* ]] || fail 'refusing database name outside the platform_ prefix' 2
 }
@@ -80,49 +82,104 @@ assert_container_port() {
 
 # The two grant lines for one freshly created issue database (#4382, scripts/db/test-db-guard.mjs). Generated
 # through the shared CLI, resolved from this script so neither the invocation directory nor VERIFY_DB_ROOT
-# moves it. On failure its own text is printed: it names the problem, never a connection string.
+# moves it. Only stdout is used and it must be exactly the two lines for this target: nothing else the generator
+# prints is ever written into a file that a shell sources. Its stderr is shown only when it fails; that text names
+# the problem, never a connection string.
 issue_db_grant() {
-  local guard="$SCRIPT_DIR/../../scripts/db/test-db-guard.mjs" lines
+  local guard="$SCRIPT_DIR/../../scripts/db/test-db-guard.mjs" lines diagnosis
+  local grant_flag=TEST_DB_ALLOW_RESET grant_target=TEST_DB_RESET_TARGET
   [[ -f "$guard" ]] || fail "missing $guard; cannot authorize $1 for a test reset" 2
-  if ! lines=$(node "$guard" grant "$DB_HOST" "$DB_PORT" "$1" 2>&1); then
+  diagnosis=$(mktemp) || fail 'could not create a temporary file' 2
+  if ! lines=$(node "$guard" grant "$DB_HOST" "$DB_PORT" "$1" 2>"$diagnosis"); then
+    lines=$(cat "$diagnosis")
+    rm -f "$diagnosis"
     fail "could not generate the reset grant for $1 on $DB_HOST:$DB_PORT; no database was created (test-db-guard.mjs: ${lines:-no diagnosis})" 2
   fi
-  [[ -n "$lines" ]] || fail "test-db-guard.mjs grant printed nothing for $1; no database was created" 2
+  rm -f "$diagnosis"
+  [[ "$lines" == "$grant_flag=1"$'\n'"$grant_target=$DB_HOST:$DB_PORT/$1" ]] ||
+    fail "test-db-guard.mjs grant did not print exactly the two grant lines for $1 on $DB_HOST:$DB_PORT; no database was created" 2
   printf '%s\n' "$lines"
 }
 
-# $3 is the grant from issue_db_grant, only for a database create_db just created. The template written by `up`
-# gets none: it is never a reset target. The source .env may carry a copied or stale grant or dev override
-# (a developer's own run); those lines are dropped so they can never authorize the generated file.
-write_env_file() {
-  local suffix=$1 db=$2 grant_lines=${3:-} destination
-  destination=$WAVE_STATE/env.verify.$suffix
-  [[ -f "$ROOT/$FEATURE_OPS/.env" ]] || fail "$FEATURE_OPS/.env is required to generate $destination" 2
-  python3 - "$ROOT/$FEATURE_OPS/.env" "$destination" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines" <<'PY'
+# The ordinary .env is read as data, never evaluated: one `KEY=value` or `export KEY=value` per line. A value is
+# unquoted (letters, digits and _ @ % + = : , . / -), 'single-quoted' (anything but a newline) or "double-quoted"
+# without $, a backtick or a backslash. Blank lines and comments pass through. Anything else — a multi-key export,
+# command or variable expansion, a trailing command — stops the command before any database is created, naming the
+# key only. The protected keys (database URLs, the reset grant, the dev override and the repeat-run option) are
+# dropped wherever they appear: the generated issue env authorizes exactly its own database and resets by default.
+# $1 = check (validate only) | write <destination> <database> <grant lines>
+env_from_dotenv() {
+  local mode=$1 source=$ROOT/$FEATURE_OPS/.env
+  [[ -f "$source" ]] || fail "$FEATURE_OPS/.env is required to generate a test environment file" 2
+  shift
+  python3 - "$mode" "$source" "$@" <<'PY'
 import pathlib
 import re
 import sys
 
-source, destination, database, host, port, grant = sys.argv[1:]
-lines = pathlib.Path(source).read_text(encoding="utf-8").splitlines()
-key_line = re.compile(
-    r"^\s*(?:export\s+)?(?:DATABASE_URL(?:_MIGRATE)?|TEST_DB_ALLOW_RESET|TEST_DB_RESET_TARGET|PLATFORM_API_ALLOW_DEV_DB)\s*="
-)
-kept = [line for line in lines if not key_line.match(line)]
+mode, source, *rest = sys.argv[1:]
+PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "TEST_DB_ALLOW_RESET", "TEST_DB_RESET_TARGET",
+             "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET"}
+ASSIGNMENT = re.compile(r"""\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)""")
+UNQUOTED = re.compile(r"[A-Za-z0-9_@%+=:,./-]*")
+
+
+def unsupported(number, key):
+    print(
+        f"unsupported line {number} in {source} (key {key}): env files here hold plain data only — "
+        "KEY=value, export KEY=value, with an unquoted, 'single-quoted' or \"double-quoted\" value without "
+        "$, a backtick or a backslash. One key per line; no commands or expansion.",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
+kept = []
+for number, line in enumerate(pathlib.Path(source).read_text(encoding="utf-8").splitlines(), start=1):
+    if line.strip() == "" or line.lstrip().startswith("#"):
+        kept.append(line)
+        continue
+    match = ASSIGNMENT.match(line)
+    if not match:
+        unsupported(number, "?")
+    key, value = match.group(1), match.group(2)
+    if value[:1] in ("'", '"'):
+        closing = value.find(value[0], 1)
+        if closing < 0 or value[closing + 1 :].strip() != "":
+            unsupported(number, key)
+        if value[0] == '"' and re.search(r"[$`\\]", value[1:closing]):
+            unsupported(number, key)
+    elif not UNQUOTED.fullmatch(value):
+        unsupported(number, key)
+    if key not in PROTECTED:
+        kept.append(line)
+
+if mode == "check":
+    raise SystemExit(0)
+destination, database, host, port, grant = rest
 kept.extend([
     f"DATABASE_URL=postgres://platform_app:platform_app@{host}:{port}/{database}",
     f"DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@{host}:{port}/{database}",
+    # Already checked by issue_db_grant to be exactly the two grant lines for this database (#4382). The wrapper
+    # and the bootstrap check the grant again.
+    grant,
 ])
-# The env file names one throwaway database on the shared verify container: it authorizes its own target
-# (#4382, scripts/db/test-db-guard.mjs). The wrapper and the bootstrap check the grant again.
-kept.extend(line for line in grant.splitlines() if line)
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(kept) + "\n", encoding="utf-8")
 target.chmod(0o600)
 PY
   local code=$?
-  [[ "$code" == 0 ]] || fail "could not write environment file: $destination" "$code"
+  [[ "$code" == 0 ]] || fail "could not build the test environment from $FEATURE_OPS/.env" "$code"
+}
+
+# $3 is the grant from issue_db_grant, only for a database create_db just created. The template written by `up`
+# gets none: it is never a reset target. The ordinary .env is read by env_from_dotenv (data only, protected keys
+# dropped), so a copied or stale grant there can never authorize a generated file.
+write_env_file() {
+  local suffix=$1 db=$2 grant_lines=${3:-} destination
+  destination=$WAVE_STATE/env.verify.$suffix
+  env_from_dotenv write "$destination" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
   printf 'Environment: %s\n' "$destination"
 }
 
@@ -293,6 +350,9 @@ create_db() {
   check_port
   require_state
   database_for "$suffix"
+  # Before CREATE DATABASE: an ordinary .env that cannot be read as data, or a target that cannot be authorized,
+  # must not leave a database behind to drop.
+  env_from_dotenv check
   local owner
   owner=$(db_owner "$DB_NAME") || fail "could not inspect database $DB_NAME" 1
   [[ -z "$owner" ]] || fail "database already exists: $DB_NAME" 1

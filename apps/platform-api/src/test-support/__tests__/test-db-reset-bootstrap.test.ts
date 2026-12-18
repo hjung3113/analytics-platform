@@ -56,18 +56,27 @@ export function createDb() {
   );
   writeFileSync(
     join(dir, 'seed.mock.ts'),
-    `import { appendFileSync } from 'node:fs';
+    `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 export async function runSeed() {
-  appendFileSync(${JSON.stringify(join(markers, 'seed'))}, 'seed\\n');
+  // The database statements seen when the seed starts: the harness checks the truncate came first.
+  const db = ${JSON.stringify(join(markers, 'db'))};
+  appendFileSync(${JSON.stringify(join(markers, 'seed'))}, 'seed\\n' + (existsSync(db) ? readFileSync(db, 'utf8') : 'no-db\\n'));
+  // A seed that fails once per marker: the next run in the same process finds the marker and succeeds.
+  const failed = ${JSON.stringify(join(markers, 'seed-failed'))};
+  if (process.env.TESTHARNESS_SEED_FAILS === '1' && !existsSync(failed)) {
+    writeFileSync(failed, 'once');
+    throw new Error('synthetic seed failure');
+  }
 }
 `,
   );
   writeFileSync(
     join(dir, 'probe.case.ts'),
-    render(`import { appendFileSync } from 'node:fs';
+    render(`import { appendFileSync, existsSync } from 'node:fs';
 import { it } from '{{VITEST}}';
 it('suite write', () => {
-  appendFileSync(${JSON.stringify(join(markers, 'suite'))}, 'write\\n');
+  // Whether the seed had run when the suite started.
+  appendFileSync(${JSON.stringify(join(markers, 'suite'))}, 'write\\n' + (existsSync(${JSON.stringify(join(markers, 'seed'))}) ? 'seeded\\n' : 'unseeded\\n'));
 });
 `),
   );
@@ -84,13 +93,13 @@ afterAll(() => {
 
 // The real platform config, so a wiring regression in it (a dropped globalSetup or per-file gate, a changed
 // include) is caught here; only the test location and the two database-boundary mocks are added.
-function writeConfig(): void {
+function writeConfig(projectEnv?: Record<string, string>): void {
   writeFileSync(
     join(dir, 'vitest.config.ts'),
     `import real from ${JSON.stringify(join(backendRoot, 'vitest.config.ts'))};
 export default {
   ...real,
-  test: { ...real.test, dir: ${JSON.stringify(dir)}, include: ['**/*.case.ts'] },
+  test: { ...real.test, dir: ${JSON.stringify(dir)}, include: ['**/*.case.ts'], env: ${JSON.stringify(projectEnv ?? {})} },
   plugins: [
     {
       name: 'test-db-reset-bootstrap-mocks',
@@ -182,8 +191,21 @@ describe('direct Vitest run with a database target (#4382)', () => {
     const run = vitest(['run'], { ...FULL, ...GRANT, ...extra });
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(reached()).toEqual(expected);
-    // The harness really observes the reset: a truncate must have crossed the database boundary.
-    if ('db' in expected) expect(dbStatements().some((statement) => statement.startsWith('truncate table'))).toBe(true);
+  });
+
+  it('authorized disposable target: truncate crosses the database boundary before the seed, and the seed before the suite', () => {
+    writeConfig();
+    const run = vitest(['run'], { ...FULL, ...GRANT });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(reached()).toEqual(['db', 'seed', 'suite']);
+    const statements = dbStatements();
+    const truncateAt = statements.findIndex((statement) => statement.startsWith('truncate table'));
+    expect(truncateAt, statements.join('\n')).toBeGreaterThan(-1);
+    // Everything the database saw before the truncate was the read-only selection.
+    expect(statements.slice(0, truncateAt).every((statement) => statement.startsWith('select '))).toBe(true);
+    // The seed started after the truncate reached the database, and the suite after the seed.
+    expect(readFileSync(join(markers, 'seed'), 'utf8')).toContain('truncate table');
+    expect(readFileSync(join(markers, 'suite'), 'utf8')).toContain('seeded');
   });
 });
 
@@ -207,14 +229,19 @@ const ran = (result) =>
       : ['refused:' + module.errors().map((error) => String(error.code ?? error.name)).join(',')],
   );
 const errors = () => vitest.state.getUnhandledErrors().map((error) => String(error.code ?? error.name));
-try {
-  const first = await vitest.start();
-  const firstRun = [...ran(first), ...errors()];
-  const rerun = await vitest.rerunFiles([${JSON.stringify(join(dir, 'probe.case.ts'))}]);
-  writeFileSync(${JSON.stringify(join(markers, 'watch'))}, JSON.stringify({ firstRun, rerun: [...ran(rerun), ...errors()] }));
-} finally {
-  await vitest.close();
-}
+// A throwing global setup rejects start() itself; the rerun below is what the watch clients do next.
+const first = await vitest.start().then(
+  (result) => ({ result, error: null }),
+  (error) => ({ result: null, error }),
+);
+const firstRun = [
+  ...(first.result ? ran(first.result) : []),
+  ...(first.error ? ['start-error:' + (first.error instanceof Error ? first.error.name : 'Error')] : []),
+  ...errors(),
+];
+const rerun = await vitest.rerunFiles([${JSON.stringify(join(dir, 'probe.case.ts'))}]);
+writeFileSync(${JSON.stringify(join(markers, 'watch'))}, JSON.stringify({ firstRun, rerun: [...ran(rerun), ...errors()] }));
+await vitest.close();
 `,
   );
   const run = spawnSync(process.execPath, [script], {
@@ -251,6 +278,33 @@ describe('direct Vitest watch with an unauthorized target (#4382)', () => {
     expect(result.firstRun).toMatch(/partial-env/);
     expect(result.rerun).toMatch(/refused:/);
     expect(result.rerun).not.toMatch(/ran:/);
+    expect(reached()).toEqual([]);
+  }, 180_000);
+
+  // Vitest keeps the loaded global setup and skips it on a rerun. A first run whose reset happened but whose seed
+  // threw leaves no prepared database, so the rerun must refuse every suite instead of writing onto it.
+  it('refuses the rerun after a seed failure on the authorized target', () => {
+    writeConfig();
+    const result = watchRerun({ ...FULL, ...GRANT, TESTHARNESS_SEED_FAILS: '1' });
+    // The seed error surfaces as an unhandled error of the first run; no suite ran in it.
+    expect(result.firstRun).toMatch(/(^| )Error/);
+    expect(result.firstRun).not.toMatch(/ran:/);
+    expect(result.rerun).toMatch(/refused:.*setup-incomplete/);
+    expect(result.rerun).not.toMatch(/ran:/);
+    // The reset ran and the seed started before it threw; nothing of the suite did.
+    expect(reached()).toEqual(['db', 'seed', 'seed-failed']);
+  }, 180_000);
+
+  // A user-owned Vitest project can put the database variables and the grant into `test.env`. Vitest overlays that
+  // into its workers, while the config and the global setup read the process environment: a worker would then see
+  // an authorized database that no reset or seed prepared, with files scheduled as if none was set.
+  it('refuses a database configured in the Vitest project env only', () => {
+    writeConfig({ ...FULL, ...GRANT });
+    const run = vitest(['run'], {});
+    expect(run.status).not.toBe(0);
+    expect(run.stdout + run.stderr).toMatch(/no completed reset and seed/);
+    expect(run.stdout + run.stderr).toContain('process environment');
+    expect(run.stdout + run.stderr).not.toContain(SECRET);
     expect(reached()).toEqual([]);
   }, 180_000);
 });

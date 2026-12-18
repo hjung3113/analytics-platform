@@ -20,8 +20,9 @@
 //
 // Boundary of the policy in `test-db-guard.ts` (#4382): the reset authorizes the environment itself before it
 // opens a connection, whatever caller reached it, and only truncates the database the grant named as
-// DATABASE_URL_MIGRATE. The grant covers the truncate CASCADE below as a whole, including rows in tables that
-// reference a truncated one; only PRESERVED_SCHEMAS and PRESERVED_TABLES stay untouched.
+// DATABASE_URL_MIGRATE. The grant covers the truncate CASCADE below as a whole. PRESERVED_SCHEMAS and
+// PRESERVED_TABLES only keep those names out of the direct selection: CASCADE still follows foreign keys, so
+// a preserved table that references a truncated one is emptied as well.
 
 import { createDb } from '../db/client.js';
 import { authorizeTestDbReset, TestDbRefusedError } from './test-db-guard.js';

@@ -3,6 +3,8 @@
 // `test-db-reset-bootstrap.test.ts`, the shell ones in ops/platform-api/scripts/test-integration.test.mjs and
 // scripts/db/test-db-guard.test.mjs.
 
+import { createRequire } from 'node:module';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { authorizeTestDbReset, TestDbRefusedError } from '../test-db-guard.js';
@@ -199,6 +201,67 @@ describe('test database reset policy (#4382)', () => {
   it('ignores an inherited PLATFORM_API_ALLOW_DEV_DB=1 on a disposable target', async () => {
     const refusal = await refusalOf({ ...AUTHORIZED, PLATFORM_API_ALLOW_DEV_DB: '1' });
     expect(refusal.code).toBe('authorized');
+  });
+});
+
+// The pinned pg client reads the URL its own way (pg-connection-string, then pg's ConnectionParameters for what
+// the URL leaves out). The policy must authorize only inputs where both read the same host, port and database, and
+// refuse the rest before any comparison. Parsing only: ConnectionParameters builds a config and never connects.
+const pgRequire = createRequire(createRequire(import.meta.url).resolve('pg/package.json'));
+const PgConnectionParameters = pgRequire('./lib/connection-parameters.js') as new (config: {
+  connectionString: string;
+}) => { host: string; port: number; database: string };
+
+/** `[host, port, database]` as the pinned pg client would connect for this URL under the current PG* environment. */
+function pgTarget(input: string): string[] {
+  const { host, port, database } = new PgConnectionParameters({ connectionString: input });
+  return [host, String(port), database];
+}
+
+const PG_DEFAULT = 'postgres://role:synthetic-password-value@db.invalid/platform_synthetic';
+describe.each(['DATABASE_URL', 'DATABASE_URL_MIGRATE'] as const)('policy vs. the pinned pg client: %s (#4382)', (name) => {
+  const pgport = process.env.PGPORT;
+
+  afterEach(() => {
+    if (pgport === undefined) delete process.env.PGPORT;
+    else process.env.PGPORT = pgport;
+  });
+
+  const withUrl = (input: string): Vars => ({ ...FULL, ...GRANT, [name]: input });
+
+  it.each([
+    ['a plain URL', 'postgres://role:synthetic-password-value@db.invalid:5439/platform_synthetic', '5439', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a percent-encoded password', 'postgres://role:synthetic%40thetic%3Apw@db.invalid:5439/platform_synthetic', '5439', ['db.invalid', '5439', 'platform_synthetic']],
+    ['an SSL mode', 'postgres://role:synthetic-password-value@db.invalid:5439/platform_synthetic?sslmode=disable', '5439', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a URL without a port under PGPORT', PG_DEFAULT, '5439', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a URL without a port at the pg default', PG_DEFAULT, '', ['db.invalid', '5432', 'platform_synthetic']],
+  ])('accepts %s and authorizes the target pg connects to', async (_label, input, port, asPgReadsIt) => {
+    process.env.PGPORT = port;
+    const vars = { ...withUrl(input), PGPORT: port };
+    const target = `db.invalid:${port || '5432'}/platform_synthetic`;
+    const both = { ...vars, TEST_DB_RESET_TARGET: target, DATABASE_URL: input, DATABASE_URL_MIGRATE: input };
+    expect(await authorizeTestDbReset(both)).toEqual({ mode: 'authorized', target });
+    expect(pgTarget(input)).toEqual(asPgReadsIt);
+  });
+
+  it.each([
+    // The blocker: pg re-encodes a URL that carries a raw space and keeps the database escape literal.
+    ['a raw space beside a percent-encoded database', 'postgres://role:synthetic password@db.invalid:5439/platform%5Fsynthetic', ['db.invalid', '5439', 'platform%5Fsynthetic']],
+    ['a percent-encoded database', 'postgres://role:synthetic@db.invalid:5439/platform%5Fsynthetic', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a raw space in the credential', 'postgres://role:synthetic password@db.invalid:5439/platform_synthetic', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a malformed percent escape', 'postgres://role:synthetic%zz@db.invalid:5439/platform_synthetic', ['db.invalid', '5439', 'platform_synthetic']],
+    ['a newline in the password', 'postgres://role:synthetic\npassword@db.invalid:5439/platform_synthetic', ['db.invalid', '5439', 'platform_synthetic']],
+    // pg decodes the host itself and falls back to localhost for an empty one.
+    ['a percent-encoded host', 'postgres://role:synthetic@db%2Einvalid:5439/platform_synthetic', ['db.invalid', '5439', 'platform_synthetic']],
+    ['an empty host', 'postgres://role:synthetic@/platform_synthetic', ['localhost', '5439', 'platform_synthetic']],
+  ])('refuses %s, an input pg reads or re-encodes its own way', async (_label, input, asPgReadsIt) => {
+    process.env.PGPORT = '5439';
+    const refusal = await refusalOf({ ...withUrl(input), PGPORT: '5439' });
+    expect(refusal.code).toBe('url-unusable');
+    expect(refusal.message).not.toContain(input);
+    // The pinned client accepts each one. Whether it reads the same target or not, only the policy's plain-input
+    // subset makes that certain without following its re-encoding.
+    expect(pgTarget(input)).toEqual(asPgReadsIt);
   });
 });
 

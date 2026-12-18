@@ -40,6 +40,22 @@ const DEV_DATABASE = 'platform';
 // The port is written plainly: `05439` is refused rather than read as 5439.
 const TARGET_SHAPE = /^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):((?!0)[0-9]{1,5})\/([A-Za-z0-9_-]+)$/;
 
+// The plain subset both readers agree on. The policy reads the URL with the WHATWG parser and decodeURIComponent;
+// the pinned pg client (pg-connection-string 2.14.1) re-encodes a URL that has a raw space or a malformed escape,
+// decodes the host itself and reads the database with decodeURI, so the two can name different databases. A URL is
+// therefore judged only in this shape, where pg receives it unchanged and has nothing left to decode differently:
+//   <scheme>://<user>[:<password>]@<host>[:(<digits>)]/<database>[?<query>]
+// - no whitespace or control character anywhere, and every `%` the start of a complete escape;
+// - user and password: anything but a raw '/', '?', '#', '@', space or control character (so `@`, `/`, `?` and
+//   `#` in a credential are percent-encoded, e.g. `%40`), and the password is never compared, returned or logged;
+// - host: letters, digits, '.' and '-'; port: plain digits or absent (then PGPORT, else 5432);
+// - database: letters, digits, '_' and '-', written plainly — the grant names it the same way;
+// - query: no '#', and parsePgTarget then allows only sslmode, sslrootcert, sslcert and sslkey, once each.
+const PLAIN_URL =
+  /^[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]*@[A-Za-z0-9.-]+(?::[0-9]{0,5})?\/[A-Za-z0-9_-]+(?:\?[^\s#]*)?$/;
+const hasControl = /[\s\p{Cc}]/u;
+const hasLoosePercent = /%(?![0-9A-Fa-f]{2})/;
+
 export class TestDbRefusedError extends Error {
   constructor(code, hint) {
     super(hint);
@@ -56,7 +72,7 @@ const HINTS = {
   'not-authorized': `Refusing to reset or write a database: ${GRANT_FLAG}=1 is not set. It is a run-scoped decision for one disposable target, never a default.`,
   'grant-malformed': `${GRANT_TARGET} must be <host>:<port>/<database> and name the one disposable database the run may reset.`,
   'url-unusable':
-    'is not a plain, explicit PostgreSQL URL. Expected postgres://<user>:<password>@<host>[:<port>]/<database> with at most sslmode, sslrootcert, sslcert and sslkey as query parameters; host, port, user and database overrides in the URL or PG* defaults are not accepted.',
+    'is not a plain, explicit PostgreSQL URL. Expected postgres://<user>:<password>@<host>[:<port>]/<database> with a plain host and database, no whitespace, and at most sslmode, sslrootcert, sslcert and sslkey as query parameters. A missing port is PGPORT, else 5432; host, port, user and database overrides in the URL and other PG* defaults are not accepted.',
   'target-mismatch':
     'does not resolve to the authorized target: the effective host, port and database must all equal TEST_DB_RESET_TARGET.',
   'dev-port': `Refusing port ${DEV_PORT} (the development database). Point the run at a throwaway database; a person who means to truncate the local development data sets PLATFORM_API_ALLOW_DEV_DB=1 as well.`,
@@ -72,9 +88,13 @@ function refuse(code, detail) {
  * user must be there but is neither returned nor logged: a URL username is treated like a credential.
  */
 function effectiveTarget(name, env) {
+  const raw = env[name];
+  if (hasControl.test(raw) || hasLoosePercent.test(raw) || !PLAIN_URL.test(raw)) {
+    refuse('url-unusable', `${name}`);
+  }
   let parsed;
   try {
-    parsed = parsePgTarget(env[name], env);
+    parsed = parsePgTarget(raw, env);
   } catch {
     // The parser's own text may quote the malformed input.
     refuse('url-unusable', `${name}`);

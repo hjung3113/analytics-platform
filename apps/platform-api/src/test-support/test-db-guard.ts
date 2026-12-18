@@ -9,6 +9,18 @@ const DB_ENV = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'];
 
 export type TestDbResetVerdict = { mode: 'unit' } | { mode: 'authorized'; target: string };
 
+/**
+ * Project-provided context (#4382): the authorized target whose reset and seed completed in this run's global
+ * setup. `global-setup.ts` publishes it, `suite-gate.ts` requires it before any database suite is collected.
+ */
+export const PREPARED_KEY = 'test-db-prepared-target';
+
+declare module 'vitest' {
+  interface ProvidedContext {
+    [PREPARED_KEY]: string;
+  }
+}
+
 interface Policy {
   authorizeTestDbReset(env: NodeJS.ProcessEnv): TestDbResetVerdict;
   TestDbRefusedError: new (code: string, message: string) => Error & { code: string };

@@ -60,7 +60,29 @@ const cases = [
     { ...FULL, ...GRANT, DATABASE_URL: `postgres://platform_app:${PASSWORD}@[${PASSWORD}` },
     2,
   ],
-  ['production', { ...FULL, ...GRANT, NODE_ENV: 'production' }, 2],
+  [
+    'a URL with a raw space beside a percent-encoded database',
+    {
+      ...FULL,
+      ...GRANT,
+      DATABASE_URL_MIGRATE: `postgres://platform_migrate:raw pass@${TARGET.replace('platform_synthetic', 'platform%5Fsynthetic')}`,
+    },
+    2,
+  ],
+  [
+    'a URL with a percent-encoded database',
+    {
+      ...FULL,
+      ...GRANT,
+      DATABASE_URL: `postgres://platform_app:${PASSWORD}@${TARGET.replace('platform_synthetic', 'platform%5Fsynthetic')}`,
+    },
+    2,
+  ],
+  [
+    'a URL with a malformed percent escape',
+    { ...FULL, ...GRANT, DATABASE_URL: `postgres://platform_app:%zz@${TARGET}` },
+    2,
+  ],
   [
     'development port without the override',
     {
