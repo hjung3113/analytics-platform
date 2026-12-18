@@ -17,6 +17,8 @@ DB_PORT=5439
 DB_MEMORY=${VERIFY_DB_MEMORY:-2g}
 ADMIN_URL=postgres://postgres:postgres@localhost:5439/postgres
 MODE=unknown
+# Only this invocation's own staged file is ever removed (fail, EXIT trap): an inherited value must not reach them.
+STAGED_ENV=
 
 usage() {
   cat <<'EOF'
@@ -181,17 +183,44 @@ PY
 # create. The template staged by `up` gets none: it is never a reset target. The ordinary .env is read by
 # env_from_dotenv (data only, protected keys dropped), so a copied or stale grant there can never authorize a
 # generated file. The staged file is a unique mktemp file (mode 600 from creation), so parallel invocations
-# cannot overwrite or remove each other's; fail() and the EXIT trap remove one that was not published.
+# cannot overwrite or remove each other's; fail() and the EXIT trap remove one that was not published, and only
+# the file this invocation's own mktemp returned (STAGED_ENV starts empty and is cleared again when mktemp fails).
 stage_env_file() {
   local db=$1 grant_lines=${2:-}
-  STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || fail 'could not create a temporary file' 2
+  STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || { STAGED_ENV=; fail 'could not create a temporary file' 2; }
   env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+}
+
+# The environment is published at exactly $WAVE_STATE/env.verify.<suffix>. An existing regular file is replaced;
+# a directory, a symbolic link or any other non-regular file is refused before any database work (the callers);
+# publication itself checks again (below), because `mv` would otherwise move the staged file into a directory
+# and leave the command to run on an environment that was never published.
+refuse_env_destination() {
+  local destination=$1
+  [[ ! -e "$destination" && ! -L "$destination" || ( -f "$destination" && ! -L "$destination" ) ]] && return 0
+  fail "refusing to publish the test environment to $destination: it exists and is not a regular file" 1
 }
 
 publish_env_file() {
   local suffix=$1 destination
   destination=$WAVE_STATE/env.verify.$suffix
-  mv -f "$STAGED_ENV" "$destination" || fail "could not publish the test environment to $destination" 1
+  # The lstat check refuses what is not a regular file when publication starts; os.replace then publishes the
+  # staged file to this exact path and never into a directory, and fails if a directory stands there at the
+  # rename. A non-regular file that appears between the two is not refused: rename replaces a non-directory.
+  # The reason is not printed: the path above is the only thing named.
+  python3 - "$STAGED_ENV" "$destination" <<'PY' || fail "could not publish the test environment to $destination" 1
+import os
+import stat
+import sys
+
+staged, destination = sys.argv[1], sys.argv[2]
+try:
+    if os.path.lexists(destination) and not stat.S_ISREG(os.lstat(destination).st_mode):
+        raise OSError
+    os.replace(staged, destination)
+except OSError:
+    raise SystemExit(1)
+PY
   STAGED_ENV=
   printf 'Environment: %s\n' "$destination"
 }
@@ -298,6 +327,7 @@ up() {
   # Before any container or database work: an ordinary .env that cannot be read as data must not leave a
   # started server or a provisioned template behind. The staged file is published after the template exists.
   stage_env_file platform
+  refuse_env_destination "$WAVE_STATE/env.verify.template"
   local running owner env_file
   if docker inspect "$CONTAINER" >/dev/null 2>&1; then
     assert_container_port
@@ -379,6 +409,7 @@ create_db() {
   # Staged before CREATE DATABASE: the grant is fixed and the .env snapshot validated, so the published file
   # is exactly what was checked.
   stage_env_file "$DB_NAME" "$grant_lines"
+  refuse_env_destination "$WAVE_STATE/env.verify.$suffix"
   PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"$DB_NAME\" TEMPLATE platform OWNER platform_migrate" || fail "could not create $DB_NAME from template" 1
   publish_env_file "$suffix"
