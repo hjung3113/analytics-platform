@@ -377,16 +377,29 @@ it.each([
   expect([option.yAxis.min({ min: 10, max: 30 }), option.yAxis.max({ min: 10, max: 30 })]).toEqual(expectedY);
 });
 
-it.each(['scatter', 'pareto'] as const)('puts the count before at most three %s labels in both languages', async kind => {
+it.each([
+  {
+    kind: 'scatter',
+    atCapKo: /^0 · Alpha, 1 · Beta, 2 · Gamma · 3개 선택$/,
+    overflowKo: /^5개 선택 · 0 · Alpha, 1 · Beta, 2 · Gamma 외 2개$/,
+    overflowEn: /^5 selected · 0 · Alpha, 1 · Beta, 2 · Gamma \+2 more$/,
+  },
+  {
+    kind: 'pareto',
+    atCapKo: /^Alpha, Beta, Gamma · 3개 선택$/,
+    overflowKo: /^5개 선택 · Alpha, Beta, Gamma 외 2개$/,
+    overflowEn: /^5 selected · Alpha, Beta, Gamma \+2 more$/,
+  },
+])('keeps the exact count and at most three $kind labels in both languages', async ({ kind, atCapKo, overflowKo, overflowEn }) => {
   const items = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'].map((label, i) => ({ id: String(i), label, value: 5 - i, x: i, y: i }));
   mount(kind === 'scatter' ? { ...scatter, points: items } : { kind: 'pareto', items });
   await screen.findByRole('img');
   for (let i = 0; i < 3; i++) click(0, i);
-  expect(selection()).toHaveTextContent(/^Alpha, Beta, Gamma · 3개 선택$/);
+  expect(selection()).toHaveTextContent(atCapKo);
   click(0, 3); click(0, 4);
-  expect(selection()).toHaveTextContent(/^5개 선택 · Alpha, Beta, Gamma 외 2개$/);
+  expect(selection()).toHaveTextContent(overflowKo);
   fireEvent.click(screen.getByRole('button', { name: 'english' }));
-  expect(screen.getByRole('region', { name: 'Selection summary' })).toHaveTextContent(/^5 selected · Alpha, Beta, Gamma \+2 more$/);
+  expect(screen.getByRole('region', { name: 'Selection summary' })).toHaveTextContent(overflowEn);
 });
 
 it.each(['ko', 'en'])('marks an unknown box slot at its category centre and uses the no-data legend swatch in %s', async lang => {
