@@ -71,7 +71,8 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   const groups = [...groupByKey.values()];
   if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
-  const text = (v: number | null, u: string) => v === null ? unknown : `${v} ${u}`;
+  const xText = (v: number | null) => v === null ? unknown : `${v} ${spec.xUnit}`;
+  const yText = (v: number | null) => v === null ? unknown : `${spec.valueFormat?.(v) ?? v} ${unit}`;
   const rows: ChartRow[] = points.map(({ point: p }) => ({
     key: rowKey('scatter', p.id),
     // Selection names must still identify a point when its display label is shared.
@@ -79,7 +80,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     value: p.y,
     drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined,
   }));
-  const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, text(p.x, spec.xUnit), text(p.y, unit)]);
+  const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, xText(p.x), yText(p.y)]);
   const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
   const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
@@ -113,7 +114,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
       return {
         tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
           const point = plotted[p.seriesIndex]?.[p.dataIndex];
-          return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${text(point.x, spec.xUnit)}`, `${spec.yLabel} ${text(point.y, unit)}`];
+          return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
         grid: { top: 32, bottom: 56, left: 48, right: 40, containLabel: true },
         xAxis: { type: 'value', ...axisRange('x'), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },

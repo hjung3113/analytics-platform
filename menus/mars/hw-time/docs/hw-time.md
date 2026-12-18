@@ -85,6 +85,7 @@
   - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다. `hwTime.motionDays`는 같은 조회 조건과 Module·Motion 드릴, 판정(`verdict`), 날짜(`date`)를 적용한 전체 회차를 집계한다. 응답은 전체 기간의 분포 경계·횟수와 기준선, 일별 설비 회차 수·초 합계와 분포 구간별 횟수를 싣는다. 데이터의 크기는 일 수 × (설비 수 + 분포 구간 수)에 비례한다. Scope, 시간 커버리지, 64대 상한 및 초과 응답은 기존 분포 조회와 같다.
   산점도 점의 툴팁과 «표로 보기»의 이름은 해당 회차의 원천 시각(`HwTimeRunObservation.at`)을 표시한다. [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)에 따라 설비 시각의 날짜와 정밀도를 보존한다.
+  회차 시간은 툴팁과 표에서 소수 둘째 자리까지 표시한다. 점 위치, HTM 기준·판정과 CSV에는 원래 값을 쓴다.
   - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 한다.
   - 제안: 역채움, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRuns`·`HwTimeDistribution`
 - **D12** 값 상태: 판정은 정상·상한 초과·하한 미달·판정 불가이고, 판정 불가에는 우선순위 순으로 세 가지 이유(① Recipe 미분리 `recipe-unsplit` ② 기준 없음 `no-criteria` ③ 미측정 `not-measured`, 기준이 있으나 값이 `null`인 경우)가 붙는다. 롤업(`rollUpHtm`)은 값 기반 상태 우선순위로 상태를 고른 뒤, 결과가 판정 불가이면 입력된 판정 불가 사유 중 가장 우선순위가 높은 사유를 따로 고른다(사유가 전혀 없으면 사유 없이 «판정 불가»를 내며, `partial`은 최종 사유가 `not-measured`일 때만 붙는다). 단일 Motion 또는 모든 Motion이 미측정이면 «미측정 — 판정 불가», 일부 Motion만 측정되고 나머지가 미측정이면 `partial: true`로 «일부 미측정 — 판정 불가»를 표시한다. 사유가 서로 다른 판정 불가 항목을 한 묶음·개수로 합치거나 사유 없이 상태만 전달된 경우에는 사유를 붙이지 않고 «판정 불가»만 표시한다. 표(`원본 표`, `HTM 판정 표`)와 추세·산점도(겹쳐 보기·분할 표)는 이 전체/일부 사유 문구를 그대로 표시한다.
