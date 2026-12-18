@@ -25,6 +25,7 @@
 - **Q6** HTM 기준은 언제 누가 바꿨는가.
   - 이유: 판정이 바뀐 이유가 기준 변경일 수 있다.
   - 제안: 역채움, 패널 `boundHistory` 선언에서 읽음
+  - 이력은 고른 Module·Motion과 모집단에 지금 적용된 기준으로 끝나고, 그 기준의 키(Maker·Model·Module·Motion, 해당되면 PPID·Recipe)를 함께 보인다(#4385, 팀장 승인 2026-12-18).
 - **Q7** 판정의 근거가 된 원본 행을 보고 내보낸다.
   - 이유: 차트 결과를 행 단위로 확인하고 밖에서 다시 본다.
   - 제안: 역채움, 패널 `table` 선언에서 읽음
@@ -95,6 +96,12 @@
 - **D14** Recipe/PPID 분할은 자리만 두고 `none` 하나만 연다.
   - 이유: 서버가 Recipe/PPID별 통계를 아직 내지 않는다.
   - 제안: 조건 층 설계 #2336의 분할 예약, `menus/mars/hw-time/src/shared/useHwTimeFilter.ts` `HW_TIME_SPLITS`
+
+- **D16** `hwTime.boundHistory` 서버 계약(#4385): 응답은 `AuditEvent` 배열이고, 사건마다 선택 키 `htm`(구조화된 HTM 기준 키 `maker`·`model`·`module`·`motion`, 기준에 있을 때만 `ppid`·`recipe`)을 실을 수 있다.
+  - `at`이 가장 늦은 사건의 `changes` `to` 값(초, 문자열)은 같은 요청의 Module·Motion·모집단이 판정에 쓰는 기준과 같다. 기준이 없는 Motion은 `to`가 `null`이고, 사건 시각은 조회 기간 안이다.
+  - `htm`은 선택이다. 키를 내지 않는 기존 서버 응답은 그대로 유효하고 화면은 키 줄 없이 행을 보인다. 키가 있으면 패널이 중복을 합쳐 «HTM 기준 키» 목록(Maker · Model · Module · Motion · PPID · Recipe, 있는 값만)으로 보인다. 화면은 `target.id`를 해석하지 않는다.
+  - 합성 데이터: 모집단의 Maker + Model마다 사건을 내고, 조회 시작 시각의 사건이 지금 기준, 7일 전 사건이 이전 기준이다. Recipe/PPID 분할이 없어(D14) `ppid`·`recipe`는 내지 않는다.
+  - 제안: `menus/mars/hw-time/src/endpoints.ts` `HwTimeBoundHistoryEvent`, `menus/mars/hw-time/src/mock/newPanels.ts` `history`, `menus/mars/hw-time/src/pages/analysis/NewPanels.tsx` `BoundHistoryPanel` · check: `menus/mars/hw-time/src/mock/newPanels.test.ts`, `menus/mars/hw-time/src/pages/analysis/BoundHistory.capture.test.tsx`
 
 ## 3. 패널 정의
 

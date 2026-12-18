@@ -251,7 +251,15 @@ export type HwTimeMotionDays = {
   days: { date: string; equipment: { equipmentId: string; count: number; sumSeconds: number }[]; binCounts: number[] }[];
 };
 const distributionParams = { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true } as const;
-export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
+/** HTM key of a bound event (GLOSSARY «HTM»). `ppid` and `recipe` are present only for a bound registered with them. */
+export type HwTimeHtmKey = { maker: string; model: string; module: string; motion: string; ppid?: string | null; recipe?: string | null };
+/**
+ * Newest last is not required; sort by `at`. The newest event's `to` values are the bound the judgements apply
+ * for the requested Motion and population, and its `at` lies in the query period. `changes` values are seconds as
+ * strings; `null` means no bound. `htm` is optional: a server that cannot resolve the key omits it and the row
+ * shows the event alone.
+ */
+export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text; htm?: HwTimeHtmKey };
 export const hwTimeOverview = {
   /**
    * Membership comes from equipment in the applied Scope and Context population, including the
