@@ -9,9 +9,13 @@ const databaseEnv = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'].som
 // takes no cap, so drop it here, where every entry point (the integration script, CI, a bare `vitest run`) passes.
 if (databaseEnv) delete process.env.VITEST_MAX_WORKERS;
 
+// Watch entry points (`pnpm test:watch`, the Vitest IDE extension and UI) rerun without calling a global setup
+// again once it is loaded, so every test file also passes `suite-gate.ts` before it executes on any run or rerun
+// (#4382). The gate is silent and free without a database in the environment.
 export default defineConfig({
   test: {
     environment: 'node',
+    setupFiles: ['./src/test-support/suite-gate.ts'],
     include: ['src/**/*.test.ts'],
     globals: false,
     // Integration suites share a single Postgres (and the migration role's

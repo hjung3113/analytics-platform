@@ -5,10 +5,16 @@
 #
 # DESTRUCTIVE. The vitest globalSetup truncates every product table in
 # DATABASE_URL and re-seeds before the run — that reset is what makes the
-# failure count independent of how many runs came before it (#205). Point
-# DATABASE_URL / DATABASE_URL_MIGRATE at a throwaway database if the contents
-# of the one in `.env` matter to you. A target on port 5434 (the development
-# database) is refused unless PLATFORM_API_ALLOW_DEV_DB=1 is set.
+# failure count independent of how many runs came before it (#205).
+#
+# The target must be authorized for the run (#4382, scripts/db/test-db-guard.mjs):
+#   TEST_DB_ALLOW_RESET=1  TEST_DB_RESET_TARGET=<host>:<port>/<database>
+# Both URLs must resolve to that host, port and database. The issue DB env file
+# (conductor/scripts/verify-db.sh create) carries the grant for its own
+# database; for any other env file export both for the run. The wrapper checks
+# here and the bootstrap checks again, so a reused or overridden URL is refused
+# at either point. Port 5434 (the development database) is refused unless
+# PLATFORM_API_ALLOW_DEV_DB=1 is set as well.
 #
 # Usage:
 #   pnpm --filter @ap/platform-api test:integration
@@ -45,42 +51,18 @@ for var in DATABASE_URL DATABASE_URL_MIGRATE WORKSPACE_ID; do
   fi
 done
 
-# 5434 is the development database (docker-compose.dev.yml), and this run truncates it.
-# Agents and workers must never reach it; a person who means it sets PLATFORM_API_ALLOW_DEV_DB=1.
-for var in DATABASE_URL DATABASE_URL_MIGRATE; do
-  if ! port="$(
-    cd "$backend_dir"
-    node -e '
-      try {
-        const ConnectionParameters = require("pg/lib/connection-parameters");
-        const { port } = new ConnectionParameters({ connectionString: process.env[process.argv[1]] });
-        if (!Number.isInteger(port)) process.exit(1);
-        console.log(port);
-      } catch {
-        process.exit(1);
-      }
-    ' "$var"
-  )"; then
-    echo "test:integration: refusing $var: cannot resolve PostgreSQL port from $env_file" >&2
-    exit 1
-  fi
-  if [ "$port" = "5434" ] && [ "${PLATFORM_API_ALLOW_DEV_DB:-}" != "1" ]; then
-    echo "test:integration: refusing $var on port 5434 (the development database) from $env_file" >&2
-    echo "  point PLATFORM_API_ENV_FILE at a throwaway database, or set PLATFORM_API_ALLOW_DEV_DB=1 to truncate the dev data" >&2
-    exit 1
-  fi
-done
-
-# globalSetup refuses to reset under NODE_ENV=production, but failing here is a
-# clearer error than one thrown from inside vitest's setup phase.
-if [ "${NODE_ENV:-}" = "production" ]; then
-  echo "test:integration: refusing to run with NODE_ENV=production ($env_file)" >&2
-  echo "  this command truncates every product table in DATABASE_URL" >&2
+# The same policy the bootstrap and the reset helper apply (scripts/db/test-db-guard.mjs): the grant must
+# name the effective host, port and database of both URLs. The policy's text names variables and target
+# parts only, never a URL or a password.
+if ! guard_diagnosis="$(node "$ops_root/scripts/db/test-db-guard.mjs" check 2>&1 >/dev/null)"; then
+  echo "test:integration: refusing to run against $env_file" >&2
+  printf '%s\n' "$guard_diagnosis" >&2
+  echo "  a reset needs TEST_DB_ALLOW_RESET=1 and TEST_DB_RESET_TARGET=<host>:<port>/<database> for one disposable database" >&2
   exit 1
 fi
 
-# Strip credentials before echoing the target.
-echo "test:integration: resetting and running against ${DATABASE_URL##*@}" >&2
+# TEST_DB_RESET_TARGET passed the policy: it is the effective target and carries no credentials.
+echo "test:integration: resetting and running against $TEST_DB_RESET_TARGET" >&2
 
 cd "$backend_dir"
 exec pnpm exec vitest run "$@"

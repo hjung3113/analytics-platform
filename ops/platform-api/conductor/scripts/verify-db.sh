@@ -17,6 +17,8 @@ DB_PORT=5439
 DB_MEMORY=${VERIFY_DB_MEMORY:-2g}
 ADMIN_URL=postgres://postgres:postgres@localhost:5439/postgres
 MODE=unknown
+# Only this invocation's own staged file is ever removed (fail, EXIT trap): an inherited value must not reach them.
+STAGED_ENV=
 
 usage() {
   cat <<'EOF'
@@ -46,6 +48,8 @@ finish() {
 
 fail() {
   printf 'ERROR: %s\n' "$1" >&2
+  # An environment file staged but not yet published never outlives its command.
+  [[ -z "${STAGED_ENV:-}" ]] || rm -f "$STAGED_ENV"
   finish false "${2:-1}"
 }
 
@@ -62,6 +66,8 @@ check_port() {
 database_for() {
   local suffix=$1
   [[ "$suffix" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail 'database name suffix must use letters, digits, underscore, or hyphen' 2
+  # The template env (env.verify.template, written by `up`) is never a reset target: no other command may take its name.
+  [[ "$suffix" != template ]] || fail "'template' is reserved for the template environment file (verify-db.sh up)" 2
   DB_NAME=platform_$suffix
   [[ "$DB_NAME" == platform_* ]] || fail 'refusing database name outside the platform_ prefix' 2
 }
@@ -78,22 +84,89 @@ assert_container_port() {
   [[ " $bindings " == *" $DB_PORT "* ]] || fail "existing $CONTAINER is not mapped to required port $DB_PORT" 2
 }
 
-write_env_file() {
-  local suffix=$1 db=$2 destination
-  destination=$WAVE_STATE/env.verify.$suffix
-  [[ -f "$ROOT/$FEATURE_OPS/.env" ]] || fail "$FEATURE_OPS/.env is required to generate $destination" 2
-  python3 - "$ROOT/$FEATURE_OPS/.env" "$destination" "$db" "$DB_HOST" "$DB_PORT" <<'PY'
+# The two grant lines for one freshly created issue database (#4382, scripts/db/test-db-guard.mjs). Generated
+# through the shared CLI, resolved from this script so neither the invocation directory nor VERIFY_DB_ROOT
+# moves it. Only stdout is used and it must be exactly the two lines for this target: nothing else the generator
+# prints is ever written into a file that a shell sources. Its stderr is shown only when it fails; that text names
+# the problem, never a connection string.
+issue_db_grant() {
+  local guard="$SCRIPT_DIR/../../scripts/db/test-db-guard.mjs" lines diagnosis
+  local grant_flag=TEST_DB_ALLOW_RESET grant_target=TEST_DB_RESET_TARGET
+  [[ -f "$guard" ]] || fail "missing $guard; cannot authorize $1 for a test reset" 2
+  diagnosis=$(mktemp) || fail 'could not create a temporary file' 2
+  if ! lines=$(node "$guard" grant "$DB_HOST" "$DB_PORT" "$1" 2>"$diagnosis"); then
+    lines=$(cat "$diagnosis")
+    rm -f "$diagnosis"
+    fail "could not generate the reset grant for $1 on $DB_HOST:$DB_PORT; no database was created (test-db-guard.mjs: ${lines:-no diagnosis})" 2
+  fi
+  rm -f "$diagnosis"
+  [[ "$lines" == "$grant_flag=1"$'\n'"$grant_target=$DB_HOST:$DB_PORT/$1" ]] ||
+    fail "test-db-guard.mjs grant did not print exactly the two grant lines for $1 on $DB_HOST:$DB_PORT; no database was created" 2
+  printf '%s\n' "$lines"
+}
+
+# The ordinary .env is read as data, never evaluated: one `KEY=value` or `export KEY=value` per line. A value is
+# unquoted (letters, digits and _ @ % + = : , . / -), 'single-quoted' (anything but a newline) or "double-quoted"
+# without $, a backtick or a backslash. Blank lines and comments pass through. Anything else — a multi-key export,
+# command or variable expansion, a trailing command — stops the command before any database is created, naming the
+# key only. The protected keys (database URLs, the reset grant, the dev override and the repeat-run option) are
+# dropped wherever they appear: the generated issue env authorizes exactly its own database and resets by default.
+# $1 = check (validate only) | write <destination> <database> <grant lines>
+env_from_dotenv() {
+  local mode=$1 source=$ROOT/$FEATURE_OPS/.env
+  [[ -f "$source" ]] || fail "$FEATURE_OPS/.env is required to generate a test environment file" 2
+  shift
+  python3 - "$mode" "$source" "$@" <<'PY'
 import pathlib
 import re
 import sys
 
-source, destination, database, host, port = sys.argv[1:]
-lines = pathlib.Path(source).read_text(encoding="utf-8").splitlines()
-key_line = re.compile(r"^\s*(?:export\s+)?DATABASE_URL(?:_MIGRATE)?\s*=")
-kept = [line for line in lines if not key_line.match(line)]
+mode, source, *rest = sys.argv[1:]
+PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "TEST_DB_ALLOW_RESET", "TEST_DB_RESET_TARGET",
+             "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET"}
+ASSIGNMENT = re.compile(r"""\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)""")
+UNQUOTED = re.compile(r"[A-Za-z0-9_@%+=:,./-]*")
+
+
+def unsupported(number, key):
+    print(
+        f"unsupported line {number} in {source} (key {key}): env files here hold plain data only — "
+        "KEY=value, export KEY=value, with an unquoted, 'single-quoted' or \"double-quoted\" value without "
+        "$, a backtick or a backslash. One key per line; no commands or expansion.",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
+kept = []
+for number, line in enumerate(pathlib.Path(source).read_text(encoding="utf-8").splitlines(), start=1):
+    if line.strip() == "" or line.lstrip().startswith("#"):
+        kept.append(line)
+        continue
+    match = ASSIGNMENT.match(line)
+    if not match:
+        unsupported(number, "?")
+    key, value = match.group(1), match.group(2)
+    if value[:1] in ("'", '"'):
+        closing = value.find(value[0], 1)
+        if closing < 0 or value[closing + 1 :].strip() != "":
+            unsupported(number, key)
+        if value[0] == '"' and re.search(r"[$`\\]", value[1:closing]):
+            unsupported(number, key)
+    elif not UNQUOTED.fullmatch(value):
+        unsupported(number, key)
+    if key not in PROTECTED:
+        kept.append(line)
+
+if mode == "check":
+    raise SystemExit(0)
+destination, database, host, port, grant = rest
 kept.extend([
     f"DATABASE_URL=postgres://platform_app:platform_app@{host}:{port}/{database}",
     f"DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@{host}:{port}/{database}",
+    # Already checked by issue_db_grant to be exactly the two grant lines for this database (#4382). The wrapper
+    # and the bootstrap check the grant again.
+    grant,
 ])
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
@@ -101,7 +174,54 @@ target.write_text("\n".join(kept) + "\n", encoding="utf-8")
 target.chmod(0o600)
 PY
   local code=$?
-  [[ "$code" == 0 ]] || fail "could not write environment file: $destination" "$code"
+  [[ "$code" == 0 ]] || fail "could not build the test environment from $FEATURE_OPS/.env" "$code"
+}
+
+# The generated environment is staged before any database work and published as those exact bytes after it:
+# the ordinary .env is read once, so it cannot be changed during provisioning into a publication that fails
+# after a database was created. $3 is the grant from issue_db_grant, only for a database create_db is about to
+# create. The template staged by `up` gets none: it is never a reset target. The ordinary .env is read by
+# env_from_dotenv (data only, protected keys dropped), so a copied or stale grant there can never authorize a
+# generated file. The staged file is a unique mktemp file (mode 600 from creation), so parallel invocations
+# cannot overwrite or remove each other's; fail() and the EXIT trap remove one that was not published, and only
+# the file this invocation's own mktemp returned (STAGED_ENV starts empty and is cleared again when mktemp fails).
+stage_env_file() {
+  local db=$1 grant_lines=${2:-}
+  STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || { STAGED_ENV=; fail 'could not create a temporary file' 2; }
+  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+}
+
+# The environment is published at exactly $WAVE_STATE/env.verify.<suffix>. An existing regular file is replaced;
+# a directory, a symbolic link or any other non-regular file is refused before any database work (the callers);
+# publication itself checks again (below), because `mv` would otherwise move the staged file into a directory
+# and leave the command to run on an environment that was never published.
+refuse_env_destination() {
+  local destination=$1
+  [[ ! -e "$destination" && ! -L "$destination" || ( -f "$destination" && ! -L "$destination" ) ]] && return 0
+  fail "refusing to publish the test environment to $destination: it exists and is not a regular file" 1
+}
+
+publish_env_file() {
+  local suffix=$1 destination
+  destination=$WAVE_STATE/env.verify.$suffix
+  # The lstat check refuses what is not a regular file when publication starts; os.replace then publishes the
+  # staged file to this exact path and never into a directory, and fails if a directory stands there at the
+  # rename. A non-regular file that appears between the two is not refused: rename replaces a non-directory.
+  # The reason is not printed: the path above is the only thing named.
+  python3 - "$STAGED_ENV" "$destination" <<'PY' || fail "could not publish the test environment to $destination" 1
+import os
+import stat
+import sys
+
+staged, destination = sys.argv[1], sys.argv[2]
+try:
+    if os.path.lexists(destination) and not stat.S_ISREG(os.lstat(destination).st_mode):
+        raise OSError
+    os.replace(staged, destination)
+except OSError:
+    raise SystemExit(1)
+PY
+  STAGED_ENV=
   printf 'Environment: %s\n' "$destination"
 }
 
@@ -204,6 +324,10 @@ PY
 up() {
   check_port
   require_state
+  # Before any container or database work: an ordinary .env that cannot be read as data must not leave a
+  # started server or a provisioned template behind. The staged file is published after the template exists.
+  stage_env_file platform
+  refuse_env_destination "$WAVE_STATE/env.verify.template"
   local running owner env_file
   if docker inspect "$CONTAINER" >/dev/null 2>&1; then
     assert_container_port
@@ -241,8 +365,8 @@ up() {
   fi
   [[ "$owner" == platform_migrate || "$owner" == fops_migrate ]] || fail "template platform is owned by $owner, expected the migrate role" 1
 
+  publish_env_file template
   env_file=$WAVE_STATE/env.verify.template
-  write_env_file template platform
   # Idempotent: replays history and renames roles only while the template is uncut, then runs db:migrate
   # as platform_migrate. The admin URL is used by this script and the cutover only, never written to an env file.
   (
@@ -272,12 +396,23 @@ create_db() {
   check_port
   require_state
   database_for "$suffix"
+  # Before CREATE DATABASE: an ordinary .env that cannot be read as data, or a target that cannot be authorized,
+  # must not leave a database behind to drop.
+  env_from_dotenv check
   local owner
   owner=$(db_owner "$DB_NAME") || fail "could not inspect database $DB_NAME" 1
   [[ -z "$owner" ]] || fail "database already exists: $DB_NAME" 1
+  # Before CREATE DATABASE: a target that cannot be authorized must not leave a database behind to drop.
+  local grant_lines
+  # fail() exits the command substitution only, so its exit code ends create here.
+  grant_lines=$(issue_db_grant "$DB_NAME") || exit $?
+  # Staged before CREATE DATABASE: the grant is fixed and the .env snapshot validated, so the published file
+  # is exactly what was checked.
+  stage_env_file "$DB_NAME" "$grant_lines"
+  refuse_env_destination "$WAVE_STATE/env.verify.$suffix"
   PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"$DB_NAME\" TEMPLATE platform OWNER platform_migrate" || fail "could not create $DB_NAME from template" 1
-  write_env_file "$suffix" "$DB_NAME"
+  publish_env_file "$suffix"
   local env_file=$WAVE_STATE/env.verify.$suffix
   run_migration "$migration_root" "$env_file" "migration for $DB_NAME" "\"$SCRIPT_DIR/verify-db.sh\" drop \"$suffix\""
   verify_migration_ledger "$migration_root" "$env_file" "$suffix"
@@ -374,6 +509,8 @@ main() {
   MODE=$1
   shift
   [[ -d "$ROOT" ]] || fail "repository root does not exist: $ROOT" 2
+  # Also on a signal: a staged environment file never outlives its command. fail() keeps the JSON failure line.
+  trap '[[ -z "${STAGED_ENV:-}" ]] || rm -f "$STAGED_ENV"' EXIT
   case "$MODE" in
     up)
       (( $# == 0 )) || fail 'usage: verify-db.sh up' 2
