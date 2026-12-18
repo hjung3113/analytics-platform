@@ -28,6 +28,8 @@
 
 **`v0.65.0`·`sdk-v0.65.0`(발행 준비, 2026-12-18).** [#4361](https://github.com/hjung3113/analytics-platform/issues/4361)의 승인 범위와 팀장이 더한 후속 2건을 병합했다. 작업 영역: 끈 접기 위치를 지키는 PanelWorkspace(#3594), 저장된 보기 전환 때 진행 중인 끌기 취소(#3595), 저장 키를 사용자·메뉴·저장 이름으로 구분(#3593), 숨긴 패널 목록의 단계 전환 포커스(#4371). 차트 주석: 저장·삭제 요청을 보낸 차트에 묶음(#3633), 쓰기 뒤 목록 갱신(#4368). 선택 칩을 키보드로 지운 뒤 포커스 유지(#3928). [범위·병합 결과](releases/v0.65.0.md), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
 
+**`v0.65.1`(진행 중, 2026-12-18).** [#4383](https://github.com/hjung3113/analytics-platform/issues/4383): 통합 시험이 지워도 되는 시험 DB가 아닌 곳을 초기화·변경하기 전에 막는다(#4382, P0 데이터 안전). [범위](releases/v0.65.1.md).
+
 끝난 릴리스(`v0.62.0` 이전)와 끝난 갈래(FeedbackOps 합류·구조·용어 정리·소개 사이트·플랫폼 API 토큰)의 문단은 [release-history.md](release-history.md)에 있다.
 
 **로그 탐색·테스트 데이터셋(`v0.31.0` 발행) 남은 것.** 로그 탐색: 노드 j 결함 수신(수신 객체 없음), 실제 Source·Parser 연동(사내 실사 전), 화면의 내보내기 어댑터·기간 필터([설계 §9](../docs/design/features/log-explorer/README.md), [backlog](backlog.md)). 테스트 데이터셋: 설계 [Backlog](../docs/design/features/log-test-datasets/README.md#backlog--구현-안-함). 발췌 보관 시계는 Suite 실행 종료 기준(소유자 2026-11-08, [#1479](https://github.com/hjung3113/analytics-platform/issues/1479) 닫힘).
