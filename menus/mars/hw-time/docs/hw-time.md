@@ -25,6 +25,7 @@
 - **Q6** HTM 기준은 언제 누가 바꿨는가.
   - 이유: 판정이 바뀐 이유가 기준 변경일 수 있다.
   - 제안: 역채움, 패널 `boundHistory` 선언에서 읽음
+  - 이력의 시각·기준·행별 키는 D16을 따른다(#4385).
 - **Q7** 판정의 근거가 된 원본 행을 보고 내보낸다.
   - 이유: 차트 결과를 행 단위로 확인하고 밖에서 다시 본다.
   - 제안: 역채움, 패널 `table` 선언에서 읽음
@@ -95,6 +96,14 @@
 - **D14** Recipe/PPID 분할은 자리만 두고 `none` 하나만 연다.
   - 이유: 서버가 Recipe/PPID별 통계를 아직 내지 않는다.
   - 제안: 조건 층 설계 #2336의 분할 예약, `menus/mars/hw-time/src/shared/useHwTimeFilter.ts` `HW_TIME_SPLITS`
+
+- **D16** `hwTime.boundHistory` 서버 계약(#4385, 선언: `src/endpoints.ts`): 응답은 고유한 사건 `id`를 가진 `AuditEvent` 배열이다.
+  - 요청 `from`·`to`는 설비 wall-clock의 초 경계이고, 응답 `at`은 `Z` 또는 offset이 포함된 ISO instant이다. 서버가 확인한 설비 시계에서 `from ≤ 사건 시각 < to`인 사건만 낸다. UTC 표현과 단순 문자열 비교로 범위를 판정하지 않는다([Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)).
+  - 기준 키마다 가장 늦은 사건의 `changes.upper[1]`·`changes.lower[1]`은 같은 요청의 Module·Motion·모집단 판정에 적용한 상·하한(초, 문자열)이다. 해당되는 Motion에 기준이 없으면 `null`이다. 해당되지 않는 Module·Motion 조합에는 사건이 없다.
+  - 사건의 `htm`은 선택이다. 있으면 `maker`·`model`·`module`·`motion`은 문자열이고, `ppid`·`recipe`는 각각 문자열, `null` 또는 생략을 허용한다. 해당 행에 Maker · Model · Module · Motion을 보이고 `ppid`·`recipe`의 값이 있으면 각각 `PPID:`·`Recipe:`를 붙인다. 키 없는 응답은 그대로 유효하고 그 행에는 키 줄을 두지 않는다. 화면은 `target.id`를 해석하지 않는다.
+  - 합성 데이터: 적용된 모집단에서 Module 타입이 맞는 Maker + Model마다 사건을 낸다. `KR-WALL`(MEM·FDRY)은 UTC+09:00, `CN-XIA`(XIA)는 UTC+08:00으로 변환해 UTC `Z`로 낸다. 현재 사건은 `to − 1초`, 이전 사건은 `max(from, 현재 사건 − 7일)`이다. 1초 구간에는 현재 사건만 내고 이전 기준은 그 사건의 변경 전 값으로 유지한다. Recipe/PPID 분할이 없어(D14) `ppid`·`recipe`는 내지 않는다.
+  - 이유: 조회 기간 안의 기준 변경을 같은 Module·Motion·모집단의 HTM 판정과 대조하기 위해서다(Q6).
+  - 제안: `menus/mars/hw-time/src/endpoints.ts` `HwTimeBoundHistoryEvent`, `menus/mars/hw-time/src/mock/newPanels.ts` `history`, `menus/mars/hw-time/src/pages/analysis/NewPanels.tsx` `BoundHistoryPanel` · check: `menus/mars/hw-time/src/mock/newPanels.test.ts`, `menus/mars/hw-time/src/pages/analysis/BoundHistory.capture.test.tsx`
 
 ## 3. 패널 정의
 

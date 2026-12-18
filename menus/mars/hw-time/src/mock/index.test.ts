@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
-import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeMotionDays, HwTimeMotionStats, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
+import type { HwTimeBoundHistoryEvent, HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeMotionDays, HwTimeMotionStats, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
@@ -39,6 +39,34 @@ async function data<T>(endpoint: string, params: Record<string, unknown>, applie
   expect(response.outcome).toBe('ok');
   return response.data as T;
 }
+
+it('returns exact in-period events for each matching bound key and retains their identities after Selection narrows', async () => {
+  const photo = EQUIPMENT.filter(item => item.site === 'MEM' && item.room === 'PHOTO' && item.validTo === null);
+  const first = photo.find(item => photo.some(other => item !== other && item.model === other.model))!;
+  const duplicate = photo.find(item => item !== first && item.model === first.model)!;
+  const second = photo.find(item => item.model !== first.model)!;
+  const params = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Vent' };
+  const period = { from: '2026-09-22T09:00:00', to: '2026-09-29T09:00:01' };
+  const selection = [first.equipmentId, duplicate.equipmentId, second.equipmentId, 'CVD0150'];
+  const events = await data<HwTimeBoundHistoryEvent[]>(hwTimeOverview.boundHistory.id, params, { ...period, selection });
+  const distribution = await data<HwTimeDistribution>(hwTimeOverview.distribution.id, params, { ...period, selection });
+  expect(distribution.equipment).toBe(3);
+  expect(events).toHaveLength(4);
+  expect(new Set(events.map(event => event.id)).size).toBe(events.length);
+  for (const { equipmentId, maker, model } of [first, second]) {
+    const keyEvents = events.filter(event => event.htm?.maker === maker && event.htm.model === model)
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    expect.soft(keyEvents.map(({ at }) => at)).toEqual(['2026-09-22T00:00:00Z', '2026-09-29T00:00:00Z']);
+    const key = { maker, model, module: 'LK1', motion: 'Vent' };
+    expect.soft(keyEvents.map(({ htm }) => htm)).toEqual([key, key]);
+    expect.soft(keyEvents.at(-1)?.changes).toMatchObject({
+      lower: [expect.any(String), String(distribution.bounds.lower)], upper: [expect.any(String), String(distribution.bounds.upper)],
+    });
+    const narrowed = await data<HwTimeBoundHistoryEvent[]>(hwTimeOverview.boundHistory.id, params, { ...period, selection: [equipmentId] });
+    expect.soft(narrowed).toEqual(expect.arrayContaining(keyEvents));
+    expect.soft(narrowed).toHaveLength(keyEvents.length);
+  }
+});
 
 describe('HW Time mock endpoint registration', () => {
   it('registers the level, trend, table, export and overview endpoints', () => {
