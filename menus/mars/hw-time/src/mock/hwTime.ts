@@ -201,9 +201,6 @@ const MAX_SYNTHETIC_TREND_DAYS = 366;
 
 function trendRows(equipmentIds: readonly string[], rowIds: string[], context: GlobalContext, type: HwTimeModuleType) {
   const limits = { maxRows: HW_TIME_MAX_TREND_ROWS };
-  const overlap = fixturePeriod(context);
-  if (!overlap) return { rows: [], limits };
-
   const hoursPerDay = 24;
   const dayMs = hoursPerDay * 3_600_000;
   const dayCount = ({ start, end }: ReturnType<typeof periodDates>) =>
@@ -213,6 +210,9 @@ function trendRows(equipmentIds: readonly string[], rowIds: string[], context: G
   if (requestedDays > MAX_SYNTHETIC_TREND_DAYS) {
     throw new MockRequestError(`hw_time_trend_days_limit: ${requestedDays}/${MAX_SYNTHETIC_TREND_DAYS}`, 'too_large');
   }
+
+  const overlap = fixturePeriod(context);
+  if (!overlap) return { rows: [], limits };
   const clipped = context.from !== overlap.from || context.to !== overlap.to;
   const datesInCoverage = clipped ? periodDates(overlap) : requestedDates;
   const days = clipped ? dayCount(datesInCoverage) : requestedDays;

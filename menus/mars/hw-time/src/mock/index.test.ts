@@ -88,7 +88,6 @@ describe('HW Time synthetic fixture coverage', () => {
     [hwTime.trend.id, { rowIds: [equipmentId] }, { rows: [] }],
     [hwTime.tableRows.id, { page: 0, pageSize: 20, sorting: [] }, { rows: [], total: 0 }],
     [hwTime.exportRows.id, { ids: null, sorting: [] }, []],
-    [hwTimeOverview.matrix.id, { moduleType: 'PM' }, { equipment: [], cells: [] }],
     [hwTimeOverview.motionStats.id, { moduleType: 'PM', drillModule: 'PM1' }, { rows: [] }],
     [hwTimeOverview.runs.id, { ...run, equipmentIds: selection }, { points: [], daily: [], total: 0 }],
     [hwTimeOverview.distribution.id, run, { bins: [], total: 0 }],
@@ -97,6 +96,20 @@ describe('HW Time synthetic fixture coverage', () => {
     [hwTimeOverview.boundHistory.id, run, []],
   ] as const)('returns the existing empty result for a wholly future %s request', async (endpoint, params, empty) => {
     expect(await query(endpoint, params, future)).toMatchObject({ outcome: 'empty', data: empty });
+  });
+
+  it('rejects an oversized wholly future row-trend request before returning empty', async () => {
+    expect(await query(hwTime.trend.id, { rowIds: selection }, { ...future, to: '2028-01-05T00:00:00' })).toMatchObject({
+      outcome: 'too_large', message: 'hw_time_trend_days_limit: 367/366', data: null,
+    });
+  });
+
+  it('returns an empty matrix with unchanged membership and axes for a wholly future request', async () => {
+    const params = { moduleType: 'PM' };
+    const inRange = await data<HwTimeMatrix>(hwTimeOverview.matrix.id, params, { selection });
+    expect(await query(hwTimeOverview.matrix.id, params, future)).toMatchObject({
+      outcome: 'empty', data: { ...inRange, equipment: selection, cells: [] },
+    });
   });
 
   it('excludes a past period ending exactly at fixture start', async () => {

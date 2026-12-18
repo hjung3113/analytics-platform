@@ -102,12 +102,13 @@ export function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   return judge(params.moduleType, params.drillMotion, average);
 }
 
-function matrix(ids: string[], params: HwTimeMatrixParams): HwTimeMatrix {
+function matrix(ids: string[], params: HwTimeMatrixParams, context: GlobalContext): HwTimeMatrix {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
+  const measuredEquipment = fixturePeriod(context) ? ids : [];
   return {
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
-    cells: ids.flatMap(equipmentId => type.modules.map(moduleId => {
+    cells: measuredEquipment.flatMap(equipmentId => type.modules.map(moduleId => {
       const motions = Object.fromEntries(applicableMotionsFor(type, moduleId)
         .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
@@ -213,8 +214,8 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   }),
   defineMockEndpoint(hwTimeOverview.matrix, {
     validate: ({ params }) => validate(params, 'none'),
-    handle: ({ params, equipment, context }) => matrix(fixturePeriod(context) ? equipmentWithType(overviewEquipmentIds(equipment), params.moduleType) : [], params),
-    isEmpty: data => data.equipment.length === 0,
+    handle: ({ params, equipment, context }) => matrix(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params, context),
+    isEmpty: data => data.cells.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),
