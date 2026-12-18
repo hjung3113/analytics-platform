@@ -11,8 +11,27 @@ import { applyMotionPreference } from '@ap/ui';
 import EChartImpl from '../EChartImpl';
 import { EChart } from '../EChart';
 import { echartImageBlob } from '../chartImageCopy';
+import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
+import { chartGridRect } from '../heatmapGridContext';
+import { DEFAULT_TICKS, fittedSplit } from '../valueAxisTicks';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
+import { DockLayoutBase } from '../../dock/DockLayout';
+import { column, group, row, stackFixture } from '../../dock/__tests__/harness';
+import { useElementSize } from '../../state/useElementSize';
+import type { DockviewApi } from 'dockview-react';
+
+const dock = vi.hoisted(() => ({ api: null as DockviewApi | null }));
+vi.mock('dockview-react', async importOriginal => {
+  const actual = await importOriginal<typeof import('dockview-react')>();
+  return {
+    ...actual,
+    DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => <actual.DockviewReact {...props} onReady={event => {
+      dock.api = event.api;
+      props.onReady(event);
+    }} />,
+  };
+});
 
 echarts.use([BarChart, BrushComponent, DataZoomComponent, GridComponent, TooltipComponent, SVGRenderer]);
 
@@ -296,6 +315,259 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
     expect(observed[0]!.engineWidth).toBe(537);
     expect(observed[0]!.gridWidth).toBeGreaterThan(initialGridWidth);
     expect(observed[0]!.gridWidth).toBe(readGridWidth(chart!));
+  });
+});
+
+describe('dock chart geometry (#4388)', () => {
+  function Responsive({ id, onEvents, onResize, fill = false }: {
+    id: string; onEvents?: Record<string, () => void>; onResize?: (width: number) => void; fill?: boolean;
+  }) {
+    const [width, setWidth] = useState(282);
+    const size = useElementSize(fill, true);
+    const option = barOption([width, 2, 3, 4], { series: [{ id: 's', type: 'bar', data: [width, 2, 3, 4], label: { show: true, formatter: '{c}px' } }] });
+    return <div ref={size.ref} data-fit-host><EChartImpl ariaLabel={id} height={size.height ?? 240} option={option} onMeasureWidth={setWidth} onEvents={onEvents} onResize={onResize} /></div>;
+  }
+
+  it('draws ordinary responsive workspace width changes once with current marks', async () => {
+    render(<WorkspacePanelVisibleContext.Provider value><div data-dock-panel="a"><Responsive id="ordinary" /></div></WorkspacePanelVisibleContext.Provider>);
+    const chart = state.charts[0]!;
+    await flushFrames();
+    resetCounts(chart);
+    fireResize(402.1);
+    await flushFrames();
+    expect(redrawCount(chart)).toBe(1);
+    expect(chart.getWidth()).toBe(402);
+    expect(svgText(chart)).toContain('402px');
+  });
+
+  it('reports changed geometry outside observer delivery even when two widths round to the same pending size', async () => {
+    const inside = vi.fn();
+    let delivering = false;
+    const onResize = vi.fn(() => { if (delivering) inside('resize'); });
+    const rendered = vi.fn(() => { if (delivering) inside('rendered'); });
+    render(<WorkspacePanelVisibleContext.Provider value><div data-dock-panel="a"><Responsive id="ordered" onResize={onResize} onEvents={{ rendered }} /></div></WorkspacePanelVisibleContext.Provider>);
+    await flushFrames();
+    rendered.mockClear();
+    act(() => {
+      delivering = true;
+      fireResize(402.1);
+      fireResize(402.4);
+      delivering = false;
+    });
+    await flushFrames();
+    expect(inside).not.toHaveBeenCalled();
+    expect(rendered).toHaveBeenCalled();
+    expect(onResize.mock.calls).toEqual([[402]]);
+  });
+
+  const frames = new Map<number, FrameRequestCallback>();
+  const step = () => act(() => {
+    for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(performance.now());
+  });
+  const quiet = () => { for (let i = 0; i < 5; i++) step(); };
+  const layoutFor = (active: string, narrow = false) => stackFixture(column([40, 60], row(narrow ? [28.89, 71.11] : [50, 50], group(['a', 'b'], active), group(['c'])), group(['d'])));
+  const rows = { heights: [300, 400], minimums: [100, 100], maximum: 470, maximizedHeight: 470 };
+  const floating = { panels: [{ panelId: 'f', x: 0, y: 0, width: 320, height: 600 }, { panelId: 'g', x: 360, y: 0, width: 260, height: 300 }], onDismissPeek: () => {} };
+  const overlay = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`)?.closest<HTMLElement>('.dv-render-overlay');
+  const floatBox = () => dock.api?.getPanel('f')?.group.element.closest<HTMLElement>('.dv-resize-container');
+
+  async function stack({ onResize, topN }: { onResize?: (width: number) => void; topN?: TopNBarSpec } = {}) {
+    let serial = 0;
+    let inset = 0;
+    const observers = new Map<ResizeObserverCallback, Set<Element>>();
+    dock.api = null;
+    frames.clear();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++serial, cb); return serial; });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly targets = new Set<Element>();
+      constructor(private readonly cb: ResizeObserverCallback) { observers.set(cb, this.targets); }
+      observe(el: Element) { this.targets.add(el); }
+      unobserve(el: Element) { this.targets.delete(el); }
+      disconnect() { observers.delete(this.cb); }
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-dock-layout')) return new DOMRect(0, 0, 900, 470);
+      if (this.matches('.dv-resize-container')) return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 0, Number.parseFloat(this.style.height) || 0);
+      if (this.matches('.dv-content-container, .dv-groupview')) {
+        const element = this.closest('.dv-groupview');
+        const match = dock.api?.groups.find(item => item.element === element);
+        const float = element?.closest('.dv-resize-container')?.getBoundingClientRect();
+        const trim = match?.activePanel?.id === 'b' ? inset : 0;
+        return new DOMRect(0, 0, (float?.width ?? match?.width ?? 0) - trim, (float?.height ?? match?.height ?? 0) - trim - (this.matches('.dv-content-container') ? 40 : 0));
+      }
+      const parent = this.closest<HTMLElement>('.dv-render-overlay');
+      if (parent) {
+        const height = this.matches('[role="img"]') ? Number.parseFloat(this.parentElement!.parentElement!.style.height) : Number.parseFloat(parent.style.height);
+        return new DOMRect(0, 0, Number.parseFloat(parent.style.width) || 0, height || 0);
+      }
+      return new DOMRect();
+    });
+    const deliver = (match: (el: Element) => boolean) => act(() => {
+      for (const [cb, targets] of observers) {
+        const entries = [...targets].filter(match).map(target => ({ target, contentRect: target.getBoundingClientRect() }) as ResizeObserverEntry);
+        if (entries.length) cb(entries, {} as ResizeObserver);
+      }
+    });
+    const panels = ['a', 'b', 'c', 'd', 'f', 'g'].map(id => ({ id, title: id, render: () => {
+      if (topN && id === 'b') return <AnalysisChart chartId="dock-top-n" title="Ranking" unit="s" spec={topN} chrome="standard" size="fill" />;
+      return ['c', 'd'].includes(id) ? id : <Responsive id={id} fill onResize={onResize} />;
+    } }));
+    const startLayout = layoutFor('b', Boolean(topN));
+    const tree = (maximizedPanelId: string | null, activeLayout = startLayout) => <I18nProvider><DockLayoutBase {...{ panels, rows, floating, maximizedPanelId }} layout={activeLayout} label="Chart dock" minPanelSize={{ width: 20, height: 20 }} separatorLabel={() => 'Separator'} onEdit={() => {}} /></I18nProvider>;
+    const view = render(tree(null));
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(dock.api).not.toBeNull());
+    deliver(el => el.hasAttribute('data-dock-layout'));
+    await waitFor(() => expect(state.charts).toHaveLength(4));
+    quiet();
+    const settle = () => {
+      // For Top N, the observed fill host is inside AnalysisChart rather than marked with data-fit-host.
+      deliver(el => el.matches('.dv-groupview, [data-fit-host]') || (topN !== undefined && !el.matches('[role="img"]') && el.closest('[data-dock-panel="b"]') !== null));
+      deliver(el => el.matches('[role="img"]'));
+      quiet();
+    };
+    settle();
+    return { ...view, deliver, settle, inset: (value: number) => { inset = value; }, maximize: (id: string | null) => view.rerender(tree(id)), activateA: () => view.rerender(tree('b', layoutFor('a'))) };
+  }
+
+  function fitted(chart: ECharts) {
+    const { width, height } = chart.getDom().closest('[data-fit-host]')!.getBoundingClientRect();
+    expect([chart.getWidth(), chart.getHeight()]).toEqual([width, height]);
+    expect(svgText(chart)).toContain(`${width}px`);
+    expect(redrawCount(chart)).toBe(1);
+  }
+
+  it.each([
+    ['maximize', 'b', false], ['restore', null, false], ['late maximize', 'b', true], ['late restore', null, true],
+  ] as const)('fits the active stacked tab on the overlay commit for %s', async (_phase, maximized, late) => {
+    const fixture = await stack();
+    const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'b')!;
+    const hidden = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'a')!;
+    resetCounts(hidden);
+    if (maximized === null) {
+      fixture.maximize('b');
+      step();
+      fixture.settle();
+    }
+    resetCounts(chart);
+    fixture.maximize(maximized);
+    if (late) {
+      step();
+      fixture.settle();
+      resetCounts(chart);
+      fixture.inset(15);
+      fixture.deliver(el => el === dock.api?.getPanel('b')?.group.element);
+    }
+    step();
+    fitted(chart);
+    expect(state.charts).toHaveLength(4);
+    expect(overlay('b')).toContainElement(chart.getDom());
+    expect(redrawCount(hidden)).toBe(0);
+  });
+
+  it('fits the retained Top N SVG on maximize and restore, then refines ticks from the drawn grid', async () => {
+    applyMotionPreference('reduce');
+    const items = [61725, 49380, 45675, 37035, 32100, 24690, 12345].map((value, i) => ({ id: String(i), label: `Step ${i}`, value, colorToken: 'chart-series-1' as const }));
+    const fixture = await stack({ topN: { kind: 'topNBar', defaultExpanded: true, items } });
+    const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'Ranking')!;
+    const hidden = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'a')!;
+    const node = chart.getDom();
+    const axis = () => (chart.getOption().xAxis as { splitNumber: number; axisLabel: { hideOverlap?: boolean } }[])[0]!;
+    const narrowSplit = fittedSplit(chartGridRect(chart)!.width);
+    expect(narrowSplit).not.toBeNull();
+    expect(axis()).toMatchObject({ splitNumber: narrowSplit, axisLabel: { hideOverlap: true } });
+    resetCounts(hidden);
+
+    const scenes: number[][] = [];
+    chart.on('rendered', () => {
+      const svg = node.querySelector('svg');
+      const width = Number(svg?.getAttribute('width'));
+      const height = Number(svg?.getAttribute('height'));
+      if (width > 0 && height > 0 && svg?.querySelector('text')) scenes.push([chart.getWidth(), chart.getHeight(), width, height]);
+    });
+
+    for (const [maximized, expectedSplit] of [['b', null], [null, narrowSplit]] as const) {
+      resetCounts(chart);
+      scenes.length = 0;
+      fixture.maximize(maximized);
+      step();
+      const { width, height } = overlay('b')!.getBoundingClientRect();
+      // Check the first positive scene on the commit frame, before any synthesized plot observer echo.
+      expect(scenes[0], maximized ? 'maximize SVG scene on overlay commit' : 'restore SVG scene on overlay commit')
+        .toEqual([width, height, width, height]);
+      fixture.settle();
+      expect(fittedSplit(chartGridRect(chart)!.width)).toBe(expectedSplit);
+      expect(axis().splitNumber).toBe(expectedSplit ?? DEFAULT_TICKS);
+      expect(axis().axisLabel.hideOverlap === true).toBe(expectedSplit !== null);
+      expect(state.counts.get(chart)?.resize).toBe(1);
+      expect(redrawCount(chart)).toBeLessThanOrEqual(2); // One fit plus at most one tick option refinement, with no extra full draw for the observer echo.
+      expect(redrawCount(hidden)).toBe(0);
+      expect(state.charts).toHaveLength(4);
+      expect(echarts.getInstanceByDom(node)).toBe(chart);
+      expect(overlay('b')).toContainElement(node);
+    }
+  });
+
+  it('fits the newly active tab in a maximized stacked group without drawing the covered tab', async () => {
+    const fixture = await stack();
+    fixture.maximize('b');
+    step();
+    fixture.settle();
+    const a = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'a')!;
+    const b = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'b')!;
+    resetCounts(a);
+    resetCounts(b);
+    fixture.activateA();
+    step();
+    expect(a.getDom().closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
+    fitted(a);
+    expect(redrawCount(b)).toBe(0);
+    expect(state.charts).toHaveLength(4);
+  });
+
+  it.each([['clamp', 'b', 600, 470], ['expansion', null, 470, 600]] as const)('fits the same floating chart on stack %s', async (_phase, maximized, before, after) => {
+    const notified = vi.fn();
+    const fixture = await stack({ onResize: notified });
+    const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'f')!;
+    const neighbor = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'g')!;
+    const node = chart.getDom();
+    if (maximized === null) {
+      fixture.maximize('b');
+      step();
+      fixture.settle();
+    }
+    expect(floatBox()?.style.height).toBe(`${before}px`);
+    resetCounts(chart);
+    resetCounts(neighbor);
+    fixture.maximize(maximized);
+    step();
+    expect(floatBox()?.style.height).toBe(`${after}px`);
+    expect(overlay('f')?.style.height).toBe(`${after - 40}px`);
+    fitted(chart);
+    expect(redrawCount(neighbor)).toBe(0);
+    notified.mockClear();
+    fixture.deliver(el => el === node);
+    quiet();
+    expect(redrawCount(chart)).toBe(1);
+    expect(notified).not.toHaveBeenCalled();
+    expect(overlay('f')).toContainElement(node);
+    expect(state.charts).toHaveLength(4);
+  });
+
+  it('cancels a queued dock fit on unmount', async () => {
+    const onResize = vi.fn();
+    const fixture = await stack({ onResize });
+    const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'b')!;
+    resetCounts(chart);
+    onResize.mockClear();
+    fixture.maximize('b');
+    fixture.unmount();
+    expect(frames.size).toBe(0);
+    quiet();
+    expect(chart.isDisposed()).toBe(true);
+    expect(redrawCount(chart)).toBe(0);
+    expect(onResize).not.toHaveBeenCalled();
   });
 });
 

@@ -357,7 +357,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
   const minRowHeight = spec.kind === 'heatmap' ? spec.minRowHeight : undefined;
   const rowFloor = minRowHeight !== undefined && Number.isFinite(minRowHeight) && minRowHeight > 0 ? minRowHeight : undefined;
-  const fill = useElementSize(size === 'fill' || rowFloor !== undefined);
+  const fill = useElementSize(size === 'fill' || rowFloor !== undefined, true);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
   const measuredFillHeight = chrome === 'standard' ? Math.max(0, fill.height ?? 0) : fillChartHeight(fill.height);

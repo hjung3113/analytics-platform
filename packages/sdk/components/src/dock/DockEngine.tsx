@@ -32,6 +32,7 @@ import { clampFloatingPanel, type DockNode } from './schema';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MOVE_POSITIONS, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import { useDockMove, type DockMovePress } from './useDockMove';
+import { commitDockPanelGeometry, deferDockPanelReveal } from './panelGeometry';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
@@ -290,6 +291,15 @@ function sizeDockBranch(branch: LiveBranch, drawing: EngineBranch): void {
   });
 }
 
+function ownPanelHosts(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).filter(host => host.closest('[data-dock-layout]') === root);
+}
+
+function overlayBox(host: HTMLElement) {
+  const style = host.closest<HTMLElement>('.dv-render-overlay')?.style;
+  return { size: style?.width && style.height ? `${style.width}x${style.height}` : undefined, hidden: style?.visibility === 'hidden' };
+}
+
 const sameRects = (a: Record<string, DockRect>, b: Record<string, DockRect>) => {
   const keys = Object.keys(b);
   return keys.length === Object.keys(a).length && keys.every(key => {
@@ -354,6 +364,40 @@ export default function DockEngine({
   const appliedScope = useRef({ value: layoutScope });
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frozen = useRef<HTMLElement[]>([]);
+  const fitFrame = useRef<number | undefined>(undefined);
+  const fitBefore = useRef(new Map<HTMLElement, ReturnType<typeof overlayBox>>());
+  const maximized = useRef<string | null>(null);
+  const priorVisible = useRef(visible);
+
+  const queuePanelFit = useCallback((target: DockviewApi, hosts: readonly HTMLElement[]) => {
+    for (const host of hosts) if (!fitBefore.current.has(host)) fitBefore.current.set(host, overlayBox(host));
+    if (!fitBefore.current.size) return;
+    // In 8.11 updateAllPositions invalidates the cache and queues each overlay's write.
+    // Join that same frame *after* those writes, including floating group positioning.
+    (target as unknown as LiveDock).component.overlayRenderContainer.updateAllPositions();
+    if (fitFrame.current !== undefined) cancelAnimationFrame(fitFrame.current);
+    fitFrame.current = requestAnimationFrame(() => {
+      fitFrame.current = undefined;
+      const before = fitBefore.current;
+      fitBefore.current = new Map();
+      for (const host of before.keys()) deferDockPanelReveal(host, false);
+      const root = containerRef.current;
+      if (!root || root.hasAttribute('data-dock-resizing')) return;
+      const committed: HTMLElement[] = [];
+      for (const [host, box] of before) {
+        if (!host.isConnected || host.dataset.dockVisible !== 'true' || host.closest('[data-dock-layout]') !== root) continue;
+        const after = overlayBox(host);
+        if (after.size && !after.hidden && (box.hidden || after.size !== box.size)) committed.push(host);
+      }
+      commitDockPanelGeometry(committed);
+    });
+  }, [containerRef]);
+  useLayoutEffect(() => () => {
+    if (fitFrame.current !== undefined) cancelAnimationFrame(fitFrame.current);
+    fitFrame.current = undefined;
+    for (const host of fitBefore.current.keys()) deferDockPanelReveal(host, false);
+    fitBefore.current.clear();
+  }, [api]);
 
   const key = useMemo(() => JSON.stringify(root), [root]);
   const arrangement = useMemo(() => moveEnabled
@@ -773,6 +817,23 @@ export default function DockEngine({
     scheduleMeasure();
   }, [cancelNativeSash, endDrag, scheduleMeasure]);
 
+  useLayoutEffect(() => {
+    const previous = priorVisible.current;
+    priorVisible.current = visible;
+    const container = containerRef.current;
+    // A stack-height reconcile can replace group elements and drop maximize before the next
+    // effect sees the engine. Preserve the overlay baseline before any geometry is applied.
+    if (api && container && (maximized.current !== maximizedPanelId || (maximizedPanelId && applied.current?.key !== key))) {
+      for (const host of ownPanelHosts(container)) {
+        const id = host.dataset.dockPanel ?? '';
+        const revealing = !previous.has(id) && visible.has(id);
+        const box = fitBefore.current.get(host) ?? overlayBox(host);
+        fitBefore.current.set(host, revealing ? { ...box, hidden: true } : box);
+        if (revealing) deferDockPanelReveal(host, true);
+      }
+    }
+  }, [api, containerRef, key, maximizedPanelId, visible]);
+
   // Apply measured px on every extent change. Dockview must not scale an earlier draw to a new viewport.
   useLayoutEffect(() => {
     const scopeChanged = appliedScope.current.value !== layoutScope;
@@ -822,16 +883,18 @@ export default function DockEngine({
   // shares skewed (and below the minimum), so every restore puts the stored shares back at the current size. The size at the start of the
   // maximize and at the restore cannot tell whether it changed in between (1440 -> 600 -> 1440 looks unchanged), and re-applying equal shares
   // changes nothing.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!api) return;
     const target = maximizedPanelId ? api.getPanel(maximizedPanelId) : undefined;
+    maximized.current = maximizedPanelId;
     if (target) {
       if (!target.api.isMaximized()) target.api.maximize();
     } else if (api.hasMaximizedGroup()) {
       resizeLayout(api, { width, height }, true);
     }
+    if (fitBefore.current.size) queuePanelFit(api, []);
     scheduleMeasure();
-  }, [api, maximizedPanelId, key, epoch, reconciles, scheduleMeasure, resizeLayout, width, height]);
+  }, [api, maximizedPanelId, key, epoch, reconciles, scheduleMeasure, resizeLayout, width, height, queuePanelFit]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -856,16 +919,25 @@ export default function DockEngine({
     // `observed` is filled when a group is handed to the observer, `seen` holds the last delivered box (nothing until the first delivery): a group
     // removed before its first delivery must still be released.
     const observed = new Set<Element>();
-    const seen = new Map<Element, string>();
+    const seen = new Map<Element, { width: number; height: number; modelWidth: number; modelHeight: number }>();
     const observer = new ResizeObserver(entries => {
+      const corrected = new Set<string>();
       for (const { target, contentRect } of entries) {
         if (!observed.has(target)) continue;
-        const box = `${Math.floor(contentRect.width + 0.5)}x${Math.floor(contentRect.height + 0.5)}`;
+        const group = api.groups.find(item => item.element === target);
+        if (!group) continue;
+        const box = { width: Math.round(contentRect.width), height: Math.round(contentRect.height), modelWidth: group.width, modelHeight: group.height };
         const before = seen.get(target);
         seen.set(target, box);
-        if (before === undefined || before === box || root.hasAttribute('data-dock-resizing')) continue;
-        api.groups.find(group => group.element === target)?.relayout();
+        if (!before || (before.width === box.width && before.height === box.height) || root.hasAttribute('data-dock-resizing')) continue;
+        group.relayout();
+        // The regular grid/float resize already updated the engine's model. A DOM box
+        // that catches up independently needs a new overlay commit, even much later.
+        const independent = Math.abs((box.width - before.width) - (box.modelWidth - before.modelWidth)) > 1
+          || Math.abs((box.height - before.height) - (box.modelHeight - before.modelHeight)) > 1;
+        if (independent && group.api.location.type === 'grid' && group.activePanel) corrected.add(group.activePanel.id);
       }
+      if (corrected.size) queuePanelFit(api, ownPanelHosts(root).filter(host => corrected.has(host.dataset.dockPanel ?? '')));
     });
     const sync = () => {
       const current = new Set<Element>(api.groups.map(group => group.element));
@@ -875,7 +947,7 @@ export default function DockEngine({
     sync();
     const subscriptions = [api.onDidAddGroup(sync), api.onDidRemoveGroup(sync), api.onDidLayoutChange(sync)];
     return () => { subscriptions.forEach(subscription => { subscription.dispose(); }); observer.disconnect(); };
-  }, [api, containerRef]);
+  }, [api, containerRef, queuePanelFit]);
 
   // The engine makes every group container a `region` named after its active panel, which duplicates the panel's own region name (a chart
   // card) and is no landmark of ours: each group's tab panel is already labelled by its tab. Removed on mount and whenever the engine sets
