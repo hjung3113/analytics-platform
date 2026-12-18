@@ -11,7 +11,10 @@ import { applyMotionPreference } from '@ap/ui';
 import EChartImpl from '../EChartImpl';
 import { EChart } from '../EChart';
 import { echartImageBlob } from '../chartImageCopy';
+import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
+import { chartGridRect } from '../heatmapGridContext';
+import { DEFAULT_TICKS, fittedSplit } from '../valueAxisTicks';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { DockLayoutBase } from '../../dock/DockLayout';
 import { column, group, row, stackFixture } from '../../dock/__tests__/harness';
@@ -362,14 +365,13 @@ describe('dock chart geometry (#4388)', () => {
     for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(performance.now());
   });
   const quiet = () => { for (let i = 0; i < 5; i++) step(); };
-  const layoutFor = (active: string) => stackFixture(column([40, 60], row([50, 50], group(['a', 'b'], active), group(['c'])), group(['d'])));
-  const layout = layoutFor('b');
+  const layoutFor = (active: string, narrow = false) => stackFixture(column([40, 60], row(narrow ? [28.89, 71.11] : [50, 50], group(['a', 'b'], active), group(['c'])), group(['d'])));
   const rows = { heights: [300, 400], minimums: [100, 100], maximum: 470, maximizedHeight: 470 };
   const floating = { panels: [{ panelId: 'f', x: 0, y: 0, width: 320, height: 600 }, { panelId: 'g', x: 360, y: 0, width: 260, height: 300 }], onDismissPeek: () => {} };
   const overlay = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`)?.closest<HTMLElement>('.dv-render-overlay');
   const floatBox = () => dock.api?.getPanel('f')?.group.element.closest<HTMLElement>('.dv-resize-container');
 
-  async function stack(onResize?: (width: number) => void) {
+  async function stack({ onResize, topN }: { onResize?: (width: number) => void; topN?: TopNBarSpec } = {}) {
     let serial = 0;
     let inset = 0;
     const observers = new Map<ResizeObserverCallback, Set<Element>>();
@@ -407,8 +409,12 @@ describe('dock chart geometry (#4388)', () => {
         if (entries.length) cb(entries, {} as ResizeObserver);
       }
     });
-    const panels = ['a', 'b', 'c', 'd', 'f', 'g'].map(id => ({ id, title: id, render: () => ['c', 'd'].includes(id) ? id : <Responsive id={id} fill onResize={onResize} /> }));
-    const tree = (maximizedPanelId: string | null, activeLayout = layout) => <I18nProvider><DockLayoutBase {...{ panels, rows, floating, maximizedPanelId }} layout={activeLayout} label="Chart dock" minPanelSize={{ width: 20, height: 20 }} separatorLabel={() => 'Separator'} onEdit={() => {}} /></I18nProvider>;
+    const panels = ['a', 'b', 'c', 'd', 'f', 'g'].map(id => ({ id, title: id, render: () => {
+      if (topN && id === 'b') return <AnalysisChart chartId="dock-top-n" title="Ranking" unit="s" spec={topN} chrome="standard" size="fill" />;
+      return ['c', 'd'].includes(id) ? id : <Responsive id={id} fill onResize={onResize} />;
+    } }));
+    const startLayout = layoutFor('b', Boolean(topN));
+    const tree = (maximizedPanelId: string | null, activeLayout = startLayout) => <I18nProvider><DockLayoutBase {...{ panels, rows, floating, maximizedPanelId }} layout={activeLayout} label="Chart dock" minPanelSize={{ width: 20, height: 20 }} separatorLabel={() => 'Separator'} onEdit={() => {}} /></I18nProvider>;
     const view = render(tree(null));
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(dock.api).not.toBeNull());
@@ -416,7 +422,8 @@ describe('dock chart geometry (#4388)', () => {
     await waitFor(() => expect(state.charts).toHaveLength(4));
     quiet();
     const settle = () => {
-      deliver(el => el.matches('.dv-groupview, [data-fit-host]'));
+      // For Top N, the observed fill host is inside AnalysisChart rather than marked with data-fit-host.
+      deliver(el => el.matches('.dv-groupview, [data-fit-host]') || (topN !== undefined && !el.matches('[role="img"]') && el.closest('[data-dock-panel="b"]') !== null));
       deliver(el => el.matches('[role="img"]'));
       quiet();
     };
@@ -459,6 +466,49 @@ describe('dock chart geometry (#4388)', () => {
     expect(redrawCount(hidden)).toBe(0);
   });
 
+  it('fits the retained Top N SVG on maximize and restore, then refines ticks from the drawn grid', async () => {
+    applyMotionPreference('reduce');
+    const items = [61725, 49380, 45675, 37035, 32100, 24690, 12345].map((value, i) => ({ id: String(i), label: `Step ${i}`, value, colorToken: 'chart-series-1' as const }));
+    const fixture = await stack({ topN: { kind: 'topNBar', defaultExpanded: true, items } });
+    const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'Ranking')!;
+    const hidden = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'a')!;
+    const node = chart.getDom();
+    const axis = () => (chart.getOption().xAxis as { splitNumber: number; axisLabel: { hideOverlap?: boolean } }[])[0]!;
+    const narrowSplit = fittedSplit(chartGridRect(chart)!.width);
+    expect(narrowSplit).not.toBeNull();
+    expect(axis()).toMatchObject({ splitNumber: narrowSplit, axisLabel: { hideOverlap: true } });
+    resetCounts(hidden);
+
+    const scenes: number[][] = [];
+    chart.on('rendered', () => {
+      const svg = node.querySelector('svg');
+      const width = Number(svg?.getAttribute('width'));
+      const height = Number(svg?.getAttribute('height'));
+      if (width > 0 && height > 0 && svg?.querySelector('text')) scenes.push([chart.getWidth(), chart.getHeight(), width, height]);
+    });
+
+    for (const [maximized, expectedSplit] of [['b', null], [null, narrowSplit]] as const) {
+      resetCounts(chart);
+      scenes.length = 0;
+      fixture.maximize(maximized);
+      step();
+      const { width, height } = overlay('b')!.getBoundingClientRect();
+      // Check the first positive scene on the commit frame, before any synthesized plot observer echo.
+      expect(scenes[0], maximized ? 'maximize SVG scene on overlay commit' : 'restore SVG scene on overlay commit')
+        .toEqual([width, height, width, height]);
+      fixture.settle();
+      expect(fittedSplit(chartGridRect(chart)!.width)).toBe(expectedSplit);
+      expect(axis().splitNumber).toBe(expectedSplit ?? DEFAULT_TICKS);
+      expect(axis().axisLabel.hideOverlap === true).toBe(expectedSplit !== null);
+      expect(state.counts.get(chart)?.resize).toBe(1);
+      expect(redrawCount(chart)).toBeLessThanOrEqual(2); // One fit plus at most one tick option refinement, with no extra full draw for the observer echo.
+      expect(redrawCount(hidden)).toBe(0);
+      expect(state.charts).toHaveLength(4);
+      expect(echarts.getInstanceByDom(node)).toBe(chart);
+      expect(overlay('b')).toContainElement(node);
+    }
+  });
+
   it('fits the newly active tab in a maximized stacked group without drawing the covered tab', async () => {
     const fixture = await stack();
     fixture.maximize('b');
@@ -478,7 +528,7 @@ describe('dock chart geometry (#4388)', () => {
 
   it.each([['clamp', 'b', 600, 470], ['expansion', null, 470, 600]] as const)('fits the same floating chart on stack %s', async (_phase, maximized, before, after) => {
     const notified = vi.fn();
-    const fixture = await stack(notified);
+    const fixture = await stack({ onResize: notified });
     const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'f')!;
     const neighbor = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'g')!;
     const node = chart.getDom();
@@ -507,7 +557,7 @@ describe('dock chart geometry (#4388)', () => {
 
   it('cancels a queued dock fit on unmount', async () => {
     const onResize = vi.fn();
-    const fixture = await stack(onResize);
+    const fixture = await stack({ onResize });
     const chart = state.charts.find(item => item.getDom().getAttribute('aria-label') === 'b')!;
     resetCounts(chart);
     onResize.mockClear();

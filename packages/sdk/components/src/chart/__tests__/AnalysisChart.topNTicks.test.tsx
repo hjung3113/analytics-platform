@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
+import * as grid from '../heatmapGridContext';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
 import { itemAt } from '../../itemAt';
@@ -24,13 +25,13 @@ const spec: TopNBarSpec = { kind: 'topNBar', items, defaultExpanded: true };
 
 type Box = { x: number; y: number; width: number; height: number; clone: () => Box; applyTransform: (m: number[]) => void };
 type TextEl = { type: string; ignore?: boolean; invisible?: boolean; style: { text?: string }; transform?: number[]; getBoundingRect: () => Box };
-type ChartLike = { getWidth: () => number; getModel: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number } }; axis: { getViewLabels: () => { formattedLabel: string }[] } } }; getZr: () => { storage: { getDisplayList: () => unknown[] } } };
+type ChartLike = { getWidth: () => number; getDom: () => HTMLElement; getModel: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number } }; axis: { getViewLabels: () => { formattedLabel: string }[] } } }; getZr: () => { storage: { getDisplayList: () => unknown[] } } };
 /** An element without a `transform` sits at the origin. */
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 type Option = { xAxis: { splitNumber?: number; axisLabel: { hideOverlap?: boolean } } };
 
 /** `width` is what a mocked engine's container measures; `resizes` counts engine resizes, apart from `setOption`. */
-const state = vi.hoisted(() => ({ width: 0, charts: [] as ChartLike[], options: [] as Option[], resizes: 0, observers: [] as (() => void)[] }));
+const state = vi.hoisted(() => ({ width: 0, charts: [] as ChartLike[], options: [] as Option[], resizes: 0, observers: new Map<Element, { callback: ResizeObserverCallback; observer: ResizeObserver }>() }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<typeof import('echarts/core')>();
@@ -43,9 +44,8 @@ vi.mock('echarts/core', async importOriginal => {
         state.options.push(option as unknown as Option);
         return origSetOption(option, setOpts);
       }) as typeof instance.setOption;
-    // A container resize: the engine takes its container's width, as `resize()` without arguments does in a browser.
-    const origResize = instance.resize.bind(instance);
-    instance.resize = (() => { state.resizes += 1; return origResize({ width: state.width, height: 240 }); }) as typeof instance.resize;
+      const origResize = instance.resize.bind(instance);
+      instance.resize = opts => { state.resizes += 1; return origResize(opts); };
       state.charts.push(instance as unknown as ChartLike);
       return instance;
     }),
@@ -53,8 +53,18 @@ vi.mock('echarts/core', async importOriginal => {
 });
 
 // jsdom has no canvas: a null context makes zrender size text with its own per-glyph estimate (as the other raw-engine tests do).
-beforeEach(() => { vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { state.observers.push(callback); } observe() {} unobserve() {} disconnect() {} });
-  state.charts = []; state.options = []; state.resizes = 0; state.observers = []; state.width = NARROW_WIDTH; vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); });
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) { state.observers.set(target, { callback: this.callback, observer: this }); }
+    unobserve(target: Element) { state.observers.delete(target); }
+    disconnect() {
+      for (const [target, { observer }] of state.observers) if (observer === this) this.unobserve(target);
+    }
+  });
+  state.charts = []; state.options = []; state.resizes = 0; state.observers.clear(); state.width = NARROW_WIDTH;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /**
@@ -126,7 +136,12 @@ async function mountAt(width: number, spec: TopNBarSpec) {
 /** The container changes width: what `EChart`'s `ResizeObserver` callback reports to the chart. */
 async function resizeTo(width: number) {
   state.width = width;
-  await act(async () => { state.observers.forEach(callback => callback()); });
+  const target = state.charts.at(-1)!.getDom();
+  const { callback, observer } = state.observers.get(target)!;
+  const contentRect = new DOMRect(0, 0, width, 240);
+  const boxes = [{ inlineSize: contentRect.width, blockSize: contentRect.height }];
+  const entry: ResizeObserverEntry = { target, contentRect, borderBoxSize: boxes, contentBoxSize: boxes, devicePixelContentBoxSize: boxes };
+  act(() => { callback([entry], observer); });
   await settle();
 }
 
@@ -149,12 +164,25 @@ it('rebuilds the option only when the tick setting changes (#3467)', async () =>
   const narrowSplit = splitOf();
   expect(narrowSplit).toBe(fittedSplit(plotWidthOf(state.charts.at(-1)!)));
   // Same band: one more tick still does not fit. Nothing re-reads the layout at a width already measured.
-  const readModel = vi.spyOn(state.charts.at(-1)!, 'getModel');
+  const chart = state.charts.at(-1)!;
+  const readModel = vi.spyOn(chart, 'getModel');
+  const readGrid = vi.spyOn(grid, 'chartGridRect');
+  const resizes = state.resizes;
   await resizeTo(NARROW_WIDTH + 5);
-  expect(state.resizes).toBeGreaterThan(0);
-  // Only the engine's own two model reads on `resize`: none from a new measurement.
-  expect(readModel).toHaveBeenCalledTimes(2);
+  expect(chart.getWidth()).toBe(NARROW_WIDTH + 5);
+  expect(state.resizes).toBe(resizes + 1);
+  // The positive delivery flushes `finished` before `onResize`; both can read the grid before React commits the new width.
+  expect(readGrid).toHaveBeenCalled();
+  expect(readGrid.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(readModel.mock.calls.length - readGrid.mock.calls.length).toBeLessThanOrEqual(2);
   expect(splitOf()).toBe(narrowSplit);
+  expect(state.options.length).toBe(draws);
+  readModel.mockClear();
+  readGrid.mockClear();
+  await resizeTo(NARROW_WIDTH + 5);
+  expect(readModel).not.toHaveBeenCalled();
+  expect(readGrid).not.toHaveBeenCalled();
+  expect(state.resizes).toBe(resizes + 1);
   expect(state.options.length).toBe(draws);
   await resizeTo(WIDE);
   expect(splitOf()).toBeNull();
