@@ -281,34 +281,39 @@ describe('EChartImpl resize (#399 F3)', () => {
     expect(state.resize).not.toHaveBeenCalled();
     expect(onResize).toHaveBeenCalledWith(640);
   });
-  it('reports the new plot width after its container resizes', () => {
+  it('reports the new plot width after its container resizes', async () => {
     stubReducedMotion(false);
-    let notify: () => void = () => {};
-    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { notify = cb; } observe() {} disconnect() {} });
+    let notify: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: ResizeObserverCallback) { notify = cb; } observe() {} disconnect() {} });
     const onResize = vi.fn();
     render(<EChartImpl option={option} ariaLabel="plot" height={120} onResize={onResize} />);
     expect(onResize).not.toHaveBeenCalled();
-    state.width = 320;
-    notify();
-    expect(onResize).toHaveBeenCalledWith(320);
-    state.width = 640;
+    state.resize.mockImplementationOnce(({ width }) => { state.width = width; });
+    notify?.([{ contentRect: new DOMRect(0, 0, 320, 120) } as ResizeObserverEntry], {} as ResizeObserver);
+    expect(onResize).not.toHaveBeenCalled();
+    try { await waitFor(() => expect(onResize).toHaveBeenCalledWith(320)); }
+    finally { state.width = 640; }
   });
-  it('hands a resize fired in the same commit to the new onResize only', () => {
+  it('hands a resize fired in the same commit to the new onResize only', async () => {
     stubReducedMotion(false);
-    let notify: () => void = () => {};
-    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { notify = cb; } observe() {} disconnect() {} });
+    let notify: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: ResizeObserverCallback) { notify = cb; } observe() {} disconnect() {} });
     // The parent's layout effect runs after the chart's layout effects and before its passive effects.
     function Host({ onResize, resizeNow }: { onResize: (width: number) => void; resizeNow: boolean }) {
-      useLayoutEffect(() => { if (resizeNow) { state.width = 480; notify(); } }, [resizeNow]);
+      useLayoutEffect(() => {
+        if (resizeNow) notify?.([{ contentRect: new DOMRect(0, 0, 480, 120) } as ResizeObserverEntry], {} as ResizeObserver);
+      }, [resizeNow]);
       return <EChartImpl option={option} ariaLabel="plot" height={120} onResize={onResize} />;
     }
     const before = vi.fn();
     const after = vi.fn();
     const { rerender } = render(<Host onResize={before} resizeNow={false} />);
+    state.resize.mockImplementationOnce(({ width }) => { state.width = width; });
     rerender(<Host onResize={after} resizeNow />);
-    expect(after).toHaveBeenCalledWith(480);
-    expect(before).not.toHaveBeenCalled();
-    state.width = 640;
+    try {
+      await waitFor(() => expect(after).toHaveBeenCalledWith(480));
+      expect(before).not.toHaveBeenCalled();
+    } finally { state.width = 640; }
   });
 });
 

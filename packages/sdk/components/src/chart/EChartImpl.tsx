@@ -8,6 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { dockPanelRevealDeferred, observeDockPanelGeometry } from '../dock/panelGeometry';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -528,6 +529,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (axisViewport === null || !visible) columnAxis.current?.clear();
   }, [axisViewport, visible]);
   const pendingSize = useRef<{ width: number; height: number } | null>(null);
+  const fittingDock = useRef(false);
   const pendingResizeNotify = useRef(false);
   const pendingOption = useRef(false);
   const optionFrameRef = useRef<number | null>(null);
@@ -574,7 +576,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const draw = useCallback(({ capture = false, flush = false } = {}) => {
     const backend = chart.current;
     const element = el.current;
-    if (!backend || !element || (!visible && !capture)) return;
+    if (!backend || !element || ((fittingDock.current || !visible) && !capture)) return;
     const { instance, paint } = backend;
 
     if (heatmapGrid) {
@@ -749,36 +751,45 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       }
     });
     let resizeFrame: number | null = null;
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
-      const rect = entries?.[0]?.contentRect;
-      const current = latest.current;
-      if (!rect) {
-        if (current.visible) {
-          instance.resize();
-          const host = axisHost.current;
-          const resolved = applied.current?.resolved;
-          if (host && resolved) columnAxis.current?.layout(instance, host, resolved);
-          current.onResize?.(instance.getWidth());
-        }
-        return;
-      }
+    let dockSize: { width: number; height: number } | null = null;
+    const measure = (rect: { width: number; height: number }) => {
       // A detached overlay can report zero. Keep the last useful box for image capture and remeasure on attachment.
       if (rect.width <= 0 || rect.height <= 0) return;
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
       const resized = size.width !== instance.getWidth() || size.height !== instance.getHeight();
       pendingSize.current = resized ? size : null;
-      current.onMeasureWidth?.(size.width);
-      if (!resized) {
-        pendingResizeNotify.current = false;
+      pendingResizeNotify.current ||= resized;
+      latest.current.onMeasureWidth?.(size.width);
+      return size;
+    };
+    const unobserveDock = observeDockPanelGeometry(node, {
+      hold() { fittingDock.current = true; },
+      measure() {
+        if (latest.current.visible) dockSize = measure(node.getBoundingClientRect()) ?? null;
+      },
+      finish() {
+        fittingDock.current = false;
+        if (resizeFrame !== null) { cancelAnimationFrame(resizeFrame); resizeFrame = null; }
+        latest.current.draw({ flush: true });
+      },
+    });
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
+      const rect = entries?.[0]?.contentRect;
+      const current = latest.current;
+      if (!rect) return;
+      // The observer following an explicit dock fit must not re-notify the same box.
+      if (dockSize && Math.round(rect.width) === dockSize.width && Math.round(rect.height) === dockSize.height) return;
+      dockSize = null;
+      if (!measure(rect)) return;
+      if (!pendingResizeNotify.current) {
         if (current.visible) current.onResize?.(instance.getWidth());
         return;
       }
-      pendingResizeNotify.current = true;
       if (current.visible && resizeFrame === null) {
         // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = null;
-          if (pendingSize.current) latest.current.draw();
+          if (pendingResizeNotify.current) latest.current.draw();
         });
       }
     }) : null;
@@ -786,6 +797,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     let failed = false;
     releaseFailed.current = () => {
       failed = true;
+      unobserveDock?.();
       columnAxis.current?.clear();
       observer?.disconnect();
       const zr = instance.getZr?.();
@@ -813,6 +825,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     latest.current.onInit?.(instance);
     return () => {
       unsubscribe();
+      unobserveDock?.();
       pendingLayout.current = null;
       columnAxis.current?.clear();
       columnAxis.current = null;
@@ -828,6 +841,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         if (!instance.isDisposed?.()) instance.dispose();
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
+      fittingDock.current = false;
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
@@ -843,6 +857,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   useEffect(() => {
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
+    if (shown && dockPanelRevealDeferred(el.current)) return;
     draw({ flush: shown });
   }, [draw, visible]);
 
