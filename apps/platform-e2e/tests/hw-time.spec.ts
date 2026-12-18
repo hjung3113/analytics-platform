@@ -84,7 +84,8 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
     const panelX = (await tablePanel.boundingBox())!.x;
     const nameX = (await notice.getByText('단계 요약', { exact: true }).boundingBox())!.x;
     expect(nameX - panelX).toBeGreaterThanOrEqual(8);
-    await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(2)).toBeInViewport();
+    // The selection summary line above the panels (#4390) leaves room for the first data row beside this notice.
+    await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(1)).toBeInViewport();
     const table = tablePanel.getByRole('region', { name: 'HW Time 동작시간 표', exact: true });
     await expect.poll(async () => {
       const noticeBox = (await notice.boundingBox())!;
@@ -693,8 +694,8 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&trendRange=12-05/12-06&motionEquipment=PHOTO0105`);
     const label = '다른 설비와 비교';
     const original = panel(page, 'motion-distribution');
-    const population = original.getByRole('group', { name: '선택 구간', exact: true });
-    await expect(population).toHaveText(/^선택 구간PM1 · Pump · 설비 [\d,]+대 · [\d,]+건$/);
+    const population = page.getByRole('region', { name: '분석 선택 요약' }).locator('[aria-live="polite"]');
+    await expect(population).toHaveText(/2026-12-\d{2} · [\d,]+회차$/);
     const priorChip = page.getByRole('button', { name: '설비 PHOTO0105', exact: true });
     await expect(priorChip).toBeVisible();
     await workspace(page).locator('[data-tab-panel-id="current"]').click();
@@ -720,7 +721,8 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await checkSourceRows('PHOTO0105');
     await publishEquipment('PHOTO0103');
     await publishEquipment('PHOTO0105');
-    await expect(population).toBeVisible();
+    // The count reloads for the newly published equipment.
+    await expect(population).toHaveText(/ · [\d,]+회차$/);
     const originalPopulation = await population.textContent();
 
     const canvas = current.locator('canvas').first();

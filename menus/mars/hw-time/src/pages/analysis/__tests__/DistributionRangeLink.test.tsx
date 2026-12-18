@@ -53,9 +53,9 @@ const linked = '구간 분포 연결됨';
 const detached = '구간 분포 연결 해제됨';
 const linkButton = (name: string) => trend().getByRole('button', { name });
 
-function expectDistribution(label: string, count: number, bins: number[]) {
+function expectDistribution(bins: number[]) {
   const distribution = within(panel('motion-distribution'));
-  expect(distribution.getByRole('group', { name: label }).textContent).toContain(`${count}건`);
+  expect(distribution.queryByText(/조회 기간 전체|선택 구간/)).toBeNull();
   expect(JSON.parse(distribution.getByTestId('hw-motion-distribution').textContent!).bins.map(
     (bin: { count: number }) => bin.count,
   )).toEqual(bins);
@@ -101,19 +101,19 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   originalQuery.sort();
   const baseline = requests.length;
   expect(requests.filter(request => request.endpoint === 'hwTime.motionDays')).toEqual([
-    expect.objectContaining({ params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' },
+    expect.objectContaining({ params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck', motionEquipment: ['PHOTO0105'] },
       context: expect.objectContaining({ from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00' }) }),
   ]);
-  expectDistribution('전체 기간', 240, [120, 120]);
+  expectDistribution([120, 120]);
 
   fireEvent.keyDown(start, { key: 'ArrowRight' });
   for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
   expect(range?.textContent).toBe('09-20 → 09-22');
-  expectDistribution('선택 구간', 90, [30, 60]);
+  expectDistribution([30, 60]);
 
   fireEvent.click(linkButton(linked));
   expect(range?.textContent).toBe('09-20 → 09-22');
-  expectDistribution('전체 기간', 240, [120, 120]);
+  await waitFor(() => expectDistribution([120, 120]));
   await settle();
   const detachedRenders = distributionRenders();
   const workspaceRenders = workspace.mock.calls.length;
@@ -122,29 +122,28 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
 
   fireEvent.keyDown(start, { key: 'ArrowRight' });
   expect(range?.textContent).toBe('09-21 → 09-22');
-  expectDistribution('전체 기간', 240, [120, 120]);
-  for (const id of ['motion-breakdown', 'motion-equipment']) {
-    expect(within(panel(id)).getByRole('group', { name: '선택 구간' }).textContent).toContain('60건');
-  }
+  expectDistribution([120, 120]);
+  expect(within(screen.getByRole('region', { name: '분석 선택 요약' })).getByText(/60회차/)).toBeTruthy();
+  expect(within(panel('motion-equipment')).getByRole('cell', { name: '60' })).toBeTruthy();
   await settle();
   expect(workspace.mock.calls).toHaveLength(workspaceRenders);
   expect.soft(distributionRenders(), 'detached renders after a direct range move').toBe(detachedRenders);
 
   fireEvent.click(clear);
   expect(range?.textContent).toBe('전체 기간');
-  expectDistribution('전체 기간', 240, [120, 120]);
+  expectDistribution([120, 120]);
   await settle();
   expect(workspace.mock.calls).toHaveLength(workspaceRenders);
   expect.soft(distributionRenders(), 'detached renders after a direct range clear').toBe(detachedRenders);
   for (let day = 0; day < 2; day++) fireEvent.keyDown(start, { key: 'ArrowRight' });
   for (let day = 0; day < 3; day++) fireEvent.keyDown(end, { key: 'ArrowLeft' });
   expect(range?.textContent).toBe('09-21 → 09-22');
-  expectDistribution('전체 기간', 240, [120, 120]);
+  expectDistribution([120, 120]);
 
   fireEvent.click(trend().getByRole('radio', { name: '나눠 보기' }));
   expect(trend().getByRole('grid')).toBeTruthy();
   fireEvent.click(linkButton(detached));
-  expectDistribution('선택 구간', 60, [10, 50]);
+  await waitFor(() => expectDistribution([10, 50]));
   const relinkedQuery = new URLSearchParams(window.location.search);
   relinkedQuery.sort();
   expect(relinkedQuery.toString()).toBe(originalQuery.toString());
@@ -153,30 +152,32 @@ it('reuses the scoped distribution while applying, detaching, clearing and relin
   ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', 'table']
     .forEach((id, index) => expect(panel(id)).toBe(panels[index]));
   await settle();
-  expect(requests).toHaveLength(baseline);
+  expect(requests.slice(baseline)).toEqual([expect.objectContaining({
+    endpoint: 'hwTime.motionDays', params: { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' },
+  })]);
 });
 
 it('isolates the receiver from a shared Brush while detached and relinks to the cleared source', async () => {
   await renderOverview(address + '&trendRange=09-20/09-22', respond);
-  expectDistribution('선택 구간', 90, [30, 60]);
+  expectDistribution([30, 60]);
   fireEvent.click(linkButton(linked));
   expect(new URLSearchParams(location.search).get('distributionLink')).toBe('detached');
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
-  expectDistribution('전체 기간', 240, [120, 120]);
+  await waitFor(() => expectDistribution([120, 120]));
   fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
   expect(new URLSearchParams(location.search).has('trendRange')).toBe(false);
   fireEvent.click(linkButton(detached));
   expect(new URLSearchParams(location.search).has('distributionLink')).toBe(false);
-  expectDistribution('전체 기간', 240, [120, 120]);
+  await waitFor(() => expectDistribution([120, 120]));
 });
 
 it('restores a detached receiver independently of an address-carried Brush', async () => {
   await renderOverview(address + '&trendRange=09-20/09-22&distributionLink=detached', respond);
   expect(linkButton(detached).getAttribute('aria-pressed')).toBe('false');
-  expectDistribution('전체 기간', 240, [120, 120]);
-  expect(within(panel('motion-breakdown')).getByRole('group', { name: '선택 구간' }).textContent).toContain('90건');
+  expectDistribution([120, 120]);
+  expect(within(screen.getByRole('region', { name: '분석 선택 요약' })).getByText(/90회차/)).toBeTruthy();
   fireEvent.click(linkButton(detached));
-  expectDistribution('선택 구간', 90, [30, 60]);
+  await waitFor(() => expectDistribution([30, 60]));
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
 });
 
@@ -185,7 +186,7 @@ it('clearing an applied date relinks the distribution to the existing Brush', as
   expect(linkButton(detached)).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: '날짜 09-20 필터 해제' }));
   expect(linkButton(linked)).toBeTruthy();
-  await waitFor(() => expectDistribution('선택 구간', 90, [30, 60]));
+  await waitFor(() => expectDistribution([30, 60]));
   expect(new URLSearchParams(location.search).get('trendRange')).toBe('09-20/09-22');
 });
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { StrictMode, createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -123,17 +123,18 @@ function DetailSlot() {
   const { ref } = useDetailPanelSlotHost();
   return <aside ref={ref} />;
 }
-export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts'] } = {}) {
+export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts, strict = false }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts']; strict?: boolean } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
   const adapter = testAdapter({ session: () => session, ...(listEquipmentFacts && { listEquipmentFacts }), menuQuery: async request => { requests.push(request); return respond(request); } });
   const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
   window.history.replaceState(null, '', `/mars/hw-time?view=overview&v=1&scopeId=MEM${conditions}${search}`);
   const page = showDetail ? <DetailPanelSlotProvider><HwTimePage params={{}} /><DetailSlot /></DetailPanelSlotProvider> : <HwTimePage params={{}} />;
   const app = (store: typeof savedViews) => <I18nProvider><PlatformProvider adapter={adapter} registry={applied ? registry : waitingRegistry} savedViews={store} slots={slots}>{children}{showSelectionChips && <AnalysisSelectionChipZone />}<RealChart.Provider value={realChart}>{realWorkspace ? <RealWorkspace.Provider value>{page}</RealWorkspace.Provider> : page}</RealChart.Provider></PlatformProvider></I18nProvider>;
-  const { rerender } = render(app(savedViews));
+  const tree = (store: typeof savedViews) => strict ? <StrictMode>{app(store)}</StrictMode> : app(store);
+  const { rerender } = render(tree(savedViews));
   if (waitForData) await screen.findByTestId('hw-current', {}, { timeout: 5000 });
   await settle();
-  return { replaceStore: (store: typeof savedViews) => rerender(app(store)) };
+  return { replaceStore: (store: typeof savedViews) => rerender(tree(store)) };
 }
 
 let restoreGeometry: (() => void) | undefined;

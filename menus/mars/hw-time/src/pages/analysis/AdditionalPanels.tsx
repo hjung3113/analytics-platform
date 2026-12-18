@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useI18n, useMenuQuery, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { PlatformDataTable, QueryView, RowAction, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
@@ -45,8 +45,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
 }
 
 
-export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filter: HwTimeFilter }) {
-  const { setPage } = usePlatform();
+export function MotionTablePanel({ moduleId, filter, onMotion }: { moduleId: string; filter: HwTimeFilter; onMotion: (motion: string) => void }) {
   const { tx } = useI18n();
   const type = filter.moduleType;
   const exclusion = type && filterExclusion(filter, type.id, moduleId, null);
@@ -54,11 +53,11 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   if (!type) return <PanelNotice title={tx(P.noTypeData)} />;
   if (exclusion) return <FilteredPanelNotice exclusions={exclusion} />;
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
-    onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
+    onMotion={onMotion} />}</QueryView>;
 }
 type RunQueryPanelProps = {
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null;
-  equipmentSelectionInstanceId?: string; sharedTrendQuery?: TrendQuery; motionLink?: MotionRangeLink;
+  equipmentSelectionInstanceId?: string; sharedTrendQuery?: TrendQuery; motionLink?: MotionRangeLink; defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendSlot?: string;
 };
@@ -71,7 +70,7 @@ export function RunQueryPanel(props: RunQueryPanelProps) {
   return <ResolvedRunQueryPanel {...props} resolved={resolved} />;
 }
 
-function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, markSelection, trendSlot,
+function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot,
   resolved: { type, moduleId, motionId } }: RunQueryPanelProps & { resolved: NonNullable<ReturnType<typeof resolveTrendTarget>> }) {
   const panelQuery = useMenuQuery(hwTimeOverview.runs, { moduleType: type.id, drillModule: moduleId, drillMotion: motionId,
     ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: !sharedTrendQuery });
@@ -87,7 +86,7 @@ function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentS
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId} motionId={motionId} motions={moduleMotions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
-      motionLink={motionLink} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} />}</QueryView>
+      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} />}</QueryView>
   </div></>;
 }
 

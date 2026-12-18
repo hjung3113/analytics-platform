@@ -46,12 +46,13 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, markSelection, trendAddress }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
   selectionDisabled?: boolean;
   motionLink?: MotionRangeLink;
+  defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendAddress?: readonly [slot: string, target: string];
 }) {
@@ -65,7 +66,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     : moduleTrend ? n('dailyModuleRuns', { module: moduleId }) : n('dailyRuns', { module: moduleId, motion: motionId });
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
   const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
-  const defaultView: TrendView = motionLink ? 'overlay' : 'split';
+  const defaultView: TrendView = motionLink && defaultOverlay ? 'overlay' : 'split';
   const [view, setView] = useState<{ defaultView: TrendView; chosen?: TrendView }>({ defaultView });
   if (view.defaultView !== defaultView) setView({ defaultView });
   const chosenView = view.defaultView === defaultView ? view.chosen : undefined;
@@ -101,11 +102,6 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       trend: shapeRunTrend(daily.rows, settings, motions, lang) };
   }, [data, fields, filters, lang, motions, settings]);
   const linkStore = motionLink?.store;
-  const trendUsesOwnConditions = moduleTrend || projected.daily.rows.length !== data.daily.length;
-  useLayoutEffect(() => {
-    linkStore?.setTrendUsesOwnConditions(!selectionDisabled && trendUsesOwnConditions);
-    return () => linkStore?.setTrendUsesOwnConditions(false);
-  }, [linkStore, selectionDisabled, trendUsesOwnConditions]);
   useLayoutEffect(() => {
     if (!linkStore || selectionDisabled) return;
     const current = projected.trend;

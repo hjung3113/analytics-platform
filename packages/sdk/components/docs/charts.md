@@ -20,6 +20,8 @@
 
 `AnalysisChartFrame`의 `horizontal.emptyCategoryLabel`(가로 범주 막대의 빈 행 문구) 규칙은 [차트 계약 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)이 소유한다.
 
+지점의 «나누기»와 나누기 기준 선택에 page 키를 함께 쓰려면 `nextAnalysisPointDrill.options(value)`에서 `{ page }`를 돌려준다. 경로 바는 `DrillLayout` 또는 `DrillPath`의 `stepOptions(trail)`에서 같은 옵션을 받는다. [단계 쓰기와 복원 규칙](../../../../docs/contract/kernel/06-05-navigation-and-restore.md)은 Kernel이 소유한다.
+
 ## TopN
 
 ```tsx

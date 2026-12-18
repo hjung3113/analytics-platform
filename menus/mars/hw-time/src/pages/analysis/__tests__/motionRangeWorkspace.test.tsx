@@ -11,6 +11,7 @@ import type { HwTimeMotionDays } from '../../../endpoints';
 const moduleStep = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const pins = '&pins=distribution&pins=table';
 const equipmentId = 'PHOTO0103';
+const summary = () => within(screen.getByRole('region', { name: '분석 선택 요약' }));
 const data: HwTimeMotionDays = {
   bounds: { lower: null, upper: null },
   bins: [{ start: 2, end: 3, count: 1 }, { start: 3, end: 4, count: 2 }],
@@ -145,35 +146,32 @@ it('keeps the existing tree, trend and tabs while only the three answers await d
   const answers = ['motion-breakdown', 'motion-distribution', 'motion-equipment'].map(id =>
     screen.getByRole('region', { name: `panel ${id}` }));
   for (const panel of answers) expect(within(panel).getByRole('status')).toBeTruthy();
-  expect(document.querySelectorAll('[data-motion-population]')).toHaveLength(0);
+  expect(summary().queryByText(/\d회차/)).toBeNull();
 
   await act(async () => complete?.());
   await within(answers[2]!).findByRole('table');
   expect(screen.getByRole('tree', { name: '계층' })).toBe(tree);
   expect(screen.getByTestId('hw-overview-trend')).toBe(trend);
   expect(screen.getByRole('tablist', { name: 'workspace test tabs' })).toBe(tablist);
-  expect(document.querySelectorAll('[data-motion-population]')).toHaveLength(3);
+  expect(summary().getByText(/3회차/)).toBeTruthy();
 });
 
 it.each([
-  ['', '전체 기간', 3],
-  ['&trendRange=09-20/09-20', '선택 구간', 2],
-] as const)('names the answer population in each panel for range %s', async (selection, label, runs) => {
+  ['', '2026-09-19 → 2026-09-27', 3],
+  ['&trendRange=09-20/09-20', '2026-09-20', 2],
+] as const)('names the population once above the panels for range %s', async (selection, label, runs) => {
   await renderOverview(moduleStep + selection, respond);
-  const headers = [...document.querySelectorAll('[data-motion-population]')];
-  expect(headers.map(header => header.textContent)).toEqual(
-    Array<string>(3).fill(`${label}PM1 · Chuck · 설비 1대 · ${runs}건`),
-  );
-  for (const header of headers) expect(header.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+  expect(summary().getByText(new RegExp(label)).textContent).toContain(`${runs}회차`);
+  for (const id of answerPanels) {
+    expect(within(screen.getByRole('region', { name: `panel ${id}` })).queryByText(/조회 기간 전체|선택 구간/)).toBeNull();
+  }
 });
 
-it.each(['Module time', 'one equipment', 'all equipment'])('tracks the distribution query basis when the trend uses %s', async setting => {
+it.each(['Module time', 'one equipment', 'all equipment'])('keeps the answers on Motion time when the trend uses %s', async setting => {
   await renderOverview(moduleStep + '&trendRange=09-20/09-20', respond);
   const trend = within(screen.getByTestId('hw-overview-trend'));
   const distribution = within(screen.getByRole('region', { name: 'panel motion-distribution' }));
   const settingsTrigger = trend.getByRole('button', { name: '패널 표시 설정' });
-  const basis = '조회 조건 · 동작 시간';
-  const usesOwnConditions = setting !== 'all equipment';
 
   async function changeSettings(active: boolean) {
     fireEvent.click(settingsTrigger);
@@ -194,31 +192,27 @@ it.each(['Module time', 'one equipment', 'all equipment'])('tracks the distribut
     fireEvent.click(settingsTrigger);
   }
 
-  function expectAnswer(panel: typeof distribution, linked: boolean, note: boolean, phase: string) {
-    const label = linked ? '선택 구간' : '전체 기간';
-    const population = panel.getByRole('group', { name: label });
-    const count = `PM1 · Chuck · 설비 1대 · ${linked ? 2 : 3}건`;
-    const caption = within(population).getByText(count);
-    expect.soft(caption.getAttribute('title'), `${phase} tooltip`).toBe(note ? `${count}\n${basis}` : count);
-    expect.soft(panel.queryByRole('group', { name: label, description: note ? basis : '' }) === population,
-      `${phase} accessible description`).toBe(true);
+  function expectAnswer(panel: typeof distribution, detached: boolean, phase: string) {
+    expect.soft(panel.queryByText('조회 조건 · 동작 시간'), phase).toBeNull();
+    expect.soft(!!panel.queryByText(/^선택 미적용/), phase).toBe(detached);
+    expect.soft(summary().getByText(/2회차/), phase).toBeTruthy();
   }
 
-  expectAnswer(distribution, true, false, 'initially linked');
+  expectAnswer(distribution, false, 'initially linked');
   await changeSettings(true);
-  expectAnswer(distribution, true, usesOwnConditions, 'changed while linked');
+  expectAnswer(distribution, false, 'changed while linked');
   fireEvent.click(trend.getByRole('button', { name: '구간 분포 연결됨' }));
-  expectAnswer(distribution, false, usesOwnConditions, 'just detached');
+  expectAnswer(distribution, true, 'just detached');
   expect(JSON.parse(distribution.getByTestId('hw-motion-distribution').textContent!).bins).toEqual(data.bins);
   const siblings = ['motion-breakdown', 'motion-equipment'].map(id => within(screen.getByRole('region', { name: `panel ${id}` })));
-  for (const sibling of siblings) expectAnswer(sibling, true, usesOwnConditions, 'sibling after detachment');
+  for (const sibling of siblings) expectAnswer(sibling, false, 'sibling after detachment');
   await changeSettings(false);
-  expectAnswer(distribution, false, false, 'reset while detached');
+  expectAnswer(distribution, true, 'reset while detached');
   if (setting === 'Module time') {
     await changeSettings(true);
-    expectAnswer(distribution, false, true, 'changed while detached');
+    expectAnswer(distribution, true, 'changed while detached');
     await changeSettings(false);
-    expectAnswer(distribution, false, false, 'cleared while detached');
+    expectAnswer(distribution, true, 'cleared while detached');
   }
 });
 
@@ -293,12 +287,11 @@ it('reports unreadable motionDays data in the answer panels and keeps the trend'
 });
 
 const answerPanels = ['motion-breakdown', 'motion-distribution', 'motion-equipment'];
-const populations = () => [...document.querySelectorAll('[data-motion-population]')].map(node => node.textContent);
-async function expectPopulations(label: string, runs: number) {
-  await waitFor(() => expect(populations()).toEqual(Array<string>(3).fill(`${label}PM1 · Chuck · 설비 1대 · ${runs}건`)));
+async function expectRuns(period: string, runs: number) {
+  await waitFor(() => expect(summary().getByText(new RegExp(`${runs}회차`)).textContent).toContain(period));
 }
 
-it.each(['error', 'empty', 'no candidates'] as const)('uses motionDays when a shared Brush meets a trend with %s', async outcome => {
+it.each(['error', 'empty', 'no candidates'] as const)('settles a shared Brush for a trend with %s', async outcome => {
   let complete: (() => void) | undefined;
   let retry = false;
   await renderOverview(moduleStep + '&trendRange=09-20/09-20', request => {
@@ -310,13 +303,17 @@ it.each(['error', 'empty', 'no candidates'] as const)('uses motionDays when a sh
     return new Promise(resolve => { complete = () => resolve(reply); });
   });
   for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('status')).toBeTruthy();
-  expect(populations()).toEqual([]);
+  expect(summary().queryByText(/\d회차/)).toBeNull();
   await act(async () => complete?.());
-  await expectPopulations('전체 기간', 3);
   if (outcome === 'error') {
+    await summary().findByText(/회차 수를 불러올 수 없습니다/);
+    expect(summary().queryByText(/\d회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
+    for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('alert')).toBeTruthy();
     retry = true;
     fireEvent.click(within(screen.getByRole('region', { name: 'panel default-trend' })).getByRole('button', { name: '다시 시도' }));
-    await expectPopulations('선택 구간', 2);
+    await expectRuns('2026-09-20 ·', 2);
+  } else {
+    await expectRuns('2026-09-19 → 2026-09-27', 3);
   }
 });
 
@@ -330,10 +327,11 @@ it('withdraws the Brush date map when the trend response is replaced by a failur
   await renderOverview(moduleStep + '&trendRange=09-20/09-20', request =>
     request.endpoint === 'hwTime.runs' && replace ? { ...respond(request), outcome: 'error', data: null } : respond(request),
   { children: <RefreshTrend /> });
-  await expectPopulations('선택 구간', 2);
+  await expectRuns('2026-09-20 ·', 2);
   replace = true;
   fireEvent.click(screen.getByRole('button', { name: 'Refresh fixture trend' }));
-  await expectPopulations('전체 기간', 3);
+  await summary().findByText(/회차 수를 불러올 수 없습니다/);
+  expect(summary().queryByText(/\d회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
 });
 
 it.each(['empty', 'ok'] as const)('shows empty answer panels in A for a motionDays response of %s', async outcome => {
@@ -364,9 +362,9 @@ it('keeps split default on an unlinked step-4 trend and opens overlay when a sha
 it('clears trendRange from the range control while preserving a shared point mark on the linked trend', async () => {
   const mark = JSON.stringify([JSON.stringify(['trend', 'trend', 'PM1/Chuck']), 'point', JSON.stringify([equipmentId, '09-19'])]);
   await renderOverview(moduleStep + '&trendRange=09-20/09-20&' + new URLSearchParams([['markFrame', mark]]), respond);
-  await expectPopulations('선택 구간', 2);
+  await expectRuns('2026-09-20 ·', 2);
   fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
-  await expectPopulations('전체 기간', 3);
+  await expectRuns('2026-09-19 → 2026-09-27', 3);
   const search = new URLSearchParams(location.search);
   expect(search.has('trendRange')).toBe(false);
   expect(search.getAll('markFrame')).toEqual([mark]);

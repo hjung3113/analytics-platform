@@ -8,6 +8,7 @@ const EXPECTED_CAPPED_IDS = [
   'hwTime.distribution',
   'hwTime.motionDays',
   'hwTime.equipmentDays',
+  'hwTime.runRows',
 ] as const;
 
 const EXPECTED_UNCAPPED_IDS = [
@@ -22,7 +23,7 @@ const EXPECTED_UNCAPPED_IDS = [
 const ALL_ENDPOINTS = [...Object.values(hwTime), ...Object.values(hwTimeOverview)];
 
 describe('HW Time overview equipment limit declarations (#4057)', () => {
-  it('declares HW_TIME_OVERVIEW_EQUIPMENT_LIMIT (64) on the six overview endpoints and nowhere else', () => {
+  it('declares HW_TIME_OVERVIEW_EQUIPMENT_LIMIT (64) on the overview endpoints and nowhere else', () => {
     expect(HW_TIME_OVERVIEW_EQUIPMENT_LIMIT).toBe(64);
 
     const capped = ALL_ENDPOINTS.filter(spec => spec.limits?.maxEquipment !== undefined).map(spec => spec.id);

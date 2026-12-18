@@ -1,9 +1,24 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { registry } from '../../menus';
 import { addresses, equipmentId, mount, surveyMenus } from './test-support';
 
-surveyMenus({ takes: family => family === 'hw-time', minCovered: 10 });
+surveyMenus({
+  takes: family => family === 'hw-time',
+  minCovered: 10,
+  interactiveAddresses: (_menu, base) => {
+    const drilled = base.find(({ search }) => search.has('drillModule') && search.has('drillMotion') && !search.has('pins'));
+    expect(drilled).toBeDefined();
+    return [{
+      ...drilled!,
+      setup: async () => {
+        await userEvent.click(screen.getByRole('button', { name: '회차 원본 보기' }));
+        await screen.findByRole('region', { name: '회차 원본' });
+      },
+    }];
+  },
+});
 
 it('renders the HW Time mock PM fixture’s unjudgeable marker in the source table row', async () => {
   // The SDK table virtualizes its rows. JSDOM gives every element a zero-sized layout by default.

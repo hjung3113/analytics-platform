@@ -284,6 +284,7 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.runs', pmMotion],
     ['hwTime.distribution', pmMotion],
     ['hwTime.motionDays', pmMotion],
+    ['hwTime.runRows', { ...pmMotion, ...page }],
     ['hwTime.equipmentDays', pmMotion],
   ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
     const endpoint = endpoints.find(entry => entry.spec.id === id);
@@ -320,6 +321,9 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
     ['hwTime.motionDays', alternateDrill, { days: expect.arrayContaining([{ date: expect.any(String),
       equipment: [expect.objectContaining({ equipmentId: alternateEquipment })], binCounts: expect.any(Array) }]) }],
+    ['hwTime.runRows', { ...alternateDrill, ...page }, {
+      total: 24, rows: expect.arrayContaining([expect.objectContaining({ ...alternateRow, moduleId: 'AL1', motion: 'Equalize' })]),
+    }],
     ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
     ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],

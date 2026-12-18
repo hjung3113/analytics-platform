@@ -11,7 +11,7 @@ import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '
 import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
 import { sameParams } from './preferences';
 import { dropResetKeys } from '../context/paneContext';
-import { drillLevelChanged, drillLevelKeys, dropDrillResetKeys, firstDrillProblem } from '../context/drillReset';
+import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
 import { appliedQueryPolicy, defaultQueryPeriod, useScreenDraft } from '../query/draft-state';
 import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
@@ -264,33 +264,35 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
 
   const selectionChannels = useMemo(() => menuAnalysisSelections(route?.menu ?? noSelectionChannels), [route?.menu]);
   // A patch that changes a drill level value also drops the menu's `drill.resetKeys` in the same write (one history entry, 06 §6.4).
-  const setPage = useCallback<ScreenState['setPage']>((requested, options) => {
+  const setPage = useCallback<ScreenState['setPage']>((input, options) => {
     const current = readWriteBase();
     if (!current) return;
     const { global, page, extras } = current;
     for (const key of [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY]) {
-      if (Object.hasOwn(requested, key)) throw new RangeError(`${key} is a reserved platform key`);
+      if (Object.hasOwn(input, key)) throw new RangeError(`${key} is a reserved platform key`);
     }
+    // One enumerable snapshot decides resets, the written pairs and Undo.
+    const requested: typeof input = Object.assign(Object.create(null) as typeof input, input);
     for (const [key, value] of Object.entries(requested)) {
       if (chartChannels?.has(key) && (scopeId !== global.scopeId || !isCurrentGeneration() || readChartChannels()?.get(key) !== chartChannels.get(key))) return;
       if (typeof value === 'object' && value !== null && value.filter(v => v !== '').length > 1
         && !route?.menu.repeatedPageKeys?.includes(key) && chartChannels?.get(key)?.shape !== 'set') throw new RangeError(`setPage: "${key}" is not a repeated page key`);
     }
-    // Drill resets look at one value per step; a repeated key is never a drill level, so its first written (non-empty) value stands for it there.
-    const single: Record<string, string | null> = Object.assign(Object.create(null) as Record<string, string | null>, Object.fromEntries(Object.entries(requested).map(([k, v]) => [k, typeof v === 'string' || v === null ? v : (v.find(item => item !== '') ?? null)])));
-    const dropped = dropDrillResetKeys(route?.menu, page, single);
-    const patch: Record<string, string | readonly string[] | null> = Object.assign(Object.create(null) as Record<string, string | readonly string[] | null>, requested);
-    for (const [key, value] of Object.entries(dropped)) if (!Object.hasOwn(patch, key)) patch[key] = value;
-    const keys = Object.keys(patch);
-    const kept = page.filter(([k]) => !keys.includes(k));
-    const added = Object.entries(patch).flatMap(([k, v]): Pair[] => (v === null ? [] : (typeof v === 'string' ? [v] : v).map((item): Pair => [k, item]))).filter(([, item]) => item !== '');
+    const { keys, kept, added } = composePagePatch(route?.menu, page, requested);
+    // Refuse a basis this patch asks for before it reaches the address, whatever an inherited basis does. A rejected address that arrives otherwise is recovered below.
+    const refused = drill?.levels.find(level => level.basisKey !== undefined && requested[level.basisKey] && drillBasisRejected(drill, level, [...kept, ...added], global, can));
+    if (refused) {
+      const here = readSameScreen();
+      if (here) setBasisNotice({ revision, url: fullAddress(here), paneId, notice: { levelKey: refused.key, addressKept: true } });
+      return;
+    }
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);
     const analysisSelection = mode === 'main' && keys.length > 0 && keys.every(isSelection)
       && keys.some(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
     const preserveSelectionUndo = options?.preserveSelectionUndo && keys.every(key => !isSelection(key))
-      && !drillLevelChanged(route?.menu, page, single);
+      && !drillLevelChanged(route?.menu, page, requested);
     write(pathname + buildQuery(global, [...kept, ...added], extras), { ...options, analysisSelection, preserveSelectionUndo });
-  }, [readWriteBase, pathname, write, route, mode, selectionChannels, chartChannels, scopeId, isCurrentGeneration, readChartChannels]);
+  }, [readWriteBase, readSameScreen, pathname, write, route, drill, can, revision, paneId, mode, selectionChannels, chartChannels, scopeId, isCurrentGeneration, readChartChannels]);
 
   // Reset clears analysis Context but keeps the requested Scope (a separate header control).
   const resetContext = useCallback(() => {

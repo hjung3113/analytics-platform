@@ -51,8 +51,8 @@ function DockedChart({ children }: { children: ReactNode }) {
   const { ref } = useDockChartSlot('current', 'toolbar');
   return <><div data-testid="dock-toolbar" ref={ref} /><DockChartPaneId.Provider value="current">{children}</DockChartPaneId.Provider></>;
 }
-function mount({ withBases = true, rowPitch, vertical, layout = false, withReset = false, outer = false, docked = false, frameProps }: {
-  withBases?: boolean; rowPitch?: number; vertical?: boolean; layout?: boolean; withReset?: boolean; outer?: boolean; docked?: boolean; frameProps?: Partial<FrameProps>;
+function mount({ withBases = true, rowPitch, vertical, layout = false, withReset = false, keepRow = false, outer = false, docked = false, frameProps }: {
+  withBases?: boolean; rowPitch?: number; vertical?: boolean; layout?: boolean; withReset?: boolean; keepRow?: boolean; outer?: boolean; docked?: boolean; frameProps?: Partial<FrameProps>;
 } = {}) {
   const group = groupId('overview');
   const registry = createRegistry({
@@ -68,7 +68,7 @@ function mount({ withBases = true, rowPitch, vertical, layout = false, withReset
         ...(withBases && { basisKey: 'motionBasis', bases: [
           { id: 'recipe', label: 'Recipe' }, { id: 'restricted', label: 'Restricted' },
         ] }),
-      }], resetKeys: withReset ? ['row'] : undefined, isBasisAvailable: (_key, id, _context, _can, page) => {
+      }], resetKeys: withReset && !keepRow ? ['row'] : undefined, isBasisAvailable: (_key, id, _context, _can, page) => {
         if (!withReset) return id !== 'restricted';
         if (id === 'restricted') return page.some(([key]) => key === 'row');
         return page.some(([key, value]) => key === 'motionBasis' && value === id);
@@ -215,6 +215,90 @@ it('also offers available bases from the next-analysis drill action', async () =
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Recipe' }));
   expect(window.location.search).toBe('?v=1&motion=Vent&motionBasis=recipe');
 });
+it.each(['point basis menu', 'next analysis'] as const)('carries page keys in the same chart drill write via %s', async entry => {
+  mount({ withReset: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: value => ({ page: { row: value } }) },
+  } });
+  await screen.findByRole('img');
+  const push = vi.spyOn(history, 'pushState');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  fireEvent.click(await screen.findByRole(entry === 'point basis menu' ? 'menuitemradio' : 'menuitem', { name: 'Recipe' }));
+  expect(push).toHaveBeenCalledTimes(1);
+  const written = new URL(String(push.mock.calls[0]?.[2]), location.origin).searchParams;
+  expect(written.get('motion')).toBe('Vent');
+  expect(written.get('motionBasis')).toBe('recipe');
+  expect(written.get('row')).toBe('Vent');
+});
+
+it.each([
+  ['point basis menu', 'set'],
+  ['point basis menu', 'clear'],
+  ['next analysis', 'set'],
+  ['next analysis', 'clear'],
+] as const)('previews a page key that drill options %s will %s', async (entry, action) => {
+  mount({ withReset: true, keepRow: action === 'clear', frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x,
+      options: value => ({ page: { row: action === 'set' ? value : null } }) },
+  } });
+  await screen.findByRole('img');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  const role = entry === 'point basis menu' ? 'menuitemradio' : 'menuitem';
+  expect(screen.getByRole(role, { name: 'Recipe' })).toBeInTheDocument();
+  const restricted = screen.queryByRole(role, { name: 'Restricted' });
+  if (action === 'clear') expect(restricted).toBeNull();
+  else {
+    expect(restricted).toBeInTheDocument();
+    fireEvent.click(restricted!);
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({ motion: 'Vent', motionBasis: 'restricted', row: 'Vent' });
+  }
+});
+
+it.each(['point basis menu', 'next analysis'] as const)('keeps the address when an offered basis becomes unavailable before activation from the %s', async entry => {
+  let row: string | null = 'r1';
+  const onWritten = vi.fn();
+  mount({ withReset: true, keepRow: true, layout: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: () => ({ page: { row }, onWritten }) },
+  } });
+  await screen.findByRole('img');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  const restricted = screen.getByRole(entry === 'point basis menu' ? 'menuitemradio' : 'menuitem', { name: 'Restricted' });
+  const push = vi.spyOn(window.history, 'pushState');
+  const before = location.href;
+  row = null;
+  fireEvent.click(restricted);
+  expect(location.href).toBe(before);
+  expect(push).not.toHaveBeenCalled();
+  expect(onWritten).not.toHaveBeenCalled();
+  expect(screen.getByText('나누기 기준을 사용할 수 없어 적용하지 않았습니다.')).toBeInTheDocument();
+});
+
+it('returns focus to the chart when a basis picked by keyboard is refused', async () => {
+  let row: string | null = 'r1';
+  mount({ withReset: true, keepRow: true, layout: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: () => ({ page: { row } }) },
+  } });
+  await screen.findByRole('img');
+  activate(1);
+  await userEvent.keyboard('{End}');
+  expect(screen.getByRole('menuitemradio', { name: 'Restricted' })).toHaveFocus();
+  row = null;
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(chart()).toHaveFocus());
+  expect(window.location.search).toBe('?v=1&row=r1');
+});
+
 it('calls normal point activation for a next level without bases', async () => {
   const { onActivate } = mount({ withBases: false });
   await screen.findByRole('img');

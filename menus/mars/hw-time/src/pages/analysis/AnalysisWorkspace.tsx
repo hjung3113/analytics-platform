@@ -1,7 +1,7 @@
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
-import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
@@ -18,7 +18,7 @@ import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
 import { frameMarksOverLimit, frameTarget, hasFrameMarks, isTrendFrameForSlot, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
-import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
+import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
@@ -28,8 +28,10 @@ import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
-import { FullPeriodTab, MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout } from './MotionRangePanels';
-import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
+import { MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout, type MotionDaysQuery } from './MotionRangePanels';
+import { SelectionNotice, SelectionSummary } from './SelectionSummary';
+import { RunSourceTable } from './RunSourceTable';
+import { createMotionRangeSelection, motionRangeDrillPatch, useMotionRangeSelection, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
@@ -48,6 +50,24 @@ const BAR_ROW_PITCH = 28;
 // Body heights in the picked layout. The workspace adds the tab strip to each row.
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
+
+function SelectionDistribution({ link, query, equipment, color, onOpen, fallback }: {
+  link?: MotionRangeLink;
+  query: MotionDaysQuery;
+  equipment: boolean;
+  color: Parameters<typeof MotionAnswer>[0]['color'];
+  onOpen: (id: string) => void;
+  fallback: ReactNode;
+}) {
+  const { range } = useMotionRangeSelection(link);
+  if (!link || (!equipment && !range && !link.brush)) return fallback;
+  return <>
+    {!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}
+    <MotionAnswer id="motion-distribution" link={link.distributionLinked ? link : undefined}
+      query={query} color={color} focus={null} onOpen={onOpen} />
+  </>;
+}
+
 export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
   const byLabel = new Map(data.cells.map(cell => [rowLabel(cell.equipmentId, cell.moduleId), cell]));
   const pointStatusOf = (point: Pick<ChartPoint, 'x' | 'seriesId'>) => htmStatusView(byLabel.get(point.x)?.motions[point.seriesId], lang);
@@ -140,6 +160,8 @@ type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
   values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
+  onDrill: (id: string, row?: string) => void;
+  drillOptions: (id: string) => DrillNavigationOptions;
   onCompareEquipment?: (mark: EquipmentComparisonTarget) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
@@ -192,20 +214,21 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onDrill, drillOptions, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
   const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
+  const drillTo = useStableCallback(onDrill);
   const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onDrill={drillTo} drillOptions={drillOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} preservePublishedSelection={preservePublishedSelection} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onDrill, drillOptions, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const compare = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
@@ -230,11 +253,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1] : point.seriesId;
+  const drillId = (value: string) => [...([typeId, motionId].slice(0, depth - 1)), value].join('/');
   const drill = (point: ChartPoint) => {
     const value = drillValue(point);
     if (!drillLevel || value === undefined) return;
-    const later = Object.fromEntries(HW_TIME_DRILL.levels.slice(depth).map(level => [level.key, null]));
-    setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: value, row: point.x, trend: null, focus: null });
+    onDrill(drillId(value), point.x);
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
@@ -291,7 +314,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   if (allMotions) chartId = 'hw-module-motions';
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
-  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
+  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue, options: (value: string) => drillOptions(drillId(value)) } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceType = filter.types.find(type => type.id === typeId) ?? filter.moduleType;
   const sourceMotions = sourceType ? filter.selectionFor(sourceType.id).motions : filter.motions;
@@ -586,7 +609,17 @@ function readChartMarks(read: MenuPlatform['pageParams']) {
   return { marks, overLimit };
 }
 
+function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0]) {
+  return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
+}
+
+function readTrendBrush(pageParams: MenuPlatform['pageParams']) {
+  const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
+  return brush?.shape === 'range' ? brush : null;
+}
+
 export function AnalysisWorkspace() {
+  const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
@@ -600,6 +633,12 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
+  const pathRange = useRef<{ owner: string; options: (next: MotionDrillPath) => DrillNavigationOptions } | null>(null);
+  const registerPathRange = useCallback((options: (next: MotionDrillPath) => DrillNavigationOptions) => {
+    const registration = { owner: workspaceOwner, options };
+    pathRange.current = registration;
+    return () => { if (pathRange.current === registration) pathRange.current = null; };
+  }, [workspaceOwner]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
   const pins = usePinnedPanels('pins', CATALOG_IDS);
@@ -698,17 +737,22 @@ export function AnalysisWorkspace() {
     return filter.selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
   });
   const requiredMatrices = [...new Set([...required, ...comparisonTargets.map(target => target.params.moduleType)])];
+  const stepOptions = (trail: readonly DrillTrailStep[]): DrillNavigationOptions => {
+    const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
+    const mounted = pathRange.current;
+    if (mounted?.owner === workspaceOwner) return mounted.options(next);
+    // Without a mounted workspace, only the address can supply a range.
+    const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
+    const { page } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: readTrendBrush(pageParams) ? pageParam(TREND_RANGE_OUTPUT.key) : null });
+    return { page };
+  };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     {markNotice}
-    <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}>{firstType !== undefined && <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks, comparisonTargets }} values={state.values} onChange={state.setValue}
-        onDrill={id => {
-          const [type, motion, module] = id.split('/');
-          if (type === undefined) return;
-          const sameMotion = !!motion && type === typeId && motion === motionId;
-          setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
-            [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
-        }} />}</MatrixSource>}</DetailOpenContext>
+    <DrillLayout fill stepOptions={stepOptions}>
+      {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks, comparisonTargets }} values={state.values} onChange={state.setValue} registerPathRange={registerPathRange} />}</MatrixSource>
+      </DetailOpenContext>}
     </DrillLayout>
   </AnalysisSelectionInstances>
     {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens}
@@ -756,7 +800,7 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
 const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection>) =>
   !blocked && filter.kind === 'filtered' && filter.selection.shape === 'set' ? filter.selection.values : undefined;
 
-function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tableSelection>; local: boolean }) {
+function WorkspaceTable({ selection, local, onDrill }: { selection: ReturnType<typeof tableSelection>; local: boolean; onDrill: BarsProps['onDrill'] }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
   const detailOpened = use(DetailOpenContext);
@@ -764,18 +808,19 @@ function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tab
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
       <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace"
-        onOpenFocus={detailOpened} />)}
+        onOpenFocus={detailOpened} onDrill={onDrill} />)}
   </>;
 }
 
-function HeldWorkspaceTable({ inputs, unread, source, local }: {
+function HeldWorkspaceTable({ inputs, unread, source, local, onDrill }: {
   inputs: readonly PanelInstanceInput[];
   unread: boolean;
   source: TableSelectionSource;
   local: boolean;
+  onDrill: BarsProps['onDrill'];
 }) {
   const read = useAnalysisSelectionReader(panelDeclarations.table.id)(inputs);
-  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} />;
+  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} onDrill={onDrill} />;
 }
 
 function HeldTablePanel({ instance, instances, ...table }: {
@@ -783,6 +828,7 @@ function HeldTablePanel({ instance, instances, ...table }: {
   instances: readonly PanelInstance[];
   source: TableSelectionSource;
   local: boolean;
+  onDrill: BarsProps['onDrill'];
 }) {
   const { held, unread } = useMemo(() => heldOf(instance, instances), [instance, instances]);
   return <HeldAnalysisSelections held={held}><HeldWorkspaceTable {...table} inputs={instance.inputs} unread={unread} /></HeldAnalysisSelections>;
@@ -889,16 +935,17 @@ function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<type
   };
 }
 
-function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'onCompareEquipment' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
+function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onDrill' | 'drillOptions' | 'onOpenTrend' | 'onCompareEquipment' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
   owner: string;
   options: readonly PanelOption[]; onChange: (id: string, value: string | boolean) => void;
-  step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
+  step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>;
   catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
   savedPanels: ReturnType<typeof useWorkspacePanels>;
   marks: ReadonlyMap<string, readonly string[]>;
   comparisonTargets: readonly EquipmentComparisonTarget[];
+  registerPathRange: (options: (next: MotionDrillPath) => DrillNavigationOptions) => () => void;
 }) {
-  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher, marks } = props;
+  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, savedPanels, catalog, publisher, marks } = props;
   const { pendingRemoval, deliverRemoved } = savedPanels;
   const currentViewId = savedPanels.config.viewId;
   useLayoutEffect(() => {
@@ -913,6 +960,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { lang, tx } = useI18n();
   const [settings, setSettings] = useState<{ id: string; trigger: HTMLButtonElement; query: string } | null>(null);
+  const [sourceMode, setSourceMode] = useState<'runs' | 'aggregate' | null>(null);
+  const [rangeDrop, setRangeDrop] = useState<{ departure: MenuPlatform['page']; arrival?: MenuPlatform['page'] } | null>(null);
   const [explained, setExplained] = useState<string | null>(null);
   const [reveal, setReveal] = useState<(NonNullable<PanelWorkspaceProps['revealRequest']> & { population?: string }) | null>(null);
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -955,7 +1004,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   useEffect(() => {
     if (trend && step !== 4) setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
   }, [trend, step]);
-  const { pageParam, pageParams, setPage, toast, can } = usePlatform();
+  const { page, pageParam, pageParams, setPage, toast, can } = usePlatform();
+  // The notice belongs to the arrival from an accepted explicit write. Discard it on the next page.
+  const rangeDropped = !!rangeDrop && page !== rangeDrop.departure && (!rangeDrop.arrival || page === rangeDrop.arrival);
+  if (rangeDrop && page !== rangeDrop.departure && !rangeDrop.arrival) setRangeDrop({ ...rangeDrop, arrival: page });
+  else if (rangeDrop?.arrival && page !== rangeDrop.arrival) setRangeDrop(null);
+  const reportRangeDrop = useStableCallback(() => setRangeDrop({ departure: page }));
   const context = useQueryContext();
   const { scopeId } = context;
   const { from, to } = context;
@@ -1003,33 +1057,62 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const declaredExtras = [...placedPanels, ...addressPanels];
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const date = pageParam('date');
-  const target = panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext({ step, typeId, motionId, moduleId, trend })));
-  const defaultTrend = step === 4 && !!typeId && !!motionId && !!moduleId && target === `${moduleId}/${motionId}`
-    && declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
-  const linked = defaultTrend && !filterExclusion(filter, typeId, moduleId, motionId);
+  const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
+  const resolved = target ? resolveTrendTarget(filter.types, target, typeId) : undefined;
+  const hasTrendPanel = declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
+  const targetExcluded = !!resolved && !!filterExclusion(filter, resolved.type.id, resolved.moduleId, resolved.motionId);
+  const hasTarget = !!resolved && !targetExcluded;
+  const linked = hasTarget && hasTrendPanel && step === 4 && target === `${moduleId}/${motionId}`;
   const awayExtras = new Set(linked ? declaredExtras.filter(({ item }) => item?.id === 'distribution').map(({ id }) => id) : []);
   const extraPanels = awayExtras.size ? declaredExtras.filter(({ id }) => !awayExtras.has(id)) : declaredExtras;
-  const trendParams = { moduleType: typeId ?? '', drillModule: moduleId ?? '', drillMotion: motionId ?? '' };
+  const trendParams = { moduleType: resolved?.type.id ?? '', drillModule: resolved?.moduleId ?? '', drillMotion: resolved?.motionId ?? '' };
   const motionParams = { ...trendParams, ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
-  const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: defaultTrend });
+  const brushRange = readTrendBrush(pageParams);
+  const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: !!resolved && (hasTrendPanel || (hasTarget && !!brushRange)) });
   const trendDates = useTrendRangeDates(trendQuery);
-  const generation = JSON.stringify([owner, context, linked, motionParams]);
+  const rangeStore = useMemo(createMotionRangeSelection, [typeId, motionId, moduleId, trendParams.moduleType, target, currentViewId, verdict, date]);
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
-  const revealPopulation = JSON.stringify([generation, step, currentViewId, selectedEquipment]);
-  const rangeStore = useMemo(createMotionRangeSelection, [generation]);
-  const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
-  const brushRange = brush?.shape === 'range' ? brush : null;
+  const equipment = selectedEquipment.length ? [...new Set(selectedEquipment)].sort() : undefined;
+  const revealPopulation = JSON.stringify([owner, context, linked, motionParams, step, currentViewId, selectedEquipment]);
   const brushFrom = brushRange?.from;
   const brushTo = brushRange?.to;
   useLayoutEffect(() => {
     if (brushFrom && brushTo) rangeStore.setLocal(null);
   }, [rangeStore, brushFrom, brushTo]);
-  const clearBrush = () => setPage({ [TREND_RANGE_OUTPUT.key]: null });
+  const brushValue = brushRange ? pageParam(TREND_RANGE_OUTPUT.key) : null;
+  const rangeOptions = useCallback((next: MotionDrillPath): DrillNavigationOptions => {
+    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: brushValue, live: { snapshot: rangeStore.read(), dates: trendDates } });
+    return { page: patch, onWritten: dropped ? reportRangeDrop : undefined };
+  }, [filter.types, typeId, motionId, moduleId, target, brushValue, rangeStore, trendDates, reportRangeDrop]);
+  const { registerPathRange } = props;
+  useLayoutEffect(() => registerPathRange(rangeOptions), [registerPathRange, rangeOptions]);
+  const drillOptions = useCallback((id: string) => {
+    const [type = null, motion = null, module = null] = id.split('/');
+    return rangeOptions({ type, motion, module });
+  }, [rangeOptions]);
+  const clearBrush = useCallback(() => setPage({ [TREND_RANGE_OUTPUT.key]: null }), [setPage]);
   const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
-  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
-    toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }),
-    target: { module: motionParams.drillModule, motion: motionParams.drillMotion } } : undefined;
-  const motionQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked });
+  const motionLink: MotionRangeLink | undefined = hasTarget ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
+    toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }) } : undefined;
+  const selectedParams = { ...motionParams, ...(equipment && { [MOTION_EQUIPMENT_KEY]: equipment }) };
+  const motionQuery = useMenuQuery(hwTimeOverview.motionDays, selectedParams, { enabled: hasTarget });
+  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: hasTarget && !distributionLinked && !!equipment });
+  const onDrill = (id: string, row?: string) => {
+    const [type, motion, module] = id.split('/');
+    if (type === undefined) return;
+    const sameMotion = !!motion && type === typeId && motion === motionId;
+    const { page: patch, onWritten } = drillOptions(id);
+    if (!patch && pageParam('row') === (row ?? null) && pageParam('focus') === null) return;
+    setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
+      [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: row ?? null, focus: null, ...patch }, { onWritten });
+  };
+  const drillFromTable = useStableCallback(onDrill);
+  const changeMotion = (motion: string) => {
+    const { page: patch, onWritten } = rangeOptions({ type: typeId, motion, module: moduleId });
+    if (!patch && pageParam('focus') === null) return;
+    setPage({ drillMotion: motion, focus: null, ...patch }, { onWritten });
+  };
   const focus = pageParam('focus');
   const compactMotion = linked && focus !== null;
   const reportOpen = use(DetailOpenContext);
@@ -1043,7 +1126,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const sources = savedPanels.config.kind === 'custom' ? savedPanels.config.sources : [];
   // The raw-table row is outside the step preset groups. Two tables share it so both can be read at once.
   const tables = rawTables(extraPanels);
-  const stackRawTable = step === 4 && tables.open.length > 0;
+  const firstTable = tables.open[0];
+  const primaryTable = firstTable && (!firstTable.instance || !holdsSelection(firstTable.instance)) ? firstTable.id : undefined;
+  const temporaryTable = !primaryTable && sourceMode !== null && (hasTarget || sourceMode === 'aggregate');
+  const runTableSlot = primaryTable ?? 'run-source';
+  const showingRuns = sourceMode === 'runs' && motionLink !== undefined;
+  const stackRawTable = ((step === 4 || linked) && tables.open.length > 0) || temporaryTable;
   const linkedTableStack = linked && stackRawTable;
   useEffect(() => {
     const pending = followUp.current;
@@ -1080,8 +1168,10 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const trendTarget = target;
   const onOpenTrend = (target: string, row: string) => {
     const patch: Record<string, string | null> = { trend: target, row };
-    if (target !== trendTarget) patch[TREND_RANGE_OUTPUT.key] = null;
-    setPage(patch);
+    const changesTarget = target !== trendTarget;
+    if (changesTarget) patch[TREND_RANGE_OUTPUT.key] = null;
+    const dropsRange = changesTarget && (!!brushRange || !!rangeStore.read().local);
+    setPage(patch, { onWritten: dropsRange ? reportRangeDrop : undefined });
     setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
   };
   const readTableSelection = useAnalysisSelectionReader(panelDeclarations.table.id);
@@ -1154,19 +1244,41 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     <RecipePanel id={panel} open={explained === slot} context={panelContext} primary={primary} canPin={canPin} onClose={() => setExplained(null)}>{front}</RecipePanel>;
   const restoredPrimary = added.find(panel => panel.slot === 'current')?.instance;
   const currentDeclaration = step === 4 && restoredPrimary ? declaredPanelId(restoredPrimary) : undefined;
-  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onCompareEquipment: compareEquipment };
-  const fullPeriod = (content: ReactNode) => <FullPeriodTab linked={linked}>{content}</FullPeriodTab>;
+  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onDrill, drillOptions, onCompareEquipment: compareEquipment };
+  const selectionNote = (reason: Parameters<typeof SelectionNotice>[0]['reason']) => <SelectionNotice
+    reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
+  const changeSource = (mode: 'runs' | 'aggregate') => {
+    setSourceMode(mode === 'aggregate' && !primaryTable && tables.open.length > 0 ? null : mode);
+    const destination = mode === 'aggregate' && !primaryTable ? firstTable?.id ?? runTableSlot : runTableSlot;
+    setReveal(current => ({ panelId: destination, seq: (current?.seq ?? 0) + 1, focus: true, restoreHidden: true, exitMaximize: true }));
+  };
+  const runSource = () => motionLink && <RunSourceTable link={motionLink} query={motionQuery} params={selectedParams} onBack={() => changeSource('aggregate')} />;
+  const targetMatrix = resolved ? queries[resolved.type.id] : typeId ? queries[typeId] : undefined;
+  const populationMatrices = targetMatrix ? [targetMatrix] : Object.values(queries);
+  const equipmentMissing = equipment !== undefined && populationMatrices.length > 0
+    && populationMatrices.every(query => query.status === 'done' && query.response && isAnswered(query.response.outcome))
+    && equipment.some(id => !populationMatrices.some(query => {
+      const matrix = query.response?.data;
+      return resolved ? matrix?.cells.some(cell => cell.equipmentId === id && cell.moduleId === resolved.moduleId
+        && cell.motions[resolved.motionId]?.value != null) : matrix?.equipment.includes(id);
+    }));
   const color = sourceResponse?.data?.motions.find(motion => motion.id === motionId)?.color ?? HW_TIME_MOTION_COLORS[0];
   const titles = HW_TIME_RANGE_MESSAGES;
   // While linked, the answer the layout puts in front is the primary panel; the step bars sit behind it.
-  const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
+  const motionPanels: PanelWorkspacePanel[] = linked && motionLink ? MOTION_ANSWERS.map((id, index) => ({
     id, primary: index === 0, icon: ChartNoAxesCombined, ...MOTION_ANSWER_PANELS[id], preferredHeight: 390, placement: { row: 'motion-answers' },
-    render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
+    render: () => {
+      const detached = id === 'motion-distribution' && !distributionLinked;
+      return <>
+        {detached && selectionNote('detached')}
+        <MotionAnswer id={id} link={detached ? undefined : motionLink} query={detached && equipment ? detachedQuery : motionQuery} color={color} focus={focus} onOpen={openEquipment} />
+      </>;
+    },
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
-    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
+    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <>{selectionNote('summary')}<Bars {...barInputs} depth={(step - 1) as Step} previous /></> }] : []),
     { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: stepPanelHeight, preserveStackRowHeight: true,
       declarationId: currentDeclaration,
       analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
@@ -1174,9 +1286,19 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         const front = dayPanel
           ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
           : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
-        return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front);
+        return <>{selectionNote(dayPanel ? 'conditions' : 'summary')}
+          {currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front}</>;
       } },
     ...motionPanels,
+    ...(temporaryTable ? [{
+      id: runTableSlot, title: S.table, placement: { row: 'table-pair' }, preserveStackRowHeight: true,
+      minWidth: 200, preferredHeight: RAW_TABLE_STACK_HEIGHTS.table,
+      onRemove: () => setSourceMode(null),
+      render: () => showingRuns ? runSource() : <>
+        {selectionNote('sourceRange')}
+        <WorkspaceTable selection={tableSelection(readTableSelection(), tableSource)} local={tables.open.length > 0} onDrill={drillFromTable} />
+      </>,
+    }] : []),
     ...extraPanels.map(({ id, instance, item }): PanelWorkspacePanel => {
       const keep = keptSources.has(id) ? { reason: HW_TIME_WORKSPACE_MESSAGES.heldSource } : undefined;
       const fromAddress = addressPanels.some(panel => panel.id === id);
@@ -1207,7 +1329,13 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           if (!fillsTablePin(remaining)) pins.unpin('table');
         } else if (id === 'trend' && trend) {
           const remainingPins = pins.pinned.filter(pin => pin !== id);
-          setPage({ ...markPatch, trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null });
+          const dropsRange = !!brushRange || !!rangeStore.read().local;
+          setPage({ ...markPatch, trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null }, {
+            onWritten: dropsRange ? () => {
+              rangeStore.setLocal(null);
+              reportRangeDrop();
+            } : undefined,
+          });
           return;
         } else if (item && catalogPinSlot(savedPanels.config, item.id) === id) {
           savedPanels.forgetPin(item.id);
@@ -1245,7 +1373,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
         }
         switch (panel) {
-          case 'distribution': return <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />;
+          case 'distribution': {
+            const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
+            return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
+              equipment={!!equipment} color={color} query={!distributionLinked && equipment ? detachedQuery : motionQuery}
+              onOpen={openEquipment} fallback={<>
+                {(!motionLink || distributionTarget !== target) && selectionNote('conditions')}
+                <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
+              </>} />;
+          }
           case 'heatmap': {
             const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
             const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
@@ -1258,7 +1394,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
             return trendTarget ? <RunQueryPanel
               kind={panel} target={trendTarget} filter={filter} date={display.date}
               trendSlot={id} equipmentSelectionInstanceId={step === 4 ? id : undefined}
-              sharedTrendQuery={defaultTrend && id === 'trend' ? trendQuery : undefined}
+              sharedTrendQuery={resolved && id === 'trend' ? trendQuery : undefined}
+              defaultOverlay={linked}
               motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
           }
           case 'scatter': {
@@ -1268,7 +1405,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           }
           case 'motionTable': {
             const input = projectQueryInputs(panelDeclarations.motionTable, panelContext);
-            return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
+            return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} onMotion={changeMotion} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
           }
           case 'moduleMotions': {
             const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
@@ -1277,9 +1414,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
               markTarget={frameTarget(id)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === id ? sourceId : undefined} />;
           }
           case 'table': {
-            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;
+            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} onDrill={drillFromTable} />;
             const selection = followingTables[tableIndex]?.selection;
-            return selection ? <WorkspaceTable selection={selection} local={secondTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
+            return selection ? <WorkspaceTable selection={selection} local={secondTable} onDrill={drillFromTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
           }
           case 'donut': {
             const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
@@ -1309,7 +1446,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       if (linkedTableStack && id === 'trend') preferredHeight = RAW_TABLE_STACK_HEIGHTS.trend;
       return { id, declarationId: panel, icon: ChartNoAxesCombined, title, ...placement, preferredHeight, minWidth: 200,
         onRemove,
-        badge,
+        badge: showingRuns && id === primaryTable ? undefined : badge,
         keep,
         pin: canPin ? { pinned: pins.isPinned(panel), onToggle: () => {
           const unpinning = pins.isPinned(panel);
@@ -1324,8 +1461,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           if (result.ok || unpinning) pins.toggle(panel);
         } } : undefined,
         render: () => {
-          const content = withRecipe(id, panel, renderPanel(panel), { canPin });
-          return panel === 'table' ? fullPeriod(content) : content;
+          if (showingRuns && id === primaryTable) return runSource();
+          const selection = followingTables[tableIndex]?.selection;
+          const tableReason = heldTable ? 'held' : selection && filteredEquipment(selection) ? 'sourceRange' : 'conditions';
+          return <>{panel === 'table' && selectionNote(tableReason)}
+            {panel === 'distribution' && item.requirement && selectionNote('conditions')}
+            {withRecipe(id, panel, renderPanel(panel), { canPin })}</>;
         } };
     }),
   ];
@@ -1424,9 +1565,18 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const additionItems = visibleCatalog.map(item => item.id !== 'table' || !tables.open.length ? item
     : { ...item, slots: tables.open.map(({ id }) => id), ...(tables.again ? { again: tables.again } : {}) });
   const workspacePanels = panels.map((panel): PanelWorkspacePanel => {
-    if (tables.overflow.has(panel.id) || motionPanels.includes(panel)) return panel;
+    if (motionPanels.includes(panel) || (temporaryTable && panel.id === runTableSlot)) return panel;
+    const catalogId = extraPanels.find(extra => extra.id === panel.id)?.item?.id;
+    const unavailable = tables.overflow.has(panel.id);
+    const reason = panel.id === 'tree' ? 'hierarchy' : catalogId === 'trend' ? 'trend'
+      : catalogId === 'scatter' ? 'scatter' : catalogId === 'boundHistory' ? 'history'
+        : unavailable || catalogId === 'equipmentDays' || panel.id !== 'tree' && catalogId === undefined ? 'conditions' : 'summary';
+    const needsNotice = panel.id !== 'current' && panel.id !== 'previous'
+      && catalogId !== 'distribution' && (catalogId !== 'table' || tables.overflow.has(panel.id));
+    const render = needsNotice ? () => <>{selectionNote(reason)}{panel.render()}</> : panel.render;
+    if (tables.overflow.has(panel.id)) return { ...panel, render };
     const isOpenTable = rawTableIds.has(panel.id);
-    return { ...panel, id: workspaceSlot(panel.id),
+    return { ...panel, id: workspaceSlot(panel.id), render,
       analysisSelectionDrop: isOpenTable ? {
         reason: chip => {
           const plan = savedPanels.planHold(panel.id, chip, selectionHost);
@@ -1478,6 +1628,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         return parseAnalysisSelection(output.shape, pageParams(output.key));
       }}
       onChange={editSettings} />}
+    <SelectionSummary equipment={selectedEquipment} link={motionLink} query={motionQuery} date={date ?? undefined}
+      changedTarget={rangeDropped} missingEquipment={equipmentMissing} requestedRange={!!brushRange} targetExcluded={targetExcluded}
+      onOpen={() => changeSource('runs')} />
     <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
       <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode={stackRawTable ? 'stack' : 'fit'}
         awayPanels={Array.from(awayExtras, workspaceSlot)}

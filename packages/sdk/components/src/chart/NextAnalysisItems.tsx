@@ -1,7 +1,7 @@
 import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { AnalysisSelection } from '@ap/contracts';
-import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional } from '@ap/kernel';
+import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
 import { useAnalysisSelectionChannelName } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -14,7 +14,7 @@ import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
 import { capturePageFocusReturn } from '../state/pageFocus';
 
-export type NextAnalysisPointDrill = { level: string; value: string | null };
+export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
 
 type Props = {
   output?: { panelId: string; key: string } | null;
@@ -95,15 +95,15 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
     const drillValue = pointDrill ? pointDrill.value : value;
     const label = m('chartNextDrill');
     const defaultLabel = tx(next.label);
-    const bases = drillValue ? drillBasisChoices(platform, next.key, drillValue, defaultLabel, lang) : undefined;
+    const bases = drillValue ? drillBasisChoices(platform, next.key, drillValue, defaultLabel, lang, () => pointDrill?.options?.(drillValue)?.page) : undefined;
     actions.push(drillValue ? {
       label, choices: bases?.map(basis => ({
         ...basis, onSelect: () => {
           const picked = basis.id || undefined;
           basisMemory.remember(next.key, drillValue, picked);
-          enter(next.key, drillValue, { basis: picked });
+          enter(next.key, drillValue, { ...pointDrill?.options?.(drillValue), basis: picked });
         },
-      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue) }],
+      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue, pointDrill?.options?.(drillValue)) }],
     } : { label, reason: singleRequired });
   }
 

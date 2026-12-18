@@ -73,7 +73,7 @@ describe('HW Time mock endpoint registration', () => {
     expect(() => createMockAdapter({ endpoints: hwTimeMock, registry: { menus: [menu] } })).not.toThrow();
     expect(hwTimeMock.map(({ spec }) => spec.id)).toEqual([
       'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.hierarchy', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
-      'hwTime.motionDays', 'hwTime.equipmentDays', 'hwTime.boundHistory',
+      'hwTime.motionDays', 'hwTime.runRows', 'hwTime.equipmentDays', 'hwTime.boundHistory',
     ]);
   });
 
@@ -120,6 +120,7 @@ describe('HW Time synthetic fixture coverage', () => {
     [hwTimeOverview.runs.id, { ...run, equipmentIds: selection }, { points: [], daily: [], total: 0 }],
     [hwTimeOverview.distribution.id, run, { bins: [], total: 0 }],
     [hwTimeOverview.motionDays.id, run, { days: [], bins: [] }],
+    [hwTimeOverview.runRows.id, { ...run, page: 0, pageSize: 20, sorting: [] }, { rows: [], total: 0 }],
     [hwTimeOverview.equipmentDays.id, run, { rows: [] }],
     [hwTimeOverview.boundHistory.id, run, []],
   ] as const)('returns the existing empty result for a wholly future %s request', async (endpoint, params, empty) => {

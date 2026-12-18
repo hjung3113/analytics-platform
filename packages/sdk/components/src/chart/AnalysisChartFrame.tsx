@@ -14,7 +14,7 @@ import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, Rotat
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-import { ANALYSIS_SELECTION_MAX_VALUES, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, type DrillNavigationOptions, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
 import { EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canClientSum, formatDateTime, parseDateTime, formatNumber, formatWallClock, isAnswered, normalizeSet, ContractError, type AnalysisSelectionShape, type Assessment, type Reaggregation } from '@ap/contracts';
 import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
@@ -291,7 +291,12 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Opt in to a source-rows drawer for the current set or range. Requires the platform detail slot. */
   nextAnalysisRows?: NextAnalysisRows<P, T>;
   /** Optional drill target for a chart-local point selection. */
-  nextAnalysisPointDrill?: { level: string; value: (point: ChartPoint) => string };
+  nextAnalysisPointDrill?: {
+    level: string;
+    value: (point: ChartPoint) => string;
+    /** The basis chooser can call this to preview the page before activation. Compute options without side effects. */
+    options?: (value: string) => DrillNavigationOptions | undefined;
+  };
   /** Optional panel footer for the row. Null waits for the footer to mount. */
   nextAnalysisTarget?: HTMLElement | null;
   /** A declared URL-backed range or set output. Null suspends output on a retained result. */
@@ -401,12 +406,12 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const basisDrill: ChartBasisDrill | undefined = canChooseBasis && route.menu.drill?.levels[drill.depth]?.bases?.length ? {
     choices: value => {
       const label = tx(next.label);
-      return drillBasisChoices(platform, next.key, value, label, lang) ?? [{ id: '', label }];
+      return drillBasisChoices(platform, next.key, value, label, lang, () => pointTarget?.options?.(value)?.page) ?? [{ id: '', label }];
     },
     current: value => memory.current(next.key, value), value: pointTarget?.value ?? (point => point.x),
     enter: (value, basis) => {
       memory.remember(next.key, value, basis);
-      drill.enter(next.key, value, { basis });
+      drill.enter(next.key, value, { ...pointTarget?.options?.(value), basis });
     },
   } : undefined;
   const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;
@@ -1574,6 +1579,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}
         pointDrill={!setOutput && !selection && chosenPoints.length > 0 && p.nextAnalysisPointDrill ? {
           level: p.nextAnalysisPointDrill.level,
+          options: p.nextAnalysisPointDrill.options,
           value: singleChosenPoint ? p.nextAnalysisPointDrill.value(singleChosenPoint) : null,
         } : undefined}
         localActions={[rowsAction, ...plainSelectionActions, applyRangeAction, equipmentAction].filter(action => action !== null)}

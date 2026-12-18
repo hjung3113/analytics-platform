@@ -1,10 +1,10 @@
 import { applicableModulesFor, applicableMotionsFor, equipmentWithType, hasModuleMotion, moduleTypesOf, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic server-side synthetic averages and runs, never real equipment names or observations. */
-import { formatDateTime, isEquipmentId, normalizeSet, parseDateTime, type GlobalContext } from '@ap/contracts';
-import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
+import { formatDateTime, isEquipmentId, normalizeSet, parseDateTime, type GlobalContext, type PageSort } from '@ap/contracts';
+import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
 import {
-  HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
-  type HwTimeModuleType, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
+  HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_LENT_EQUIPMENT_LIMIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, validPanelDate, validRunDayRange, verdictCodec,
+  type HwTimeModuleType, type HwTimeDistribution, type HwTimeRunRow, type HwTimeRunSelection, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
 import { fixturePeriod } from './fixturePeriod';
 import { htmBounds, judge, rollUp } from './htm';
@@ -58,14 +58,45 @@ function hierarchy(ids: readonly string[]): HwTimeModuleType[] {
   return [...types.values()];
 }
 
-function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams>, drill: 'none' | 'module' | 'motion', context?: GlobalContext): string | null {
+/** Same refusal as the raw table's `motionEquipment` filter (`hwTime.ts`). */
+function validateSelection(params: Partial<HwTimeRunSelection>, context?: GlobalContext): string | null {
+  const { [MOTION_EQUIPMENT_KEY]: equipment, fromDate, toDate } = params;
+  if (equipment !== undefined && (!Array.isArray(equipment)
+    || equipment.some(id => typeof id !== 'string' || !HW_TIME_EQUIPMENT_ID_PATTERN.test(id)))) return `${MOTION_EQUIPMENT_KEY} must be a set of equipment IDs`;
+  if (!validRunDayRange(fromDate, toDate, context?.from, context?.to)) return 'Invalid fromDate/toDate';
+  return null;
+}
+
+/** The applied population narrowed to the selection set; an ID outside it matches nothing. */
+function selectedEquipment(equipment: readonly Equipment[], params: HwTimeRunSelection, moduleType: string): string[] {
+  const population = overviewEquipmentIds(equipment);
+  const selected = params[MOTION_EQUIPMENT_KEY];
+  return equipmentWithType(selected === undefined ? population : population.filter(id => selected.includes(id)), moduleType);
+}
+
+/** First sort key only, with a stable run-id tie-break so pages neither repeat nor skip a row. */
+function sortRunRows(rows: HwTimeRunRow[], sorting: PageSort[]): HwTimeRunRow[] {
+  const s = sorting[0];
+  return [...rows].sort((a, b) => {
+    if (s) {
+      const key = s.id as keyof HwTimeRunRow;
+      const av = a[key]; const bv = b[key];
+      if (typeof av === 'number' && typeof bv === 'number' && av !== bv) return (av < bv ? -1 : 1) * (s.desc ? -1 : 1);
+      if (typeof av === 'string' && typeof bv === 'string' && av !== bv) return (av < bv ? -1 : 1) * (s.desc ? -1 : 1);
+    }
+    if (a.at !== b.at) return a.at < b.at ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
+function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams> & Partial<HwTimeRunSelection>, drill: 'none' | 'module' | 'motion', context?: GlobalContext): string | null {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType);
   if (!type) return 'moduleType must name a supported Module type';
   if (drill === 'motion' && !(type.motions as readonly unknown[]).includes(params.drillMotion)) return 'drillMotion must belong to moduleType';
   if (drill !== 'none' && !(type.modules as readonly unknown[]).includes(params.drillModule)) return 'drillModule must belong to moduleType';
   if (params.verdict !== undefined && !verdictCodec.decode(params.verdict)) return 'Invalid verdict';
   if (params.date !== undefined && !validPanelDate(params.date, context?.from, context?.to)) return 'Invalid date';
-  return null;
+  return validateSelection(params, context);
 }
 
 /** Caption: LK demonstrates future Recipe-split HTM judgement (over and weaker under); other types remain Recipe-unsplit. */
@@ -269,9 +300,22 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(hwTimeOverview.motionDays, {
     validate: ({ params, context }) => validate(params, 'motion', context),
     handle: ({ params, context, equipment }) => ({
-      ...aggregateMotionDays(runPopulation(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params, context), DISTRIBUTION_BIN_WIDTH),
+      ...aggregateMotionDays(runPopulation(selectedEquipment(equipment, params, params.moduleType), params, context), DISTRIBUTION_BIN_WIDTH),
       bounds: distributionBounds(params),
     }),
     isEmpty: data => data.days.length === 0,
+  }),
+  defineMockEndpoint(hwTimeOverview.runRows, {
+    validate: ({ params, context }) => validate(params, 'motion', context),
+    handle: ({ params, context, equipment }) => {
+      const { [MOTION_EQUIPMENT_KEY]: _equipment, fromDate, toDate, ...run } = params;
+      const inDay = (at: string) => (fromDate === undefined || at.slice(0, 10) >= fromDate) && (toDate === undefined || at.slice(0, 10) <= toDate);
+      const sorted = sortRunRows(runPopulation(selectedEquipment(equipment, params, params.moduleType), run, context)
+        .filter(point => inDay(point.at)), params.sorting);
+      const rows = sorted.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize)
+        .map(({ id, equipmentId, moduleId, motion, at, seconds, judgement }) => ({ id, equipmentId, moduleId, motion, at, seconds, judgement }));
+      return { rows, total: sorted.length };
+    },
+    isEmpty: data => data.rows.length === 0,
   }),
 ];

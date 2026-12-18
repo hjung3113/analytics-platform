@@ -1,15 +1,15 @@
-import { useCallback, useId, useMemo, type ReactNode } from 'react';
-import { ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
+import { useCallback, useMemo } from 'react';
+import { AlertTriangle, ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
-import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
+import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
 import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
-import { HW_TIME_UNIT, type HwTimeMotionDays, type HwTimeRunParams } from '../../endpoints';
+import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
-import { useMotionRangeSelection, useMotionTrendUsesOwnConditions, type MotionRangeLink } from './motionRangeSelection';
+import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
 import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
 
 export const MOTION_ANSWERS = ['motion-breakdown', 'motion-distribution', 'motion-equipment'] as const;
@@ -74,83 +74,60 @@ export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink 
   </div>;
 }
 
-export function FullPeriodTab({ children, linked }: { children: ReactNode; linked: boolean }) {
-  const m = useMessages(R);
-  return <div className={linked ? "flex h-full min-h-0 flex-col" : "contents"}>
-    {linked && <p className="shrink-0 border-b border-border-subtle px-2 py-1 t-caption text-text-secondary break-keep">{m('unrelated')}</p>}
-    <div className={linked ? "flex min-h-0 flex-1 flex-col" : "contents"}>{children}</div>
-  </div>;
-}
+type MotionDaysParams = HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION_EQUIPMENT_KEY>;
+export type MotionDaysQuery = MenuQueryState<MotionDaysParams, HwTimeMotionDays>;
 
-export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
-  id: AnswerId;
-  link: MotionRangeLink;
-  query: MenuQueryState<HwTimeRunParams, HwTimeMotionDays>;
-  color: ChartSeries['color'];
-  focus: string | null;
-  onOpen: (equipmentId: string) => void;
-}) {
+export function useMotionPopulation(query: MotionDaysQuery, link?: MotionRangeLink) {
+  const { range, dragUpdate, waiting, failure } = useMotionRangeSelection(link);
   const response = useMemo(() => {
     const reply = query.response;
     if (reply?.outcome !== 'ok' || isHwTimeMotionDays(reply.data)) return reply;
     return { ...reply, outcome: 'error' as const, data: null, message: 'contract_violation: invalid HW Time motionDays' };
   }, [query.response]);
-  // A refresh keeps the old response in the query state. While it runs, show loading in each answer only.
-  if (query.status === 'refreshing') return <LoadingBlock />;
-  if (response && query.status !== 'idle') {
-    return <OutcomeView compact response={response} onRetry={query.refetch}>{data =>
-      <MotionAnswerBody {...{ id, link, data, color, focus, onOpen }} />
-    }</OutcomeView>;
-  }
-  return <QueryView fill compact query={query}>{() => null}</QueryView>;
+  const loading = waiting || query.showingPrevious || query.status === 'loading' || query.status === 'refreshing';
+  const data = !loading && !failure && response?.outcome === 'ok' ? response.data : null;
+  const full = useMemo(() => data ? summarizeMotionRange(data, null) : undefined, [data]);
+  const { from, to } = range ?? {};
+  const result = useMemo(() => from && to && data ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
+  return {
+    range, dragUpdate, response: loading ? null : response, loading, failure, data, full, result,
+    runs: result?.runs ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
+    equipment: result?.rows.length ?? (response?.outcome === 'empty' && !loading && !failure ? 0 : undefined),
+  };
 }
 
-type Summary = ReturnType<typeof summarizeMotionRange>;
-
-function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
+export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
   id: AnswerId;
-  link: MotionRangeLink;
-  data: HwTimeMotionDays;
+  link?: MotionRangeLink;
+  query: MotionDaysQuery;
   color: ChartSeries['color'];
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
-  const m = useMessages(R);
-  const { lang } = useI18n();
-  const linked = id !== DISTRIBUTION || link.distributionLinked;
-  const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(linked ? link : undefined);
-  // A detached distribution still explains the trend basis without observing range updates.
-  const detachedTrendUsesOwnConditions = useMotionTrendUsesOwnConditions(linked ? undefined : link);
-  const LinkIcon = linked ? Link2 : Link2Off;
-  const basisId = useId();
-  const full = useMemo(() => summarizeMotionRange(data, null), [data]);
-  const { from, to } = range ?? {};
-  const result = useMemo(() => from && to ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
-  const count = (value: number) => formatNumber(value, lang, { decimals: 0 });
-  if (waiting) return <LoadingBlock />;
-  let body: ReactNode = <EmptyPanelNotice />;
-  if (result.runs > 0) {
+  const { response, loading, failure, data, result, full, dragUpdate } = useMotionPopulation(query, link);
+  if (failure) return <MotionRangeFailure failure={failure} />;
+  if (loading) return <LoadingBlock />;
+  if (!response) return <QueryView fill compact query={query}>{() => null}</QueryView>;
+  return <OutcomeView compact response={response} onRetry={query.refetch}>{() => {
+    if (!result?.runs || !data || !full) return <EmptyPanelNotice />;
     switch (id) {
-      case BREAKDOWN: body = <EquipmentMeans rows={result.rows} color={color} />; break;
-      case DISTRIBUTION: body = <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />; break;
-      case EQUIPMENT: body = <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />; break;
+      case BREAKDOWN: return <EquipmentMeans rows={result.rows} color={color} />;
+      case DISTRIBUTION: return <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />;
+      case EQUIPMENT: return <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />;
     }
-  }
-  const label = m(range ? 'linkedRange' : 'entirePeriod');
-  const population = m('population', { ...link.target, equipment: count(result.rows.length), runs: count(result.runs) });
-  const basis = (linked ? trendUsesOwnConditions : detachedTrendUsesOwnConditions) ? m('queryBasis') : null;
-  return <div className="flex h-full min-h-0 flex-col">
-    <div data-motion-population="" role="group" aria-label={label} aria-describedby={basis ? basisId : undefined}
-      className="flex min-h-6 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2 t-caption text-text-secondary">
-      <strong className="flex shrink-0 items-center gap-1 whitespace-nowrap text-text-primary">
-        <LinkIcon className={linked ? 'size-3 text-accent-primary' : 'size-3'} aria-hidden />{label}
-      </strong>
-      <span className="truncate" title={basis ? `${population}\n${basis}` : population}>{population}</span>
-      {basis && <span id={basisId} className="sr-only">{basis}</span>}
-    </div>
-    {body}
-  </div>;
+  }}</OutcomeView>;
 }
+
+export function MotionRangeFailure({ failure: { response, refetch } }: {
+  failure: NonNullable<ReturnType<typeof useMotionRangeSelection>['failure']>;
+}) {
+  const { t } = useI18n();
+  if (!response) return <StateMessage compact tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />}
+    title={t('stateError')} action={<Button type="button" size="sm" variant="secondary" onClick={refetch}>{t('retry')}</Button>} />;
+  return <OutcomeView compact response={response} onRetry={refetch}>{() => null}</OutcomeView>;
+}
+
+type Summary = ReturnType<typeof summarizeMotionRange>;
 
 const MEAN_ROW_PITCH = 28;
 const MEAN_PLOT_MIN = 180;

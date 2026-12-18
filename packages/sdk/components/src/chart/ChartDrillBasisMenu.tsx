@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useRef, type CSSProperties } from 'react';
 import type { ECharts } from 'echarts/core';
-import { drillEntryPage, useMessages, type DrillTrailStep, type MenuPlatform } from '@ap/kernel';
+import { drillEntryPage, useMessages, type DrillNavigationOptions, type DrillTrailStep, type MenuPlatform } from '@ap/kernel';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
@@ -27,13 +27,14 @@ export function useDrillBasisChoice(platform: MenuPlatform, trail: readonly Dril
   };
 }
 
-export function drillBasisChoices(platform: MenuPlatform, key: string, value: string, defaultLabel: string, lang: 'ko' | 'en') {
+export function drillBasisChoices(platform: MenuPlatform, key: string, value: string, defaultLabel: string, lang: 'ko' | 'en', getPage?: () => DrillNavigationOptions['page']) {
   const drill = platform.route?.menu.drill;
   const bases = drill?.levels.find(level => level.key === key)?.bases;
   if (!bases?.length) return undefined;
+  const page = getPage?.();
   return [
     { id: '', label: defaultLabel },
-    ...bases.filter(({ id }) => drill?.isBasisAvailable?.(key, id, platform.global, platform.can, drillEntryPage(platform, key, value, { basis: id })) !== false)
+    ...bases.filter(({ id }) => drill?.isBasisAvailable?.(key, id, platform.global, platform.can, drillEntryPage(platform, key, value, { basis: id, page })) !== false)
       .map(({ id, label }) => ({ id, label: typeof label === 'function' ? label(lang) : label })),
   ];
 }
@@ -94,6 +95,7 @@ export function ChartDrillBasisMenu({ anchor, choices, current, onPick, onClose,
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const escaped = useRef(false);
+  const picked = useRef(false);
   return <DropdownMenu open={anchor !== undefined} onOpenChange={open => { if (!open) onClose(); }} modal={false}>
     <DropdownMenuTrigger asChild>
       <span aria-hidden className="pointer-events-none absolute top-(--basis-top) left-(--basis-left) h-(--basis-height) w-(--basis-width)"
@@ -107,13 +109,14 @@ export function ChartDrillBasisMenu({ anchor, choices, current, onPick, onClose,
       onEscapeKeyDown={() => { escaped.current = true; }}
       onCloseAutoFocus={event => {
         event.preventDefault();
-        if (escaped.current) onCancel();
-        escaped.current = false;
+        // A refused pick navigates nowhere, so no destination takes focus.
+        if (escaped.current || (picked.current && document.activeElement === document.body)) onCancel();
+        escaped.current = picked.current = false;
       }}>
       <DropdownMenuRadioGroup value={current ?? ''}>
         {choices.map(({ id, label }) => <DropdownMenuRadioItem key={id} value={id}
           className="break-keep focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
-          onSelect={() => onPick(id || undefined)}>{label}</DropdownMenuRadioItem>)}
+          onSelect={() => { picked.current = true; onPick(id || undefined); }}>{label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
