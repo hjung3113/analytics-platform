@@ -5,8 +5,8 @@ import type { TrustFooterText } from '../state/trustFormat';
 /** Effective visibility of the nearest dock panel, including any parent dock. */
 export const WorkspacePanelVisibleContext = createContext(true);
 
-/** The enclosing workspace has expanded this panel. Used internally to fit charts to the transition before paint. */
-export const WorkspacePanelMaximizedContext = createContext(false);
+/** Effective maximize modes of the enclosing docks, including covered panels and nested transitions. */
+export const WorkspacePanelLayoutContext = createContext('');
 
 /**
  * What the nearest container around a card, chart frame or table is. `true` = a `PanelWorkspace` panel: the tab already shows the panel's

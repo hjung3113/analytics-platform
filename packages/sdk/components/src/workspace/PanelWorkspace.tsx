@@ -16,7 +16,7 @@ import { dockTheme } from '../dock/dockPresentation';
 import { dockLayoutMenu } from '../dock/layoutMenu';
 import { clampFloatingPanel, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
-import { InWorkspacePanelProvider, WorkspacePanelMaximizedContext, WorkspacePanelRemoveProvider, type WorkspacePanelRemove } from './panelContext';
+import { InWorkspacePanelProvider, WorkspacePanelRemoveProvider, type WorkspacePanelRemove } from './panelContext';
 import { PanelBadge } from './PanelBadge';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelAddition, type AnalysisPanelDestinations, type PanelAddItem } from './PanelAdd';
 import { PanelAddDragContext, usePanelAddDrag, type PanelAddPlacement } from './PanelAddDrag';
@@ -48,14 +48,20 @@ function WorkspaceTabTitle({ title }: { title: string }) {
   const label = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(label);
   const [open, setOpen] = useState(false);
+  const attachedTab = useRef<Element | null>(null);
+  const hovered = useRef(false);
 
   // Dockview owns keyboard focus and may reparent this label into a new tab after a move.
   useLayoutEffect(() => {
-    if (!clipped) return;
-    const tab = label.current?.closest('[role="tab"]');
-    if (!tab) return;
-    const focus = () => { if (tab.matches(':focus-visible')) setOpen(true); };
+    const tab = label.current?.closest('[role="tab"]') ?? null;
+    const focus = () => setOpen(tab?.matches(':focus-visible') ?? false);
     const close = () => setOpen(false);
+    if (attachedTab.current !== tab) {
+      attachedTab.current = tab;
+      hovered.current = false;
+      focus();
+    }
+    if (!tab) return;
     tab.addEventListener('focus', focus);
     tab.addEventListener('blur', close);
     tab.addEventListener('dragstart', close);
@@ -65,11 +71,20 @@ function WorkspaceTabTitle({ title }: { title: string }) {
       tab.removeEventListener('dragstart', close);
     };
   });
-  useLayoutEffect(() => { if (!clipped) setOpen(false); }, [clipped]);
+  // If the portal was hovered when it disappeared, the Radix grace area no longer tracks that pointer.
+  useLayoutEffect(() => {
+    if (!clipped && !hovered.current && !attachedTab.current?.matches(':focus-visible')) setOpen(false);
+  }, [clipped]);
 
   // The tab already has the full accessible name; the tooltip is a visual way to recover the clipped label.
-  return <Tooltip open={clipped && open} onOpenChange={next => { if (clipped) setOpen(next); }}>
-    <TooltipTrigger asChild data-state={undefined} aria-describedby={undefined}><span ref={label} className="min-w-0 truncate">{title}</span></TooltipTrigger>
+  return <Tooltip open={clipped && open} onOpenChange={setOpen}>
+    <TooltipTrigger asChild data-state={undefined} aria-describedby={undefined}
+      onPointerMove={event => { if (event.pointerType !== 'touch') hovered.current = true; }}
+      onPointerLeave={() => {
+        hovered.current = false;
+        if (!clipped && !attachedTab.current?.matches(':focus-visible')) setOpen(false);
+      }}
+      onPointerDown={() => setOpen(false)}><span ref={label} className="min-w-0 truncate">{title}</span></TooltipTrigger>
     {clipped && <TooltipContent portal side="bottom" align="start" className="max-w-xs wrap-anywhere">{title}</TooltipContent>}
   </Tooltip>;
 }
@@ -833,16 +848,15 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
   const dockIds = JSON.stringify(panels.filter(panel => shown.includes(panel.id) || floatingPanels.some(item => item.panelId === panel.id)).map(panel => panel.id));
-  const parentMaximized = useContext(WorkspacePanelMaximizedContext);
   const dockDeclarations = useMemo<DockPanel[]>(() => panels.map(panel => ({
     id: panel.id, title: tx(panel.title), minWidth: panel.minWidth, minHeight: panel.minHeight, primary: panel.id === primaryId,
     analysisSelectionSourceId: panel.analysisSelectionSourceId,
     render: () => <InWorkspacePanelProvider value>
       <WorkspacePanelRemoveProvider value={panelRemove(panel.id, primaryId, panel, removePanel)}>
-        <WorkspacePanelMaximizedContext.Provider value={parentMaximized || (!narrow && maximizedId === panel.id)}>{panel.render()}</WorkspacePanelMaximizedContext.Provider>
+        {panel.render()}
       </WorkspacePanelRemoveProvider>
     </InWorkspacePanelProvider>,
-  })), [panels, primaryId, removePanel, tx, parentMaximized, narrow, maximizedId]);
+  })), [panels, primaryId, removePanel, tx]);
   const dockPanels = useMemo(() => {
     const ids = new Set<string>(JSON.parse(dockIds));
     return dockDeclarations.filter(panel => ids.has(panel.id));
@@ -1144,7 +1158,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
                 dispatch({ type: 'engineEdit', edit });
               }}
               maximizedPanelId={maximizedId} onMaximizedChange={requestMaximized}
-              renderGroupActions={groupActions} mergeChartHead
+              renderGroupActions={groupActions} mergeChartHead fitMaximize
               separatorLabel={({ dir, before: [before], after: [after] }) => {
                 if (before === undefined) return m('workspaceLayout');
                 if (after === undefined) return m('workspaceSeparatorRowBottom', { before: titleOf(before) });

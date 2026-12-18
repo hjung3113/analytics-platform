@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useContext, useEffect, type ReactNode } from 'react';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -9,6 +9,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { WorkspaceCommandsHost, useWorkspaceCommands, type WorkspaceCommand } from '../../dock';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
+import { WorkspacePanelLayoutContext } from '../panelContext';
 
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(1200, 600); });
@@ -75,6 +76,64 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace panel badge: tab', () => {
+  it.each(['', '/expanded'])('tracks the active tab and retained sibling through restore (ancestor mode: %s)', async parentMode => {
+    function Mode({ id }: { id: string }) {
+      return <div data-testid={id} data-mode={useContext(WorkspacePanelLayoutContext)} />;
+    }
+    const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [50, 50], children: [group(['trend', 'selector'], 'trend'), group(['detail'], 'detail')] };
+    render(<WorkspacePanelLayoutContext.Provider value={parentMode}>
+      {ui({ panels: PANELS.map(panel => ({ ...panel, render: () => <Mode id={panel.id} /> })), presets: [{ ...PRESETS[0]!, layout }] })}
+    </WorkspacePanelLayoutContext.Provider>);
+    await ready();
+    const next = screen.getByTestId('selector');
+    const sibling = screen.getByTestId('detail');
+    await userEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+    await userEvent.click(tab('selector'));
+    expect(tab('selector')).toHaveAttribute('aria-selected', 'true');
+    expect(next.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
+    expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'false');
+    expect(next).toHaveAttribute('data-mode', `${parentMode}/expanded`);
+    expect(sibling).toHaveAttribute('data-mode', `${parentMode}/covered`);
+    observer.resize(1320, 600);
+    await userEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+    expect(screen.getByTestId('selector')).toBe(next);
+    expect(screen.getByTestId('detail')).toBe(sibling);
+    expect(next).toHaveAttribute('data-mode', `${parentMode}/`);
+    expect(sibling).toHaveAttribute('data-mode', `${parentMode}/`);
+    expect(sibling.closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
+  });
+
+  it.each(['keyboard', 'pointer'])('reconciles clipping and keeps dismissal during the same %s interaction', async input => {
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);
+    try {
+      render(ui());
+      await ready();
+      const selected = tab('trend');
+      const label = within(selected).getByText('추세');
+      const user = userEvent.setup();
+      if (input === 'keyboard') {
+        for (let i = 0; i < 20 && document.activeElement !== selected; i++) await user.tab();
+        expect(selected).toHaveFocus();
+      } else await user.hover(label);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      const resize = (width: number) => { client.mockReturnValue(width); observer.resize(1200, 600); };
+      resize(20);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('추세');
+      resize(120);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+      resize(20);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('추세');
+      await user.keyboard('{Escape}');
+      resize(120);
+      resize(20);
+      await settle();
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      expect(selected).toHaveAccessibleName('추세');
+      if (input === 'keyboard') expect(selected).toHaveFocus();
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('reveals a clipped inactive title on hover without focusing or activating it', async () => {
     const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(20);
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);

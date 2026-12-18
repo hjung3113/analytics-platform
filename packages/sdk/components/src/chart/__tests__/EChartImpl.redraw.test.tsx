@@ -12,7 +12,7 @@ import EChartImpl from '../EChartImpl';
 import { EChart } from '../EChart';
 import { echartImageBlob } from '../chartImageCopy';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
-import { InWorkspacePanelProvider, WorkspacePanelMaximizedContext, WorkspacePanelVisibleContext } from '../../workspace/panelContext';
+import { InWorkspacePanelProvider, WorkspacePanelLayoutContext, WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, BrushComponent, DataZoomComponent, GridComponent, TooltipComponent, SVGRenderer]);
 
@@ -157,9 +157,9 @@ afterEach(() => {
 describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
   it.each([[true, 1114, 626], [false, 249, 323]])('fits a stable chart in the observer delivery when maximized becomes %s', async (maximized, width, height) => {
     const option = barOption([1, 2, 3, 4]);
-    const ui = (expanded: boolean) => <WorkspacePanelMaximizedContext.Provider value={expanded}>
+    const ui = (expanded: boolean) => <WorkspacePanelLayoutContext.Provider value={expanded ? '/expanded' : '/'}>
       <EChartImpl option={option} ariaLabel="stable chart" />
-    </WorkspacePanelMaximizedContext.Provider>;
+    </WorkspacePanelLayoutContext.Provider>;
     const view = render(ui(!maximized));
     const chart = state.charts[0]!;
     await flushFrames();
@@ -179,9 +179,9 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
       const option = barOption([1, 2, 3, 4], { xAxis: { type: 'category', data: CATEGORIES, axisLabel: { width } } });
       return <EChartImpl option={option} ariaLabel="responsive chart" onMeasureWidth={setWidth} />;
     }
-    const ui = (maximized: boolean) => <WorkspacePanelMaximizedContext.Provider value={maximized}>
+    const ui = (maximized: boolean) => <WorkspacePanelLayoutContext.Provider value={maximized ? '/expanded' : '/'}>
       <ResizingChart />
-    </WorkspacePanelMaximizedContext.Provider>;
+    </WorkspacePanelLayoutContext.Provider>;
     const view = render(ui(false));
     const chart = state.charts[0]!;
     await flushFrames();
@@ -214,6 +214,59 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
     fireResize(282, 626);
     await flushFrames();
     expect(redrawCount(chart)).toBe(1);
+  });
+
+  it.each([[true, false], [true, true], [false, false], [false, true]])('fits successive committed boxes (maximized=%s, responsive=%s) but batches a later sash resize', async (maximized, responsive) => {
+    const stableOption = barOption([1, 2, 3, 4]);
+    function Chart() {
+      const [width, setWidth] = useState(282);
+      return <EChartImpl ariaLabel="chart" onMeasureWidth={responsive ? setWidth : undefined}
+        option={responsive ? barOption([1, 2, 3, 4], { xAxis: { type: 'category', data: CATEGORIES, axisLabel: { width } } }) : stableOption} />;
+    }
+    const ui = (expanded: boolean) => <WorkspacePanelLayoutContext.Provider value={expanded ? '/expanded' : '/'}><Chart /></WorkspacePanelLayoutContext.Provider>;
+    const view = render(ui(!maximized));
+    const chart = state.charts[0]!;
+    await flushFrames();
+    view.rerender(ui(maximized));
+    const width = maximized ? 1099 : 249;
+    fireResize(width, 240);
+    expect(chart.getWidth()).toBe(width);
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    act(() => {
+      fireResize(width + 15, 626);
+      expect([chart.getWidth(), chart.getHeight()]).toEqual([width + 15, 626]);
+      if (responsive) expect((chart.getOption().xAxis as { axisLabel: { width: number } }[])[0]?.axisLabel.width).toBe(width);
+    });
+    if (responsive) await waitFor(() => expect((chart.getOption().xAxis as { axisLabel: { width: number } }[])[0]?.axisLabel.width).toBe(width + 15));
+    await flushFrames();
+    await flushFrames();
+    act(() => {
+      fireResize(width + 30, 626);
+      expect(chart.getWidth()).toBe(width + 15);
+    });
+    await flushFrames();
+    expect(chart.getWidth()).toBe(width + 30);
+  });
+
+  it('fits a retained sibling on its first visible resize after restoring, without painting while covered', async () => {
+    const option = barOption([1, 2, 3, 4]);
+    const ui = (visible: boolean) => <WorkspacePanelVisibleContext.Provider value={visible}>
+      <WorkspacePanelLayoutContext.Provider value={visible ? '/' : '/covered'}>
+        <EChartImpl option={option} ariaLabel="retained sibling" />
+      </WorkspacePanelLayoutContext.Provider>
+    </WorkspacePanelVisibleContext.Provider>;
+    const view = render(ui(true));
+    const chart = state.charts[0]!;
+    await flushFrames();
+    resetCounts(chart);
+    view.rerender(ui(false));
+    fireResize(0, 0);
+    await flushFrames();
+    expect(state.counts.get(chart)?.paints).toBe(0);
+    view.rerender(ui(true));
+    fireResize(343, 240);
+    expect([chart.getWidth(), chart.getHeight()]).toEqual([343, 240]);
+    expect(state.charts).toEqual([chart]);
   });
 
   it('merges ResizeObserver resize and the following option update into 1 redraw and skips unset brush release', async () => {

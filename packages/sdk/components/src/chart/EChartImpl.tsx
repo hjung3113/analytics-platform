@@ -7,7 +7,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
-import { useInWorkspacePanel, WorkspacePanelMaximizedContext, WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { useInWorkspacePanel, WorkspacePanelLayoutContext, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -524,10 +524,25 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const themeRevision = useThemeRevision();
   const visible = useContext(WorkspacePanelVisibleContext);
   const inWorkspace = useInWorkspacePanel();
-  const maximized = useContext(WorkspacePanelMaximizedContext);
-  const currentMaximized = useRef(maximized);
-  const measuredMaximized = useRef(maximized);
-  useLayoutEffect(() => { currentMaximized.current = maximized; }, [maximized]);
+  const layoutMode = useContext(WorkspacePanelLayoutContext);
+  const previousLayout = useRef(layoutMode);
+  const settleFrame = useRef<number | null>(null);
+  const cancelSettle = useCallback(() => {
+    if (settleFrame.current !== null) cancelAnimationFrame(settleFrame.current);
+    settleFrame.current = null;
+  }, []);
+  const deferSettle = useCallback(() => {
+    cancelSettle();
+    // Allow separate dock overlay and fill-height commits, then return to ordinary resize batching.
+    let quietFrames = 3;
+    const tick = () => { settleFrame.current = --quietFrames > 0 ? requestAnimationFrame(tick) : null; };
+    settleFrame.current = requestAnimationFrame(tick);
+  }, [cancelSettle]);
+  useLayoutEffect(() => {
+    if (visible && previousLayout.current !== layoutMode) deferSettle();
+    previousLayout.current = layoutMode;
+    return cancelSettle;
+  }, [layoutMode, visible, deferSettle, cancelSettle]);
   const heatmapGrid = useContext(HeatmapGridContext);
   useLayoutEffect(() => {
     if (axisViewport === null || !visible) columnAxis.current?.clear();
@@ -710,13 +725,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const instance = chart.current?.instance;
     const node = el.current;
     if (!inWorkspace || !instance || !node || !latest.current.visible) return;
-    // Fill height can commit after the workspace's width change. Resize in the same React commit without forcing
-    // ancestor layout updates inside ResizeObserver. Width changes still go through its option-measurement path.
+    // Fit a committed fill height before paint, including a width change (e.g. scrollbar) during dock settling.
     const { clientWidth: width, clientHeight: height } = node;
-    if (width <= 0 || height <= 0 || width !== instance.getWidth() || height === instance.getHeight()) return;
+    if (width <= 0 || height <= 0 || height === instance.getHeight()) return;
+    if (settleFrame.current !== null) deferSettle();
+    else if (width !== instance.getWidth()) return;
     pendingSize.current = { width, height };
     latest.current.draw();
-  }, [height, inWorkspace]);
+  }, [height, inWorkspace, deferSettle]);
 
   useEffect(() => {
     const node = el.current;
@@ -791,8 +807,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         return;
       }
       pendingResizeNotify.current = true;
-      if (current.visible && currentMaximized.current !== measuredMaximized.current) {
-        measuredMaximized.current = currentMaximized.current;
+      if (current.visible && settleFrame.current !== null) {
+        deferSettle();
         // Resize the canvas now, but leave width-dependent React updates batched so the observer does not reflow ancestors.
         current.draw();
         return;
@@ -854,7 +870,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout]);
+  }, [cancelOptionFrame, completeLayout, deferSettle]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
