@@ -208,17 +208,17 @@ describe('HW Time table page', () => {
 
     it('uses the query chip format and updates on Apply', async () => {
       const caption = renderPeriod();
-      const initial = `${before}12-31 → 01-01 (${days})${after}`;
+      const initial = `${before}2025-12-31 → 2026-01-01 (${days})${after}`;
       await waitFor(() => expect(caption()).toContain(initial));
       fireEvent.click(screen.getByRole('button', { name: 'Edit period' }));
       expect(caption()).toContain(initial);
       fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-      await waitFor(() => expect(caption()).toContain(`${before}01-02 → 01-02 (${nextDays})${after}`));
+      await waitFor(() => expect(caption()).toContain(`${before}2026-01-02 → 2026-01-02 (${nextDays})${after}`));
     });
 
     it('keeps both dates and the day count together while the caption words can wrap', async () => {
       const status = renderPeriod();
-      const period = `12-31 → 01-01 (${days})`;
+      const period = `2025-12-31 → 2026-01-01 (${days})`;
       await waitFor(() => expect(status()).toContain(`${before}${period}${after}`));
       const periodText = screen.getByText(period);
       expect(periodText.textContent).toBe(period);

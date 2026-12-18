@@ -231,10 +231,31 @@ describe('Global Context priority overflow (#56)', () => {
     expect(reset).toHaveAttribute('title', '조건 초기화');
     expect(reset.textContent).toBe('');
     const period = within(bar()).getByRole('button', { name: /^기간:/ });
-    expect(period).toHaveAttribute('title', '기간: 09-25 → 09-27 (2일)');
-    expect(period).toHaveAccessibleName('기간: 09-25 → 09-27 (2일), 참조만');
+    expect(period).toHaveAttribute('title', '기간: 2026-09-25 → 2026-09-27 (2일)');
+    expect(period).toHaveAccessibleName('기간: 2026-09-25 → 2026-09-27 (2일), 참조만');
     fireEvent.click(period);
     expect(screen.getByRole('button', { name: '최근 7일' })).toBeVisible();
+  });
+  // #4386: the visible period text carries the year, so two years never read the same.
+  const chipText = (from: string, to: string) => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM&from=${from}&to=${to}`);
+    const view = render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={adapter} registry={registry}><GlobalContextBar /></PlatformProvider></I18nProvider>);
+    const text = within(bar()).getByRole('button', { name: /^기간:/ }).textContent;
+    view.unmount();
+    return text;
+  };
+  it.each([
+    ['same month and day', ['2025-09-25T09:00:00', '2026-09-26T09:00:00'], ['2026-09-25T09:00:00', '2026-09-26T09:00:00']],
+    ['across a year boundary', ['2025-12-31T00:00:00', '2026-01-01T00:00:00'], ['2026-12-31T00:00:00', '2027-01-01T00:00:00']],
+  ] as const)('shows a different period chip for periods in different years (%s)', (_name, first, second) => {
+    const a = chipText(...(first as readonly [string, string]));
+    const b = chipText(...(second as readonly [string, string]));
+    expect(a).not.toBe(b);
+    for (const text of [a, b]) expect(text).toMatch(/^\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}( \(\d+일\))?/);
+  });
+  it('names both years of a period that crosses a year boundary', () => {
+    expect(chipText('2025-12-31T00:00:00', '2026-01-01T00:00:00')).toBe('2025-12-31 → 2025-12-31 (1일)참조만');
+    expect(chipText('2025-12-26T00:00:00', '2026-01-02T00:00:00')).toBe('2025-12-26 → 2026-01-01 (7일)참조만');
   });
 
   it('counts explicit empty as applied and edits the same Selection setter from the overflow', async () => {
@@ -372,13 +393,13 @@ describe('Global Context priority overflow (#56)', () => {
 
   it('keeps the exception status in period names that replace the visible tag (#218 review)', () => {
     mount();
-    expect(within(bar()).getByRole('button', { name: '기간: 09-25 → 09-27 (2일), 참조만' })).toBeVisible();
+    expect(within(bar()).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일), 참조만' })).toBeVisible();
     cleanup();
     mount('', 'ko', true, registryWith({ ...caps, time: 'unsupported' }));
-    expect(within(bar()).getByRole('group', { name: '기간: 09-25 → 09-27 (2일), 이 화면에서 미사용' })).toBeVisible();
+    expect(within(bar()).getByRole('group', { name: '기간: 2026-09-25 → 2026-09-27 (2일), 이 화면에서 미사용' })).toBeVisible();
     cleanup();
     mount('', 'ko', true, registryWith({ ...caps, time: 'apply' }));
-    expect(within(bar()).getByRole('button', { name: '기간: 09-25 → 09-27 (2일)' })).toBeVisible();
+    expect(within(bar()).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
   });
 
   it('measures once and responds to window resize when ResizeObserver is unavailable (P3-3)', () => {
@@ -543,7 +564,7 @@ describe('no server anchor: defaultRangeTo is null (ADR-0098)', () => {
   it('turns the relative presets off but keeps an explicit period readable', () => {
     mount('', 'ko', true, registry, noAnchor);
     const period = within(bar()).getByRole('button', { name: /^기간:/ });
-    expect(period).toHaveAttribute('title', '기간: 09-25 → 09-27 (2일)');
+    expect(period).toHaveAttribute('title', '기간: 2026-09-25 → 2026-09-27 (2일)');
     fireEvent.click(period);
     for (const name of ['오늘', '어제', '최근 7일']) expect(screen.getByRole('button', { name })).toBeDisabled();
   });
