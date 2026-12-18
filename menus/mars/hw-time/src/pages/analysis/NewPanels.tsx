@@ -88,6 +88,13 @@ export function BoundHistoryPanel({ input }: { input: HwTimePanelParams }) {
     return Number.isFinite(number) ? `${formatSeconds(number, lang)} ${HW_TIME_UNIT[lang]}` : String(value);
   };
   return <QueryView fill query={query}>{events => events.length === 0 ? <EmptyPanelNotice /> : <section aria-label={m('syntheticHistory')}><AuditTimeline events={events}
+    renderRowMetadata={({ htm }) => {
+      if (!htm) return null;
+      const parts = [htm.maker, htm.model, htm.module, htm.motion];
+      if (htm.ppid != null) parts.push(`PPID: ${htm.ppid}`);
+      if (htm.recipe != null) parts.push(`Recipe: ${htm.recipe}`);
+      return <span className="t-mono wrap-anywhere">{`${m('htmKey')}: ${parts.join(' · ')}`}</span>;
+    }}
     fields={{ upper: { label: O.upper, format: seconds }, lower: { label: O.lower, format: seconds } }}
     actorName={actor => { const name = events.find(event => event.actor === actor && event.actorName)?.actorName; return name ? formatText(name, lang) : undefined; }} /></section>}</QueryView>;
 }

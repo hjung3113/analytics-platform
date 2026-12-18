@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Ban, ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel';
 import { Button, cn, StatusBadge } from '@ap/ui';
@@ -21,8 +21,8 @@ const ACTION_KEY = {
 const SOURCE_KEY = { user: 'auditSourceUser', system: 'auditSourceSystem' } as const;
 
 export type AuditFieldDisplay = { label: Text; format?: (value: unknown) => string };
-export type AuditTimelineProps = {
-  events: readonly AuditEvent[];
+export type AuditTimelineProps<TEvent extends AuditEvent = AuditEvent> = {
+  events: readonly TEvent[];
   more?: AuditMore;
   /** Display-only labels and formatters; unlisted keys retain their recorded key and values. */
   fields?: Readonly<Record<string, AuditFieldDisplay>>;
@@ -30,6 +30,8 @@ export type AuditTimelineProps = {
   actorName?: (actor: string) => string | undefined;
   /** Optional tooltip title for a formatted before/after change value (for example a raw ID behind a resolved name). */
   changeTitle?: (event: AuditEvent, field: string, side: 'before' | 'after') => string | undefined;
+  /** Optional non-interactive metadata for the original event. Return null or undefined to keep the plain row. */
+  renderRowMetadata?: (event: TEvent) => ReactNode;
 };
 
 /** Platform AuditTimeline (§13): who/when/what changed with before→after, newest first. Domain supplies events.
@@ -39,12 +41,13 @@ export type AuditTimelineProps = {
  *  values are text, not instants: a naive validTo prints digit-for-digit and keeps its wall-clock digits.
  *  `more` (ADR-0085, from `useEntityAudit`) adds the older-pages control after the list; without it the markup is
  *  the plain list. The whole list, appended pages included, is sorted by the same comparison. */
-export function AuditTimeline({ events, more, fields, actorName, changeTitle }: AuditTimelineProps) {
+export function AuditTimeline<TEvent extends AuditEvent>({ events, more, fields, actorName, changeTitle, renderRowMetadata }: AuditTimelineProps<TEvent>) {
   const { t, tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const captionRef = useRef<HTMLParagraphElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
+  const metadataPrefix = useId();
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   // Remember which button held focus so its removal can hand focus to the result.
   const buttonFocused = useRef<HTMLButtonElement | null>(null);
@@ -79,11 +82,14 @@ export function AuditTimeline({ events, more, fields, actorName, changeTitle }: 
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
   const sorted = [...events].sort(compareAuditEvents);
   const list = <ol aria-busy={more ? more.status === 'loading' : undefined} className="relative space-y-3 before:absolute before:bottom-2 before:left-[11px] before:top-2 before:w-px before:bg-border-subtle">
-    {sorted.map(e => {
+    {sorted.map((e, index) => {
       const Icon = ICONS[e.action];
       const actor = actorName?.(e.actor) ?? e.actorLabel ?? e.actor;
       const at = formatFeedTime(e.at, lang);
+      const metadata = renderRowMetadata?.(e);
+      const metadataId = metadata == null || typeof metadata === 'boolean' ? undefined : `${metadataPrefix}-metadata-${index}`;
       return <li key={e.id} ref={node => { if (node) itemRefs.current.set(e.id, node); else itemRefs.current.delete(e.id); }} tabIndex={more ? -1 : undefined}
+        aria-describedby={metadataId}
         className={more ? 'relative grid grid-cols-[24px_1fr] gap-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-focus-ring' : 'relative grid grid-cols-[24px_1fr] gap-3'}>
         <span className="z-[1] grid size-6 place-items-center rounded-pill border border-border-subtle bg-surface-card text-text-muted"><Icon className="size-3.5" aria-hidden /></span>
         <div className="min-w-0">
@@ -93,6 +99,7 @@ export function AuditTimeline({ events, more, fields, actorName, changeTitle }: 
             <span className="t-mono text-text-secondary" title={actor !== e.actor ? e.actor : undefined}>{actor}</span>
             <time className="ml-auto tabular text-text-muted" dateTime={e.at} title={at.title}>{at.text}</time>
           </div>
+          {metadataId && <div id={metadataId} className="mt-1 text-xs text-text-secondary">{metadata}</div>}
           {e.changes && <dl className="mt-1 space-y-0.5 rounded-md bg-surface-sunken px-2 py-1.5 text-xs">
             {Object.entries(e.changes).map(([field, [before, after]]) => {
               const display = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;

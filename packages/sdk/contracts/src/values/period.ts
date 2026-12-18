@@ -79,7 +79,8 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
   return periodFromDates({ start: start.slice(0, 10), end: end.slice(0, 10) });
 }
 
-/** Calendar summary showing the last included day for date-grain ranges, e.g. `09-19 → 09-25 (7일)` (06 §6.3). */
+/** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3).
+ * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386). */
 export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en'): string {
   const start = from === null ? null : parseDateTime(from, 'from');
   const end = to === null ? null : parseDateTime(to, 'to');
@@ -96,9 +97,10 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
   }
   const dateLabel = (date: Date | null) => {
     if (!date) return '—';
+    const year = String(date.getUTCFullYear()).padStart(4, '0');
     const month = String(date.getUTCMonth() + 1).padStart(2, '0');
     const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${month}-${day}`;
+    return `${year}-${month}-${day}`;
   };
   return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
 }

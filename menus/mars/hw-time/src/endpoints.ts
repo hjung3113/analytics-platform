@@ -251,7 +251,14 @@ export type HwTimeMotionDays = {
   days: { date: string; equipment: { equipmentId: string; count: number; sumSeconds: number }[]; binCounts: number[] }[];
 };
 const distributionParams = { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true } as const;
-export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
+/** HTM key of a bound event (GLOSSARY «HTM»). An omitted or null `ppid` or `recipe` is not shown. */
+export type HwTimeHtmKey = { maker: string; model: string; module: string; motion: string; ppid?: string | null; recipe?: string | null };
+/**
+ * See HW Time contract D16. Each `at` is an audit instant within the requested half-open equipment-clock period.
+ * The newest event per bound key ends on the applied bound for that Motion and population. `changes` values are
+ * seconds as strings (`null` means no bound). Each row shows its own `htm` key if supplied.
+ */
+export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text; htm?: HwTimeHtmKey };
 export const hwTimeOverview = {
   /**
    * Membership comes from equipment in the applied Scope and Context population, including the
