@@ -9,7 +9,7 @@ import { analysisSelectionLabel } from '../filters/analysisSelectionLabel';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelDestinations, type AnalysisPanelDraft, type PanelAddItem } from '../workspace/PanelAdd';
 import { PanelListRows } from '../workspace/PanelListRows';
 import { PanelPickerContent, type PanelPickerRow } from '../workspace/PanelPicker';
-import { drillBasisChoices, isDrillBasisAvailable, useDrillBasisChoice } from './ChartDrillBasisMenu';
+import { drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
 import { capturePageFocusReturn } from '../state/pageFocus';
@@ -100,10 +100,8 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
       label, choices: bases?.map(basis => ({
         ...basis, onSelect: () => {
           const picked = basis.id || undefined;
-          const options = pointDrill?.options?.(drillValue);
-          if (!isDrillBasisAvailable(platform, next.key, drillValue, picked, options?.page)) return;
           basisMemory.remember(next.key, drillValue, picked);
-          enter(next.key, drillValue, { ...options, basis: picked });
+          enter(next.key, drillValue, { ...pointDrill?.options?.(drillValue), basis: picked });
         },
       })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue, pointDrill?.options?.(drillValue)) }],
     } : { label, reason: singleRequired });

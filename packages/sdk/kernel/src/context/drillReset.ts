@@ -91,9 +91,10 @@ export function dropDrillResetKeys<T extends string | readonly string[] | null>(
 
 export function composePagePatch(menu: DrillRule | undefined, page: readonly Pair[], requested: Record<string, string | readonly string[] | null>) {
   const patch = dropDrillResetKeys(menu, page, requested);
+  const keys = Object.keys(patch);
   return {
-    keys: Object.keys(patch),
-    kept: page.filter(([key]) => !Object.hasOwn(patch, key)),
+    keys,
+    kept: page.filter(([key]) => !keys.includes(key)),
     added: Object.entries(patch).flatMap(([key, value]): Pair[] => {
       const values = typeof value === 'string' ? [value] : value ?? [];
       return values.filter(item => item !== '').map(item => [key, item]);

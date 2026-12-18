@@ -38,7 +38,7 @@ import { useChartRange, type ClipResult, type Selection } from './useChartRange'
 import { useContextState } from './useContextState';
 import { usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
-import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, isDrillBasisAvailable, useDrillBasisChoice } from './ChartDrillBasisMenu';
+import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
 import { categoryOtherBlocked, validCategoryTopN, type CategoryTopN } from './categoryTopN';
@@ -410,10 +410,8 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
     },
     current: value => memory.current(next.key, value), value: pointTarget?.value ?? (point => point.x),
     enter: (value, basis) => {
-      const options = pointTarget?.options?.(value);
-      if (!isDrillBasisAvailable(platform, next.key, value, basis, options?.page)) return;
       memory.remember(next.key, value, basis);
-      drill.enter(next.key, value, { ...options, basis });
+      drill.enter(next.key, value, { ...pointTarget?.options?.(value), basis });
     },
   } : undefined;
   const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;

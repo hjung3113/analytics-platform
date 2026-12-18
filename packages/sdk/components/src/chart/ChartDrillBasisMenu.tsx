@@ -27,12 +27,6 @@ export function useDrillBasisChoice(platform: MenuPlatform, trail: readonly Dril
   };
 }
 
-export function isDrillBasisAvailable(platform: MenuPlatform, key: string, value: string, basis: string | undefined, page?: DrillNavigationOptions['page']) {
-  if (basis === undefined) return true;
-  return platform.route?.menu.drill?.isBasisAvailable?.(key, basis, platform.global, platform.can,
-    drillEntryPage(platform, key, value, { basis, page })) !== false;
-}
-
 export function drillBasisChoices(platform: MenuPlatform, key: string, value: string, defaultLabel: string, lang: 'ko' | 'en', getPage?: () => DrillNavigationOptions['page']) {
   const drill = platform.route?.menu.drill;
   const bases = drill?.levels.find(level => level.key === key)?.bases;
@@ -40,7 +34,7 @@ export function drillBasisChoices(platform: MenuPlatform, key: string, value: st
   const page = getPage?.();
   return [
     { id: '', label: defaultLabel },
-    ...bases.filter(({ id }) => isDrillBasisAvailable(platform, key, value, id, page))
+    ...bases.filter(({ id }) => drill?.isBasisAvailable?.(key, id, platform.global, platform.can, drillEntryPage(platform, key, value, { basis: id, page })) !== false)
       .map(({ id, label }) => ({ id, label: typeof label === 'function' ? label(lang) : label })),
   ];
 }
