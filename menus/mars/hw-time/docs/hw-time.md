@@ -74,6 +74,8 @@
 
 합성 데이터의 H1–H4 Motion 측정값은 같은 설비·Module·Motion의 실행 평균을 공통으로 사용한다. 히트맵과 원본 표는 이 평균에 같은 HTM 기준을 적용하고, 추세와 설비 목록은 같은 실행의 일별·전체 평균을 표시한다. 계층(`modulesByMotion`), 히트맵, Motion 통계, 실행·분포·일별 집계, 원본 표는 공통 쌍 가용성 표를 읽는다. PM4의 Vent는 해당 없음으로 이 모든 응답에서 빠지며, PM3 하위 항목처럼 적용 대상이지만 값이 없는 항목은 명시적 `null`과 기존 Module 합계 집계 단위를 유지한다.
 
+합성 데이터 지원 기간은 벽시계 기준 `[2025-12-31T00:00:00, 2027-01-03T00:00:00)`이다. 기본 조회와 연도 경계 테스트를 포함한다. 요청 기간 검증과 시간 도메인 가드는 원래 기간을 사용한다. 검증을 통과한 요청에서 지원 기간과 겹치지 않으면 측정·기록 조회는 기존 빈 결과(`empty`)를 반환하고, 일부만 겹치면 그 구간에서만 값을 만든다. 소속을 읽는 계층 조회에는 이 제한을 적용하지 않는다.
+
 - **D9** 집계 단위는 패널마다 선언한다: 설비 × Module 셀(`matrixStat`), Motion 통계(`motionStat`), 회차(`run`), 일별(`dailyStat`), 설비 × 일(`equipmentDay`), 감사 이벤트(`auditEvent`), 단계 원본 행(`rootAggregate`).
   - 이유: 같은 화면이 다섯 가지 단위의 질문(Q2–Q7)에 답한다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts`
@@ -102,7 +104,7 @@
   - 요청 `from`·`to`는 설비 wall-clock의 초 경계이고, 응답 `at`은 `Z` 또는 offset이 포함된 ISO instant이다. 서버가 확인한 설비 시계에서 `from ≤ 사건 시각 < to`인 사건만 낸다. UTC 표현과 단순 문자열 비교로 범위를 판정하지 않는다([Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)).
   - 기준 키마다 가장 늦은 사건의 `changes.upper[1]`·`changes.lower[1]`은 같은 요청의 Module·Motion·모집단 판정에 적용한 상·하한(초, 문자열)이다. 해당되는 Motion에 기준이 없으면 `null`이다. 해당되지 않는 Module·Motion 조합에는 사건이 없다.
   - 사건의 `htm`은 선택이다. 있으면 `maker`·`model`·`module`·`motion`은 문자열이고, `ppid`·`recipe`는 각각 문자열, `null` 또는 생략을 허용한다. 해당 행에 Maker · Model · Module · Motion을 보이고 `ppid`·`recipe`의 값이 있으면 각각 `PPID:`·`Recipe:`를 붙인다. 키 없는 응답은 그대로 유효하고 그 행에는 키 줄을 두지 않는다. 화면은 `target.id`를 해석하지 않는다.
-  - 합성 데이터: 적용된 모집단에서 Module 타입이 맞는 Maker + Model마다 사건을 낸다. `KR-WALL`(MEM·FDRY)은 UTC+09:00, `CN-XIA`(XIA)는 UTC+08:00으로 변환해 UTC `Z`로 낸다. 현재 사건은 `to − 1초`, 이전 사건은 `max(from, 현재 사건 − 7일)`이다. 1초 구간에는 현재 사건만 내고 이전 기준은 그 사건의 변경 전 값으로 유지한다. Recipe/PPID 분할이 없어(D14) `ppid`·`recipe`는 내지 않는다.
+  - 합성 데이터: 적용 기간과 지원 기간이 겹치는 구간을 `[시작, 끝)`으로 삼고, 적용된 모집단에서 Module 타입이 맞는 Maker + Model마다 사건을 낸다. `KR-WALL`(MEM·FDRY)은 UTC+09:00, `CN-XIA`(XIA)는 UTC+08:00으로 변환해 UTC `Z`로 낸다. 현재 사건은 `끝 − 1초`, 이전 사건은 `max(시작, 현재 사건 − 7일)`이다. 1초 구간에는 현재 사건만 내고 이전 기준은 그 사건의 변경 전 값으로 유지한다. Recipe/PPID 분할이 없어(D14) `ppid`·`recipe`는 내지 않는다.
   - 이유: 조회 기간 안의 기준 변경을 같은 Module·Motion·모집단의 HTM 판정과 대조하기 위해서다(Q6).
   - 제안: `menus/mars/hw-time/src/endpoints.ts` `HwTimeBoundHistoryEvent`, `menus/mars/hw-time/src/mock/newPanels.ts` `history`, `menus/mars/hw-time/src/pages/analysis/NewPanels.tsx` `BoundHistoryPanel` · check: `menus/mars/hw-time/src/mock/newPanels.test.ts`, `menus/mars/hw-time/src/pages/analysis/BoundHistory.capture.test.tsx`
 
@@ -125,7 +127,7 @@
 - **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다. 원본 표의 긴 판정 문구는 열 안에서 줄바꿈한다.
   - 이유: 원본 표만 밖에서 다시 볼 행이다.
   - 원본 표의 건수 옆에 표시 중인 행의 적용 조회 기간을 함께 표시한다. 조회 조건 칩과 같은 적용 기간 값과 표기(예: `2025-12-31 → 2026-01-01 (2일)`, 영어 `2025-12-31 → 2026-01-01 (2d)`)를 쓴다. 좁은 패널에서 기간 문구가 줄을 넘기면 건수의 마우스 오버 도움말과 접근성 설명으로 제공한다. 폭이 넓어지면 건수 옆에 다시 표시한다. 다시 조회하는 동안 이전 행이 보이면 그 행의 기간을 표시한다.
-  - 합성 행 상세의 일 추세는 적용 기간에 포함된 날짜마다 값을 만든다. 366일을 넘는 요청은 범위 초과로 처리한다.
+  - 합성 행 상세의 일 추세는 적용 기간과 지원 기간이 겹치는 날짜마다 값을 만든다. 지원 기간과의 겹침 여부와 관계없이 요청 기간이 366일을 넘으면 범위 초과로 처리한다.
 - **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
   - 이유: 설비 × Module 행이 수십 개라 막대가 얇아지면 못 읽는다([ADR-0079](../../../../docs/adr/0079-chart-row-focus-row-pitch.md)).
 

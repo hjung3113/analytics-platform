@@ -2,6 +2,7 @@ import { applicableMotionsFor, equipmentWithType, hasModuleMotion, hasModuleType
 import { parseDateTime, type GlobalContext } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
 import { hwTimeOverview, type HwTimeBoundHistoryEvent, type HwTimeEquipmentDays, type HwTimeHtmKey, type HwTimePanelParams } from '../endpoints';
+import { fixturePeriod } from './fixturePeriod';
 import { htmBounds, rollUp } from './htm';
 import { overviewRuns } from './overview';
 import { overviewEquipmentIds } from './syntheticEquipment';
@@ -40,6 +41,8 @@ const FIXTURE_OFFSET_MS = new Map([['MEM', 9 * 3600 * SECOND_MS], ['FDRY', 9 * 3
 
 /** The mock makes an in-period transition to the bound used by the selected Motion in the same resolved population. */
 function history(equipment: readonly Equipment[], params: HwTimePanelParams, context: GlobalContext): HwTimeBoundHistoryEvent[] {
+  const overlap = fixturePeriod(context);
+  if (!overlap) return [];
   const site = equipment[0]?.site;
   if (site === undefined) return [];
   const type = params.moduleType ? MOCK_MODULE_TYPES.find(type => type.id === params.moduleType)
@@ -52,9 +55,8 @@ function history(equipment: readonly Equipment[], params: HwTimePanelParams, con
 
   const offset = FIXTURE_OFFSET_MS.get(site);
   if (offset === undefined) throw new Error(`No synthetic audit clock for ${site}`);
-  const from = parseDateTime(context.from!, 'from').getTime();
-  const current = parseDateTime(context.to!, 'to').getTime() - SECOND_MS;
-  if (current < from) return [];
+  const from = parseDateTime(overlap.from, 'from').getTime();
+  const current = parseDateTime(overlap.to, 'to').getTime() - SECOND_MS;
   const prior = Math.max(from, current - WEEK_MS);
   const instant = (wallClock: number) => `${new Date(wallClock - offset).toISOString().slice(0, 19)}Z`;
 
