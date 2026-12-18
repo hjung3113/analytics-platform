@@ -30,10 +30,15 @@ export function hasDrillBasis(drill: MenuEntry['drill']): boolean {
  * Whether `patch` changes the value of any declared drill level, comparing against `current` page pairs with `''`/missing = `null`.
  * `useDrill` uses it for its focus request, `setPage` for `dropDrillResetKeys`. Kernel-internal.
  */
-export function drillLevelChanged(menu: DrillRule | null | undefined, current: readonly Current[], patch: Record<string, string | null>): boolean {
+export function drillLevelChanged(menu: DrillRule | null | undefined, current: readonly Current[], patch: Record<string, string | readonly string[] | null>): boolean {
   const levels = menu?.drill?.levels;
   if (!levels) return false;
-  return levels.flatMap(drillLevelKeys).some(key => Object.hasOwn(patch, key) && normalized(current.find(([k]) => k === key)?.[1]) !== normalized(patch[key]));
+  return levels.flatMap(drillLevelKeys).some(key => {
+    if (!Object.hasOwn(patch, key)) return false;
+    const value = patch[key];
+    const next = typeof value === 'object' && value !== null ? value.find(item => item !== '') : value;
+    return normalized(current.find(([name]) => name === key)?.[1]) !== normalized(next);
+  });
 }
 
 /**
@@ -75,11 +80,23 @@ export function firstDrillProblem(drill: MenuEntry['drill'], page: readonly Pair
  * one history entry — 06 §6.4). A reset key the patch sets itself keeps the patch's value. Without `resetKeys` or without a level change
  * the patch is returned as is. History traversal never calls this. Kernel-internal.
  */
-export function dropDrillResetKeys(menu: DrillRule | null | undefined, current: readonly Current[], patch: Record<string, string | null>): Record<string, string | null> {
+export function dropDrillResetKeys<T extends string | readonly string[] | null>(menu: DrillRule | null | undefined, current: readonly Current[], patch: Record<string, T>): Record<string, T | null> {
   const resetKeys = menu?.drill?.resetKeys;
   if (!resetKeys || resetKeys.length === 0 || !drillLevelChanged(menu, current, patch)) return patch;
   // Null prototype: a page key named `__proto__` must be an own data entry, not a prototype write.
-  const next: Record<string, string | null> = Object.assign(Object.create(null) as Record<string, string | null>, patch);
+  const next: Record<string, T | null> = Object.assign(Object.create(null) as Record<string, T | null>, patch);
   for (const key of resetKeys) if (!Object.hasOwn(next, key)) next[key] = null;
   return next;
+}
+
+export function composePagePatch(menu: DrillRule | undefined, page: readonly Pair[], requested: Record<string, string | readonly string[] | null>) {
+  const patch = dropDrillResetKeys(menu, page, requested);
+  return {
+    keys: Object.keys(patch),
+    kept: page.filter(([key]) => !Object.hasOwn(patch, key)),
+    added: Object.entries(patch).flatMap(([key, value]): Pair[] => {
+      const values = typeof value === 'string' ? [value] : value ?? [];
+      return values.filter(item => item !== '').map(item => [key, item]);
+    }),
+  };
 }

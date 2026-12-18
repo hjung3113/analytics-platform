@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { analysisSelectionParam, type MenuQueryState } from '@ap/kernel';
+import { analysisSelectionParam, type DrillNavigationOptions, type MenuQueryState } from '@ap/kernel';
 import type { HwTimeModuleType, HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { resolveTrendTarget } from '../../shared/hierarchy';
@@ -61,23 +61,26 @@ export function createMotionRangeSelection() {
   };
 }
 
-export function motionRangeDrillPatch(types: readonly HwTimeModuleType[],
-  next: { type: string | null; motion: string | null; module: string | null },
-  current: {
+export type MotionDrillPath = { type: string | null; motion: string | null; module: string | null };
+
+export function motionRangeDrillPatch(types: readonly HwTimeModuleType[], next: MotionDrillPath,
+  current: MotionDrillPath & {
     target: string | null;
-    resolved: ReturnType<typeof resolveTrendTarget>;
     brush: string | null;
-    snapshot: RangeSnapshot;
-    dates: TrendDates;
+    live?: { snapshot: RangeSnapshot; dates: TrendDates };
   },
-) {
-  const { target, resolved, brush, snapshot: { local, projected }, dates } = current;
+): { page?: DrillNavigationOptions['page']; dropped: boolean } {
   const { type, motion, module } = next;
+  if (type === current.type && motion === current.motion && module === current.module) return { dropped: false };
+  const { target, brush, live } = current;
+  const resolved = target ? resolveTrendTarget(types, target, current.type) : undefined;
+  const { local, projected } = live?.snapshot ?? initial;
+  const dates = live?.dates;
   const carriesTarget = target && resolved && (!type || resolved.type.id === type) && (!motion || resolved.motionId === motion)
     && (!module || resolved.moduleId === module) && resolveTrendTarget(types, target, type)?.type.id === resolved.type.id;
   let range: ReturnType<typeof analysisSelectionParam> | null = null;
   if (carriesTarget) {
-    const labels = dates.kind === 'ready' ? (projected?.source === dates.source ? projected.labels : dates.labels) : undefined;
+    const labels = dates?.kind === 'ready' ? (projected?.source === dates.source ? projected.labels : dates.labels) : undefined;
     if (local && labels) {
       const keys = new Map([...labels].map(([key, date]) => [date, key]));
       const from = keys.get(local.from), to = keys.get(local.to);

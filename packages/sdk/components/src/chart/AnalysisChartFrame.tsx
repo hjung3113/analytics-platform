@@ -38,7 +38,7 @@ import { useChartRange, type ClipResult, type Selection } from './useChartRange'
 import { useContextState } from './useContextState';
 import { usePointMenu, type PointMenuAnchor } from './usePointMenu';
 import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
-import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
+import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, isDrillBasisAvailable, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
 import { categoryOtherBlocked, validCategoryTopN, type CategoryTopN } from './categoryTopN';
@@ -291,7 +291,12 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** Opt in to a source-rows drawer for the current set or range. Requires the platform detail slot. */
   nextAnalysisRows?: NextAnalysisRows<P, T>;
   /** Optional drill target for a chart-local point selection. */
-  nextAnalysisPointDrill?: { level: string; value: (point: ChartPoint) => string; options?: (value: string) => DrillNavigationOptions | undefined };
+  nextAnalysisPointDrill?: {
+    level: string;
+    value: (point: ChartPoint) => string;
+    /** The basis chooser can call this to preview the page before activation. Compute options without side effects. */
+    options?: (value: string) => DrillNavigationOptions | undefined;
+  };
   /** Optional panel footer for the row. Null waits for the footer to mount. */
   nextAnalysisTarget?: HTMLElement | null;
   /** A declared URL-backed range or set output. Null suspends output on a retained result. */
@@ -401,12 +406,14 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const basisDrill: ChartBasisDrill | undefined = canChooseBasis && route.menu.drill?.levels[drill.depth]?.bases?.length ? {
     choices: value => {
       const label = tx(next.label);
-      return drillBasisChoices(platform, next.key, value, label, lang) ?? [{ id: '', label }];
+      return drillBasisChoices(platform, next.key, value, label, lang, () => pointTarget?.options?.(value)?.page) ?? [{ id: '', label }];
     },
     current: value => memory.current(next.key, value), value: pointTarget?.value ?? (point => point.x),
     enter: (value, basis) => {
+      const options = pointTarget?.options?.(value);
+      if (!isDrillBasisAvailable(platform, next.key, value, basis, options?.page)) return;
       memory.remember(next.key, value, basis);
-      drill.enter(next.key, value, { ...pointTarget?.options?.(value), basis });
+      drill.enter(next.key, value, { ...options, basis });
     },
   } : undefined;
   const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;

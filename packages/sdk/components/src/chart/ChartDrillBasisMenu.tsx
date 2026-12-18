@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useRef, type CSSProperties } from 'react';
 import type { ECharts } from 'echarts/core';
-import { drillEntryPage, useMessages, type DrillTrailStep, type MenuPlatform } from '@ap/kernel';
+import { drillEntryPage, useMessages, type DrillNavigationOptions, type DrillTrailStep, type MenuPlatform } from '@ap/kernel';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
@@ -27,13 +27,20 @@ export function useDrillBasisChoice(platform: MenuPlatform, trail: readonly Dril
   };
 }
 
-export function drillBasisChoices(platform: MenuPlatform, key: string, value: string, defaultLabel: string, lang: 'ko' | 'en') {
+export function isDrillBasisAvailable(platform: MenuPlatform, key: string, value: string, basis: string | undefined, page?: DrillNavigationOptions['page']) {
+  if (basis === undefined) return true;
+  return platform.route?.menu.drill?.isBasisAvailable?.(key, basis, platform.global, platform.can,
+    drillEntryPage(platform, key, value, { basis, page })) !== false;
+}
+
+export function drillBasisChoices(platform: MenuPlatform, key: string, value: string, defaultLabel: string, lang: 'ko' | 'en', getPage?: () => DrillNavigationOptions['page']) {
   const drill = platform.route?.menu.drill;
   const bases = drill?.levels.find(level => level.key === key)?.bases;
   if (!bases?.length) return undefined;
+  const page = getPage?.();
   return [
     { id: '', label: defaultLabel },
-    ...bases.filter(({ id }) => drill?.isBasisAvailable?.(key, id, platform.global, platform.can, drillEntryPage(platform, key, value, { basis: id })) !== false)
+    ...bases.filter(({ id }) => isDrillBasisAvailable(platform, key, value, id, page))
       .map(({ id, label }) => ({ id, label: typeof label === 'function' ? label(lang) : label })),
   ];
 }

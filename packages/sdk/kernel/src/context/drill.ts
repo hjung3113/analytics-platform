@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import { usePlatform } from '../platform/platform';
 import type { MenuPlatform } from '../platform/types';
 import { LentPanelPlatformContext, PaneScreenContext, ScreenContext } from '../platform/contexts';
-import { drillGap, drillLevelChanged, drillLevelKeys, dropDrillResetKeys } from './drillReset';
+import { composePagePatch, drillGap, drillLevelChanged, drillLevelKeys } from './drillReset';
 import { drillValueLabel } from './drillValueLabel';
 
 /** One declared step plus the current page value. Empty string is absent (`null`). */
@@ -61,14 +61,20 @@ function drillEntryPatch(levels: readonly DrillLevel[], page: readonly Pair[], k
   return patch;
 }
 
-/** The page pairs that entering this drill would write, including basis and reset keys, without navigating. */
-export function drillEntryPage({ route, page }: Pick<MenuPlatform, 'route' | 'page'>, key: string, value: string, options?: DrillBasisOptions): Pair[] {
+function withDrillPage(levels: readonly DrillLevel[], patch: Record<string, string | null>, extra: DrillNavigationOptions['page']) {
+  if (!extra) return patch;
+  const reserved = levels.flatMap(drillLevelKeys).find(key => Object.hasOwn(extra, key));
+  if (reserved !== undefined) throw new Error(`drill page key "${reserved}" is reserved`);
+  return { ...patch, ...extra };
+}
+
+/** Preview the page pairs that enter would write, including the basis, extra page pairs and resets. */
+export function drillEntryPage({ route, page }: Pick<MenuPlatform, 'route' | 'page'>, key: string, value: string, options?: DrillBasisOptions & Pick<DrillNavigationOptions, 'page'>): Pair[] {
   const menu = route?.menu;
-  const patch = dropDrillResetKeys(menu, page, drillEntryPatch(menu?.drill?.levels ?? [], page, key, value, options));
-  return [
-    ...page.filter(([name]) => !Object.hasOwn(patch, name)),
-    ...Object.entries(patch).flatMap(([name, next]): Pair[] => next ? [[name, next]] : []),
-  ];
+  const levels = menu?.drill?.levels ?? [];
+  const patch = withDrillPage(levels, drillEntryPatch(levels, page, key, value, options), options?.page);
+  const { kept, added } = composePagePatch(menu, page, patch);
+  return [...kept, ...added];
 }
 
 /**
@@ -113,10 +119,9 @@ export function useDrill(): DrillState {
 
   const write = useCallback((patch: Record<string, string | null>, options?: DrillNavigationOptions) => {
     const { page: extra, onWritten } = options ?? {};
-    const reserved = extra && (declared ?? []).flatMap(drillLevelKeys).find(key => Object.hasOwn(extra, key));
-    if (reserved !== undefined) throw new Error(`drill page key "${reserved}" is reserved`);
-    const focus = drillLevelChanged(route?.menu, page, patch) ? 'drill' : undefined;
-    setPage(extra ? { ...patch, ...extra } : patch, focus || onWritten ? { ...(focus && { focus }), ...(onWritten && { onWritten }) } : undefined);
+    const requested = withDrillPage(declared ?? [], patch, extra);
+    const focus = drillLevelChanged(route?.menu, page, requested) ? 'drill' : undefined;
+    setPage(requested, focus || onWritten ? { ...(focus && { focus }), ...(onWritten && { onWritten }) } : undefined);
   }, [declared, page, route, setPage]);
 
   const enter = useCallback<DrillState['enter']>((key, value, options) => {

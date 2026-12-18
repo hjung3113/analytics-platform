@@ -295,6 +295,52 @@ it('restores the complete unfiltered Motion entry after drilling and dragging un
   expect(replace).not.toHaveBeenCalled();
 });
 
+it('keeps the same path chip focused on Back to a cached Context with the same drill', async () => {
+  function ApplyAnotherPeriod() {
+    const { navigate } = usePlatform();
+    return <button onClick={() => {
+      const url = new URL(location.href);
+      url.searchParams.set('from', '2026-09-20T09:00:00');
+      navigate(url.pathname + url.search);
+    }}>Apply another period</button>;
+  }
+  await renderOverview(step, respond, { children: <ApplyAnotherPeriod /> });
+  const firstAddress = location.href;
+  const currentChart = screen.getByTestId('hw-current');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply another period' }));
+  await waitFor(() => expect(screen.getByTestId('hw-current')).not.toBe(currentChart));
+  expect(location.href).not.toBe(firstAddress);
+  await settle();
+  const chip = screen.getByRole('button', { name: 'Motion: Chuck' });
+  chip.focus();
+  expect(document.activeElement).toBe(chip);
+  act(() => history.back());
+  await waitFor(() => expect(location.href).toBe(firstAddress));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Motion: Chuck' })).toBe(chip);
+  expect(document.activeElement).toBe(chip);
+});
+
+it('keeps a direct range local when Enter reactivates the current step', async () => {
+  const frames = vi.spyOn(await import('@ap/components'), 'AnalysisChartFrame');
+  await renderOverview(step, respond);
+  act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
+    .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
+  expect(line().getByText(/61회차/)).toBeTruthy();
+  const href = location.href;
+  const address = historyPairs();
+  const historyLength = history.length;
+  expect(new Map(address).has('trendRange')).toBe(false);
+  const item = within(screen.getByRole('tree')).getByRole('treeitem', { name: 'PM1' });
+  item.focus();
+  fireEvent.keyDown(item, { key: 'Enter' });
+  await settle();
+  expect(location.href).toBe(href);
+  expect(historyPairs()).toEqual(address);
+  expect(history.length).toBe(historyLength);
+  expect(line().getByText(/61회차/)).toBeTruthy();
+});
+
 it('restores both complete Module entries when the range text is identical', async () => {
   function RestoreSecondModule() {
     const { setPage } = usePlatform();
@@ -325,19 +371,39 @@ it('restores both complete Module entries when the range text is identical', asy
   expect(replace).not.toHaveBeenCalled();
 });
 
-it.each(['too_large', 'error'] as const)('blocks source reads on a %s trend and retries the trend before resolving the range', async failure => {
+it.each([
+  ['too_large', '조회 범위가 너무 큽니다'],
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+] as const)('blocks source reads on a %s trend until the range is cleared', async (outcome, title) => {
+  await renderOverview(step + savedRange, request => request.endpoint === 'hwTime.runs'
+    ? { ...answer(request), outcome, data: null } : respond(request));
+  expect(line().queryByText(/82회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
+  expect(line().getByText(/회차 수를 불러올 수 없습니다/)).toBeTruthy();
+  expect(distribution().queryByTestId('hw-motion-distribution')).toBeNull();
+  open();
+  expect(await table().findByText(title)).toBeTruthy();
+  expect(runRequests()).toHaveLength(0);
+  expect(table().queryByRole('button', { name: '다시 시도' })).toBeNull();
+  expect(distribution().queryByRole('button', { name: '다시 시도' })).toBeNull();
+  fireEvent.click(line().getByRole('button', { name: '구간 지우기' }));
+  expect(await table().findByText(/82건 ·/)).toBeTruthy();
+  expect(runRequests()).toHaveLength(1);
+  expect(runRequests()[0]?.params).not.toHaveProperty('fromDate');
+  expect(runRequests()[0]?.params).not.toHaveProperty('toDate');
+});
+
+it.each(['transport error', 'retryable response'] as const)('blocks source reads on a %s and retries the trend before resolving the range', async failure => {
   let ready = false;
   await renderOverview(step + savedRange, request => {
     if (request.endpoint !== 'hwTime.runs' || ready) return respond(request);
-    if (failure === 'error') return Promise.reject(new Error('synthetic trend transport failure'));
-    return { ...answer(request), outcome: failure, data: null };
+    if (failure === 'transport error') return Promise.reject(new DOMException('synthetic trend transport failure', 'NetworkError'));
+    return { ...answer(request), outcome: 'error', data: null, recovery: { retryable: true } };
   });
   expect(line().queryByText(/82회차|현재 추세에 선택한 구간이 없어/)).toBeNull();
   expect(line().getByText(/회차 수를 불러올 수 없습니다/)).toBeTruthy();
   expect(distribution().queryByTestId('hw-motion-distribution')).toBeNull();
   open();
-  const outcome = failure === 'too_large' ? '조회 범위가 너무 큽니다' : '데이터를 불러오지 못했습니다';
-  expect(await table().findByText(outcome)).toBeTruthy();
+  expect(await table().findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
   expect(runRequests()).toHaveLength(0);
   const reads = requests.filter(request => request.endpoint === 'hwTime.runs').length;
   ready = true;

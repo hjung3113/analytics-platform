@@ -51,8 +51,8 @@ function DockedChart({ children }: { children: ReactNode }) {
   const { ref } = useDockChartSlot('current', 'toolbar');
   return <><div data-testid="dock-toolbar" ref={ref} /><DockChartPaneId.Provider value="current">{children}</DockChartPaneId.Provider></>;
 }
-function mount({ withBases = true, rowPitch, vertical, layout = false, withReset = false, outer = false, docked = false, frameProps }: {
-  withBases?: boolean; rowPitch?: number; vertical?: boolean; layout?: boolean; withReset?: boolean; outer?: boolean; docked?: boolean; frameProps?: Partial<FrameProps>;
+function mount({ withBases = true, rowPitch, vertical, layout = false, withReset = false, keepRow = false, outer = false, docked = false, frameProps }: {
+  withBases?: boolean; rowPitch?: number; vertical?: boolean; layout?: boolean; withReset?: boolean; keepRow?: boolean; outer?: boolean; docked?: boolean; frameProps?: Partial<FrameProps>;
 } = {}) {
   const group = groupId('overview');
   const registry = createRegistry({
@@ -68,7 +68,7 @@ function mount({ withBases = true, rowPitch, vertical, layout = false, withReset
         ...(withBases && { basisKey: 'motionBasis', bases: [
           { id: 'recipe', label: 'Recipe' }, { id: 'restricted', label: 'Restricted' },
         ] }),
-      }], resetKeys: withReset ? ['row'] : undefined, isBasisAvailable: (_key, id, _context, _can, page) => {
+      }], resetKeys: withReset && !keepRow ? ['row'] : undefined, isBasisAvailable: (_key, id, _context, _can, page) => {
         if (!withReset) return id !== 'restricted';
         if (id === 'restricted') return page.some(([key]) => key === 'row');
         return page.some(([key, value]) => key === 'motionBasis' && value === id);
@@ -232,6 +232,33 @@ it.each(['point basis menu', 'next analysis'] as const)('carries page keys in th
   expect(written.get('motion')).toBe('Vent');
   expect(written.get('motionBasis')).toBe('recipe');
   expect(written.get('row')).toBe('Vent');
+});
+
+it.each([
+  ['point basis menu', 'set'],
+  ['point basis menu', 'clear'],
+  ['next analysis', 'set'],
+  ['next analysis', 'clear'],
+] as const)('previews a page key that drill options %s will %s', async (entry, action) => {
+  mount({ withReset: true, keepRow: action === 'clear', frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x,
+      options: value => ({ page: { row: action === 'set' ? value : null } }) },
+  } });
+  await screen.findByRole('img');
+  if (entry === 'point basis menu') activate(1);
+  else {
+    act(() => plotEvents?.click?.({ seriesId: 'duration', dataIndex: 1 }, {} as never));
+    fireEvent.keyDown(screen.getByRole('button', { name: '나누기' }), { key: 'Enter' });
+  }
+  const role = entry === 'point basis menu' ? 'menuitemradio' : 'menuitem';
+  expect(screen.getByRole(role, { name: 'Recipe' })).toBeInTheDocument();
+  const restricted = screen.queryByRole(role, { name: 'Restricted' });
+  if (action === 'clear') expect(restricted).toBeNull();
+  else {
+    expect(restricted).toBeInTheDocument();
+    fireEvent.click(restricted!);
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({ motion: 'Vent', motionBasis: 'restricted', row: 'Vent' });
+  }
 });
 
 it('calls normal point activation for a next level without bases', async () => {

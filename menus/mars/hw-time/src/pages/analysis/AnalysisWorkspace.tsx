@@ -31,7 +31,7 @@ import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './Equipme
 import { MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout, type MotionDaysQuery } from './MotionRangePanels';
 import { SelectionNotice, SelectionSummary } from './SelectionSummary';
 import { RunSourceTable } from './RunSourceTable';
-import { createMotionRangeSelection, motionRangeDrillPatch, useMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
+import { createMotionRangeSelection, motionRangeDrillPatch, useMotionRangeSelection, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
@@ -221,11 +221,10 @@ function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, value
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
   const drillTo = useStableCallback(onDrill);
-  const drillWriteOptions = useStableCallback(drillOptions);
   const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onDrill={drillTo} drillOptions={drillWriteOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onDrill={drillTo} drillOptions={drillOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} setPage={write}
     previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} preservePublishedSelection={preservePublishedSelection} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
@@ -610,6 +609,15 @@ function readChartMarks(read: MenuPlatform['pageParams']) {
   return { marks, overLimit };
 }
 
+function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0]) {
+  return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
+}
+
+function readTrendBrush(pageParams: MenuPlatform['pageParams']) {
+  const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
+  return brush?.shape === 'range' ? brush : null;
+}
+
 export function AnalysisWorkspace() {
   const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
@@ -625,6 +633,12 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
+  const pathRange = useRef<{ owner: string; options: (next: MotionDrillPath) => DrillNavigationOptions } | null>(null);
+  const registerPathRange = useCallback((options: (next: MotionDrillPath) => DrillNavigationOptions) => {
+    const registration = { owner: workspaceOwner, options };
+    pathRange.current = registration;
+    return () => { if (pathRange.current === registration) pathRange.current = null; };
+  }, [workspaceOwner]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
   const pins = usePinnedPanels('pins', CATALOG_IDS);
@@ -723,11 +737,23 @@ export function AnalysisWorkspace() {
     return filter.selectionFor(moduleType).motionsByModule.get(drillModule)?.includes(drillMotion) ? [target] : [];
   });
   const requiredMatrices = [...new Set([...required, ...comparisonTargets.map(target => target.params.moduleType)])];
+  const stepOptions = (trail: readonly DrillTrailStep[]): DrillNavigationOptions => {
+    const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
+    const mounted = pathRange.current;
+    if (mounted?.owner === workspaceOwner) return mounted.options(next);
+    // Without a mounted workspace, only the address can supply a range.
+    const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
+    const { page } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: readTrendBrush(pageParams) ? pageParam(TREND_RANGE_OUTPUT.key) : null });
+    return { page };
+  };
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
     {markNotice}
-    {invalidDrill || firstType === undefined ? <DrillLayout fill /> : <DetailOpenContext value={detailOpened}>
-      <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks, comparisonTargets }} values={state.values} onChange={state.setValue} />}</MatrixSource>
-    </DetailOpenContext>}
+    <DrillLayout fill stepOptions={stepOptions}>
+      {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks, comparisonTargets }} values={state.values} onChange={state.setValue} registerPathRange={registerPathRange} />}</MatrixSource>
+      </DetailOpenContext>}
+    </DrillLayout>
   </AnalysisSelectionInstances>
     {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens}
       moduleStep={step === 4} onClose={closeFocus} />}
@@ -917,6 +943,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   savedPanels: ReturnType<typeof useWorkspacePanels>;
   marks: ReadonlyMap<string, readonly string[]>;
   comparisonTargets: readonly EquipmentComparisonTarget[];
+  registerPathRange: (options: (next: MotionDrillPath) => DrillNavigationOptions) => () => void;
 }) {
   const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, savedPanels, catalog, publisher, marks } = props;
   const { pendingRemoval, deliverRemoved } = savedPanels;
@@ -982,7 +1009,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const rangeDropped = !!rangeDrop && page !== rangeDrop.departure && (!rangeDrop.arrival || page === rangeDrop.arrival);
   if (rangeDrop && page !== rangeDrop.departure && !rangeDrop.arrival) setRangeDrop({ ...rangeDrop, arrival: page });
   else if (rangeDrop?.arrival && page !== rangeDrop.arrival) setRangeDrop(null);
-  const reportRangeDrop = () => setRangeDrop({ departure: page });
+  const reportRangeDrop = useStableCallback(() => setRangeDrop({ departure: page }));
   const context = useQueryContext();
   const { scopeId } = context;
   const { from, to } = context;
@@ -1030,7 +1057,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const declaredExtras = [...placedPanels, ...addressPanels];
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const date = pageParam('date');
-  const target = panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext({ step, typeId, motionId, moduleId, trend })));
+  const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
   const resolved = target ? resolveTrendTarget(filter.types, target, typeId) : undefined;
   const hasTrendPanel = declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
   const targetExcluded = !!resolved && !!filterExclusion(filter, resolved.type.id, resolved.moduleId, resolved.motionId);
@@ -1040,8 +1067,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const extraPanels = awayExtras.size ? declaredExtras.filter(({ id }) => !awayExtras.has(id)) : declaredExtras;
   const trendParams = { moduleType: resolved?.type.id ?? '', drillModule: resolved?.moduleId ?? '', drillMotion: resolved?.motionId ?? '' };
   const motionParams = { ...trendParams, ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
-  const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
-  const brushRange = brush?.shape === 'range' ? brush : null;
+  const brushRange = readTrendBrush(pageParams);
   const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: !!resolved && (hasTrendPanel || (hasTarget && !!brushRange)) });
   const trendDates = useTrendRangeDates(trendQuery);
   const rangeStore = useMemo(createMotionRangeSelection, [typeId, motionId, moduleId, trendParams.moduleType, target, currentViewId, verdict, date]);
@@ -1054,19 +1080,17 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (brushFrom && brushTo) rangeStore.setLocal(null);
   }, [rangeStore, brushFrom, brushTo]);
   const brushValue = brushRange ? pageParam(TREND_RANGE_OUTPUT.key) : null;
-  const rangeOptions = (type: string | null, motion: string | null, module: string | null): DrillNavigationOptions => {
-    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, { type, motion, module },
-      { target, resolved, brush: brushValue, snapshot: rangeStore.read(), dates: trendDates });
+  const rangeOptions = useCallback((next: MotionDrillPath): DrillNavigationOptions => {
+    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: brushValue, live: { snapshot: rangeStore.read(), dates: trendDates } });
     return { page: patch, onWritten: dropped ? reportRangeDrop : undefined };
-  };
-  const pathOptions = (trail: readonly DrillTrailStep[]) => {
-    const type = trail[0]?.value ?? null, motion = trail[1]?.value ?? null, module = trail[2]?.value ?? null;
-    if (type !== typeId || motion !== motionId || module !== moduleId) return rangeOptions(type, motion, module);
-  };
-  const drillOptions = (id: string) => {
+  }, [filter.types, typeId, motionId, moduleId, target, brushValue, rangeStore, trendDates, reportRangeDrop]);
+  const { registerPathRange } = props;
+  useLayoutEffect(() => registerPathRange(rangeOptions), [registerPathRange, rangeOptions]);
+  const drillOptions = useCallback((id: string) => {
     const [type = null, motion = null, module = null] = id.split('/');
-    return rangeOptions(type, motion, module);
-  };
+    return rangeOptions({ type, motion, module });
+  }, [rangeOptions]);
   const clearBrush = useCallback(() => setPage({ [TREND_RANGE_OUTPUT.key]: null }), [setPage]);
   const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
   const motionLink: MotionRangeLink | undefined = hasTarget ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
@@ -1078,13 +1102,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     const [type, motion, module] = id.split('/');
     if (type === undefined) return;
     const sameMotion = !!motion && type === typeId && motion === motionId;
-    const { page: patch, onWritten } = rangeOptions(type, motion ?? null, module ?? null);
+    const { page: patch, onWritten } = drillOptions(id);
+    if (!patch && pageParam('row') === (row ?? null) && pageParam('focus') === null) return;
     setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
       [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: row ?? null, focus: null, ...patch }, { onWritten });
   };
   const drillFromTable = useStableCallback(onDrill);
   const changeMotion = (motion: string) => {
-    const { page: patch, onWritten } = rangeOptions(typeId, motion, moduleId);
+    const { page: patch, onWritten } = rangeOptions({ type: typeId, motion, module: moduleId });
+    if (!patch && pageParam('focus') === null) return;
     setPage({ drillMotion: motion, focus: null, ...patch }, { onWritten });
   };
   const focus = pageParam('focus');
@@ -1571,7 +1597,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   });
   const stepLayout = stepPreset(step, extraIds);
   const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
-  return <DrillLayout fill stepOptions={pathOptions}><div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
+  return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}
     {settings && settingsPanel && instance && <PanelSettingsDrawer key={settings.id} title={settingsPanel.title} panel={instance}
@@ -1647,5 +1673,5 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         const remaining = comparisonIds.filter(id => id !== activeComparison);
         writeComparison(remaining, remaining[index] ?? remaining.at(-1));
       }} />}
-  </div></DrillLayout>;
+  </div>;
 }

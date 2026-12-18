@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { AlertTriangle, ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
-import { formatNumber, readQueryRecovery } from '@ap/contracts';
-import { errorGuidance, useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
+import { formatNumber } from '@ap/contracts';
+import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
 import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
 import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
@@ -122,18 +122,9 @@ export function MotionRangeFailure({ failure: { response, refetch } }: {
   failure: NonNullable<ReturnType<typeof useMotionRangeSelection>['failure']>;
 }) {
   const { t } = useI18n();
-  const retry = <Button type="button" size="sm" variant="secondary" onClick={refetch}>{t('retry')}</Button>;
   if (!response) return <StateMessage compact tone="danger" icon={<AlertTriangle className="size-4" aria-hidden />}
-    title={t('stateError')} action={retry} />;
-  const recovery = readQueryRecovery(response.recovery);
-  const guidance = errorGuidance(response.message);
-  const retryInOutcome = (response.outcome === 'error' || response.outcome === 'timeout') && recovery?.retryable === true
-    && recovery.maxHours === undefined && !recovery.affectedEquipmentIds && !recovery.authorizedEquipmentIds
-    && !guidance.blocked && guidance.label !== 'sharedOutcomeCannotAggregate';
-  return <>
-    <OutcomeView compact response={response} onRetry={refetch}>{() => null}</OutcomeView>
-    {!retryInOutcome && <div className="px-3 pb-3">{retry}</div>}
-  </>;
+    title={t('stateError')} action={<Button type="button" size="sm" variant="secondary" onClick={refetch}>{t('retry')}</Button>} />;
+  return <OutcomeView compact response={response} onRetry={refetch}>{() => null}</OutcomeView>;
 }
 
 type Summary = ReturnType<typeof summarizeMotionRange>;
