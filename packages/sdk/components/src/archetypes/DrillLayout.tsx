@@ -226,7 +226,7 @@ export function DrillLayout(props: DrillLayoutProps) {
       : children;
   const notice = drill.rejectedBasis && <div className="break-keep"><StateMessage tone="warning" compact
     icon={<AlertTriangle className="size-4" aria-hidden />}
-    title={m('drillBasisRejected')} /></div>;
+    title={m(drill.rejectedBasis.addressKept ? 'drillBasisRefused' : 'drillBasisRejected')} /></div>;
   if (fill) return <WorkspaceEdgeSlotContext value={slot.context}><div className="flex min-h-0 flex-1 flex-col gap-2">
     {path}
     {notice}

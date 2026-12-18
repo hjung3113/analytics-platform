@@ -59,18 +59,19 @@ export function drillGap<L extends LevelKeys>(levels: readonly L[], current: rea
 
 type DrillProblem = { kind: 'format' } | { kind: 'basis'; index: number };
 
+/** Whether `page` names a basis for `level` that is undeclared or unavailable. Kernel-internal. */
+export function drillBasisRejected(drill: NonNullable<MenuEntry['drill']>, { key, basisKey, bases }: DrillLevel, page: readonly Pair[], global: GlobalContext, can: (permission: Permission | ModuleScopedId) => boolean): boolean {
+  const id = basisKey === undefined ? undefined : page.find(([name]) => name === basisKey)?.[1];
+  return id !== undefined && (!bases?.some(basis => basis.id === id) || drill.isBasisAvailable?.(key, id, global, can, page) === false);
+}
+
 /** An unavailable basis in the valid prefix takes precedence over a later format error. */
 export function firstDrillProblem(drill: MenuEntry['drill'], page: readonly Pair[], global: GlobalContext, can: (permission: Permission | ModuleScopedId) => boolean): DrillProblem | null {
   if (!drill) return null;
   const gap = drillGap(drill.levels, page);
   for (const [index, level] of drill.levels.entries()) {
     if (level === gap?.level) break;
-    const { key, basisKey, bases } = level;
-    if (basisKey === undefined) continue;
-    const id = page.find(([name]) => name === basisKey)?.[1];
-    if (id !== undefined && (!bases?.some(basis => basis.id === id) || drill.isBasisAvailable?.(key, id, global, can, page) === false)) {
-      return { kind: 'basis', index };
-    }
+    if (drillBasisRejected(drill, level, page, global, can)) return { kind: 'basis', index };
   }
   return gap === null ? null : { kind: 'format' };
 }

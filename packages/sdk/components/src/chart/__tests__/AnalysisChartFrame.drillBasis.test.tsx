@@ -281,7 +281,22 @@ it.each(['point basis menu', 'next analysis'] as const)('keeps the address when 
   expect(location.href).toBe(before);
   expect(push).not.toHaveBeenCalled();
   expect(onWritten).not.toHaveBeenCalled();
-  expect(screen.getByText(/나누기 기준을 사용할 수 없어/)).toBeInTheDocument();
+  expect(screen.getByText('나누기 기준을 사용할 수 없어 적용하지 않았습니다.')).toBeInTheDocument();
+});
+
+it('returns focus to the chart when a basis picked by keyboard is refused', async () => {
+  let row: string | null = 'r1';
+  mount({ withReset: true, keepRow: true, layout: true, frameProps: {
+    nextAnalysisPointDrill: { level: 'motion', value: point => point.x, options: () => ({ page: { row } }) },
+  } });
+  await screen.findByRole('img');
+  activate(1);
+  await userEvent.keyboard('{End}');
+  expect(screen.getByRole('menuitemradio', { name: 'Restricted' })).toHaveFocus();
+  row = null;
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(chart()).toHaveFocus());
+  expect(window.location.search).toBe('?v=1&row=r1');
 });
 
 it('calls normal point activation for a next level without bases', async () => {

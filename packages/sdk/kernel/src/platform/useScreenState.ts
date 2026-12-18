@@ -11,7 +11,7 @@ import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '
 import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '../links/detail-expansion';
 import { sameParams } from './preferences';
 import { dropResetKeys } from '../context/paneContext';
-import { composePagePatch, drillLevelChanged, drillLevelKeys, firstDrillProblem } from '../context/drillReset';
+import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
 import { appliedQueryPolicy, defaultQueryPeriod, useScreenDraft } from '../query/draft-state';
 import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
@@ -279,12 +279,11 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
         && !route?.menu.repeatedPageKeys?.includes(key) && chartChannels?.get(key)?.shape !== 'set') throw new RangeError(`setPage: "${key}" is not a repeated page key`);
     }
     const { keys, kept, added } = composePagePatch(route?.menu, page, requested);
-    // Refuse a basis this patch asks for before it reaches the address; a rejected address that arrives otherwise is recovered below.
-    const problem = firstDrillProblem(drill, [...kept, ...added], global, can);
-    const refused = problem?.kind === 'basis' ? drill?.levels[problem.index] : undefined;
-    if (refused?.basisKey !== undefined && requested[refused.basisKey]) {
+    // Refuse a basis this patch asks for before it reaches the address, whatever an inherited basis does. A rejected address that arrives otherwise is recovered below.
+    const refused = drill?.levels.find(level => level.basisKey !== undefined && requested[level.basisKey] && drillBasisRejected(drill, level, [...kept, ...added], global, can));
+    if (refused) {
       const here = readSameScreen();
-      if (here) setBasisNotice({ revision, url: fullAddress(here), paneId, notice: { levelKey: refused.key } });
+      if (here) setBasisNotice({ revision, url: fullAddress(here), paneId, notice: { levelKey: refused.key, addressKept: true } });
       return;
     }
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);

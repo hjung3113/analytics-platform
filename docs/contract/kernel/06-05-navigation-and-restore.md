@@ -27,7 +27,7 @@ Kernel `setPage`가 단계 키의 값을 바꾸는 쓰기(`useDrill`의 `enter`�
 
 `drillEntryPage(platform, key, value, { basis, page })`는 탐색 없이 `enter`가 기록할 페이지 값 쌍을 계산한다. 차트·다음 분석 행·선택 칩은 후보별로 단계 값과 기준을 반영하고 뒤 단계와 초기화 키를 정리한 이 값으로 `isBasisAvailable`을 평가한다. 차트 지점과 다음 분석 행은 `nextAnalysisPointDrill.options(value)`가 돌려준 추가 `page` 값도 반영한다. 이 함수는 미리보기에도 호출되므로 부수 효과 없이 옵션을 계산한다.
 
-선언 순서대로 첫 오류를 판정한다. 단계 형식이 맞아도 명시한 기준이 선언에 없거나 `drill.isBasisAvailable(levelKey, basisId, context, can, page)`이 거부하면 해당 단계와 그 뒤의 값·기준 및 `drill.resetKeys`를 지워 history를 replace한다. `setPage`·`enter`가 직접 고른 기준이 거부되면 주소를 쓰지 않고 `onWritten`도 실행하지 않으며, 현재 주소에서 `rejectedBasis`를 알린다. 판정에는 쓰기 직전의 주소에 이 쓰기를 합친 값을 쓴다. 거부된 단계의 조회는 닫고 `useDrill().rejectedBasis`는 단계 키만 전한다. 복구한 주소가 비어도 개인 기본 뷰는 최초 주소로 적용 여부를 판단한다. `basisKey`를 선언한 메뉴는 최근 조회 조건을 복원·적용·기록할 때도 드릴을 검증한다. 기준 키가 없는 메뉴는 단계 사이가 비어 있어도 최근 조건 복원, 적용 주소 쓰기와 기록을 허용한다. 단계 사이가 빈 주소의 분석 조회는 화면에서 차단한다. 서버는 모든 요청에서 별도로 권한과 Scope를 확인한다.
+선언 순서대로 첫 오류를 판정한다. 단계 형식이 맞아도 명시한 기준이 선언에 없거나 `drill.isBasisAvailable(levelKey, basisId, context, can, page)`이 거부하면 해당 단계와 그 뒤의 값·기준 및 `drill.resetKeys`를 지워 history를 replace한다. `setPage`·`enter`가 직접 고른 기준이 거부되면 이어받은 앞 단계 기준의 오류와 관계없이 주소를 쓰지 않고 `onWritten`도 실행하지 않으며, 현재 주소에서 `rejectedBasis`를 알린다. 판정에는 쓰기 직전의 주소에 이 쓰기를 합친 값을 쓴다. 거부된 단계의 조회는 닫고 `useDrill().rejectedBasis`는 단계 키를 전하고, 쓰기를 거절해 주소가 그대로면 `addressKept: true`를 더한다. 복구한 주소가 비어도 개인 기본 뷰는 최초 주소로 적용 여부를 판단한다. `basisKey`를 선언한 메뉴는 최근 조회 조건을 복원·적용·기록할 때도 드릴을 검증한다. 기준 키가 없는 메뉴는 단계 사이가 비어 있어도 최근 조건 복원, 적용 주소 쓰기와 기록을 허용한다. 단계 사이가 빈 주소의 분석 조회는 화면에서 차단한다. 서버는 모든 요청에서 별도로 권한과 Scope를 확인한다.
 
 단계에 의존하는 조회는 단계 값과 기준을 입력에 함께 넣어 기준만 바뀐 조회도 구분한다. 분석 선택의 드릴 주소에도 둘을 함께 넣는다.
 

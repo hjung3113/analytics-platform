@@ -218,14 +218,14 @@ describe('alternative drill bases', () => {
   const endpoint = defineEndpoint<{ room: string | null; basis?: string }, null>({ id: 'fixture.bases', menuId: 'bases', permission: 'platform:view', requiresScope: false, context: {}, paramKeys: { room: true, basis: true }, kinds: [], mergeTimeDomain: false });
   const from = `${path}?v=1&drillRoom=PHOTO&roomBasis=alt&drillStgroup=A&groupBasis=alt&row=r1`;
   function mountBases(href: string, { queryProbe, savedViews, removedBases, legacySelector }: { queryProbe?: boolean; savedViews?: ReturnType<typeof createFakeSavedViewStore>; removedBases?: boolean; legacySelector?: boolean } = {}) {
-    const bases = [{ id: 'alt', label: 'Alternative' }, { id: 'other', label: 'Other' }, { id: 'denied', label: 'Denied' }];
+    const bases = [{ id: 'alt', label: 'Alternative' }, { id: 'other', label: 'Other' }, { id: 'denied', label: 'Denied' }, { id: 'withRow', label: 'With row' }];
     const menu = entry({
       id: 'bases', path: '/bases', pageKeys: [...keys, 'row'], contextResetKeys: keys,
       ...(savedViews ? { context: { ...noContext, time: 'apply' }, features: { ...features, savedView: true }, savedViewSupport: { ...support, contextKeys: ['time'] }, query: { mode: 'apply', ...(legacySelector ? {} : { autoApplyDefault: true }) } } : {}),
       drill: { levels: [
         { ...level('drillRoom', '공정', 'Process'), basisKey: 'roomBasis', bases: removedBases ? [] : bases },
         { ...level('drillStgroup', 'StGroup', 'StGroup'), basisKey: 'groupBasis', bases },
-      ], resetKeys: ['row'], isBasisAvailable: (_key, id) => id !== 'denied' },
+      ], resetKeys: ['row'], isBasisAvailable: (_key, id, _context, _can, page) => id !== 'denied' && (id !== 'withRow' || page.some(([key]) => key === 'row')) },
     });
     const withBases = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [...registry.menus, menu] });
     window.history.replaceState(null, '', href);
@@ -331,10 +331,27 @@ describe('alternative drill bases', () => {
     expect(push).not.toHaveBeenCalled();
     expect(window.history.replaceState).not.toHaveBeenCalled();
     expect(onWritten).not.toHaveBeenCalled();
-    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup' });
+    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup', addressKept: true });
     act(() => { drill!.enter('drillStgroup', 'B', { basis: 'other' }); });
     expect(push).toHaveBeenCalledTimes(1);
     expect(drill!.rejectedBasis).toBeNull();
+  });
+
+  it.each(['enter', 'setPage'] as const)('refuses the picked basis through %s even when the same write also invalidates an inherited one', how => {
+    const start = `${path}?v=1&drillRoom=PHOTO&roomBasis=withRow&row=r1`;
+    mountBases(start);
+    const push = vi.spyOn(window.history, 'pushState');
+    vi.mocked(window.history.replaceState).mockClear();
+    const onWritten = vi.fn();
+    act(() => {
+      if (how === 'enter') drill!.enter('drillStgroup', 'B', { basis: 'withRow', onWritten });
+      else host!.setPage({ drillStgroup: 'B', groupBasis: 'withRow' }, { onWritten });
+    });
+    expect(url()).toBe(start);
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.replaceState).not.toHaveBeenCalled();
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup', addressKept: true });
   });
 
   it('recovers the first rejected basis before reporting a later orphan basis', () => {

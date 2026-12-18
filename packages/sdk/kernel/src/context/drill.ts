@@ -31,7 +31,7 @@ export type DrillState = {
   trail: DrillTrailStep[];
   invalid: DrillInvalid | null;
   /** Level that was dropped because its explicit basis was unavailable. */
-  rejectedBasis: { levelKey: string } | null;
+  rejectedBasis: { levelKey: string; /** A refused write left the address as it was; absent when the address recovered to the parent step. */ addressKept?: true } | null;
   /**
    * Write `key` and clear every later step in one `setPage` (history push); the menu's `drill.resetKeys` go in the same write.
    * Only the next step (`index === depth`) or an already filled step is allowed. Omit options to keep
