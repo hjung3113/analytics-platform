@@ -260,7 +260,8 @@ function ContextLine(props: LineProps & {
   const remaining = chips.length - fit;
   const overflowClass = cn(chip.query, 'shrink-0 tabular-nums', FOCUS);
   const overflowDigits = chips.length ? String(chips.length).length : 0;
-  const chipClass = (item: Chip) => cn(chip[item.tone], 'max-w-48 min-w-0 shrink-0', FOCUS);
+  const chipClass = (item: Chip) => cn(chip[item.tone], 'min-w-0 shrink-0',
+    item.tone === 'query' && item.key === 'time' ? 'w-max' : 'max-w-48', FOCUS);
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [overflowOpen, setOverflowOpen] = useState(false);

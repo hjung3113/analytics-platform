@@ -193,7 +193,7 @@ it('folds measured overflow and lists the full accessible chip labels', async ()
   const more = screen.getByRole('button', { name: '+3' });
   await userEvent.click(more);
   const list = await screen.findByRole('dialog', { name: /조건/ });
-  expect(within(list).getByRole('group', { name: '기간 09-25 → 09-27 (2일)' })).toBeVisible();
+  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '집계 시간' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -534,6 +534,44 @@ function mockMeasuredLane(initialWidth: number, chipWidth: (text: string) => num
     },
   };
 }
+
+it('uses the full Apply period width in the chip and probe and folds it whole when it no longer fits', async () => {
+  const measure = mockMeasuredLane(400, text => text.startsWith('기간') ? 220 : text.startsWith('+') ? 30 : 60);
+  mount();
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  const probe = lane.querySelector('[data-context-chip-measure]')!;
+  const periodValue = '2026-09-25 → 2026-09-27 (2일)';
+  const periodLabel = `기간 ${periodValue}`;
+  const periodChip = within(lane).getByRole('button', { name: periodLabel });
+  expect(periodChip).toHaveTextContent(periodLabel);
+  expect(periodChip).toHaveAttribute('aria-label', periodLabel);
+  expect(periodChip).toHaveAttribute('title', periodLabel);
+  expect(periodChip).not.toHaveClass('max-w-48');
+  expect(periodChip).toHaveClass('w-max');
+
+  for (const label of [periodLabel, '조건 묶음 설비 기준', '집계 시간']) {
+    const visible = within(lane).getByRole('button', { name: label });
+    const measured = Array.from(probe.children).find(node => node.textContent === label);
+    expect(measured).toHaveClass(visible.className, { exact: true });
+    if (label !== periodLabel) expect(visible).toHaveClass('max-w-48');
+  }
+
+  periodChip.focus();
+
+  measure.resize(lane, 240);
+
+  expect(periodChip).not.toBeInTheDocument();
+  const more = within(lane).getByRole('button', { name: '+3' });
+  expect(more).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(within(list).getByRole('group', { name: periodLabel })).toHaveTextContent(periodValue);
+
+  measure.resize(lane, 400);
+
+  expect(list).not.toBeInTheDocument();
+  expect(within(lane).getByRole('button', { name: periodLabel })).toHaveFocus();
+});
 
 it('remeasures exchanged keys and surviving nodes and recovers after zero chips fit', async () => {
   let periodWidth = 60;
