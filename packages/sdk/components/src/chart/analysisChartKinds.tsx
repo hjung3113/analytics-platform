@@ -72,7 +72,13 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const text = (v: number | null, u: string) => v === null ? unknown : `${v} ${u}`;
-  const rows: ChartRow[] = points.map(({ point: p }) => ({ key: rowKey('scatter', p.id), label: p.label ?? p.id, value: p.y, drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined }));
+  const rows: ChartRow[] = points.map(({ point: p }) => ({
+    key: rowKey('scatter', p.id),
+    // Selection names must still identify a point when its display label is shared.
+    label: p.label && p.label !== p.id ? `${p.id} · ${p.label}` : p.id,
+    value: p.y,
+    drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined,
+  }));
   const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, text(p.x, spec.xUnit), text(p.y, unit)]);
   const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
