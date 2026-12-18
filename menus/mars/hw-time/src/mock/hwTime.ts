@@ -1,11 +1,12 @@
 import { applicableMotionsFor, hasModuleMotion, hasModuleType, MOCK_MODULE_TYPES, MOCK_MOTION_COLORS } from './moduleTypes';
 /** Deterministic synthetic HW Time data. The package mock never reads real equipment names or records. */
-import { parseDateTime, periodDates, shift, type PageSort } from '@ap/contracts';
+import { parseDateTime, periodDates, shift, type GlobalContext, type PageSort } from '@ap/contracts';
 import { defineMockEndpoint, MockRequestError, type AnyMockEndpoint } from '@ap/mock-server';
 import {
   HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_MAX_TREND_ROWS, HW_TIME_MOTION_COLORS, SUB_ITEM_IDS, hwTime, isHwTimeTrendId,
   type HwTimeBlock, type HwTimeDrill, type HwTimeRow, type HwTimeSeries, type HwTimeTableFilter, type HwTimeTableRow,
 } from '../endpoints';
+import { fixturePeriod } from './fixturePeriod';
 import { judge, rollUp } from './htm';
 import { motionAverage } from './overview';
 import { equipmentNumber as numberOf, syntheticEquipmentIds } from './syntheticEquipment';
@@ -198,16 +199,24 @@ function trendValues(id: string, type: HwTimeModuleType, days: number): number[]
 
 const MAX_SYNTHETIC_TREND_DAYS = 366;
 
-function trendRows(equipmentIds: readonly string[], rowIds: string[], from: string, to: string, type: HwTimeModuleType) {
-  const { start, end } = periodDates({ from, to });
-  const firstDay = `${start}T00:00:00`;
-  const lastDay = `${end}T00:00:00`;
+function trendRows(equipmentIds: readonly string[], rowIds: string[], context: GlobalContext, type: HwTimeModuleType) {
+  const limits = { maxRows: HW_TIME_MAX_TREND_ROWS };
+  const overlap = fixturePeriod(context);
+  if (!overlap) return { rows: [], limits };
+
   const hoursPerDay = 24;
   const dayMs = hoursPerDay * 3_600_000;
-  const days = (parseDateTime(lastDay, 'to').getTime() - parseDateTime(firstDay, 'from').getTime()) / dayMs + 1;
-  if (days > MAX_SYNTHETIC_TREND_DAYS) {
-    throw new MockRequestError(`hw_time_trend_days_limit: ${days}/${MAX_SYNTHETIC_TREND_DAYS}`, 'too_large');
+  const dayCount = ({ start, end }: ReturnType<typeof periodDates>) =>
+    (parseDateTime(`${end}T00:00:00`, 'to').getTime() - parseDateTime(`${start}T00:00:00`, 'from').getTime()) / dayMs + 1;
+  const requestedDates = periodDates({ from: context.from!, to: context.to! });
+  const requestedDays = dayCount(requestedDates);
+  if (requestedDays > MAX_SYNTHETIC_TREND_DAYS) {
+    throw new MockRequestError(`hw_time_trend_days_limit: ${requestedDays}/${MAX_SYNTHETIC_TREND_DAYS}`, 'too_large');
   }
+  const clipped = context.from !== overlap.from || context.to !== overlap.to;
+  const datesInCoverage = clipped ? periodDates(overlap) : requestedDates;
+  const days = clipped ? dayCount(datesInCoverage) : requestedDays;
+  const firstDay = `${datesInCoverage.start}T00:00:00`;
   const dates = Array.from({ length: days }, (_, index) => shift(firstDay, index * hoursPerDay).slice(0, 10));
   return {
     rows: rowIds.filter(id => equipmentIds.includes(id.split('.')[0]!)).map(id => {
@@ -217,7 +226,7 @@ function trendRows(equipmentIds: readonly string[], rowIds: string[], from: stri
         points: values.map((value, dayIndex) => ({ at: dates[dayIndex]!, value })),
       };
     }),
-    limits: { maxRows: HW_TIME_MAX_TREND_ROWS },
+    limits,
   };
 }
 
@@ -255,22 +264,22 @@ function exportRows(equipmentIds: readonly string[], drill: HwTimeDrill, ids: st
 
 export const hwTimeMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(hwTime.levelRows, {
-    handle: ({ params, equipment }) => levelRows(tableEquipment(equipment, params), params),
+    handle: ({ params, equipment, context }) => levelRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params),
     validate: ({ params }) => validateTableFilter(params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.trend, {
-    handle: ({ params, context, equipment }) => trendRows(tableEquipment(equipment, params), params.rowIds, context.from!, context.to!, typeOf(params)),
+    handle: ({ params, context, equipment }) => trendRows(tableEquipment(equipment, params), params.rowIds, context, typeOf(params)),
     validate: ({ params }) => validateDrill({ moduleType: params.moduleType }) ?? validateTrend(params.rowIds),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.tableRows, {
-    handle: ({ params, equipment }) => tableRows(tableEquipment(equipment, params), params, params.page, params.pageSize, params.sorting),
+    handle: ({ params, equipment, context }) => tableRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.page, params.pageSize, params.sorting),
     validate: ({ params }) => validateTableFilter(params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.exportRows, {
-    handle: ({ params, equipment }) => exportRows(tableEquipment(equipment, params), params, params.ids, params.sorting),
+    handle: ({ params, equipment, context }) => exportRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.ids, params.sorting),
     validate: ({ params }) => {
       const invalidFilter = validateTableFilter(params);
       if (invalidFilter) return invalidFilter;

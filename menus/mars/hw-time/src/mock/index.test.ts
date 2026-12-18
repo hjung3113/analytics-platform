@@ -75,6 +75,76 @@ describe('HW Time mock endpoint registration', () => {
   });
 });
 
+describe('HW Time synthetic fixture coverage', () => {
+  const equipmentId = EQUIPMENT[0]!.equipmentId;
+  const selection = [equipmentId];
+  const period = (from: string, to: string) => ({ from, to, selection });
+  const future = period('2027-01-03T00:00:00', '2027-01-04T00:00:00');
+  const past = period('2025-12-30T00:00:00', '2025-12-31T00:00:00');
+  const run = { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Pump' };
+
+  it.each([
+    [hwTime.levelRows.id, {}, { rows: [] }],
+    [hwTime.trend.id, { rowIds: [equipmentId] }, { rows: [] }],
+    [hwTime.tableRows.id, { page: 0, pageSize: 20, sorting: [] }, { rows: [], total: 0 }],
+    [hwTime.exportRows.id, { ids: null, sorting: [] }, []],
+    [hwTimeOverview.matrix.id, { moduleType: 'PM' }, { equipment: [], cells: [] }],
+    [hwTimeOverview.motionStats.id, { moduleType: 'PM', drillModule: 'PM1' }, { rows: [] }],
+    [hwTimeOverview.runs.id, { ...run, equipmentIds: selection }, { points: [], daily: [], total: 0 }],
+    [hwTimeOverview.distribution.id, run, { bins: [], total: 0 }],
+    [hwTimeOverview.motionDays.id, run, { days: [], bins: [] }],
+    [hwTimeOverview.equipmentDays.id, run, { rows: [] }],
+    [hwTimeOverview.boundHistory.id, run, []],
+  ] as const)('returns the existing empty result for a wholly future %s request', async (endpoint, params, empty) => {
+    expect(await query(endpoint, params, future)).toMatchObject({ outcome: 'empty', data: empty });
+  });
+
+  it('excludes a past period ending exactly at fixture start', async () => {
+    expect(await query(hwTimeOverview.runs.id, run, past)).toMatchObject({ outcome: 'empty', data: { points: [], daily: [], total: 0 } });
+  });
+
+  it.each([
+    ['lower', period('2025-12-30T00:00:00', '2025-12-31T12:00:00'), period('2025-12-31T00:00:00', '2025-12-31T12:00:00')],
+    ['upper', period('2027-01-02T12:00:00', '2027-01-04T00:00:00'), period('2027-01-02T12:00:00', '2027-01-03T00:00:00')],
+  ] as const)('uses only the %s overlap for synthetic observations and aggregates', async (_, partial, overlap) => {
+    const runs = await data<HwTimeRuns>(hwTimeOverview.runs.id, run, overlap);
+    expect(runs.points).toHaveLength(24);
+    expect(runs.points.every(({ at }) => at >= overlap.from && at < overlap.to)).toBe(true);
+    expect(await data(hwTimeOverview.runs.id, run, partial)).toEqual(runs);
+
+    for (const [endpoint, params] of [
+      [hwTime.trend.id, { rowIds: selection }],
+      [hwTimeOverview.distribution.id, run],
+      [hwTimeOverview.motionDays.id, run],
+      [hwTimeOverview.equipmentDays.id, run],
+      [hwTimeOverview.boundHistory.id, run],
+    ] as const) {
+      expect(await data(endpoint, params, partial)).toEqual(await data(endpoint, params, overlap));
+    }
+  });
+
+  it('answers an in-range request and keeps membership available outside fixture coverage', async () => {
+    const runs = await data<HwTimeRuns>(hwTimeOverview.runs.id, run, { selection });
+    expect(runs).toMatchObject({ total: 24, shown: 24 });
+    expect(await query(hwTimeOverview.hierarchy.id, {}, future)).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: 'PM' })]) });
+  });
+
+  it('still validates date filters against the requested period, not its overlap', async () => {
+    const partial = period('2027-01-02T12:00:00', '2027-01-04T00:00:00');
+    expect(await query(hwTimeOverview.runs.id, { ...run, date: '2027-01-03' }, partial)).toMatchObject({ outcome: 'empty' });
+    expect(await query(hwTimeOverview.runs.id, { ...run, date: '2027-01-04' }, partial)).toMatchObject({ outcome: 'error', message: 'Invalid date' });
+  });
+
+  it('does not bypass validation or the time-domain guard for a disjoint request', async () => {
+    expect(await query(hwTimeOverview.runs.id, { ...run, drillMotion: 'Invalid' }, future)).toMatchObject({
+      outcome: 'error', message: 'drillMotion must belong to moduleType',
+    });
+    expect(await query(hwTimeOverview.matrix.id, { moduleType: 'PM' }, { ...past, selection: null, roomNames: ['PHOTO'] })).toMatchObject({
+      outcome: 'error', message: 'time_domain_unverified', data: null,
+    });
+  });
+});
+
 describe('distribution Context filtering', () => {
   it.each([
     [{ roomNames: ['PHOTO'] }, 10],

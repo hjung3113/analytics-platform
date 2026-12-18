@@ -6,6 +6,7 @@ import {
   HW_TIME_LENT_EQUIPMENT_LIMIT, hwTimeOverview, verdictCodec, validPanelDate,
   type HwTimeModuleType, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
+import { fixturePeriod } from './fixturePeriod';
 import { htmBounds, judge, rollUp } from './htm';
 import { aggregateMotionDays, countRunBin, distributionBins } from './motionDays';
 import { equipmentNumber as numberOfEquipment, OVERVIEW_EQUIPMENT_LIMIT, overviewEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
@@ -147,10 +148,11 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
 }
 
 function runPopulation(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeRunObservation[] {
-  if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
+  const overlap = fixturePeriod(context);
+  if (!overlap || !hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
-  const from = parseDateTime(context.from!, 'from').getTime();
-  const span = parseDateTime(context.to!, 'to').getTime() - from;
+  const from = parseDateTime(overlap.from, 'from').getTime();
+  const span = parseDateTime(overlap.to, 'to').getTime() - from;
   const observed = applicableMotionsFor(type, params.drillModule);
   const source: HwTimeRunObservation[] = ids.flatMap(equipmentId => {
     const vectors = observed.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
@@ -211,12 +213,12 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   }),
   defineMockEndpoint(hwTimeOverview.matrix, {
     validate: ({ params }) => validate(params, 'none'),
-    handle: ({ params, equipment }) => matrix(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params),
+    handle: ({ params, equipment, context }) => matrix(fixturePeriod(context) ? equipmentWithType(overviewEquipmentIds(equipment), params.moduleType) : [], params),
     isEmpty: data => data.equipment.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),
-    handle: ({ params, equipment }) => motionStats(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params),
+    handle: ({ params, equipment, context }) => motionStats(fixturePeriod(context) ? equipmentWithType(overviewEquipmentIds(equipment), params.moduleType) : [], params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.runs, {
