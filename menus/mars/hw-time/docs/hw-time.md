@@ -40,7 +40,7 @@
 | Q4 | 회차 소요 초, 표본 shown/total, 전체 모집단 구간별 회차 수 | `hwTime.runs`, `hwTime.distribution` |
 | Q5 | 일별 평균과 판정, 설비 × 일 판정 | `hwTime.runs`(`daily`), `hwTime.equipmentDays` |
 | Q6 | 기준 변경 감사 이벤트 | `hwTime.boundHistory` |
-| Q7 | 단계별 원본 행, 내보내기 행 | `hwTime.levelRows`, `hwTime.tableRows`, `hwTime.exportRows`, `hwTime.trend` |
+| Q7 | 단계별 원본 행, 내보내기 행, 선택한 회차의 원본 행 | `hwTime.levelRows`, `hwTime.tableRows`, `hwTime.exportRows`, `hwTime.trend`, `hwTime.runRows` |
 
 ## 2. 데이터 계약
 
@@ -84,6 +84,9 @@
   - 이유: 판정 키(Maker + Model + PPID + Recipe + Module + Motion)를 서버만 안다.
   - 제안: 판정 계약 #1794, `newPanelData.ts`의 `heatmapValues`, `stepped.ts`의 `chartRows`, `chartFields`의 `reaggregation: 'none'`(#2761)
 - **D11** 산점도는 표본이고 `shown`/`total`을 함께 낸다. 일별 평균과 분포 구간은 표본 전 전체 모집단에서 서버가 계산한다. `hwTime.motionDays`는 같은 조회 조건과 Module·Motion 드릴, 판정(`verdict`), 날짜(`date`)를 적용한 전체 회차를 집계한다. 응답은 전체 기간의 분포 경계·횟수와 기준선, 일별 설비 회차 수·초 합계와 분포 구간별 횟수를 싣는다. 데이터의 크기는 일 수 × (설비 수 + 분포 구간 수)에 비례한다. Scope, 시간 커버리지, 64대 상한 및 초과 응답은 기존 분포 조회와 같다.
+  회차 원본 조회 `hwTime.runRows`(#4390, 소유자 결정 B 2026-12-19)는 같은 조회 조건과 드릴·판정·날짜에 설비 선택(`motionEquipment`, 기존 키)과 벽시계 일 범위(`fromDate`·`toDate`, 양끝 포함)를 적용한 모든 회차를 표본 없이 페이지로 낸다. 행은 회차 ID, 설비 ID, Module, Motion, 원천 시각(`at`), 소요 초, 판정이다. `total`은 걸러진 모집단의 정확한 건수다. 정렬은 첫 `sorting` 키만 쓰고 회차 ID로 동순위를 고정해 페이지 사이에 반복되거나 빠지는 행이 없다. 일 범위는 둘 다 주거나 둘 다 생략해야 하고 D1의 날짜 규칙대로 적용 기간과 겹쳐야 한다. 반쪽·역순·형식이 틀린 범위와 형식이 틀린 설비 ID는 원본 표의 설비 거르기와 같게 거절한다. 적용 모집단 밖의 설비 ID는 빈 교집합이며 데이터를 더하지 않는다. `hwTime.motionDays`는 같은 설비 선택을 받아 좁힌 모집단을 집계한다(생략하면 기존 응답). 두 조회는 같은 회차 모집단을 읽으므로 같은 조건에서 범위 안 날짜의 `motionDays` 설비 회차 수 합은 `runRows.total`과 같다. 설비 상한·Scope·필수 Context·시간 커버리지는 `motionDays`와 같다.
+  - 이유: 선택 줄이 가리키는 회차를 원본 표에서 빠짐없이 페이지로 보게 한다.
+  - 제안: #4390, `menus/mars/hw-time/src/endpoints.ts` `HwTimeRunSelection`·`HwTimeRunRow`, `menus/mars/hw-time/src/mock/overview.ts` `runRows` · check: `menus/mars/hw-time/src/mock/__tests__/runRows.test.ts`
   산점도 점의 툴팁과 «표로 보기»의 이름은 해당 회차의 원천 시각(`HwTimeRunObservation.at`)을 표시한다. [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)에 따라 설비 시각의 날짜와 정밀도를 보존한다.
   회차 시간은 툴팁과 표에서 소수 둘째 자리까지 표시한다. 점 위치, HTM 기준·판정과 CSV에는 원래 값을 쓴다.
   - 이유: 회차 점을 다 그리지 않으면서 평균과 분포는 표본에 휘둘리지 않게 한다.

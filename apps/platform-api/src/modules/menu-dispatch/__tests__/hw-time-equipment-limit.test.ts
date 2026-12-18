@@ -38,7 +38,7 @@ const scopes = [{ site: 'MEM', rooms: ['PHOTO'] }];
 const timeDomainAssertions = [{ site: 'MEM', timeDomainId: 'KR-WALL', validFrom: '2026-01-01T00:00:00', validTo: '2027-01-01T00:00:00' }];
 
 describe('core menu-dispatch enforces HW Time overview maxEquipment: 64 (#4057)', () => {
-  it('snapshot endpoints.json declares limits.maxEquipment: 64 on the six overview endpoints only', () => {
+  it('snapshot endpoints.json declares limits.maxEquipment: 64 on the overview endpoints only', () => {
     const byId = new Map(hwTimeSnapshotEndpoints.map((entry) => [entry.id, entry]));
     for (const { id } of HW_TIME_OVERVIEW_CAPPED) {
       expect(byId.get(id)?.limits).toEqual({ maxEquipment: 64 });

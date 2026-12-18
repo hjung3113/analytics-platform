@@ -82,6 +82,7 @@ describe('HW Time overview mock equipment limit (#4057)', () => {
     ['hwTime.runs', { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' }],
     ['hwTime.distribution', { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' }],
     ['hwTime.motionDays', { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' }],
+    ['hwTime.runRows', { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck', page: 0, pageSize: 20, sorting: [] }],
     ['hwTime.equipmentDays', { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' }],
   ] as const;
 

@@ -251,6 +251,30 @@ export type HwTimeMotionDays = {
   days: { date: string; equipment: { equipmentId: string; count: number; sumSeconds: number }[]; binCounts: number[] }[];
 };
 const distributionParams = { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true } as const;
+/** One run of the «회차 원본 보기» table: the source row behind a run point, without the aligned Motion roll-ups. */
+export type HwTimeRunRow = Pick<HwTimeRunObservation, 'id' | 'equipmentId' | 'moduleId' | 'motion' | 'at' | 'seconds' | 'judgement'>;
+/**
+ * The selection line of #4390 (variant B). `motionDays` takes only `motionEquipment`; `runRows` takes all three keys. `motionEquipment` only narrows the applied Scope and Context population: a well-formed
+ * ID outside it is an empty intersection, never extra data. `fromDate`/`toDate` are an inclusive wall-clock day range (D1, same
+ * day rule as `date`) that must be given together and intersect the applied period; a range outside the synthetic coverage
+ * answers empty like any other measurement read.
+ * Shared rule: for equal run params, equipment set and range, the sum of `motionDays` equipment counts over the days in the
+ * range equals `runRows.total`, because both read one unsampled run population.
+ */
+export type HwTimeRunSelection = {
+  [MOTION_EQUIPMENT_KEY]?: readonly string[];
+  fromDate?: string;
+  toDate?: string;
+};
+const selectionParams = { [MOTION_EQUIPMENT_KEY]: true, fromDate: true, toDate: true } as const;
+/** A day range is whole, well-formed, ordered and intersects the half-open applied period. */
+export function validRunDayRange(fromDate: string | undefined, toDate: string | undefined, from?: string | null, to?: string | null): boolean {
+  if ((fromDate === undefined) !== (toDate === undefined)) return false;
+  if (fromDate === undefined || toDate === undefined) return true;
+  if (!dateCodec.decode(fromDate) || !dateCodec.decode(toDate) || fromDate > toDate) return false;
+  if (!from || !to) return true;
+  return toDate >= from.slice(0, 10) && `${fromDate}T00:00:00` < to;
+}
 /** HTM key of a bound event (GLOSSARY «HTM»). An omitted or null `ppid` or `recipe` is not shown. */
 export type HwTimeHtmKey = { maker: string; model: string; module: string; motion: string; ppid?: string | null; recipe?: string | null };
 /**
@@ -296,7 +320,18 @@ export const hwTimeOverview = {
   distribution: defineEndpoint<HwTimeRunParams, HwTimeDistribution>({
     ...common, id: 'hwTime.distribution', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
-  motionDays: defineEndpoint<HwTimeRunParams, HwTimeMotionDays>({
-    ...common, id: 'hwTime.motionDays', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+  /** Same run population as `runs`, narrowed by the optional `motionEquipment` set (`HwTimeRunSelection`). */
+  motionDays: defineEndpoint<HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION_EQUIPMENT_KEY>, HwTimeMotionDays>({
+    ...common, id: 'hwTime.motionDays', paramKeys: { ...distributionParams, [MOTION_EQUIPMENT_KEY]: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+  }),
+  /**
+   * Every run of the Module × Motion for the equipment selection and day range, page by page, with no sampling (`HwTimeRunSelection`).
+   * `total` is the exact count of the filtered population. Sorting uses the first `sorting` key (`seconds`, `at`, `equipmentId`,
+   * …), ascending or descending, with a stable run-id tie-break, so pages neither repeat nor skip a row.
+   */
+  runRows: defineEndpoint<HwTimeRunParams & HwTimeRunSelection & PageQuery, PageResult<HwTimeRunRow>>({
+    ...common, id: 'hwTime.runRows', paramKeys: { ...distributionParams, ...selectionParams, page: true, pageSize: true, sorting: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
 } as const;
