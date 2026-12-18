@@ -2,7 +2,7 @@
   "name": "@ap/menu-metrics",
   "private": true,
   "version": "0.3.10",
-  "ap": { "sdk": ">=0.65.0 <0.66.0" },
+  "ap": { "sdk": ">=0.66.0 <0.67.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -2,6 +2,14 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.12.12 — 2026-12-18
+
+- (#4385) «HTM 기준 변경 이력»이 키마다 고른 Module·Motion에 지금 적용된 HTM 상·하한으로 끝난다. 사건 시각은 설비 시계 기준 조회 기간 안에 있다. 기준 없는 Motion은 기준 없음으로 끝나고, 해당되지 않는 Module·Motion 조합에는 이력이 없다.
+- (#4385) 각 사건 행에 해당 HTM 기준 키(Maker·Model·Module·Motion, 해당되면 PPID·Recipe)를 보인다. 키가 없는 행은 예전처럼 보인다.
+- (#4387) 산점도 툴팁과 «표로 보기»에 각 회차의 원천 시각을 표시한다.
+- (#4389) Show the existing empty state outside the HW Time synthetic fixture period, and show only supported dates when a query overlaps it.
+- (#4398) 회차 산점도 툴팁과 «표로 보기»에서 회차 시간을 소수 둘째 자리까지 표시한다. 점 위치, HTM 기준·판정과 CSV 수치는 그대로다.
+
 ## 0.12.11 — 2026-12-17
 
 - (#4061) HW Time 주소와 저장된 메뉴 뷰에서 설비 비교 탭과 구간 분포 연결 상태를 다시 엽니다.

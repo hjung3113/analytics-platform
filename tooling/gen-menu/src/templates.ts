@@ -24,7 +24,7 @@ export type MenuInputs = {
   binding: string;
 };
 
-export const SDK_RANGE = '>=0.65.0 <0.66.0';
+export const SDK_RANGE = '>=0.66.0 <0.67.0';
 
 /**
  * The scaffold's one permission: the manifest declares it and the sample endpoint's ACL requires
