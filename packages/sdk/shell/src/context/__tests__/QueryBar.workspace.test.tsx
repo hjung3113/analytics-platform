@@ -193,7 +193,7 @@ it('folds measured overflow and lists the full accessible chip labels', async ()
   const more = screen.getByRole('button', { name: '+3' });
   await userEvent.click(more);
   const list = await screen.findByRole('dialog', { name: /조건/ });
-  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 09-27 (2일)' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '집계 시간' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -540,7 +540,7 @@ it('uses the full Apply period width in the chip and probe and folds it whole wh
   mount();
   const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
   const probe = lane.querySelector('[data-context-chip-measure]')!;
-  const periodValue = '2026-09-25 → 2026-09-27 (2일)';
+  const periodValue = '2026-09-25 → 09-27 (2일)';
   const periodLabel = `기간 ${periodValue}`;
   const periodChip = within(lane).getByRole('button', { name: periodLabel });
   expect(periodChip).toHaveTextContent(periodLabel);
@@ -647,6 +647,16 @@ function mountReadOnlyDisclosure() {
     },
   };
 }
+
+it('exposes folded review conditions as visible labeled summaries without edit controls', () => {
+  const { disclosure, trigger } = mountReadOnlyDisclosure();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  const content = within(disclosure());
+  expect(content.queryAllByRole('button')).toHaveLength(0);
+  expect(content.getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
+  expect(content.getByRole('group', { name: '집계 시간' })).toBeVisible();
+});
 
 it('returns focus on Escape while an earlier read-only disclosure close is still pending', () => {
   vi.useFakeTimers();

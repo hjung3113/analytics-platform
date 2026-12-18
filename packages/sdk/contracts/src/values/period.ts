@@ -79,8 +79,8 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
   return periodFromDates({ start: start.slice(0, 10), end: end.slice(0, 10) });
 }
 
-/** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3).
- * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386). */
+/** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 09-25 (7일)` (06 §6.3).
+ * The first date always gives the year. The second repeats it only if the displayed dates are in different years (#4386). */
 export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en'): string {
   const start = from === null ? null : parseDateTime(from, 'from');
   const end = to === null ? null : parseDateTime(to, 'to');
@@ -95,14 +95,14 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
   if (end && to?.endsWith(MIDNIGHT) && (from === null || (from.endsWith(MIDNIGHT) && days > 0))) {
     end.setUTCDate(end.getUTCDate() - 1);
   }
-  const dateLabel = (date: Date | null) => {
+  const dateLabel = (date: Date | null, includeYear: boolean) => {
     if (!date) return '—';
-    const year = String(date.getUTCFullYear()).padStart(4, '0');
+    const year = includeYear ? `${String(date.getUTCFullYear()).padStart(4, '0')}-` : '';
     const month = String(date.getUTCMonth() + 1).padStart(2, '0');
     const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    return `${year}${month}-${day}`;
   };
-  return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
+  return `${dateLabel(start, true)} → ${dateLabel(end, start?.getUTCFullYear() !== end?.getUTCFullYear())}${span}`;
 }
 
 /** Length of one side of a before/after comparison: whole `hours`, or whole `days` (1 day = 24 h of wall-clock digits). Exactly one unit. */
