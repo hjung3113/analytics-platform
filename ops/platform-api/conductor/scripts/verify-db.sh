@@ -46,6 +46,8 @@ finish() {
 
 fail() {
   printf 'ERROR: %s\n' "$1" >&2
+  # An environment file staged but not yet published never outlives its command.
+  [[ -z "${STAGED_ENV:-}" ]] || rm -f "$STAGED_ENV"
   finish false "${2:-1}"
 }
 
@@ -173,13 +175,24 @@ PY
   [[ "$code" == 0 ]] || fail "could not build the test environment from $FEATURE_OPS/.env" "$code"
 }
 
-# $3 is the grant from issue_db_grant, only for a database create_db just created. The template written by `up`
-# gets none: it is never a reset target. The ordinary .env is read by env_from_dotenv (data only, protected keys
-# dropped), so a copied or stale grant there can never authorize a generated file.
-write_env_file() {
-  local suffix=$1 db=$2 grant_lines=${3:-} destination
+# The generated environment is staged before any database work and published as those exact bytes after it:
+# the ordinary .env is read once, so it cannot be changed during provisioning into a publication that fails
+# after a database was created. $3 is the grant from issue_db_grant, only for a database create_db is about to
+# create. The template staged by `up` gets none: it is never a reset target. The ordinary .env is read by
+# env_from_dotenv (data only, protected keys dropped), so a copied or stale grant there can never authorize a
+# generated file. The staged file is a unique mktemp file (mode 600 from creation), so parallel invocations
+# cannot overwrite or remove each other's; fail() and the EXIT trap remove one that was not published.
+stage_env_file() {
+  local db=$1 grant_lines=${2:-}
+  STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || fail 'could not create a temporary file' 2
+  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+}
+
+publish_env_file() {
+  local suffix=$1 destination
   destination=$WAVE_STATE/env.verify.$suffix
-  env_from_dotenv write "$destination" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+  mv -f "$STAGED_ENV" "$destination" || fail "could not publish the test environment to $destination" 1
+  STAGED_ENV=
   printf 'Environment: %s\n' "$destination"
 }
 
@@ -282,6 +295,9 @@ PY
 up() {
   check_port
   require_state
+  # Before any container or database work: an ordinary .env that cannot be read as data must not leave a
+  # started server or a provisioned template behind. The staged file is published after the template exists.
+  stage_env_file platform
   local running owner env_file
   if docker inspect "$CONTAINER" >/dev/null 2>&1; then
     assert_container_port
@@ -319,8 +335,8 @@ up() {
   fi
   [[ "$owner" == platform_migrate || "$owner" == fops_migrate ]] || fail "template platform is owned by $owner, expected the migrate role" 1
 
+  publish_env_file template
   env_file=$WAVE_STATE/env.verify.template
-  write_env_file template platform
   # Idempotent: replays history and renames roles only while the template is uncut, then runs db:migrate
   # as platform_migrate. The admin URL is used by this script and the cutover only, never written to an env file.
   (
@@ -360,9 +376,12 @@ create_db() {
   local grant_lines
   # fail() exits the command substitution only, so its exit code ends create here.
   grant_lines=$(issue_db_grant "$DB_NAME") || exit $?
+  # Staged before CREATE DATABASE: the grant is fixed and the .env snapshot validated, so the published file
+  # is exactly what was checked.
+  stage_env_file "$DB_NAME" "$grant_lines"
   PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"$DB_NAME\" TEMPLATE platform OWNER platform_migrate" || fail "could not create $DB_NAME from template" 1
-  write_env_file "$suffix" "$DB_NAME" "$grant_lines"
+  publish_env_file "$suffix"
   local env_file=$WAVE_STATE/env.verify.$suffix
   run_migration "$migration_root" "$env_file" "migration for $DB_NAME" "\"$SCRIPT_DIR/verify-db.sh\" drop \"$suffix\""
   verify_migration_ledger "$migration_root" "$env_file" "$suffix"
@@ -459,6 +478,8 @@ main() {
   MODE=$1
   shift
   [[ -d "$ROOT" ]] || fail "repository root does not exist: $ROOT" 2
+  # Also on a signal: a staged environment file never outlives its command. fail() keeps the JSON failure line.
+  trap '[[ -z "${STAGED_ENV:-}" ]] || rm -f "$STAGED_ENV"' EXIT
   case "$MODE" in
     up)
       (( $# == 0 )) || fail 'usage: verify-db.sh up' 2

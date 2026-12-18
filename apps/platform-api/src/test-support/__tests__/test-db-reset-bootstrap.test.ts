@@ -203,9 +203,10 @@ describe('direct Vitest run with a database target (#4382)', () => {
     expect(truncateAt, statements.join('\n')).toBeGreaterThan(-1);
     // Everything the database saw before the truncate was the read-only selection.
     expect(statements.slice(0, truncateAt).every((statement) => statement.startsWith('select '))).toBe(true);
-    // The seed started after the truncate reached the database, and the suite after the seed.
+    // The seed started after the truncate reached the database, and the suite after the seed. The probe writes
+    // exactly `write\nseeded\n` or `write\nunseeded\n`: the whole marker is required, since "unseeded" contains "seeded".
     expect(readFileSync(join(markers, 'seed'), 'utf8')).toContain('truncate table');
-    expect(readFileSync(join(markers, 'suite'), 'utf8')).toContain('seeded');
+    expect(readFileSync(join(markers, 'suite'), 'utf8')).toBe('write\nseeded\n');
   });
 });
 
