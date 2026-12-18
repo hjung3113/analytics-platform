@@ -63,8 +63,11 @@ test.describe('short state addresses', () => {
       await expect(tabs.nth(1)).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
       await expect(compare(arrival).getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
       await expect(trend(arrival).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true })).toBeVisible();
-      await expect(arrival.locator('[data-dock-panel="motion-distribution"]').getByRole('group', { name: '전체 기간', exact: true })).toBeVisible();
-      await expect(arrival.locator('[data-dock-panel="motion-breakdown"]').getByRole('group', { name: '선택 구간', exact: true })).toBeVisible();
+      const excluded = (id: string) => arrival.locator(`[data-dock-panel="${id}"]`).getByText(/^선택 미적용/);
+      await expect(excluded('motion-distribution')).toHaveText('선택 미적용 · 구간 분포의 연결이 해제돼 있습니다.');
+      await expect(arrival.locator('[data-dock-panel="motion-breakdown"]')).toHaveAttribute('data-dock-visible', 'true');
+      await expect(excluded('motion-breakdown')).toHaveCount(0);
+      await expect(arrival.getByRole('region', { name: '분석 선택 요약' })).toContainText(/2026-12-03 → 2026-12-04 · [\d,]+회차/);
       await evidence(arrival, testInfo, '4061-state-address-restores-workbench');
     } finally {
       await recipient.close();
