@@ -24,9 +24,8 @@ type RangeSnapshot = {
   local: MotionDateRange | null;
   dragUpdate?: MotionDateRange;
   projected: Extract<TrendDates, { kind: 'ready' }> | null;
-  trendUsesOwnConditions: boolean;
 };
-const initial: RangeSnapshot = { local: null, projected: null, trendUsesOwnConditions: false };
+const initial: RangeSnapshot = { local: null, projected: null };
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
@@ -44,17 +43,15 @@ export function createMotionRangeSelection() {
       return () => { listeners.delete(listener); };
     },
     read: () => snapshot,
-    readTrendUsesOwnConditions: () => snapshot.trendUsesOwnConditions,
     setLocal(local: MotionDateRange | null, source?: 'drag') {
-      if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to) return;
+      if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to && !!snapshot.dragUpdate === (source === 'drag')) return;
       update({ ...snapshot, local, dragUpdate: source === 'drag' ? local ?? undefined : undefined });
+    },
+    settleDrag() {
+      if (snapshot.dragUpdate) update({ ...snapshot, dragUpdate: undefined });
     },
     setProjectedDates(projected: RangeSnapshot['projected']) {
       if (snapshot.projected !== projected) update({ ...snapshot, projected });
-    },
-    setTrendUsesOwnConditions(trendUsesOwnConditions: boolean) {
-      if (trendUsesOwnConditions === snapshot.trendUsesOwnConditions) return;
-      update({ ...snapshot, trendUsesOwnConditions });
     },
   };
 }
@@ -66,24 +63,18 @@ export type MotionRangeLink = {
   distributionLinked: boolean;
   toggleDistributionLink: () => void;
   trendDates: TrendDates;
-  target: { module: string; motion: string };
 };
 
-export function useMotionTrendUsesOwnConditions(link?: MotionRangeLink) {
-  return useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.readTrendUsesOwnConditions ?? initiallySameConditions, initiallySameConditions);
-}
-
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, dragUpdate, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  if (!link?.brush) return { range: local, dragUpdate, waiting: false, trendUsesOwnConditions };
+  const { local, dragUpdate, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  if (!link?.brush || local) return { range: local, dragUpdate, waiting: false };
   const { brush, trendDates: dates } = link;
-  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', trendUsesOwnConditions };
+  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending' };
   const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
   const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
   const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, trendUsesOwnConditions };
+  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false };
 }
 
 const fallbackSubscribe = () => () => {};
 const fallbackRead = () => initial;
-const initiallySameConditions = () => initial.trendUsesOwnConditions;

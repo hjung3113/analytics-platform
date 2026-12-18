@@ -328,7 +328,8 @@ export const hwTimeOverview = {
   /**
    * Every run of the Module × Motion for the equipment selection and day range, page by page, with no sampling (`HwTimeRunSelection`).
    * `total` is the exact count of the filtered population. Sorting uses the first `sorting` key (`seconds`, `at`, `equipmentId`,
-   * …), ascending or descending, with a stable run-id tie-break, so pages neither repeat nor skip a row.
+   * …), ascending or descending. Ties, and a request without a sort, read in ascending run time (`at`) then run id, so pages
+   * neither repeat nor skip a row.
    */
   runRows: defineEndpoint<HwTimeRunParams & HwTimeRunSelection & PageQuery, PageResult<HwTimeRunRow>>({
     ...common, id: 'hwTime.runRows', paramKeys: { ...distributionParams, ...selectionParams, page: true, pageSize: true, sorting: true },

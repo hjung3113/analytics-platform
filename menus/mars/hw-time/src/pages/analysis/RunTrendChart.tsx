@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartPoint } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
 import { HW_TIME_UNIT } from '../../endpoints';
@@ -27,22 +27,46 @@ export function RunTrendChart({ chartId, trend, description, toolbarStart, analy
   const { lang } = useI18n();
   const pointStatus = useCallback((point: ChartPoint) => htmEmphasisStatus(trend.pointStatusOf(point)), [trend]);
   const { range } = useMotionRangeSelection(motionLink);
+  const store = motionLink?.store;
+  const pointer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!store) return;
+    // The frame forwards the range without the gesture source. Its native capture
+    // listener emits the final value before the window's bubble listener settles it.
+    const settle = (event: Event) => {
+      if ('pointerId' in event && event.pointerId !== pointer.current) return;
+      pointer.current = null;
+      store.settleDrag();
+    };
+    window.addEventListener('pointerup', settle);
+    window.addEventListener('pointercancel', settle);
+    window.addEventListener('lostpointercapture', settle);
+    window.addEventListener('blur', settle);
+    return () => {
+      window.removeEventListener('pointerup', settle);
+      window.removeEventListener('pointercancel', settle);
+      window.removeEventListener('lostpointercapture', settle);
+      window.removeEventListener('blur', settle);
+    };
+  }, [store]);
   const from = range ? trend.categories[trend.dates.indexOf(range.from)] : undefined;
   const to = range ? trend.categories[trend.dates.indexOf(range.to)] : undefined;
   const valueFormat = useCallback((value: number) => formatSeconds(value, lang), [lang]);
   const directRange: AnalysisChartFrameProps['directRange'] = motionLink ? {
     value: from && to ? { from, to } : null,
-    onChange: (next, source) => {
+    onChange: next => {
       if (!next) { motionLink.store.setLocal(null); return; }
       const first = trend.dates[trend.categories.indexOf(next.from)];
       const last = trend.dates[trend.categories.indexOf(next.to)];
-      if (first && last) motionLink.store.setLocal({ from: first, to: last }, source);
+      if (first && last) motionLink.store.setLocal({ from: first, to: last }, pointer.current === null ? undefined : 'drag');
     },
   } : undefined;
-  return <AnalysisChartFrame summary="quiet" legendPlacement="side" toolsReveal="hover" description={description} chartId={chartId}
+  return <div className="contents" onPointerDownCapture={store ? event => {
+    if (event.button === 0) pointer.current = event.pointerId;
+  } : undefined}><AnalysisChartFrame summary="quiet" legendPlacement="side" toolsReveal="hover" description={description} chartId={chartId}
     toolbarStart={toolbarStart} title={m('trend')} series={trend.series} xType="category" unit={HW_TIME_UNIT[lang]}
     valueFormat={valueFormat} directRange={directRange} size="fill" fillMin={RUN_FILL_MIN}
     emphasisFocus="none" canApplyRange={false} pointStatus={pointStatus}
     vertical={{ bounds: trend.bounds.size ? trend.bounds : undefined, boundLabels: trend.boundLabels }} analysisSelectionOutput={analysisSelectionOutput}
-    nextAnalysis={nextAnalysis} nextAnalysisTarget={nextAnalysisTarget} markSelection={markSelection} />;
+    nextAnalysis={nextAnalysis} nextAnalysisTarget={nextAnalysisTarget} markSelection={markSelection} /></div>;
 }

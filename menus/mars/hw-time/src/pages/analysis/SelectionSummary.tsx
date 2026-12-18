@@ -1,0 +1,76 @@
+import { useId, useState } from 'react';
+import { formatNumber, formatPeriod } from '@ap/contracts';
+import { useI18n, useMessages, useQueryContext } from '@ap/kernel';
+import { Button } from '@ap/ui';
+import { HW_TIME_RUN_SOURCE_MESSAGES as R } from '../../messages';
+import type { MotionDateRange } from './motionRangeData';
+import { useMotionPopulation, type MotionDaysQuery } from './MotionRangePanels';
+import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+
+export function useRunPeriod(range: MotionDateRange | null, date?: string) {
+  const { lang } = useI18n();
+  const { from, to } = useQueryContext();
+  if (!range) return date ?? formatPeriod(from, to, lang);
+  const selection = range.from === range.to ? range.from : `${range.from} → ${range.to}`;
+  return date && date !== selection ? `${selection} · ${date}` : selection;
+}
+
+/** Holds a line above the chart as it was until the drag settles: the chart cancels a drag that moves it. */
+function useSettledLine(visible: boolean, dragging: boolean) {
+  const [settled, setSettled] = useState(visible);
+  if (!dragging && settled !== visible) setSettled(visible);
+  return dragging ? settled : visible;
+}
+
+type Reason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
+
+export function SelectionNotice({ reason, link, equipment, requestedRange }: {
+  reason: Reason;
+  link?: MotionRangeLink;
+  equipment: boolean;
+  requestedRange: boolean;
+}) {
+  const m = useMessages(R);
+  const { range, dragUpdate } = useMotionRangeSelection(link);
+  const visible = useSettledLine(!!range || requestedRange || (equipment && reason !== 'sourceRange'), !!dragUpdate);
+  if (!visible) return null;
+  return <p className="shrink-0 px-2 py-1 t-caption text-text-secondary break-keep">{m('ignored', { reason: m(reason) })}</p>;
+}
+
+export function SelectionSummary({ equipment, link, query, date, changedTarget, missingEquipment, requestedRange, targetExcluded, onOpen }: {
+  equipment: readonly string[];
+  link?: MotionRangeLink;
+  query: MotionDaysQuery;
+  date?: string;
+  changedTarget: boolean;
+  missingEquipment: boolean;
+  requestedRange: boolean;
+  targetExcluded: boolean;
+  onOpen: () => void;
+}) {
+  const m = useMessages(R);
+  const { lang, t } = useI18n();
+  const reasonId = useId();
+  const { range, dragUpdate, runs, equipment: count, loading, result } = useMotionPopulation(query, link);
+  const period = useRunPeriod(range, date);
+  const selected = equipment.join(', ');
+  const equipmentText = selected || (count === undefined ? undefined : m('equipment', { count: formatNumber(count, lang) }));
+  const countText = !link ? undefined : runs === undefined ? (loading ? t('loading') : m('unavailable'))
+    : m('runCount', { count: formatNumber(runs, lang) });
+  const summary = [equipmentText, period, countText, !selected && !range && !requestedRange && m('none')].filter(Boolean).join(' · ');
+  const missing = missingEquipment || (count !== undefined && equipment.some(id => !result?.rows.some(row => row.equipmentId === id)));
+  const dragging = !!dragUpdate;
+  const showChangedTarget = useSettledLine(changedTarget && !range && !requestedRange, dragging);
+  const showDroppedRange = useSettledLine(requestedRange && !range && !loading, dragging);
+  const showMissing = useSettledLine(missing, dragging);
+  return <section aria-label={m('selection')} className="shrink-0 px-2">
+    <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
+      <span aria-live="polite" className="min-w-0 truncate" title={summary}>{summary}</span>
+      <Button variant="secondary" size="toolbar" disabled={!link} aria-describedby={link ? undefined : reasonId} onClick={onOpen}>{m('open')}</Button>
+      {!link && <span id={reasonId}>{m(targetExcluded ? 'targetExcluded' : 'needTarget')}</span>}
+    </div>
+    {showChangedTarget && <p role="status" className="t-caption text-text-secondary">{m('changedTarget')}</p>}
+    {showDroppedRange && <p role="status" className="t-caption text-text-secondary">{m('droppedRange')}</p>}
+    {showMissing && <p role="status" className="t-caption text-text-secondary">{m('droppedEquipment')}</p>}
+  </section>;
+}

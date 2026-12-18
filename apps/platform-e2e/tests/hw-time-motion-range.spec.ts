@@ -9,15 +9,19 @@ const answerIds = ['motion-breakdown', 'motion-distribution', 'motion-equipment'
 const pane = (page: Page, id: string) => page.locator(`[data-dock-panel="${id}"]`);
 const tab = (page: Page, id: string) => page.locator(`[data-tab-panel-id="${id}"]`);
 const trend = (page: Page) => pane(page, 'default-trend');
+const selection = (page: Page) => page.getByRole('region', { name: '분석 선택 요약' });
+const exclusion = (page: Page, id: string) => pane(page, id).getByText(/^선택 미적용/);
+const detachedNotice = '선택 미적용 · 구간 분포의 연결이 해제돼 있습니다.';
 
 test('legacy and v1 workbench addresses restore the distribution link independently of the trend range', async ({ page, context }, testInfo) => {
   const address = drillPath + '&trendRange=12-03/12-04';
   await page.goto(address);
   const comparison = (tab: Page) => tab.getByRole('region', { name: '다른 설비와 비교', exact: true });
-  await expectPopulation(page, 'motion-distribution', '선택 구간');
+  await expect(selection(page)).toContainText(/12-04 · [\d,]+회차/);
+  await expect(exclusion(page, 'motion-distribution')).toHaveCount(0);
   await expect(comparison(page)).toHaveCount(0);
   await trend(page).getByRole('button', { name: '구간 분포 연결됨', exact: true }).click();
-  await expectPopulation(page, 'motion-distribution', '전체 기간');
+  await expect(exclusion(page, 'motion-distribution')).toHaveText(detachedNotice);
   await expect.poll(() => query(page).get('distributionLink')).toBe('detached');
   const detached = page.url();
   const source = 'PHOTO0103/PM/PM1/Pump';
@@ -29,8 +33,9 @@ test('legacy and v1 workbench addresses restore the distribution link independen
   const arrival = await context.newPage();
   try {
     await arrival.goto(restored.href);
-    await expectPopulation(arrival, 'motion-distribution', '전체 기간');
-    await expectPopulation(arrival, 'motion-breakdown', '선택 구간');
+    await expect(exclusion(arrival, 'motion-distribution')).toHaveText(detachedNotice);
+    await expect(exclusion(arrival, 'motion-breakdown')).toHaveCount(0);
+    await expect(selection(arrival)).toContainText(/12-04 · [\d,]+회차/);
     const tabs = comparison(arrival).getByRole('tab');
     await expect(tabs).toHaveCount(2);
     await expect(tabs.nth(0)).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
@@ -39,7 +44,7 @@ test('legacy and v1 workbench addresses restore the distribution link independen
     await expect(comparison(arrival).getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
     await evidence(arrival, testInfo, '4061-v1-detached-comparison');
     await trend(arrival).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true }).click();
-    await expectPopulation(arrival, 'motion-distribution', '선택 구간');
+    await expect(exclusion(arrival, 'motion-distribution')).toHaveCount(0);
     expect(query(arrival).has('distributionLink')).toBe(false);
     expect(query(arrival).get('trendRange')).toBe('12-03/12-04');
   } finally {
@@ -49,17 +54,6 @@ test('legacy and v1 workbench addresses restore the distribution link independen
 
 async function visibleAnswers(page: Page) {
   for (const id of answerIds) await expect(pane(page, id)).toHaveAttribute('data-dock-visible', 'true');
-}
-
-async function expectPopulation(page: Page, panel: string, label: string) {
-  const population = pane(page, panel).getByRole('group', { name: label, exact: true });
-  await expect(population).toHaveText(new RegExp(`^${label}PM1 · Pump · 설비 [\\d,]+대 · [\\d,]+건$`));
-  await expect(population.locator('svg[aria-hidden="true"]')).toHaveCount(1);
-  expect(await population.locator('span[title]').evaluate(text => {
-    const line = text.getBoundingClientRect();
-    const labelBox = text.previousElementSibling!.getBoundingClientRect();
-    return text.scrollWidth <= text.clientWidth && Math.abs(labelBox.top - line.top) <= 1;
-  })).toBe(true);
 }
 
 async function expectTrendOrder(source: Locator, after: Locator) {
@@ -123,13 +117,13 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   const rail = source.locator('[data-chart-direct-range]');
   const label = source.locator('[data-motion-range]');
   await expect(rail).toBeVisible();
-  for (const id of answerIds) await expectPopulation(page, id, '전체 기간');
+  await expect(selection(page)).toContainText(/회차 · 선택 없음/);
   await expect(pane(page, 'motion-equipment').getByRole('columnheader', { name: '건수', exact: true })).toBeVisible();
   const trendControls = source.locator('header').filter({ has: page.locator('[data-motion-range]') });
   await expectTrendOrder(source, trendControls.getByRole('button', { name: '확대', exact: true }));
   await drag(page, rail, 0.2, 0.55);
   await expect(label).toHaveText(/12-\d{2} → 12-\d{2}/);
-  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
+  await expect(selection(page)).toContainText(/2026-12-\d{2} · [\d,]+회차/);
   expect(query(page).has('trendRange')).toBe(false);
   const chosen = await label.innerText();
   const end = source.getByRole('slider', { name: '구간 끝', exact: true });
@@ -155,13 +149,13 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   await equipment.getByRole('button', { name: /상세 열기$/ }).first().click();
   await expect.poll(() => query(page).has('focus')).toBe(true);
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'false');
-  await expectPopulation(page, 'motion-breakdown', '전체 기간');
-  await expectPopulation(page, 'motion-equipment', '전체 기간');
+  await expect(pane(page, 'motion-breakdown')).toHaveAttribute('data-dock-visible', 'true');
+  await expect(pane(page, 'motion-equipment')).toHaveAttribute('data-dock-visible', 'true');
   await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'true');
   for (const id of ['previous', 'current', 'table']) {
     await tab(page, id).click();
-    await expect(pane(page, id).getByText('조회 기간 전체 · 선택 구간 미적용', { exact: true })).toBeVisible();
+    await expect(exclusion(page, id)).toHaveCount(0);
   }
 });
 
@@ -226,14 +220,10 @@ test.describe('overwriting an undrawable Brush', () => {
       await drag(page, plot.locator('[data-chart-direct-range]'), 0.41, 0.75);
       await expect.poll(() => query(page).has('trendRange')).toBe(false);
       await expect(label).toHaveText(/^12-(0[5-9]|10) → 12-(0[5-9]|10)$/);
-      const population = answerIds.map(id => pane(page, id).getByRole('group', { name: '선택 구간' }));
-      for (const panel of population) await expect(panel).toBeVisible();
+      await visibleAnswers(page);
       const [from, to] = (await label.innerText()).split(' → ').map(date => Number(date.slice(3)));
-      const count = `PM1 · Pump · 설비 10대 · ${30 * (to! - from! + 1)}건`;
-      for (const panel of population) {
-        await expect(panel.locator('span[title]')).toHaveText(count);
-        if (hiddenByFilter) await expect(panel).toHaveAccessibleDescription('조회 조건 · 동작 시간');
-      }
+      await expect(selection(page)).toContainText(`${30 * (to! - from! + 1)}회차`);
+      for (const id of answerIds) await expect(exclusion(page, id)).toHaveCount(0);
       await expect(next).toHaveCount(0);
     });
   }
@@ -371,7 +361,7 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await page.mouse.move(box.x + box.width * 0.9, y, { steps: 8 });
   await page.mouse.up();
   await expect(source.locator('[data-direct-range-moving]')).toHaveCount(0);
-  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
+  await expect(selection(page)).toContainText(/2026-12-\d{2} · [\d,]+회차/);
   await expect(label).toHaveText(/^12-\d{2} → 12-\d{2}$/);
   const selected = await label.innerText();
   const band = source.getByRole('slider', { name: '구간 이동', exact: true });
@@ -379,21 +369,16 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await expect(band).toHaveAttribute('data-active', '');
   const [from, to] = selected.split(' → ').map(date => Number(date.slice(3)));
   const runs = 30 * (to! - from! + 1);
-  for (const id of answerIds) {
-    await expect(pane(page, id).getByRole('group', { name: '선택 구간', exact: true }))
-      .toHaveText(`선택 구간PM1 · Pump · 설비 10대 · ${runs}건`);
-  }
+  await visibleAnswers(page);
+  await expect(selection(page)).toContainText(`${runs}회차`);
   await evidence(page, testInfo, 'verdict-link-current-range');
 
   await source.getByRole('button', { name: '구간 지우기', exact: true }).click();
   await expect(label).toHaveText('전체 기간');
   await expect(band).toHaveAttribute('tabindex', '-1');
   await expect(band).not.toHaveAttribute('data-active', '');
-  for (const id of answerIds) {
-    await expectPopulation(page, id, '전체 기간');
-    await expect(pane(page, id).getByRole('group', { name: '전체 기간', exact: true }))
-      .toHaveText('전체 기간PM1 · Pump · 설비 10대 · 240건');
-  }
+  await visibleAnswers(page);
+  await expect(selection(page)).toContainText('240회차 · 선택 없음');
 });
 
 test.describe('raw table placement and reveal', () => {

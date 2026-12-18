@@ -31,6 +31,12 @@ function respond(request: MenuQuery) {
   if (request.endpoint === 'hwTime.distribution') {
     return { ...response, data: { bins: [{ start: 4, end: 5, count: 12 }], equipment: 2, total: 12, bounds: { lower: null, upper: null } } };
   }
+  if (request.endpoint === 'hwTime.motionDays') {
+    return { ...response, outcome: 'ok' as const, data: {
+      bins: [{ start: 4, end: 5, count: 12 }], bounds: { lower: null, upper: null },
+      days: [{ date, equipment: [{ equipmentId: second, count: 12, sumSeconds: 48 }], binCounts: [12] }],
+    } };
+  }
   if (request.endpoint === 'hwTime.runs') {
     const { drillModule, drillMotion } = request.params as { drillModule: string; drillMotion: string };
     return { ...response, data: { points: [
@@ -60,7 +66,7 @@ async function mount() {
     })]),
     listEquipmentFacts: async () => ({ version: 'comparison-fixture', items: [first, second, 'PHOTO0106'].map(equipmentId => ({ equipmentId, room: 'PHOTO', axes: {} })) }),
   });
-  await screen.findByTestId('hw-overview-distribution');
+  await screen.findByTestId('hw-motion-distribution');
   const chart = screen.getByRole('region', { name: 'hw-current' });
   await waitFor(() => expect([...engine.handlers.keys()].some(element => chart.contains(element))).toBe(true));
   return chart;
@@ -143,8 +149,8 @@ it('offers address recovery for malformed workbench keys before issuing analysis
 
 it('opens from the selected bar in two actions and reuses the fleet query when the source mark changes', async () => {
   const chart = await mount();
-  const original = screen.getByTestId('hw-overview-distribution');
-  const originalRequests = requests.filter(request => request.endpoint === 'hwTime.distribution');
+  const original = screen.getByTestId('hw-motion-distribution');
+  const originalRequests = requests.filter(request => request.endpoint === 'hwTime.motionDays');
   expect(runs()).toHaveLength(0);
   gesture(chart, 'click', `${first} · PM1`);
   const next = within(chart).getByRole('group', { name: '다음 분석' });
@@ -167,8 +173,8 @@ it('opens from the selected bar in two actions and reuses the fleet query when t
   await settle();
   expect(runs()).toHaveLength(1);
   expect(screen.getByTestId('hw-equipment-comparison')).toBe(panel);
-  expect(screen.getByTestId('hw-overview-distribution')).toBe(original);
-  expect(requests.filter(request => request.endpoint === 'hwTime.distribution')).toEqual(originalRequests);
+  expect(screen.getByTestId('hw-motion-distribution')).toBe(original);
+  expect(requests.filter(request => request.endpoint === 'hwTime.motionDays')).toEqual(originalRequests);
   expect(new URLSearchParams(location.search).get('motionEquipment')).toBe(second);
 });
 

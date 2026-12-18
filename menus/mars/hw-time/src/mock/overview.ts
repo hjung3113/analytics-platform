@@ -84,6 +84,7 @@ function sortRunRows(rows: HwTimeRunRow[], sorting: PageSort[]): HwTimeRunRow[] 
       if (typeof av === 'number' && typeof bv === 'number' && av !== bv) return (av < bv ? -1 : 1) * (s.desc ? -1 : 1);
       if (typeof av === 'string' && typeof bv === 'string' && av !== bv) return (av < bv ? -1 : 1) * (s.desc ? -1 : 1);
     }
+    if (a.at !== b.at) return a.at < b.at ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 }

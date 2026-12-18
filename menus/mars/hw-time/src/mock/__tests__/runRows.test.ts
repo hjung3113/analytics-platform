@@ -103,6 +103,18 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect(seen.every(row => few.includes(row.equipmentId))).toBe(true);
   });
 
+  it('reads in run time order by default and inside one equipment', async () => {
+    const order = (list: HwTimeRunRow[]) => list.map(row => `${row.at} ${row.id}`);
+    const unsorted = order(await walk({ ...drill, motionEquipment: few }));
+    expect(unsorted).toEqual([...unsorted].sort());
+    const byEquipment = await walk({ ...drill, motionEquipment: few }, [{ id: 'equipmentId', desc: true }]);
+    expect([...new Set(byEquipment.map(row => row.equipmentId))]).toEqual([...few].sort().reverse());
+    for (const id of few) {
+      const own = order(byEquipment.filter(row => row.equipmentId === id));
+      expect(own).toEqual([...own].sort());
+    }
+  });
+
   it('sorts by seconds and keeps runs inside the requested day range', async () => {
     const seen = await walk({ ...drill, fromDate: '2026-09-25', toDate: '2026-09-25' }, [{ id: 'seconds', desc: true }]);
     expect(seen.map(row => row.seconds)).toEqual(seen.map(row => row.seconds).sort((a, b) => b - a));

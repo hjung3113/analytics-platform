@@ -37,7 +37,7 @@ describe('stepped workspace adapter request boundary', () => {
   it.each([
     ['&moduleType=PM&drillMotion=Pump', ['hwTime.matrix']],
     ['&moduleType=PM&drillMotion=Pump&drillModule=PM1', ['hwTime.matrix', 'hwTime.motionDays', 'hwTime.runs']],
-    ['&moduleType=PM&drillMotion=Pump&trend=PM2/Pump', ['hwTime.matrix', 'hwTime.runs']],
+    ['&moduleType=PM&drillMotion=Pump&trend=PM2/Pump', ['hwTime.matrix', 'hwTime.motionDays', 'hwTime.runs']],
   ])('deep link %s reads only displayed data', async (search, expected) => {
     await renderOverview(search); await settle();
     expect(requests.map(request => request.endpoint).sort()).toEqual(['hwTime.hierarchy', ...expected].sort());
