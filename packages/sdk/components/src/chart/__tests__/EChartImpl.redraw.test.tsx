@@ -12,7 +12,7 @@ import EChartImpl from '../EChartImpl';
 import { EChart } from '../EChart';
 import { echartImageBlob } from '../chartImageCopy';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
-import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
+import { InWorkspacePanelProvider, WorkspacePanelMaximizedContext, WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 
 echarts.use([BarChart, BrushComponent, DataZoomComponent, GridComponent, TooltipComponent, SVGRenderer]);
 
@@ -155,6 +155,67 @@ afterEach(() => {
 });
 
 describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
+  it.each([[true, 1114, 626], [false, 249, 323]])('fits a stable chart in the observer delivery when maximized becomes %s', async (maximized, width, height) => {
+    const option = barOption([1, 2, 3, 4]);
+    const ui = (expanded: boolean) => <WorkspacePanelMaximizedContext.Provider value={expanded}>
+      <EChartImpl option={option} ariaLabel="stable chart" />
+    </WorkspacePanelMaximizedContext.Provider>;
+    const view = render(ui(!maximized));
+    const chart = state.charts[0]!;
+    await flushFrames();
+    resetCounts(chart);
+
+    view.rerender(ui(maximized));
+    fireResize(width, height);
+    expect([chart.getWidth(), chart.getHeight()]).toEqual([width, height]);
+    expect(redrawCount(chart)).toBe(1);
+    await flushFrames();
+    expect(redrawCount(chart)).toBe(1);
+  });
+
+  it('fits promptly on maximize and still applies the option for the measured width', async () => {
+    function ResizingChart() {
+      const [width, setWidth] = useState(282);
+      const option = barOption([1, 2, 3, 4], { xAxis: { type: 'category', data: CATEGORIES, axisLabel: { width } } });
+      return <EChartImpl option={option} ariaLabel="responsive chart" onMeasureWidth={setWidth} />;
+    }
+    const ui = (maximized: boolean) => <WorkspacePanelMaximizedContext.Provider value={maximized}>
+      <ResizingChart />
+    </WorkspacePanelMaximizedContext.Provider>;
+    const view = render(ui(false));
+    const chart = state.charts[0]!;
+    await flushFrames();
+    resetCounts(chart);
+    view.rerender(ui(true));
+
+    act(() => {
+      fireResize(1114, 626);
+      expect([chart.getWidth(), chart.getHeight()]).toEqual([1114, 626]);
+    });
+    await flushFrames();
+    expect((chart.getOption().xAxis as { axisLabel: { width: number } }[])[0]?.axisLabel.width).toBe(1114);
+    expect(state.counts.get(chart)?.resize).toBe(1);
+  });
+
+  it('fits the committed panel height without waiting for another observer delivery', async () => {
+    const option = barOption([1, 2, 3, 4]);
+    const ui = (height: number) => <InWorkspacePanelProvider value>
+      <EChartImpl option={option} height={height} ariaLabel="fill chart" />
+    </InWorkspacePanelProvider>;
+    const view = render(ui(240));
+    const chart = state.charts[0]!;
+    await flushFrames();
+    resetCounts(chart);
+    vi.spyOn(chart.getDom(), 'clientWidth', 'get').mockReturnValue(282);
+    vi.spyOn(chart.getDom(), 'clientHeight', 'get').mockReturnValue(626);
+
+    view.rerender(ui(626));
+    expect(chart.getHeight()).toBe(626);
+    fireResize(282, 626);
+    await flushFrames();
+    expect(redrawCount(chart)).toBe(1);
+  });
+
   it('merges ResizeObserver resize and the following option update into 1 redraw and skips unset brush release', async () => {
     function ResizingChart() {
       const [width, setWidth] = useState(282);

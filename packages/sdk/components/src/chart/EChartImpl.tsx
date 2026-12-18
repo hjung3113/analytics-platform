@@ -7,7 +7,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
-import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { useInWorkspacePanel, WorkspacePanelMaximizedContext, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -523,6 +523,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
   const visible = useContext(WorkspacePanelVisibleContext);
+  const inWorkspace = useInWorkspacePanel();
+  const maximized = useContext(WorkspacePanelMaximizedContext);
+  const currentMaximized = useRef(maximized);
+  const measuredMaximized = useRef(maximized);
+  useLayoutEffect(() => { currentMaximized.current = maximized; }, [maximized]);
   const heatmapGrid = useContext(HeatmapGridContext);
   useLayoutEffect(() => {
     if (axisViewport === null || !visible) columnAxis.current?.clear();
@@ -701,6 +706,18 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!visible) cancelOptionFrame();
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
+  useLayoutEffect(() => {
+    const instance = chart.current?.instance;
+    const node = el.current;
+    if (!inWorkspace || !instance || !node || !latest.current.visible) return;
+    // Fill height can commit after the workspace's width change. Resize in the same React commit without forcing
+    // ancestor layout updates inside ResizeObserver. Width changes still go through its option-measurement path.
+    const { clientWidth: width, clientHeight: height } = node;
+    if (width <= 0 || height <= 0 || width !== instance.getWidth() || height === instance.getHeight()) return;
+    pendingSize.current = { width, height };
+    latest.current.draw();
+  }, [height, inWorkspace]);
+
   useEffect(() => {
     const node = el.current;
     const stage = frame.current;
@@ -774,6 +791,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         return;
       }
       pendingResizeNotify.current = true;
+      if (current.visible && currentMaximized.current !== measuredMaximized.current) {
+        measuredMaximized.current = currentMaximized.current;
+        // Resize the canvas now, but leave width-dependent React updates batched so the observer does not reflow ancestors.
+        current.draw();
+        return;
+      }
       if (current.visible && resizeFrame === null) {
         // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
