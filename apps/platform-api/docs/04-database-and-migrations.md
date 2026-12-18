@@ -134,6 +134,30 @@ role names byte for byte; this document names a role by its final name whenever 
   `postgres://postgres:<pw>@localhost:5449/postgres` with no query string on an empty cluster and otherwise stops
   the suite before any mutation; stages run only after their predecessor passed.
 
+### Test database reset authorization (#4382)
+
+The integration bootstrap (`src/test-support/global-setup.ts`) truncates every product table and re-seeds (#205). Every entry point must first be authorized for one disposable target: a direct `vitest run` or `vitest` (CLI, IDE, `pnpm test:watch`), `pnpm --filter @ap/platform-api test:integration <paths>`, and the reset helper `resetDatabase` itself.
+
+- **Grant (run-scoped, two variables).** `TEST_DB_ALLOW_RESET=1` and `TEST_DB_RESET_TARGET=<host>:<port>/<database>`. The effective host, port and database of both `DATABASE_URL` and `DATABASE_URL_MIGRATE` must equal it. Distinct roles are expected. A reused or overridden URL fails closed. What counts as effective:
+  - A URL without a port is resolved, not refused: `PGPORT` when set, else 5432. The run passes only when that resolved host, port and database equal the grant, so `localhost/platform` plus `PGPORT=5434` is the development database and is refused as such.
+  - Query overrides of host, port, user or database (`?host=`, `?port=`, …) and ambiguous URLs (host lists, an `@` in the query, unparsable) are refused rather than guessed.
+- **Where the grant comes from.** `ops/platform-api/conductor/scripts/verify-db.sh create` generates it for the issue database it just created and writes it into that `env.verify.<issue>`; `ops/platform-api/scripts/ci/gate.sh integration` writes it for the database it created. The template `env.verify.template` (`verify-db.sh up`) gets no grant, and a grant or dev override found in the ordinary `ops/platform-api/.env` is dropped from every generated file. For any other env file export both for that run only. Never add them to `ops/platform-api/.env` or `.env.example`.
+- **Running against the generated issue DB.** One-shot, from the repository root, with the absolute env file:
+  ```sh
+  PLATFORM_API_ENV_FILE=<wave scratch>/env.verify.<issue> pnpm --filter @ap/platform-api test:integration src/modules/voc
+  ```
+  The wrapper loads the file, checks the grant and runs `vitest run` with the paths after it. Direct `vitest`, IDE runners and `test:watch` do not read the file: load the same scoped environment into the process that starts them, once per shell or run configuration.
+  ```sh
+  set -a; . <wave scratch>/env.verify.<issue>; set +a
+  pnpm --filter @ap/platform-api exec vitest run src/modules/voc   # or: pnpm --filter @ap/platform-api test:watch
+  ```
+  For an IDE, put the variables of that file into the run configuration's environment for the session and remove them afterwards. A later run in the same shell against another env file must not keep these variables.
+- **Without a grant.** No database variables at all: silent, DB-free (the root backend unit command). A full or partial database environment without a grant: the run fails before reset, seed or any DB-enabled suite, including on every watch rerun. Diagnostics name variables and target parts, never a URL or password.
+- **`TEST_DB_NO_RESET=1`** skips only the reset of an authorized target (suites still write). It is never an authorization.
+- **Development database (port 5434).** Refused unless `PLATFORM_API_ALLOW_DEV_DB=1` is set as well, and that override only covers `localhost` or `127.0.0.1`, port 5434, database `platform`. Mismatch, production and partial environments stay refused with it. Off port 5434 the override is ignored.
+- **What the reset touches.** One `truncate … restart identity cascade` over every base table that direct selection finds outside the preserved schemas (`pg_catalog`, `information_schema`, `drizzle`, `pgboss`) and the preserved table `voc.reporter_facing_status_transitions`. The preserve list only removes those names from the selection; `CASCADE` then follows foreign keys, so a preserved table in an arbitrary schema that references a truncated table is emptied too. Only the `drizzle` and `pgboss` schemas and `voc.reporter_facing_status_transitions` are known to survive in the product schema.
+- **Recovery.** Nothing in the database undoes a truncate. If a run reached data that mattered, follow [backup and restore](../../../ops/platform-api/docs/release/backup-restore-upgrade.md#open-items): recover into an isolated destination to a point before the truncate with point-in-time recovery if the operator's installation has it (not part of this repository's procedure), otherwise from the newest backup under `BACKUP_ROOT`, and only then restore in place.
+
 ### Local developer database recreation (explicit opt-in; nothing here runs automatically)
 
 An existing local volume (for example the development database on port 5434) still holds database `feedbackops`

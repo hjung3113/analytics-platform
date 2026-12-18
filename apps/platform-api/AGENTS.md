@@ -30,6 +30,8 @@ Layer boundaries live in `docs/agents/feature-implementation.md` → Implementat
 
 ## Verification
 
+- A reset, seed or DB-enabled suite needs a run-scoped grant: `TEST_DB_ALLOW_RESET=1` and `TEST_DB_RESET_TARGET=<host>:<port>/<database>` equal to the effective target of both URLs. The generated issue DB env file carries it. A direct `vitest run`, an IDE or `test:watch` session and the wrapper without it are refused before any write; `TEST_DB_NO_RESET=1` only skips the reset of an authorized target. Direct, IDE and watch workflow, the dev-database override and recovery: [04-database-and-migrations.md](docs/04-database-and-migrations.md) → Test database reset authorization.
+
 - Narrow test non-null assertions with `src/test-support/defined.ts`.
 - Cover, when touched: permission policy, entity-link side effects, API error codes, validation paths, audit events, transaction behavior. Never rely on frontend checks as the source of authorization truth.
 

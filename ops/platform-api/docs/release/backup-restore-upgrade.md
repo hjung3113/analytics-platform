@@ -252,3 +252,7 @@ appears in the feature pickers (system scope selector, survey and cluster creati
 - Off-host copy, encryption of the copy and alerting on a failed cron run are the operator's. A cron run refused by the
   maintenance lock exits 3 and mails like any failure; the log holds the holder's pid and the lock path.
 - Backup while the backend runs (online) is not supported; the stop window is the price of a consistent pair.
+
+**Truncated by a test run.** The platform-api integration bootstrap truncates every product table of its target and refuses any target without a run-scoped grant; the workflow, the dev-database override and what the truncate touches are in `apps/platform-api/docs/04-database-and-migrations.md` → Test database reset authorization. Stop the backend first so the truncated state is not written on further. Nothing in the database undoes a truncate. In order of preference:
+1. Point-in-time recovery to a moment before the truncate, **into an isolated destination**, if the installation has it (WAL archiving run by the operator; this procedure does not set it up, see Not covered above).
+2. Otherwise the newest backup under `BACKUP_ROOT`: restore into an isolated project first to check the timestamp, then with the production procedure. Everything after that backup time is lost, including token revocations (Reconcile access before traffic).

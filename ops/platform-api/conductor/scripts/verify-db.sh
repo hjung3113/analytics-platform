@@ -78,23 +78,44 @@ assert_container_port() {
   [[ " $bindings " == *" $DB_PORT "* ]] || fail "existing $CONTAINER is not mapped to required port $DB_PORT" 2
 }
 
+# The two grant lines for one freshly created issue database (#4382, scripts/db/test-db-guard.mjs). Generated
+# through the shared CLI, resolved from this script so neither the invocation directory nor VERIFY_DB_ROOT
+# moves it. On failure its own text is printed: it names the problem, never a connection string.
+issue_db_grant() {
+  local guard="$SCRIPT_DIR/../../scripts/db/test-db-guard.mjs" lines
+  [[ -f "$guard" ]] || fail "missing $guard; cannot authorize $1 for a test reset" 2
+  if ! lines=$(node "$guard" grant "$DB_HOST" "$DB_PORT" "$1" 2>&1); then
+    fail "could not generate the reset grant for $1 on $DB_HOST:$DB_PORT; no database was created (test-db-guard.mjs: ${lines:-no diagnosis})" 2
+  fi
+  [[ -n "$lines" ]] || fail "test-db-guard.mjs grant printed nothing for $1; no database was created" 2
+  printf '%s\n' "$lines"
+}
+
+# $3 is the grant from issue_db_grant, only for a database create_db just created. The template written by `up`
+# gets none: it is never a reset target. The source .env may carry a copied or stale grant or dev override
+# (a developer's own run); those lines are dropped so they can never authorize the generated file.
 write_env_file() {
-  local suffix=$1 db=$2 destination
+  local suffix=$1 db=$2 grant_lines=${3:-} destination
   destination=$WAVE_STATE/env.verify.$suffix
   [[ -f "$ROOT/$FEATURE_OPS/.env" ]] || fail "$FEATURE_OPS/.env is required to generate $destination" 2
-  python3 - "$ROOT/$FEATURE_OPS/.env" "$destination" "$db" "$DB_HOST" "$DB_PORT" <<'PY'
+  python3 - "$ROOT/$FEATURE_OPS/.env" "$destination" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines" <<'PY'
 import pathlib
 import re
 import sys
 
-source, destination, database, host, port = sys.argv[1:]
+source, destination, database, host, port, grant = sys.argv[1:]
 lines = pathlib.Path(source).read_text(encoding="utf-8").splitlines()
-key_line = re.compile(r"^\s*(?:export\s+)?DATABASE_URL(?:_MIGRATE)?\s*=")
+key_line = re.compile(
+    r"^\s*(?:export\s+)?(?:DATABASE_URL(?:_MIGRATE)?|TEST_DB_ALLOW_RESET|TEST_DB_RESET_TARGET|PLATFORM_API_ALLOW_DEV_DB)\s*="
+)
 kept = [line for line in lines if not key_line.match(line)]
 kept.extend([
     f"DATABASE_URL=postgres://platform_app:platform_app@{host}:{port}/{database}",
     f"DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@{host}:{port}/{database}",
 ])
+# The env file names one throwaway database on the shared verify container: it authorizes its own target
+# (#4382, scripts/db/test-db-guard.mjs). The wrapper and the bootstrap check the grant again.
+kept.extend(line for line in grant.splitlines() if line)
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(kept) + "\n", encoding="utf-8")
@@ -275,9 +296,13 @@ create_db() {
   local owner
   owner=$(db_owner "$DB_NAME") || fail "could not inspect database $DB_NAME" 1
   [[ -z "$owner" ]] || fail "database already exists: $DB_NAME" 1
+  # Before CREATE DATABASE: a target that cannot be authorized must not leave a database behind to drop.
+  local grant_lines
+  # fail() exits the command substitution only, so its exit code ends create here.
+  grant_lines=$(issue_db_grant "$DB_NAME") || exit $?
   PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
     -c "CREATE DATABASE \"$DB_NAME\" TEMPLATE platform OWNER platform_migrate" || fail "could not create $DB_NAME from template" 1
-  write_env_file "$suffix" "$DB_NAME"
+  write_env_file "$suffix" "$DB_NAME" "$grant_lines"
   local env_file=$WAVE_STATE/env.verify.$suffix
   run_migration "$migration_root" "$env_file" "migration for $DB_NAME" "\"$SCRIPT_DIR/verify-db.sh\" drop \"$suffix\""
   verify_migration_ledger "$migration_root" "$env_file" "$suffix"

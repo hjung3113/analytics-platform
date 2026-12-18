@@ -17,8 +17,14 @@
 // Runs as the migrate role: `platform_app` deliberately has no DELETE on
 // `core.audit_log` (FO ADR-0008/0019), so it cannot clear the table that causes
 // the FK abort in the first place.
+//
+// Boundary of the policy in `test-db-guard.ts` (#4382): the reset authorizes the environment itself before it
+// opens a connection, whatever caller reached it, and only truncates the database the grant named as
+// DATABASE_URL_MIGRATE. The grant covers the truncate CASCADE below as a whole, including rows in tables that
+// reference a truncated one; only PRESERVED_SCHEMAS and PRESERVED_TABLES stay untouched.
 
 import { createDb } from '../db/client.js';
+import { authorizeTestDbReset, TestDbRefusedError } from './test-db-guard.js';
 
 // `drizzle` holds the applied-migration ledger. Truncating it would make
 // drizzle-kit replay every migration against a schema that already has them.
@@ -47,6 +53,21 @@ export interface ResetResult {
 }
 
 export async function resetDatabase(migrateUrl: string): Promise<ResetResult> {
+  // `unit` (no database variable) is silent for the bootstrap, but not here: an empty or inherited URL would
+  // let pg fall back to PG* defaults, so the reset needs a target the grant actually named.
+  const verdict = await authorizeTestDbReset();
+  if (verdict.mode !== 'authorized') {
+    throw new TestDbRefusedError(
+      'not-authorized',
+      'Refusing to reset: no database is authorized for this run.',
+    );
+  }
+  if (migrateUrl !== (process.env.DATABASE_URL_MIGRATE ?? '')) {
+    throw new Error(
+      'Refusing to reset: the URL given to resetDatabase is not the DATABASE_URL_MIGRATE the run was authorized for.',
+    );
+  }
+
   const handle = createDb(migrateUrl);
   try {
     const { rows } = await handle.pool.query<{ qualified: string }>(

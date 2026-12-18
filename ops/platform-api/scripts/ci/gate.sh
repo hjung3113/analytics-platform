@@ -68,6 +68,7 @@ stage_static_extra() {
   step node "$FEATURE_OPS/edge/nginx.test.mjs"
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
+  step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
   step node --test "$FEATURE_OPS/scripts/backup/backup.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/preview-fixtures.test.mjs"
   step node apps/platform-e2e/tests-real/database-safety.test.ts
@@ -140,6 +141,9 @@ stage_integration() {
   {
     echo "DATABASE_URL=postgres://platform_app:platform_app@$host:$port/platform"
     echo "DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@$host:$port/platform"
+    # This stage created the server's `platform` database from init.sql for this run alone: it authorizes its
+    # own target (#4382, scripts/db/test-db-guard.mjs). The wrapper and the bootstrap check the grant again.
+    node "$FEATURE_OPS/scripts/db/test-db-guard.mjs" grant "$host" "$port" platform
   } >> "$env_file"
 
   # Fresh provisioning: init.sql created the replay roles and database `platform`; the cutover replays
