@@ -368,12 +368,33 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(review).not.toContainText('승인본 → 신청본');
     await expect(review.getByText('현재 화면: 신청본', { exact: true })).toBeVisible();
     const proposal = reviewScreen(adminPage);
-    const period = proposal.getByRole('button', { name: '기간 2026-09-25 → 09-27 (2일)', exact: true });
-    await expect(period).toBeVisible();
-    await expect(period).toBeDisabled();
-    const photo = proposal.getByRole('button', { name: PHOTO_CHIP, exact: true });
-    await expect(photo).toBeVisible();
-    await expect(photo).toBeDisabled();
+    const lane = proposal.locator('[data-context-chip-lane]');
+    const period = lane.getByRole('button', { name: '기간 2026-09-25 → 2026-09-27 (2일)', exact: true });
+    const inlinePhoto = lane.getByRole('button', { name: PHOTO_CHIP, exact: true });
+    const overflow = lane.getByRole('button', { name: /^조건 \d+개 더 보기$/ });
+    const disclosure = adminPage.getByRole('dialog', { name: '나머지 조건', exact: true });
+    const openPhotoDisclosure = async () => {
+      await expect(period).toBeVisible();
+      await expect(period).toBeDisabled();
+      await expect(overflow).toBeVisible();
+      await expect(overflow).toBeEnabled();
+      await expect(inlinePhoto).toHaveCount(0);
+      await overflow.press('Enter');
+      await expect(disclosure).toBeVisible();
+      await expect(disclosure.getByRole('button')).toHaveCount(0);
+      await expect(disclosure.getByRole('link')).toHaveCount(0);
+      const photo = disclosure.getByRole('listitem').getByRole('group', { name: PHOTO_CHIP, exact: true });
+      await expect(photo).toBeVisible();
+      await expect(photo.getByText('공정', { exact: true })).toBeVisible();
+      await expect(photo.getByText('PHOTO', { exact: true })).toBeVisible();
+    };
+    const captureInlinePhoto = async (tag: string) => {
+      await expect(inlinePhoto).toBeVisible();
+      await expect(inlinePhoto).toBeDisabled();
+      await evidence(adminPage, testInfo, tag);
+    };
+    // Use the same width as A2's all-conditions focus check, without changing the default desktop.
+    const wideReviewWidth = 2560;
     const metadata = adminPage.getByRole('complementary', { name: '승인 검토' });
     await expect(metadata.getByText('승인 후 공개 대상', { exact: true })).toBeVisible();
     await expect(metadata.getByText('공식', { exact: true })).toBeVisible();
@@ -381,6 +402,27 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(metadata.getByRole('heading', { name: '신청 내용' })).toBeVisible();
     await expect(metadata.getByRole('heading', { name: '이전 승인본과 차이' })).toHaveCount(0);
     await captureCycleCopy(adminPage, testInfo, '2765-after-first-request', proposal, '일');
+    await test.step('첫 신청의 공정 PHOTO를 펼친 목록과 넓은 화면에서 읽기 전용으로 확인한다 (#4386)', async () => {
+      const viewport = adminPage.viewportSize()!;
+      const state = await savedReviewState(adminPage);
+      await openPhotoDisclosure();
+      await expect(disclosure).toBeFocused();
+      await expect(disclosure).toHaveCSS('opacity', '1');
+      await evidence(adminPage, testInfo, '4386-first-request-overflow-1440');
+      await adminPage.keyboard.press('Escape');
+      await expect(disclosure).toBeHidden();
+      await expect(overflow).toBeFocused();
+      try {
+        await adminPage.setViewportSize({ ...viewport, width: wideReviewWidth });
+        await expect(overflow).toHaveCount(0);
+        await captureInlinePhoto('4386-first-request-inline-photo-2560');
+      } finally {
+        await adminPage.setViewportSize(viewport);
+      }
+      await expect(overflow).toBeVisible();
+      await expect(adminPage).toHaveURL(before);
+      expect(await savedReviewState(adminPage)).toEqual(state);
+    });
     await review.getByRole('button', { name: '승인', exact: true }).click();
     await expect(review).toHaveCount(0);
     await expectAppliedChip(adminPage, '집계 주');
@@ -427,10 +469,6 @@ test.describe('06 §21 저장된 뷰', () => {
     const toggle = adminPage.getByRole('button', { name: '승인본 화면 보기' });
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await captureCycleCopy(adminPage, testInfo, '2765-after-proposal', proposal, '주');
-    const lane = proposal.locator('[data-context-chip-lane]');
-    const overflow = lane.getByRole('button', { name: /^조건 \d+개 더 보기$/ });
-    const disclosure = adminPage.getByRole('dialog', { name: '나머지 조건' });
-    const inlinePhoto = lane.getByRole('button', { name: PHOTO_CHIP, exact: true });
     await test.step('검토 도구 모음 아래에서 제목과 문맥에 접근할 수 있다 (#3258 A1)', async () => {
       const heading = proposal.getByRole('heading', { name: '사이클타임 상세', exact: true });
       await expect(heading).toBeVisible();
@@ -452,9 +490,7 @@ test.describe('06 §21 저장된 뷰', () => {
       const count = Number((await overflow.innerText()).slice(1));
       const expected = (await lane.locator('[data-context-chip-measure] > span').filter({ hasNotText: /^\+0+$/ }).allTextContents()).slice(-count);
       const state = await savedReviewState(adminPage);
-      await expect(overflow).toBeEnabled();
-      await overflow.press('Enter');
-      await expect(disclosure).toBeVisible();
+      await openPhotoDisclosure();
       const rows = disclosure.getByRole('listitem');
       await expect(rows).toHaveCount(count);
       await expect(rows.getByRole('group')).toHaveCount(count);
@@ -462,8 +498,6 @@ test.describe('06 §21 저장된 뷰', () => {
       for (const [index, label] of expected.entries()) {
         await expect(rows.nth(index).getByRole('group', { name: label, exact: true })).toBeVisible();
       }
-      await expect(disclosure.getByRole('button')).toHaveCount(0);
-      await expect(disclosure.getByRole('link')).toHaveCount(0);
       await expect(disclosure).toHaveCSS('opacity', '1');
       await evidence(adminPage, testInfo, '3258-overflow');
       await adminPage.keyboard.press('Escape');
@@ -511,43 +545,18 @@ test.describe('06 §21 저장된 뷰', () => {
             await overflow.press('Enter');
             await expect(disclosure).toBeFocused();
           }
-          await adminPage.setViewportSize({ ...viewport, width: 2560 });
-          await expect(overflow).toHaveCount(0);
-          await expect.soft(adminPage.getByRole('main')).toBeFocused({ timeout: 2_000 });
-          await adminPage.setViewportSize(viewport);
+          try {
+            await adminPage.setViewportSize({ ...viewport, width: wideReviewWidth });
+            await expect(overflow).toHaveCount(0);
+            await expect.soft(adminPage.getByRole('main')).toBeFocused({ timeout: 2_000 });
+            if (focusDisclosure) await captureInlinePhoto('4386-edited-proposal-inline-photo-2560');
+          } finally {
+            await adminPage.setViewportSize(viewport);
+          }
           await expect(overflow).toBeVisible();
         }
       });
 
-      await expect(inlinePhoto).toBeVisible();
-      await expect(inlinePhoto).toBeDisabled();
-      await expect(adminPage).toHaveURL(comparisonAddress);
-      expect(await savedReviewState(adminPage)).toEqual(state);
-    });
-    await test.step('좁은 검토 화면에서도 공정 PHOTO를 읽기 전용으로 확인한다 (#4386)', async () => {
-      const viewport = adminPage.viewportSize()!;
-      const state = await savedReviewState(adminPage);
-      try {
-        await adminPage.setViewportSize({ ...viewport, width: 1280 });
-        await expect(inlinePhoto).toHaveCount(0);
-        await expect(overflow).toBeEnabled();
-        await overflow.press('Enter');
-        await expect(disclosure).toBeVisible();
-        await expect(disclosure.getByRole('button')).toHaveCount(0);
-        await expect(disclosure.getByRole('link')).toHaveCount(0);
-        const photo = disclosure.getByRole('listitem').getByRole('group', { name: PHOTO_CHIP, exact: true });
-        await expect(photo).toBeVisible();
-        await expect(photo.getByText('공정', { exact: true })).toBeVisible();
-        await expect(photo.getByText('PHOTO', { exact: true })).toBeVisible();
-        await expect(disclosure).toBeFocused();
-        await adminPage.keyboard.press('Escape');
-        await expect(disclosure).toBeHidden();
-        await expect(overflow).toBeFocused();
-      } finally {
-        await adminPage.setViewportSize(viewport);
-      }
-      await expect(inlinePhoto).toBeVisible();
-      await expect(inlinePhoto).toBeDisabled();
       await expect(adminPage).toHaveURL(comparisonAddress);
       expect(await savedReviewState(adminPage)).toEqual(state);
     });

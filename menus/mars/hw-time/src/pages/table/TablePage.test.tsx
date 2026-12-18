@@ -213,7 +213,7 @@ describe('HW Time table page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit period' }));
       expect(caption()).toContain(initial);
       fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-      await waitFor(() => expect(caption()).toContain(`${before}2026-01-02 → 01-02 (${nextDays})${after}`));
+      await waitFor(() => expect(caption()).toContain(`${before}2026-01-02 → 2026-01-02 (${nextDays})${after}`));
     });
 
     it('keeps both dates and the day count together while the caption words can wrap', async () => {

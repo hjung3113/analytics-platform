@@ -86,7 +86,7 @@ it('shows the period as one readable range and no ISO interval (#913)', async ()
   mount();
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const group = screen.getByRole('group', { name: '기간' });
-  expect(group).toHaveTextContent('2025-12-31 → 12-31 (1일)');
+  expect(group).toHaveTextContent('2025-12-31 → 2025-12-31 (1일)');
   expect(document.body.textContent).not.toMatch(/\[2026-|\[2025-/);
   fireEvent.click(screen.getByRole('button', { name: '최근 7일' }));
   expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-26 → 2026-01-01 (7일)');
@@ -111,7 +111,7 @@ it('does not count the seeded default period as a change, before or after Revert
   fireEvent.click(screen.getByRole('button', { name: '초안 되돌리기' }));
   expect(screen.queryByText(/미적용 변경/)).toBeNull();
   expect(screen.queryByText(/기간을 선택하세요/)).toBeNull();
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-31 → 12-31 (1일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-31 → 2025-12-31 (1일)');
   // `오늘` moves both ends of the period: still one change (#913 UX-2).
   fireEvent.click(screen.getByRole('button', { name: '오늘' }));
   expect(screen.getByText('미적용 변경 1개 · 공유에서 제외')).toBeTruthy();

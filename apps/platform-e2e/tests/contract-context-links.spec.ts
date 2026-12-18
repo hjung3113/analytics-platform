@@ -31,7 +31,7 @@ test.describe('딥링크 복원 (06 §6.4)', () => {
     await expect(mainHeading(page)).toHaveText('생산성 개요');
     await expectScopeValid(page, 'MEM · 메모리');
     const bar = contextBar(page);
-    await expect(bar.getByRole('button', { name: '기간 2026-09-25 → 09-27 (2일)' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
     await expect(bar.getByRole('button', { name: '공정 PHOTO' })).toBeVisible();
     const grain = bar.getByRole('button', { name: '집계 단위 일별' });
     await expect(grain).toBeVisible();
@@ -71,7 +71,7 @@ test.describe('딥링크 복원 (06 §6.4)', () => {
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM');
     await expect.poll(() => query(page).get('to')).toBe('2026-09-26T00:00:00');
     expect(query(page).get('from')).toBe('2026-09-25T00:00:00');
-    const period = await contextEditor(page, '기간: 2026-09-25 → 09-25 (1일)');
+    const period = await contextEditor(page, '기간: 2026-09-25 → 2026-09-25 (1일)');
     await expect(period.locator).toBeVisible();
     await period.close();
     const preset = await periodPreset(page, '어제');
