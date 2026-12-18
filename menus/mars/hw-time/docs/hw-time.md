@@ -102,6 +102,7 @@
   - 기준 키마다 가장 늦은 사건의 `changes.upper[1]`·`changes.lower[1]`은 같은 요청의 Module·Motion·모집단 판정에 적용한 상·하한(초, 문자열)이다. 해당되는 Motion에 기준이 없으면 `null`이다. 해당되지 않는 Module·Motion 조합에는 사건이 없다.
   - 사건의 `htm`은 선택이다. 있으면 `maker`·`model`·`module`·`motion`은 문자열이고, `ppid`·`recipe`는 각각 문자열, `null` 또는 생략을 허용한다. 해당 행에 Maker · Model · Module · Motion을 보이고 `ppid`·`recipe`의 값이 있으면 각각 `PPID:`·`Recipe:`를 붙인다. 키 없는 응답은 그대로 유효하고 그 행에는 키 줄을 두지 않는다. 화면은 `target.id`를 해석하지 않는다.
   - 합성 데이터: 적용된 모집단에서 Module 타입이 맞는 Maker + Model마다 사건을 낸다. `KR-WALL`(MEM·FDRY)은 UTC+09:00, `CN-XIA`(XIA)는 UTC+08:00으로 변환해 UTC `Z`로 낸다. 현재 사건은 `to − 1초`, 이전 사건은 `max(from, 현재 사건 − 7일)`이다. 1초 구간에는 현재 사건만 내고 이전 기준은 그 사건의 변경 전 값으로 유지한다. Recipe/PPID 분할이 없어(D14) `ppid`·`recipe`는 내지 않는다.
+  - 이유: 조회 기간 안의 기준 변경을 같은 Module·Motion·모집단의 HTM 판정과 대조하기 위해서다(Q6).
   - 제안: `menus/mars/hw-time/src/endpoints.ts` `HwTimeBoundHistoryEvent`, `menus/mars/hw-time/src/mock/newPanels.ts` `history`, `menus/mars/hw-time/src/pages/analysis/NewPanels.tsx` `BoundHistoryPanel` · check: `menus/mars/hw-time/src/mock/newPanels.test.ts`, `menus/mars/hw-time/src/pages/analysis/BoundHistory.capture.test.tsx`
 
 ## 3. 패널 정의
