@@ -1,6 +1,6 @@
 import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBasePathLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
+import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { GlobalContextBar, OpenInBoardAction } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
@@ -42,7 +42,10 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     const settle = async () => {
       try {
         const registry = buildRegistry(options.declarations);
-        return { registry, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
+        const base = options.basePath;
+        const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
+        preloadStartScreen(registry, location);
+        return { registry, location, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
       } catch (error) {
         if (!retired) throw error;
         // The retiring session already owns the next screen. Its late bootstrap failure is obsolete.
@@ -54,7 +57,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     };
     const settled = await settle();
     if (retired || settled === undefined) return;
-    const { registry, outcome } = settled;
+    const { registry, location, outcome } = settled;
     if ('redirect' in outcome) {
       // A redirect leaves the root empty, also when the pending screen already showed.
       if (pendingShown) render(null);
@@ -67,8 +70,6 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     }
     const assembly = outcome;
     options.onAssembly?.(assembly, registry);
-    const base = options.basePath;
-    const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
     render(
       <StrictMode>
         <StartupBoundary onStartupError={options.onStartupError}>
@@ -79,6 +80,12 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
       </StrictMode>,
     );
   }, options.onStartupError);
+}
+
+/** The start screen's code downloads while the session is still being asked for. A failed download is reported by the screen's own render. */
+function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
+  const pathname = location.read()?.split(/[?#]/)[0];
+  if (pathname) void registry.matchRoute(pathname)?.menu.preload?.().catch(() => {});
 }
 
 /**

@@ -19,6 +19,8 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
+import { installChartEngineText } from './chartEngineText';
+import { queueFirstDraw } from './firstDrawQueue';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
@@ -709,6 +711,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!node || !stage) return;
     let instance: ECharts;
     try {
+      installChartEngineText();
       instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
@@ -858,6 +861,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
+    // Only a workspace mounts several charts at once; a chart on its own draws in this effect.
+    if (!ready.current && visible && el.current?.closest('[data-dock-panel]')) return queueFirstDraw(() => draw({ flush: shown }));
     draw({ flush: shown });
   }, [draw, visible]);
 

@@ -161,6 +161,7 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean): boolean 
 // One engine chunk component for every layout (#915): once Dockview has loaded, a newly mounted layout (a board revisit, a workspace on the
 // next page) draws in its first commit instead of suspending again and waiting out React's fallback throttle.
 const engineChunk = lazyChunk(() => import('./DockEngine'));
+export const preloadDockEngine = engineChunk.preload;
 
 /**
  * Controlled dock layout (ADR-0067): the caller owns a `DockNode` tree, the engine renders it and reports what the user did to it.

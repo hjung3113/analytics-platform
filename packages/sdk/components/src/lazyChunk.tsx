@@ -20,6 +20,8 @@ export function lazyChunk<P extends object>(load: () => Promise<{ default: Compo
   );
   let shared = lazy(start);
   return {
+    /** Starts the download before any mount needs it. A failure stays with the mount that later renders the chunk. */
+    preload: (): Promise<void> => start().then(() => {}, () => {}),
     current: (): ComponentType<P> => loaded ?? shared,
     // Another mount's retry may have loaded it meanwhile.
     retry: (): ComponentType<P> => loaded ?? (shared = lazy(start)),

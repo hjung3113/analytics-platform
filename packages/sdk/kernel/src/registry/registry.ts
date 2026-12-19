@@ -16,6 +16,8 @@ export type PageProps = { params: Record<string, string> };
 export type PlatformMenuEntry = MenuMeta & {
   icon: LucideIcon;
   component?: LazyExoticComponent<ComponentType<PageProps>>;
+  /** Downloads the screen's code ahead of its first render. The Host calls it once for the address the app starts on. Code only: no data request. */
+  preload?: () => Promise<unknown>;
   /** Stable support for an auto-Apply Saved View menu, available before its screen mounts. */
   savedViewSupport?: SavedViewSupport;
   /** Transient page keys to drop when applying or previewing a saved view changes Context or drill. */
@@ -48,6 +50,7 @@ export type ModuleMenuEntry = Omit<MenuMeta, 'group' | 'permission' | 'savedView
   permission: ModuleScopedId;
   icon: LucideIcon;
   component?: undefined;
+  preload?: undefined;
   savedViewSupport?: undefined;
   savedViewResetKeys?: undefined;
   moduleScreen: ComponentType<ModuleScreenProps>;
