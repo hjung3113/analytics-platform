@@ -10,7 +10,6 @@
 // voc.analytics_area_id at the moment confirm fires.
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +31,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // VOC with PRIOR values already populated — the user is re-triaging.
 const PRIOR_VOC: VocListItem = {
@@ -53,22 +54,6 @@ const PRIOR_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function renderCapturedToast(container: HTMLElement): HTMLElement | null {
   if (!capturedToastRenderer) return null;
@@ -114,7 +99,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel
@@ -189,7 +174,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
       return jsonResponse({ actors: [] });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel voc={voc} onAct={vi.fn()} onProcessed={onProcessed} />

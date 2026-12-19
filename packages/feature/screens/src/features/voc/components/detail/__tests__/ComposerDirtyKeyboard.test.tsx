@@ -10,11 +10,11 @@
 
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ComposerSection } from '../ComposerSection';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // RichEditor mock: emits onChange on a custom event the test fires directly,
 // simulating keyboard typing (no container click required).
@@ -104,19 +104,11 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 describe('ComposerSection dirty from draft state (REV-2 #6)', () => {
   it('keyboard-only typing (no container click) still triggers DirtyConfirmation', async () => {
     const onCloseRequest = vi.fn();
     render(<ComposerSection voc={BASE_VOC} me={ME_ADMIN} onCloseRequest={onCloseRequest} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     const editor = screen.getByRole('textbox');
@@ -143,7 +135,7 @@ describe('ComposerSection dirty from draft state (REV-2 #6)', () => {
   it('empty draft state allows close without confirmation', async () => {
     const onCloseRequest = vi.fn();
     render(<ComposerSection voc={BASE_VOC} me={ME_ADMIN} onCloseRequest={onCloseRequest} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     const closeBtn = screen.getByRole('button', { name: /닫기/i });

@@ -1,7 +1,5 @@
 import { registerNoticeHost } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import type * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -16,6 +14,7 @@ beforeAll(registerNoticeHost);
 import { useVocDetail } from '../../../../../lib/cross-system/useVocDetail';
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const TRIAGE_VOC: VocListItem = {
   id: 'voc-title-block-test',
@@ -58,17 +57,8 @@ function detailEnvelope(description: unknown): VocDetailEnvelope {
   } as unknown as VocDetailEnvelope;
 }
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
 function renderPanel(voc = TRIAGE_VOC) {
-  const Wrapper = makeWrapper();
+  const Wrapper = makeQueryWrapper();
   return render(
     <Wrapper>
       <TriagePanel voc={voc} />
@@ -190,7 +180,7 @@ describe('TriagePanel Overview and grouped navigation', () => {
   });
 
   it('resets scroll position to top when switching VOC while keeping staged draft across same-VOC updates', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { rerender, container } = render(<Wrapper><TriagePanel voc={TRIAGE_VOC} /></Wrapper>);
     const scrollContainer = container.querySelector('[data-anchor="overview"]')?.parentElement;
     if (!scrollContainer) throw new Error('scroll container missing');

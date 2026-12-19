@@ -3,10 +3,8 @@
 // Covers: successful upload → PATCH body includes attachment_ids[];
 // failed upload → not included; submit disabled while uploading.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // RichEditor stub so the modal mounts headlessly.
@@ -47,6 +45,7 @@ import { useVocEditDescriptionMutation } from '../../../hooks/useVocEditDescript
 import * as attachmentsApi from '../../../../../lib/api/attachments';
 import { ApiError } from '../../../../../lib/api/types';
 import { EditDescriptionModal } from '../EditDescriptionModal';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const VOC = {
   id: 'voc-uuid-1111',
@@ -66,14 +65,6 @@ const ATTACHMENT = {
   uploaded_by_actor_id: '00000000-0000-4000-8000-000000000099',
   created_at: '2026-05-22T10:00:00.000Z',
 };
-
-function wrap() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 const DEFAULT_MUTATION = {
   mutate: vi.fn(),
@@ -134,7 +125,7 @@ describe('<EditDescriptionModal> attachments (C6)', () => {
     } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
 
     const { container } = render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: wrap(),
+      wrapper: makeQueryWrapper(),
     });
 
     await act(async () => {
@@ -173,7 +164,7 @@ describe('<EditDescriptionModal> attachments (C6)', () => {
     } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
 
     const { container } = render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: wrap(),
+      wrapper: makeQueryWrapper(),
     });
 
     await act(async () => {
@@ -215,7 +206,7 @@ describe('<EditDescriptionModal> attachments (C6)', () => {
     it('renders existing attachments[] when opened on a VOC with attachments', () => {
       const vocWithExisting = { ...VOC, attachments: [EXISTING_A] };
       render(<EditDescriptionModal voc={vocWithExisting} open={true} onClose={vi.fn()} />, {
-        wrapper: wrap(),
+        wrapper: makeQueryWrapper(),
       });
       // The existing-attachment list is portaled to the dialog; query the
       // document for the chip.
@@ -237,7 +228,7 @@ describe('<EditDescriptionModal> attachments (C6)', () => {
       const vocWithExisting = { ...VOC, attachments: [EXISTING_A] };
       const { container } = render(
         <EditDescriptionModal voc={vocWithExisting} open={true} onClose={vi.fn()} />,
-        { wrapper: wrap() },
+        { wrapper: makeQueryWrapper() },
       );
 
       await act(async () => {
@@ -275,7 +266,7 @@ describe('<EditDescriptionModal> attachments (C6)', () => {
     );
 
     const { container } = render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: wrap(),
+      wrapper: makeQueryWrapper(),
     });
 
     await act(async () => {

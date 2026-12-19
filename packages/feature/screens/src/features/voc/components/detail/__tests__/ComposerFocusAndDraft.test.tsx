@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { InternalCommentComposer } from '../InternalCommentComposer';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { jsonResponse } from '../../../../../test/json-response';
 
 const ME_ID = '00000000-0000-0000-0000-000000000002';
 
@@ -128,13 +129,6 @@ const CASES: ComposerCase[] = [
     ),
   },
 ];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function installFetch(outcome: 'ok' | 'fail'): void {
   globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {

@@ -58,6 +58,7 @@ import {
   RespondSurveyPage,
   SurveyParticipationPage,
 } from '../../../../test/host-adapters/features/surveys/routes/SurveyParticipationPage';
+import { jsonResponse } from '../../../../test/json-response';
 
 const answerableSurveysFixture = answerableSurveysResponseSchema.parse({
   items: [
@@ -317,13 +318,6 @@ function installFetch(
   });
   vi.stubGlobal('fetch', fetchMock);
   return { requests, fetchMock };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 function renderWithQuery(

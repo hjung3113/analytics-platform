@@ -9,7 +9,7 @@ import { testPersonId, unavailablePerson } from '../../../../test/person-states'
 // C5.4 of slice3 #21.
 // Spec: PLAN-21-SUBCHUNKS.md C5.4 — Combobox click only (NOT inline @-autocomplete)
 
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
@@ -31,16 +31,9 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
 vi.mock('../../../../lib/api/client', () => ({ apiClient: vi.fn() }));
 
 import { MentionPickerButton } from '../MentionPickerButton';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -50,7 +43,7 @@ describe('<MentionPickerButton>', () => {
   });
 
   it('shows the Korean label beside the @ icon and keeps its accessible name', () => {
-    render(<MentionPickerButton onSelect={vi.fn()} />, { wrapper: makeWrapper() });
+    render(<MentionPickerButton onSelect={vi.fn()} />, { wrapper: makeQueryWrapper() });
 
     const trigger = screen.getByRole('button', { name: '@멘션' });
     expect(screen.getByText('멘션')).toBeInTheDocument();
@@ -60,7 +53,7 @@ describe('<MentionPickerButton>', () => {
 
   it('lists workspace actors in the Combobox dropdown', async () => {
     const onSelect = vi.fn();
-    render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeWrapper() });
+    render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeQueryWrapper() });
 
     // Click the @Mention trigger button to open the combobox.
     const triggerBtn = screen.getByRole('button', { name: /@/i });
@@ -73,7 +66,7 @@ describe('<MentionPickerButton>', () => {
 
   it('calls onSelect with actor id when an actor is chosen', async () => {
     const onSelect = vi.fn();
-    render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeWrapper() });
+    render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeQueryWrapper() });
 
     // Open the picker.
     const triggerBtn = screen.getByRole('button', { name: /@/i });
@@ -87,7 +80,7 @@ describe('<MentionPickerButton>', () => {
   });
 
   it('uses the Combobox inset search field and rounded option row styling', async () => {
-    render(<MentionPickerButton onSelect={vi.fn()} />, { wrapper: makeWrapper() });
+    render(<MentionPickerButton onSelect={vi.fn()} />, { wrapper: makeQueryWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: '@멘션' }));
 
@@ -107,7 +100,7 @@ it('keeps mention identity when selecting a fallback label', () => {
   readActors.mockReturnValue({
     actors: [{ id: testPersonId, display_name: testPersonId, email: '', role_level: 'user', actor_type: 'internal_member' }],
   } as ReturnType<typeof useWorkspaceActors>);
-  render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeWrapper() });
+  render(<MentionPickerButton onSelect={onSelect} />, { wrapper: makeQueryWrapper() });
   fireEvent.click(screen.getByRole('button', { name: '@멘션' }));
   const option = screen.queryByRole('option', { name: unavailablePerson });
   if (original) readActors.mockImplementation(original);
@@ -136,7 +129,7 @@ describe('mention popup keyboard and query states', () => {
   function mount(props: Partial<React.ComponentProps<typeof MentionPickerButton>> = {}) {
     const user = userEvent.setup();
     const onSelect = vi.fn();
-    const { rerender } = render(<MentionPickerButton onSelect={onSelect} {...props} />, { wrapper: makeWrapper() });
+    const { rerender } = render(<MentionPickerButton onSelect={onSelect} {...props} />, { wrapper: makeQueryWrapper() });
     const trigger = screen.getByRole('button', { name: '@멘션' });
     return { user, onSelect, trigger, refresh: () => rerender(<MentionPickerButton onSelect={onSelect} {...props} />) };
   }
@@ -230,7 +223,7 @@ describe('mention popup keyboard and query states', () => {
         <MentionPickerButton onSelect={onSelect} />
         <button type="submit">Submit draft</button>
       </form>,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await user.click(screen.getByRole('button', { name: '@멘션' }));
     await user.keyboard('{Enter}missing{ArrowDown}{Enter}');
@@ -281,7 +274,7 @@ describe('mention popup keyboard and query states', () => {
         <MentionPickerButton onSelect={onSelect} />
         <button type="button">Next control</button>
       </>,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     const next = screen.getByRole('button', { name: 'Next control' });
     await user.click(screen.getByRole('button', { name: '@멘션' }));

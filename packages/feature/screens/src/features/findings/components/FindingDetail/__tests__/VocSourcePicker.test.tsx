@@ -7,6 +7,7 @@ import { type ReactElement, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VocSourcePicker } from '../VocSourcePicker';
+import { jsonResponse } from '../../../../../test/json-response';
 
 const MANAGED_SYSTEM_ID = '30000000-0000-0000-0000-000000000003';
 const OTHER_MANAGED_SYSTEM_ID = '30000000-0000-0000-0000-000000000009';
@@ -44,13 +45,6 @@ function makeVoc(
 const VOC_12 = makeVoc(VOC_12_ID, 'VOC-12', '로그인 오류');
 const VOC_13 = makeVoc(VOC_13_ID, 'VOC-13', '결제 화면이 느림');
 const VOCS = [VOC_12, VOC_13];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function resolveBody(entityType: 'voc' | 'finding', id: string, displayId: string): unknown {
   return {

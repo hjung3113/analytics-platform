@@ -6,14 +6,14 @@
 //
 // Prototype ref: screen-voc-create.jsx:512-541 (recommendation title, peer count, card).
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { VocRecommendationsResponse } from '@ap/feature-shared';
 import { ClusterSectionReadOnly } from '../ClusterSectionReadOnly';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const SOURCE_VOC_ID = '00000000-0000-0000-0000-0000000000aa';
 const CANDIDATE_A = '00000000-0000-0000-0000-0000000000b1';
@@ -37,22 +37,6 @@ const ITEM_B = {
   score: 0.78,
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 /** GET returns the queued responses in order (last one repeats); POST is delegated. */
 function mockApi(options: {
   gets: VocRecommendationsResponse[];
@@ -73,7 +57,7 @@ function mockApi(options: {
 }
 
 function renderSection(similarCount = 2) {
-  const Wrapper = makeWrapper();
+  const Wrapper = makeQueryWrapper();
   return render(
     <Wrapper>
       <ClusterSectionReadOnly vocId={SOURCE_VOC_ID} similarCount={similarCount} />

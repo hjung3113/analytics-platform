@@ -19,7 +19,6 @@ import {
   registerNoticeHost,
   undoNoticeRenderer,
 } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -45,6 +44,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── shared fixtures ──────────────────────────────────────────────────────────
 
@@ -70,22 +71,6 @@ const MOCK_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function emptyResponse(status = 200): Response {
   return new Response('', { status });
@@ -207,7 +192,7 @@ describe('TriagePanel — refetch-failure path (REV-4 반복 VOC Y)', () => {
     }) as typeof globalThis.fetch;
 
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { container } = render(
       <Wrapper>
         <TriagePanel
@@ -273,7 +258,7 @@ describe('TriagePanel — refetch-failure path (REV-4 반복 VOC Y)', () => {
     }) as typeof globalThis.fetch;
 
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { container } = render(
       <Wrapper>
         <TriagePanel
@@ -348,7 +333,7 @@ describe('TriagePanel — refetch-failure path (REV-4 반복 VOC Y)', () => {
     }) as typeof globalThis.fetch;
 
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { container } = render(
       <Wrapper>
         <TriagePanel
