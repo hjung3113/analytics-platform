@@ -4,7 +4,7 @@
  * live in their own menu package (docs/integration/platform-packages.md §5); the app concatenates them.
  */
 import {
-  BarChart3, BookOpen, Boxes, ClipboardCheck, ClipboardList, Cpu, Database, ScrollText, Gauge, Inbox, KeyRound, Server, LayoutDashboard, LineChart, ListChecks, ListTodo, Megaphone, Ruler, Settings, ShieldCheck, SlidersHorizontal, Timer, UserRound, Waves, Workflow, CircleGauge,
+  BarChart3, BookOpen, Boxes, GraduationCap, ClipboardCheck, ClipboardList, Cpu, Database, ScrollText, Gauge, Inbox, KeyRound, Server, LayoutDashboard, LineChart, ListChecks, ListTodo, Megaphone, Ruler, Settings, ShieldCheck, SlidersHorizontal, Timer, UserRound, Waves, Workflow, CircleGauge,
   PenTool, Map as MapIcon,
 } from 'lucide-react';
 import type { CreateRegistryInput } from '@ap/app-host';
@@ -46,6 +46,7 @@ import { manifests as logAnalysis } from '@ap/menu-log-analysis';
 import { manifests as topviewStudio } from '@ap/menu-topview-studio';
 import { manifests as topview } from '@ap/menu-topview';
 import { manifests as waferRuns } from '@ap/menu-wafer-runs';
+import { manifests as devGuide } from '@ap/menu-dev-guide';
 // </gen:menu-imports>
 
 /** The menu permissions this app's menus use, on top of the kernel's (ADR-0072). Each menu package spells its own with `menuPermission`; `createRegistry` fails on one missing here. */
@@ -56,6 +57,7 @@ export const GROUPS: GroupDef[] = [
   { id: groupId('improvementItems'), label: { ko: '개선 아이템', en: 'Improvement items' }, icon: ClipboardCheck, space: null, hideLabelWhenSingle: true },
   { id: groupId('noticeVoc'), label: { ko: '소통', en: 'Communication' }, icon: Megaphone, space: null },
   { id: groupId('myActivity'), label: { ko: '내 활동', en: 'My activity' }, icon: UserRound, space: null },
+  { id: groupId('devGuide'), label: { ko: '개발자 교육', en: 'Developer education' }, icon: GraduationCap, space: null },
   { id: groupId('analytics'), label: { ko: '생산성 분석', en: 'Analytics' }, icon: BarChart3, space: spaceId('mars') },
   { id: groupId('equipment'), label: { ko: '설비관리', en: 'Equipment' }, icon: Cpu, space: spaceId('mars') },
   { id: groupId('masterData'), label: { ko: '기준정보관리', en: 'Master Data' }, icon: Database, space: spaceId('mars') },
@@ -159,6 +161,7 @@ export const MENUS: MenuEntry[] = [
   ...topviewStudio,
   ...topview,
   ...waferRuns,
+  ...devGuide,
   // </gen:menu-spreads>
 ];
 

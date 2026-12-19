@@ -30,6 +30,7 @@
     "@ap/menu-clas": "workspace:*",
     "@ap/menu-configuration": "workspace:*",
     "@ap/menu-dashboard": "workspace:*",
+    "@ap/menu-dev-guide": "workspace:*",
     "@ap/menu-equipment": "workspace:*",
     "@ap/menu-feature-admin": "workspace:*",
     "@ap/menu-findings": "workspace:*",

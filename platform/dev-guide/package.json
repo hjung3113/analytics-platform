@@ -1,0 +1,39 @@
+{
+  "name": "@ap/menu-dev-guide",
+  "private": true,
+  "version": "0.1.0",
+  "ap": {
+    "sdk": ">=0.62.0 <0.63.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ap/components": "workspace:*",
+    "@ap/contracts": "workspace:*",
+    "@ap/kernel": "workspace:*",
+    "lucide-react": "^1.89.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@ap/eslint-config": "workspace:*",
+    "@ap/tsconfig": "workspace:*",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^10.16.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
