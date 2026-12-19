@@ -1,5 +1,5 @@
-import { cleanup, render, waitFor } from '@testing-library/react';
-import { useLayoutEffect } from 'react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { Component, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
@@ -8,7 +8,7 @@ import EChartImpl from '../EChartImpl';
 type EChartsModule = typeof EChartsCore;
 
 // The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), resize: vi.fn(), width: 640 }));
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), resize: vi.fn(), width: 640, getDataURL: undefined as (() => string) | undefined }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -17,7 +17,7 @@ vi.mock('echarts/core', async importOriginal => {
     init: vi.fn(() => ({
       setOption: state.setOption,
       getZr: () => ({ flush: vi.fn() }),
-      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
+      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width, getDataURL: state.getDataURL,
     })),
   };
 });
@@ -59,6 +59,55 @@ describe('EChartImpl first draw', () => {
     unmount();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(state.setOption).toHaveBeenCalledOnce();
+  });
+
+  it('draws once, with the newest option, when the option changes while the draw waits', async () => {
+    const view = (title: string) => <div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={{ ...option, title: { text: title } }} ariaLabel="two" /></div>;
+    const { rerender } = render(view('old'));
+    rerender(view('new'));
+    await waitFor(() => expect(state.setOption).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(state.setOption).toHaveBeenCalledTimes(2);
+    expect(state.setOption.mock.calls[1]?.[0].title.text).toBe('new');
+  });
+
+  it('draws a waiting chart first when its image is asked for', () => {
+    const instances: EChartsCore.ECharts[] = [];
+    const image = vi.fn(() => `image after ${state.setOption.mock.calls.length} draws`);
+    state.getDataURL = image;
+    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" onInit={instance => { instances.push(instance); }} /></div>);
+    expect(instances[0]?.getDataURL()).toBe('image after 2 draws');
+    state.getDataURL = undefined;
+  });
+
+  it('reports no size before the first draw', async () => {
+    let notify: (() => void) | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: (entries: unknown[]) => void) {}
+      observe(node: Element) { if (node.getAttribute('aria-label') === 'two') notify = () => { this.callback([{ contentRect: { width: 640, height: 120 } }]); }; }
+      disconnect() {}
+    });
+    const onResize = vi.fn();
+    const onReady = vi.fn();
+    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" onResize={onResize} onReady={onReady} /></div>);
+    notify?.();
+    expect(onReady).not.toHaveBeenCalled();
+    expect(onResize).not.toHaveBeenCalled();
+    await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+    notify?.();
+    expect(onResize).toHaveBeenCalledOnce();
+  });
+
+  it('hands a failure of a waiting draw to the error boundary', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      override state = { failed: false };
+      static getDerivedStateFromError() { return { failed: true }; }
+      override render() { return this.state.failed ? <p>panel failed</p> : this.props.children; }
+    }
+    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><Boundary><EChartImpl option={option} ariaLabel="two" onReady={() => { throw new Error('ready failed'); }} /></Boundary></div>);
+    expect(await screen.findByText('panel failed')).toBeInTheDocument();
+    error.mockRestore();
   });
 });
 

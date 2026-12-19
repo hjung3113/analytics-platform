@@ -4,7 +4,7 @@ import { createBasePathLocation, createBrowserLocation, I18nProvider, type Platf
 import { GlobalContextBar, OpenInBoardAction } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
-import { installStaleChunkNotice } from './stale-chunk-notice';
+import { downloadAhead, installStaleChunkNotice } from './stale-chunk-notice';
 import { StartupBoundary, startOrFail } from './startup-failure';
 import type { HostAssembly, StartAppHostOptions } from './types';
 
@@ -82,10 +82,10 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
   }, options.onStartupError);
 }
 
-/** The start screen's code downloads while the session is still being asked for. A failed download is reported by the screen's own render. */
+/** The start screen's code downloads while the session is still being asked for. Nothing that goes wrong here stops the start: the screen's own load reports it. */
 function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
   const pathname = location.read()?.split(/[?#]/)[0];
-  if (pathname) void registry.matchRoute(pathname)?.menu.preload?.().catch(() => {});
+  if (pathname) void downloadAhead(() => registry.matchRoute(pathname)?.menu.preload?.());
 }
 
 /**

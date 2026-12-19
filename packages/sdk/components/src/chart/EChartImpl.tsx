@@ -566,6 +566,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, []);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
+  const [drawFailure, setDrawFailure] = useState<{ cause: unknown }>();
   const hasAxisHost = axisViewport !== null;
   useLayoutEffect(() => {
     const plot = el.current;
@@ -785,7 +786,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       dockSize = null;
       if (!measure(rect)) return;
       if (!pendingResizeNotify.current) {
-        if (current.visible) current.onResize?.(instance.getWidth());
+        // Before the first draw, onReady will report the size.
+        if (current.visible && ready.current) current.onResize?.(instance.getWidth());
         return;
       }
       if (current.visible && resizeFrame === null) {
@@ -814,7 +816,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     });
     const getDataURL = instance.getDataURL;
     if (getDataURL) instance.getDataURL = function (opts) {
-      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
+      if (catchingUp || (ready.current && latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
         return getDataURL.call(this, opts);
       }
       catchingUp = true;
@@ -862,10 +864,16 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
     // Only a workspace mounts several charts at once; a chart on its own draws in this effect.
-    if (!ready.current && visible && el.current?.closest('[data-dock-panel]')) return queueFirstDraw(() => draw({ flush: shown }));
+    if (!ready.current && visible && el.current?.closest('[data-dock-panel]')) {
+      return queueFirstDraw(() => {
+        // A waiting draw runs outside React, so its failure goes back through a render to reach the panel's error boundary.
+        try { draw({ flush: shown }); } catch (cause) { setDrawFailure({ cause }); }
+      });
+    }
     draw({ flush: shown });
   }, [draw, visible]);
 
+  if (drawFailure) throw drawFailure.cause;
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and
   // CHART_TOOLTIP_FIT's `max-width: 100%` both use the plot size (#3496, #3498). It is positioned on its own: a caller class such as

@@ -173,6 +173,21 @@ describe('startAppHost start screen download', () => {
     await start({ declarations: menus(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/first.js'))) });
     expect(await screen.findByText('menu first')).toBeInTheDocument();
   });
+
+  it('still opens the screen when the menu preload throws at once', async () => {
+    await start({ declarations: menus(() => { throw new Error('menu mistake'); }) });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+  });
+
+  it('shows no new-version notice for a chunk that fails only in the early download', async () => {
+    const failed = () => { window.dispatchEvent(new Event('vite:preloadError', { cancelable: true })); };
+    await start({ declarations: menus(async () => { await Promise.resolve(); failed(); throw new TypeError('Failed to fetch dynamically imported module: /assets/first.js'); }) });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+    expect(document.querySelector('[data-stale-chunk-notice]')).toBeNull();
+    act(failed);
+    expect(document.querySelector('[data-stale-chunk-notice]')).not.toBeNull();
+    removeStaleChunkNotice();
+  });
 });
 
 describe('startAppHost invalidation', () => {

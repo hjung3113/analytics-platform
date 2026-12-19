@@ -16,6 +16,13 @@ function StaleChunkNotice({ onReload }: { onReload: () => void }) {
 }
 
 let uninstall: (() => void) | null = null;
+let quiet = 0;
+
+/** Runs a download made ahead of need. While it runs a failed chunk shows no notice: whatever needs the code loads it again and reports its own failure. */
+export async function downloadAhead(download: () => unknown): Promise<void> {
+  quiet += 1;
+  try { await download(); } catch { /* reported by the load that needs it */ } finally { quiet -= 1; }
+}
 
 /** Drops the installed listeners and the notice (the next `installStaleChunkNotice` does this first, so the handler is installed once). */
 export function removeStaleChunkNotice(): void { uninstall?.(); uninstall = null; }
@@ -39,7 +46,7 @@ export function installStaleChunkNotice(reload: () => void = () => window.locati
     root.render(<StaleChunkNotice onReload={reload} />);
   };
   // Never `preventDefault()` here: Vite then rethrows the original import rejection, which the nearest boundary needs to recognise a chunk failure (a prevented event makes the import resolve to `undefined` and the lazy slot's retry then fails for good).
-  const onPreloadError = () => show();
+  const onPreloadError = () => { if (quiet === 0) show(); };
   const onRejection = (event: Event) => { if (isChunkLoadFailure((event as PromiseRejectionEvent).reason)) show(); };
   window.addEventListener('vite:preloadError', onPreloadError);
   window.addEventListener('unhandledrejection', onRejection);
