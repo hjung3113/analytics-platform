@@ -204,6 +204,24 @@ describe('EChartImpl first draw', () => {
       expect(onReady).toHaveBeenCalledOnce();
     });
 
+    it('a chart that fails while the dock fits its panel reaches the error boundary, and the next chart still draws', () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const onReady = vi.fn();
+      const view = (visible: boolean) => <WorkspacePanelVisibleContext value={visible}><div data-dock-panel="p">
+        <Boundary><EChartImpl option={option} ariaLabel="one" onReady={() => { throw new Error('ready failed'); }} /></Boundary>
+        <EChartImpl option={option} ariaLabel="two" onReady={onReady} />
+      </div></WorkspacePanelVisibleContext>;
+      const { rerender, container } = render(view(false));
+      const panel = container.querySelector('[data-dock-panel]')!;
+      deferDockPanelReveal(panel, true);
+      rerender(view(true));
+      deferDockPanelReveal(panel, false);
+      act(() => { commitDockPanelGeometry([panel]); });
+      expect(screen.getByText('panel failed')).toBeInTheDocument();
+      expect(onReady).toHaveBeenCalledOnce();
+      error.mockRestore();
+    });
+
     it('keeps the turn of waiting charts when the dock fits their panel', () => {
       const { container } = render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" />{two}</div>);
       act(() => { commitDockPanelGeometry([container.querySelector('[data-dock-panel]')!]); });

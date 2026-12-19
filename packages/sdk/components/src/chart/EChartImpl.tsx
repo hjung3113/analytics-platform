@@ -706,6 +706,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
   const cancelFirstDraw = useRef<(() => void) | undefined>(undefined);
+  /** For a draw that runs outside React: a failure goes back through a render to reach the panel's error boundary. */
+  const drawOutsideReact = useCallback((flush: boolean) => {
+    try { latest.current.draw({ flush }); } catch (cause) { setDrawFailure({ cause }); }
+  }, []);
   /** Draws asked for by an effect or a resize go through here. In a workspace, where several charts mount at once, a first draw waits its turn and then draws what is committed by that time. */
   const drawInTurn = useCallback((flush: boolean) => {
     if (!latest.current.visible) return;
@@ -715,10 +719,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       cancelFirstDraw.current = undefined;
       // A panel that shows again has its old size until the dock's fit, which then draws this chart.
       if (dockPanelRevealDeferred(el.current)) return;
-      // This runs outside React, so a failure goes back through a render to reach the panel's error boundary.
-      try { latest.current.draw({ flush }); } catch (cause) { setDrawFailure({ cause }); }
+      drawOutsideReact(flush);
     });
-  }, []);
+  }, [drawOutsideReact]);
 
   useEffect(() => {
     const node = el.current;
@@ -788,7 +791,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         fittingDock.current = false;
         if (resizeFrame !== null) { cancelAnimationFrame(resizeFrame); resizeFrame = null; }
         // A chart still waiting keeps its turn and draws at this size. Any other, such as a tab opened now, draws with the fit.
-        if (!cancelFirstDraw.current) latest.current.draw({ flush: true });
+        if (!cancelFirstDraw.current) drawOutsideReact(true);
       },
     });
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
@@ -866,7 +869,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout, drawInTurn]);
+  }, [cancelOptionFrame, completeLayout, drawInTurn, drawOutsideReact]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {

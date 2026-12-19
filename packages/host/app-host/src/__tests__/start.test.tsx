@@ -235,6 +235,15 @@ describe('startAppHost start screen download', () => {
     expect(notice()).toBeNull();
   });
 
+  it('forgets an early failure that came with no event, so the same error later shows the notice', async () => {
+    const error = chunkError('first');
+    await start({ declarations: menus(() => [Promise.reject(error)]) });
+    await turn();
+    await act(() => failedImport(error).catch(() => {}));
+    await turn();
+    expect(notice()).not.toBeNull();
+  });
+
   it('drops a notice still being decided when the host is taken down', async () => {
     await start({ declarations: menus(() => [new Promise(() => {})]) });
     await failedImport(chunkError('shell')).catch(() => {});

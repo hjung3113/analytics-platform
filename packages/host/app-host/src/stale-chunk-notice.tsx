@@ -17,12 +17,13 @@ function StaleChunkNotice({ onReload }: { onReload: () => void }) {
 
 let uninstall: (() => void) | null = null;
 let ahead = 0;
-const aheadFailures = new Map<unknown, number>();
+const aheadFailures = new Set<{ error: unknown }>();
 
 /**
  * Runs downloads made ahead of need. Their own failures show no notice: whatever needs the code loads it again and reports its own.
  * Vite sends one event per failed import, and imports that wait on the same stylesheet fail with the same error object. So each failed
  * download here accounts for one event with its error; any event beyond that comes from code that is needed now and shows the notice.
+ * The event comes before the rejection, so a failure still unmatched a task later had no event and is dropped.
  */
 export function downloadAhead(start: () => readonly Promise<unknown>[] | undefined): void {
   let downloads: readonly Promise<unknown>[];
@@ -31,7 +32,12 @@ export function downloadAhead(start: () => readonly Promise<unknown>[] | undefin
     ahead += 1;
     void download.then(
       () => { ahead -= 1; },
-      (error: unknown) => { ahead -= 1; aheadFailures.set(error, (aheadFailures.get(error) ?? 0) + 1); },
+      (error: unknown) => {
+        ahead -= 1;
+        const failure = { error };
+        aheadFailures.add(failure);
+        setTimeout(() => { aheadFailures.delete(failure); });
+      },
     );
   }
 }
@@ -64,10 +70,9 @@ export function installStaleChunkNotice(reload: () => void = () => window.locati
     // Vite sends the event before it rejects the import with the same error: look once the rejection has reached `downloadAhead`.
     const error = (event as Event & { payload?: unknown }).payload;
     setTimeout(() => {
-      const left = aheadFailures.get(error) ?? 0;
-      if (left > 1) aheadFailures.set(error, left - 1);
-      else aheadFailures.delete(error);
-      if (left === 0 && !removed) show();
+      const early = [...aheadFailures].find(failure => failure.error === error);
+      if (early) aheadFailures.delete(early);
+      else if (!removed) show();
     });
   };
   const onRejection = (event: Event) => { if (isChunkLoadFailure((event as PromiseRejectionEvent).reason)) show(); };
