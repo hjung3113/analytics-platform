@@ -48,6 +48,6 @@ export const manifests: MenuEntry[] = [
     panels: Object.values(panelDeclarations),
     chartFields: HW_TIME_CHART_FIELDS,
     component: lazy(loadScreen),
-    preload: () => Promise.allSettled([loadScreen(), preloadWorkspaceEngines()]),
+    preload: () => [loadScreen(), ...preloadWorkspaceEngines()],
   },
 ];

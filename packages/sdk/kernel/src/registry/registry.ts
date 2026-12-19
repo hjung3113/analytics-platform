@@ -16,8 +16,8 @@ export type PageProps = { params: Record<string, string> };
 export type PlatformMenuEntry = MenuMeta & {
   icon: LucideIcon;
   component?: LazyExoticComponent<ComponentType<PageProps>>;
-  /** Downloads the screen's code ahead of its first render. The Host calls it once for the address the app starts on. Code only: no data request. The promise settles only when every download has: a failure shows no notice until then. */
-  preload?: () => Promise<unknown>;
+  /** Downloads the screen's code ahead of its first render. The Host calls it once for the address the app starts on. Code only: no data request. Return each download's own promise: the Host keeps quiet about exactly the errors they reject with (§5). */
+  preload?: () => readonly Promise<unknown>[];
   /** Stable support for an auto-Apply Saved View menu, available before its screen mounts. */
   savedViewSupport?: SavedViewSupport;
   /** Transient page keys to drop when applying or previewing a saved view changes Context or drill. */

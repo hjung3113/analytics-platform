@@ -85,7 +85,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
 /** The start screen's code downloads while the session is still being asked for. Nothing that goes wrong here stops the start: the screen's own load reports it. */
 function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
   const pathname = location.read()?.split(/[?#]/)[0];
-  if (pathname) void downloadAhead(() => registry.matchRoute(pathname)?.menu.preload?.());
+  if (pathname) downloadAhead(() => registry.matchRoute(pathname)?.menu.preload?.());
 }
 
 /**

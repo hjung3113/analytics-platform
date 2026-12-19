@@ -706,6 +706,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!visible) cancelOptionFrame();
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
+  const cancelFirstDraw = useRef<(() => void) | undefined>(undefined);
+  /** Every draw outside a render goes through here. In a workspace, where several charts mount at once, a first draw waits its turn and then draws what is committed by that time. */
+  const drawInTurn = useCallback((flush: boolean) => {
+    if (!latest.current.visible) return;
+    if (ready.current || !el.current?.closest('[data-dock-panel]')) { latest.current.draw({ flush }); return; }
+    if (cancelFirstDraw.current) return;
+    cancelFirstDraw.current = queueFirstDraw(() => {
+      cancelFirstDraw.current = undefined;
+      // This runs outside React, so a failure goes back through a render to reach the panel's error boundary.
+      try { latest.current.draw({ flush }); } catch (cause) { setDrawFailure({ cause }); }
+    });
+  }, []);
+
   useEffect(() => {
     const node = el.current;
     const stage = frame.current;
@@ -774,7 +787,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       finish() {
         fittingDock.current = false;
         if (resizeFrame !== null) { cancelAnimationFrame(resizeFrame); resizeFrame = null; }
-        latest.current.draw({ flush: true });
+        drawInTurn(true);
       },
     });
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
@@ -794,7 +807,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = null;
-          if (pendingResizeNotify.current) latest.current.draw();
+          if (pendingResizeNotify.current) drawInTurn(false);
         });
       }
     }) : null;
@@ -829,6 +842,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     };
     latest.current.onInit?.(instance);
     return () => {
+      cancelFirstDraw.current?.();
+      cancelFirstDraw.current = undefined;
       unsubscribe();
       unobserveDock?.();
       pendingLayout.current = null;
@@ -850,7 +865,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout]);
+  }, [cancelOptionFrame, completeLayout, drawInTurn]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -863,15 +878,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
-    // Only a workspace mounts several charts at once; a chart on its own draws in this effect.
-    if (!ready.current && visible && el.current?.closest('[data-dock-panel]')) {
-      return queueFirstDraw(() => {
-        // A waiting draw runs outside React, so its failure goes back through a render to reach the panel's error boundary.
-        try { draw({ flush: shown }); } catch (cause) { setDrawFailure({ cause }); }
-      });
-    }
-    draw({ flush: shown });
-  }, [draw, visible]);
+    drawInTurn(shown);
+  }, [draw, visible, drawInTurn]);
 
   if (drawFailure) throw drawFailure.cause;
   if (unavailable) return <ChartUnavailable height={height} className={className} />;

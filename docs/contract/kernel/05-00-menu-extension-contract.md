@@ -9,6 +9,7 @@
 | 식별자·그룹·이름·경로·아이콘 | 메뉴 탐색과 현재 위치 표시 |
 | 필요한 권한·Scope | 플랫폼의 노출 판단과 서버의 접근 검증 |
 | 지원 Context | 기간·설비·Equipment Group의 두 층·room_name·Lot·PPID·Recipe·지표 버전의 지원 여부 명시 |
+| 시작 화면 코드 미리 받기 (`preload`, 선택) | 앱이 이 메뉴의 주소로 시작하면 호스트가 세션 확인과 함께 한 번 부른다. 화면 코드만 받고 데이터는 조회하지 않는다. 받는 파일마다 그 다운로드의 promise를 배열로 돌려준다. 이 promise가 거절한 오류는 새 버전 안내(§4)를 띄우지 않는다. 코드가 필요한 화면이 다시 받고, 그때의 실패를 알린다. 선언하지 않으면 화면을 그릴 때 받는다 |
 | 페이지 유형 | overview / analysis / management / catalog / workflow |
 | 선택 기능 | 내보내기·저장된 뷰·주석·비교 지원 여부 |
 | 조회 엔드포인트 | 메뉴가 부르는 서버 조회마다: 식별자·소유 메뉴·허용 입력 키·데이터 접근 권한(메뉴 권한과 달라도 됨)·Scope 요구·적용 Context(메뉴가 적용하는 키의 부분집합)·적용 assessment kind(§19)·조회 한도·시간역 병합 가드 적용 여부(`mergeTimeDomain`, §6.3). 요청에는 적용 Context와 입력만 실리고, 서버는 요청이 아니라 자기 선언 사본으로 권한·kind·한도를 판정한다. 선언과 다른 요청 모양(적용하지 않는 Context 키, 적용 키 누락, 선언 밖 입력 키)은 오류다. Scope를 요구하지 않는 조회는 site에 묶인 Context(room_name·Condition·Selection·Lot·Recipe·PPID, §22)를 적용할 수 없다 |

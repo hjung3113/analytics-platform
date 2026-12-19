@@ -149,29 +149,35 @@ describe('startAppHost', () => {
 });
 
 describe('startAppHost start screen download', () => {
-  const menus = (first: () => Promise<unknown>, other: () => Promise<unknown> = async () => {}) =>
+  type Preload = () => readonly Promise<unknown>[];
+  const menus = (first: Preload, other: Preload = () => []) =>
     testDeclarations({ menus: [testMenu('first', { preload: first }), testMenu('other', { primary: false, preload: other })] });
+  const chunkError = (name: string) => new TypeError(`Failed to fetch dynamically imported module: /assets/${name}.js`);
+  /** Vite's order: the event carries the error, then the import rejects with it. */
+  const failedImport = async (error: Error) => {
+    await Promise.resolve();
+    window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: error }));
+    throw error;
+  };
+  const notice = () => document.querySelector('[data-stale-chunk-notice]');
+  const turn = () => act(() => new Promise(resolve => { setTimeout(resolve, 5); }));
+  afterEach(() => { removeStaleChunkNotice(); });
 
   it('starts the opened menu download before the session answers, and no other menu', async () => {
     const order: string[] = [];
-    const other = vi.fn(async () => {});
-    await start({ declarations: menus(async () => { order.push('download'); }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
+    const other = vi.fn(() => []);
+    await start({ declarations: menus(() => { order.push('download'); return []; }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
     expect(order).toEqual(['download', 'session']);
     expect(other).not.toHaveBeenCalled();
   });
 
   it('finds the opened menu under a deployment base path', async () => {
     window.history.replaceState(null, '', '/demo/other?v=1');
-    const first = vi.fn(async () => {});
-    const other = vi.fn(async () => {});
+    const first = vi.fn(() => []);
+    const other = vi.fn(() => []);
     await start({ basePath: '/demo/', declarations: menus(first, other) });
     expect(other).toHaveBeenCalledOnce();
     expect(first).not.toHaveBeenCalled();
-  });
-
-  it('still opens the screen when the early download fails', async () => {
-    await start({ declarations: menus(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/first.js'))) });
-    expect(await screen.findByText('menu first')).toBeInTheDocument();
   });
 
   it('still opens the screen when the menu preload throws at once', async () => {
@@ -179,14 +185,40 @@ describe('startAppHost start screen download', () => {
     expect(await screen.findByText('menu first')).toBeInTheDocument();
   });
 
-  it('shows no new-version notice for a chunk that fails only in the early download', async () => {
-    const failed = () => { window.dispatchEvent(new Event('vite:preloadError', { cancelable: true })); };
-    await start({ declarations: menus(async () => { await Promise.resolve(); failed(); throw new TypeError('Failed to fetch dynamically imported module: /assets/first.js'); }) });
+  it('opens the screen with no new-version notice when only the early downloads fail, one after the other', async () => {
+    let later: Promise<unknown> | undefined;
+    await start({ declarations: menus(() => {
+      later = new Promise(resolve => { setTimeout(resolve, 5); }).then(() => failedImport(chunkError('engine')));
+      return [failedImport(chunkError('first')), later];
+    }) });
     expect(await screen.findByText('menu first')).toBeInTheDocument();
-    expect(document.querySelector('[data-stale-chunk-notice]')).toBeNull();
-    act(failed);
-    expect(document.querySelector('[data-stale-chunk-notice]')).not.toBeNull();
+    await expect(later).rejects.toThrow('engine');
+    await turn();
+    expect(notice()).toBeNull();
+  });
+
+  it('shows the notice with its reload button for another chunk that fails while an early download never ends', async () => {
+    await start({ declarations: menus(() => [new Promise(() => {}), failedImport(chunkError('first'))]) });
+    await screen.findByText('menu first');
+    await turn();
+    expect(notice()).toBeNull();
+    await act(() => failedImport(chunkError('shell')).catch(() => {}));
+    expect(await screen.findByRole('button', { name: '새로 고침' })).toBeInTheDocument();
+  });
+
+  it('shows the notice when the screen itself downloads the same file again and that fails too', async () => {
+    await start({ declarations: menus(() => [failedImport(chunkError('first')), new Promise(() => {})]) });
+    await turn();
+    await act(() => failedImport(chunkError('first')).catch(() => {}));
+    expect(await screen.findByRole('button', { name: '새로 고침' })).toBeInTheDocument();
+  });
+
+  it('drops a notice still being decided when the host is taken down', async () => {
+    await start({ declarations: menus(() => [new Promise(() => {})]) });
+    await failedImport(chunkError('shell')).catch(() => {});
     removeStaleChunkNotice();
+    await turn();
+    expect(notice()).toBeNull();
   });
 });
 

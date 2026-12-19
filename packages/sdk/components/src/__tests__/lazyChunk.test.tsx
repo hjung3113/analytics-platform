@@ -31,14 +31,29 @@ describe('useLazyChunk', () => {
     expect(load).toHaveBeenCalledOnce();
   });
 
-  it('keeps a failed preload quiet: the mount that needs the chunk downloads it again', async () => {
+  it('reports a failed preload to its caller, and the mount that needs the chunk downloads it again', async () => {
     const load = vi.fn<() => Promise<{ default: (props: { label: string }) => ReactNode }>>()
       .mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module: /assets/chunk.js'))
       .mockResolvedValue({ default: ({ label }) => <p>{label}</p> });
     const chunk = lazyChunk(load);
-    await expect(chunk.preload()).resolves.toBeUndefined();
+    await expect(chunk.preload()).rejects.toThrow('chunk.js');
     render(<Probe chunk={chunk} />);
     expect(await screen.findByText('loaded')).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('a mount that joined an early download reports a failure of its own, not the early one', async () => {
+    const fail: ((error: Error) => void)[] = [];
+    const load = vi.fn(() => new Promise<never>((_, reject) => { fail.push(reject); }));
+    const chunk = lazyChunk<{ label: string }>(load);
+    const early = chunk.preload();
+    render(<Probe chunk={chunk} />);
+    expect(load).toHaveBeenCalledOnce();
+    fail[0]!(new TypeError('Failed to fetch dynamically imported module: /assets/chunk.js?early'));
+    await expect(early).rejects.toThrow('early');
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: 'retry' })).toBeNull();
+    fail[1]!(new TypeError('Failed to fetch dynamically imported module: /assets/chunk.js'));
+    expect(await screen.findByRole('button', { name: 'retry' })).toBeTruthy();
   });
 });
