@@ -65,22 +65,18 @@ export function scatterReferenceMarks(spec: ScatterSpec) {
   return (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line' })))?.filter(isFiniteReferenceMark);
 }
 
-/** One row of reference-label text above a histogram plot. */
-const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.25);
+/** One row of reference-label text above a histogram plot. Two rows fit the histogram grid's 32px top margin. */
+const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.1);
 
 const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
   .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
-
-/** Labels of neighbouring limits point at each other, so they alternate between two rows. Returns the room the second row needs. */
-export function histogramLabelRoom(marks: readonly ChartReferenceMark[]): number {
-  return verticalLines(marks).length > 1 ? histogramLabelRow() : 0;
-}
 
 type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
 
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
   const histogram = placement.histogramMidpoint !== undefined;
+  // Labels of neighbouring limits point at each other, so they alternate between two rows.
   const ranked = histogram ? verticalLines(marks ?? []) : [];
   return {
     ...style,

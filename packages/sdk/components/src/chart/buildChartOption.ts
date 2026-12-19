@@ -30,7 +30,7 @@ import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chart
 import { measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
-import { frameReferenceLines, histogramLabelRoom, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
+import { frameReferenceLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxisTicks';
 
@@ -86,7 +86,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   }
   return {
     ...(continuity ? { dataZoom: [] } : {}),
-    grid: { top: 32 + histogramLabelRoom(references), bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
+    grid: { top: 32, bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
     tooltip: kindItemTooltip<{ dataIndex: number; seriesIndex?: number }>(p => {
       if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
       const row = rows[p.dataIndex];
