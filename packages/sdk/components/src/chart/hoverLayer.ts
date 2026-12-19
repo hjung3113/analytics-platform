@@ -2,33 +2,50 @@ import type { ECharts } from 'echarts/core';
 
 /**
  * Keeps a moving pointer from repainting the data (#4426). On one canvas, a guide line that moves by a pixel redraws every line and
- * point of the chart. From the first hover on, everything the chart draws in front of its data goes to a second canvas.
+ * point of the chart. From the first hover on, the marks from the first hover mark to the front go to a second canvas.
  *
- * The cut is by `z`, so the order on screen does not change: the guide line, the dots a line shows only on hover and the heatmap's hover
- * outline move together with the Brush, the mark labels and the outlines that can lie over them. A mark with its own `zlevel` stays
- * where its option put it. A series declared in front of the cut moves too, and then repaints as it did on one canvas.
+ * The engine's own painting order is cut once and not rearranged, so what covers what stays the same. A mark with its own `zlevel`
+ * stays where its option put it. A series in front of the cut moves too, and then repaints as it did on one canvas.
  */
+
+/** The SDK draws its data up to this `z`, and its guide line, Brush, mark labels and outlines in front of it. */
 const DATA_Z = 3;
-const FRONT_ZLEVEL = 1;
+/** The lowest layer in front of 0, so that it stays behind every layer an option can declare and is never one of them. */
+const FRONT_ZLEVEL = Number.MIN_VALUE;
 
 type ZRender = ReturnType<ECharts['getZr']>;
-type SceneElement = ReturnType<ZRender['storage']['getRoots']>[number];
+type Mark = ReturnType<ZRender['storage']['getDisplayList']>[number];
+
 /** `__temp` is how the engine's line view marks a dot that exists only while it is hovered. The dot shares its `z` with the line. */
-type SceneNode = SceneElement & { __temp?: boolean; z?: number; zlevel?: number; childrenRef?(): SceneElement[]; getDecalElement?(): SceneElement };
+const isInFront = (mark: Mark) => mark.z > DATA_Z || (mark.parent as { __temp?: boolean } | null)?.__temp === true;
 
-function lift(element: SceneNode | null | undefined, hoverDot: boolean) {
-  if (!element) return;
-  const front = hoverDot || element.__temp === true;
-  if (element.zlevel === 0 && (front || (element.z ?? 0) > DATA_Z)) element.zlevel = FRONT_ZLEVEL;
-  lift(element.getTextContent(), front);
-  lift(element.getTextGuideLine(), front);
-  lift(element.getDecalElement?.(), front);
-  for (const child of element.childrenRef?.() ?? []) lift(child, front);
-}
+/** Such a mark needs what is behind it on its own canvas. */
+const blends = ({ style }: Mark) => !!style?.blend && style.blend !== 'source-over';
 
-/** Runs before a paint: the engine puts every mark back on its declared layer when it applies an option. */
-export function liftInFrontOfData({ storage }: ZRender) {
-  for (const root of storage.getRoots()) lift(root, false);
+/**
+ * From now on, what lies in front of the data paints on a canvas of its own. The cut is made in the list the engine builds for each
+ * paint, because every hover and every option changes which marks there are, and a second list would slow a chart with many points.
+ */
+export function splitHover(instance: ECharts) {
+  const storage = instance.getZr?.()?.storage;
+  if (!storage || Object.hasOwn(storage, 'getDisplayList')) return;
+  const list = storage.getDisplayList;
+  let moved: Mark[] = [];
+  storage.getDisplayList = function (update, includeIgnore) {
+    if (!update) return list.call(this, update, includeIgnore);
+    // Back to the declared layers first, also for a mark that is hidden now. An option that was applied since has set its own.
+    for (const mark of moved) if (mark.zlevel === FRONT_ZLEVEL) mark.zlevel = 0;
+    moved = [];
+    const order = list.call(this, update, includeIgnore);
+    const cut = order.findIndex(mark => mark.zlevel === 0 && isInFront(mark));
+    if (cut < 0) return order;
+    const front = order.slice(cut).filter(mark => mark.zlevel === 0);
+    if (front.some(blends)) return order;
+    moved = front;
+    // The front layer sorts right behind 0, so the list is still in order.
+    for (const mark of moved) mark.zlevel = FRONT_ZLEVEL;
+    return order;
+  };
 }
 
 /** The engine reports a hover through these, on the hovered chart and on the charts connected to it, before it paints the marks. */

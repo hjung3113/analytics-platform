@@ -88,9 +88,9 @@ const lines: EChartsCoreOption = {
     lineStyle: { width: 2 }, emphasis: { lineStyle: { width: 6 } },
   })),
 };
-type Mark = { type: string; zlevel: number; z: number; z2: number; style: { lineWidth?: number; fill?: unknown; text?: string }; parent?: { __temp?: boolean } };
-/** Marks in the order the engine paints them, back to front. */
-const marks = (instance: ECharts) => instance.getZr().storage.getDisplayList(true) as unknown as Mark[];
+type Mark = { type: string; zlevel: number; z: number; z2: number; style: { lineWidth?: number; fill?: unknown; text?: string }; parent?: { type: string; __temp?: boolean; zlevel: number } };
+/** Marks as they lie on screen, back to front: the canvases by layer, and the engine's own order within each. */
+const marks = (instance: ECharts) => ([...instance.getZr().storage.getDisplayList(true)] as unknown as Mark[]).sort((a, b) => a.zlevel - b.zlevel);
 const dots = (instance: ECharts) => marks(instance).filter(mark => mark.parent?.__temp);
 const guides = (instance: ECharts) => marks(instance).filter(mark => mark.type.toLowerCase() === 'line' && mark.z === 50);
 const canvases = (instance: ECharts) => instance.getDom().querySelectorAll('canvas').length;
@@ -99,6 +99,24 @@ const pointer = (instance: ECharts, day: number, value: number) => {
   const [zrX, zrY] = instance.convertToPixel('grid', [day, value]) as [number, number];
   instance.getZr().handler.dispatch('mousemove', { zrX, zrY, event: {} } as never);
 };
+/** What one canvas would paint, back to front: the same marks on their declared layers, 0 unless a test says otherwise. */
+function declaredOrder(instance: ECharts, declared: (mark: Mark) => number = () => 0) {
+  const all = marks(instance);
+  const held = all.flatMap(mark => [mark, ...(mark.parent?.type === 'text' ? [mark.parent] : [])].map(owner => ({ owner, zlevel: owner.zlevel, level: declared(mark) })));
+  for (const { owner, level } of held) owner.zlevel = level;
+  // The engine's own list, without the split.
+  const storage = instance.getZr().storage;
+  const order = [...Object.getPrototypeOf(storage).getDisplayList.call(storage, true)] as Mark[];
+  for (const { owner, zlevel } of held) owner.zlevel = zlevel;
+  return order;
+}
+/** Compares the marks themselves, so two marks with the same `z` cannot trade places unnoticed. */
+function expectDeclaredOrder(instance: ECharts, declared?: (mark: Mark) => number) {
+  const expected = declaredOrder(instance, declared);
+  const order = marks(instance);
+  expect(order).toHaveLength(expected.length);
+  expect(order.findIndex((mark, at) => mark !== expected[at])).toBe(-1);
+}
 const leave = (instance: ECharts) => instance.getZr().handler.dispatch('mouseout', { zrX: -1, zrY: -1, event: {} } as never);
 
 it('moves the guide line and the hover dots without repainting the lines', async () => {
@@ -141,9 +159,7 @@ it('keeps every mark in its painting order once the hover marks are split off', 
   await repaints(instance, () => pointer(instance, 10, 0));
 
   const order = marks(instance);
-  // Back to front by `z`, then `z2`: what one canvas would paint, so no canvas boundary changes what covers what.
-  const byZ = [...order].sort((a, b) => a.z - b.z || a.z2 - b.z2);
-  expect(order.map(mark => [mark.z, mark.z2])).toEqual(byZ.map(mark => [mark.z, mark.z2]));
+  expectDeclaredOrder(instance);
   const at = (found: (mark: Mark) => boolean) => order.findIndex(found);
   const dot = at(mark => mark.parent?.__temp === true);
   expect(dot).toBeGreaterThan(at(mark => mark.type === 'ec-polyline'));
@@ -160,6 +176,47 @@ it('keeps a declared layer, with its hover dot', async () => {
   await repaints(instance, () => pointer(instance, 10, 0));
   expect(guides(instance).map(mark => mark.zlevel)).toEqual([7]);
   expect(dots(instance).map(mark => mark.zlevel)).toEqual([4, 4]);
+});
+
+const note = (option: object) => ({ type: 'rect', id: 'note', shape: { x: 0, y: 0, width: WIDTH, height: HEIGHT }, style: { fill: '#123456', ...option } });
+const isNote = (mark: Mark) => mark.style.fill === '#123456';
+
+it.each([
+  ['over the dots at the same z', { z: 3, z2: 1000 }, 0],
+  ['on layer 1, under the guide by z', { z: 0, zlevel: 1 }, 1],
+])('keeps a mark %s where it was, during and after a hover', async (_, place, zlevel) => {
+  const { instance, data } = await open(<EChart ariaLabel="placed" option={{ ...lines, graphic: [{ ...note({}), silent: true, ...place }] }} />);
+  const declared = (mark: Mark) => (isNote(mark) ? zlevel : 0);
+  await repaints(instance, () => pointer(instance, 10, 0));
+  expect(dots(instance)).toHaveLength(2);
+  expectDeclaredOrder(instance, declared);
+  expect(marks(instance).findIndex(isNote)).toBeGreaterThan(marks(instance).indexOf(dots(instance)[1]!));
+  expect(await repaints(instance, () => pointer(instance, 20, 0))).not.toContain(data);
+  await repaints(instance, () => leave(instance));
+  expectDeclaredOrder(instance, declared);
+  expect(marks(instance).map(mark => mark.zlevel)).toEqual(marks(instance).map(declared));
+});
+
+it('paints on one canvas while a mark in front blends with the data', async () => {
+  const view = (blend?: string) => <I18nProvider><EChart ariaLabel="blend" option={{ ...lines, graphic: [{ ...note({ blend }), silent: true, z: 10 }] }} /></I18nProvider>;
+  const { rerender } = render(view());
+  await waitFor(() => expect(state.charts).toHaveLength(1));
+  const instance = state.charts[0]!;
+  await frames();
+  const data = instance.getDom().querySelector('canvas')!;
+  const layers = () => new Set(marks(instance).map(mark => mark.zlevel)).size;
+  await repaints(instance, () => pointer(instance, 10, 0));
+  expect(layers()).toBe(2);
+
+  await repaints(instance, () => rerender(view('destination-out')));
+  await repaints(instance, () => pointer(instance, 12, 0));
+  expect(await repaints(instance, () => pointer(instance, 20, 0))).toContain(data);
+  expect(layers()).toBe(1);
+
+  await repaints(instance, () => rerender(view('source-over')));
+  await repaints(instance, () => pointer(instance, 12, 0));
+  expect(await repaints(instance, () => pointer(instance, 20, 0))).not.toContain(data);
+  expect(layers()).toBe(2);
 });
 
 it('shows new data after a hover and keeps the next move off it', async () => {

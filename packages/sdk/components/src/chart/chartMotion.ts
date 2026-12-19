@@ -1,6 +1,5 @@
 import { prefersReducedMotion } from '@ap/ui';
 import type { ECharts } from 'echarts/core';
-import { liftInFrontOfData } from './hoverLayer';
 
 type ZRender = ReturnType<ECharts['getZr']>;
 type SceneElement = ReturnType<ZRender['storage']['getRoots']>[number];
@@ -56,7 +55,6 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
   let sizing = false;
   let deferred = false;
   let supported = true;
-  let split = false;
   if (typeof refresh === 'function') {
     try {
       painter.refresh = function (...args) {
@@ -71,14 +69,6 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
           } catch {
             // If a zrender release changes this private path, fall back to its ordinary paint.
             supported = false;
-          }
-        }
-        if (split) {
-          try {
-            liftInFrontOfData(zr);
-          } catch {
-            // As above: without the split the engine paints hover marks with the data.
-            split = false;
           }
         }
         refresh.apply(this, args);
@@ -97,8 +87,6 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
         sizing = false;
       }
     },
-    /** From now on, what lies in front of the data paints on a canvas of its own. */
-    splitHover() { split = true; },
     resume() {
       if (deferred) zr?.refresh?.();
     },
