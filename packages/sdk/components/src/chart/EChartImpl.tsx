@@ -703,7 +703,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!visible) cancelOptionFrame();
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
+  // The engine starts one commit after mount. Layout-phase measurements of that first commit (the plot width reported here, the fill
+  // height a frame reads when its host attaches) change the option and the size in a synchronous re-render, so the first draw takes
+  // them instead of drawing a guess and drawing again (#4426). This is still before the browser paints.
+  const [settled, setSettled] = useState(false);
+  useLayoutEffect(() => {
+    // `clientWidth` is the box the engine sizes its canvas from: whole px, without an ancestor's transform.
+    const width = el.current?.clientWidth ?? 0;
+    if (width > 0) onMeasureWidth?.(width);
+    setSettled(true);
+  }, [onMeasureWidth]);
+
   useEffect(() => {
+    if (!settled) return;
     const node = el.current;
     const stage = frame.current;
     if (!node || !stage) return;
@@ -845,7 +857,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout]);
+  }, [settled, cancelOptionFrame, completeLayout]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -859,7 +871,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
     draw({ flush: shown });
-  }, [draw, visible]);
+  }, [draw, visible, settled]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

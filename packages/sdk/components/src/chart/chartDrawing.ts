@@ -27,6 +27,20 @@ export function sameDrawing(a: unknown, b: unknown, options?: { compareFunctions
 }
 
 /**
+ * The previous `value` while the new one holds the same data, so a parent that passes an equal inline array or object on each render
+ * does not rebuild what is derived from it (the chart option and its callbacks) (#4426). A callback in the value compares by
+ * identity: the newest one must be the one called.
+ */
+export function useSameValue<T>(value: T): T {
+  const [held, setHeld] = useState(value);
+  if (!sameDrawing(held, value, { compareFunctions: true })) {
+    setHeld(value);
+    return value;
+  }
+  return held;
+}
+
+/**
  * Inside a declared panel, keep the last equal option so ECharts is not handed a new object.
  * `key` holds what only lives inside formatter closures (the language): a new key drops the held option.
  */
