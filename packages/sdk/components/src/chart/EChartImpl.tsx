@@ -19,6 +19,7 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
+import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
@@ -663,7 +664,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
 
     // Bind events after the first draw succeeds and before the initial Brush cursor so synchronous cursor events are delivered (#3798).
-    if (!ready.current) syncEvents(instance);
+    if (!ready.current) {
+      onFirstHover(instance, () => splitHover(instance));
+      syncEvents(instance);
+    }
 
     const armed = appliedBrushCursor.current;
     const rearm = changed && !retained.current && brushCursor?.brushType !== false;
@@ -753,6 +757,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         height: height + lineWidth,
         r: heatmapCellRadius(width, height) + lineWidth / 2,
       };
+      splitHover(instance);
       if (hover) hover.setShape(shape);
       else {
         hover = new echarts.graphic.Rect({
@@ -880,7 +885,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
   return <><div ref={frame} className={cn('relative', className, 'w-full')} style={{ height }}>
     <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible">
-      <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full" />
+      {/* The engine listens on the parent of its canvases, so the pointer keeps one target when a hover adds a canvas (#4426). */}
+      <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full [&>div:first-child>canvas~canvas]:pointer-events-none" />
       <div ref={tooltipHost} data-chart-tooltip="" className="pointer-events-none absolute inset-0" />
     </div>
   </div>
