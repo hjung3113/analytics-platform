@@ -32,6 +32,7 @@ import { makeAppSlots } from './slots';
 import { undeclaredMenusSlot } from './undeclared-menus-slot';
 import { SPACE_ID_MIGRATIONS, startupDeclarations } from './menus';
 import { SpaceSystemsSession } from './space-systems-session';
+import { StartupFrame } from './startup-frame';
 
 // The build picks the assembly (#153, ADR-0009): mock + DevTools in dev/--mode mock, the real adapter in production.
 // The Host owns the start: it builds the Registry from the app's declarations, asks the assembly for the outcome and
@@ -50,7 +51,7 @@ void startAppHost({
   container,
   declarations: startupDeclarations(createAssembly),
   createAssembly,
-  pendingScreen: createAssembly.pendingScreen,
+  pendingScreen: createAssembly.pendingScreen && <StartupFrame>{createAssembly.pendingScreen}</StartupFrame>,
   basePath: import.meta.env.BASE_URL,
   spaceIdMigrations: SPACE_ID_MIGRATIONS,
   equipmentAxes: EQUIPMENT_AXES,

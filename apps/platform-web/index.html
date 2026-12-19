@@ -4,9 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Analytics Platform — 통합 프로토타입</title>
+    <style>
+      /* First paint: the app frame's fixed parts until React's first render replaces #root's content. The build fills in the token values. */
+      body { margin: 0; }
+      .boot { display: flex; height: 100vh; background: token(surface-canvas); color: token(text-muted); font: 12px/1.5 system-ui, sans-serif; }
+      .boot-rail { width: token(rail-width); box-sizing: border-box; background: token(surface-sidebar); border-right: 1px solid token(border-chrome); }
+      .boot-main { flex: 1; }
+      .boot-head { height: token(topbar-height); box-sizing: border-box; border-bottom: 1px solid token(border-chrome); }
+      .boot p { margin: 16px; }
+      .boot a { text-decoration: underline; }
+      /* If the app's files never arrive, nothing can run to say so: the advice is here from the start and shows after 15 s. Its inline delay outranks the reduced-motion reset. */
+      .boot-late { visibility: hidden; animation: boot-late 0s 15s forwards; }
+      @keyframes boot-late { to { visibility: visible; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot"><div class="boot-rail"></div><div class="boot-main"><div class="boot-head"></div><p role="status">불러오는 중…</p><p class="boot-late" style="animation-delay: 15s !important">오래 걸리고 있습니다. <a href="">새로 고침</a></p><noscript><p>이 화면을 쓰려면 JavaScript를 켜 주세요.</p></noscript></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
