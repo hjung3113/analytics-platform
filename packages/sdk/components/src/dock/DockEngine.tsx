@@ -693,14 +693,16 @@ export default function DockEngine({
     const container = containerRef.current;
     // Dockview publishes the final sash layout in a microtask after pointerup. The timer
     // also commits when the sash stopped sending notifications before release.
-    const up = (event: PointerEvent) => {
-      const gesture = dragging.current;
-      if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
+    const release = (gesture: SashGesture) => {
       gesture.phase = 'released';
       clearTimeout(dragTimer.current);
       dragTimer.current = setTimeout(() => {
         if (dragging.current === gesture) commitResize(api);
       }, 0);
+    };
+    const up = (event: PointerEvent) => {
+      const gesture = dragging.current;
+      if (gesture?.phase === 'pressed' && gesture.press.pointerId === event.pointerId) release(gesture);
     };
     const move = (event: PointerEvent) => {
       const gesture = dragging.current;
@@ -744,7 +746,11 @@ export default function DockEngine({
       const gesture: SashGesture = {
         press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, before,
         // Dockview 8.11 emits this on the branch after removing its native document listeners.
-        nativeEndSubscription: splitview.onDidSashEnd(() => { gesture.needsNativeShutdown = false; }),
+        nativeEndSubscription: splitview.onDidSashEnd(() => {
+          // Dockview also ends a drag by itself, on a context menu, with the pointer still down: that is a release too, or the box stays held (#4429).
+          if (gesture.needsNativeShutdown && gesture.phase === 'pressed' && dragging.current === gesture) release(gesture);
+          gesture.needsNativeShutdown = false;
+        }),
       };
       dragging.current = gesture;
       freeze();

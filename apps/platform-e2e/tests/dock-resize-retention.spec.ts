@@ -124,13 +124,16 @@ for (const [change, viewport] of [['taller', { width: 1440, height: 1000 }], ['n
     await page.mouse.move(x + 60, y, { steps: 6 });
     await expect(dock).toHaveAttribute('data-dock-resizing', '');
     const dragged = (await box(groups.first())).width;
+    // The separator's distance from the resting pointer, on the screen.
+    const offset = async () => { const pane = await box(groups.first()); return pane.x + pane.width - (x + 60); };
+    const grabbed = await offset();
     expect(Math.abs(dragged - left.width - 60)).toBeLessThanOrEqual(2);
 
     await page.setViewportSize(viewport);
     await expect.poll(async () => { const now = await box(dock); return [now.width, now.height]; }).not.toEqual([outer.width, outer.height]);
     await nextFrames(page);
     await expect(dock).toHaveAttribute('data-dock-resizing', '');
-    expect(Math.abs((await box(groups.first())).width - dragged)).toBeLessThanOrEqual(1);
+    expect(Math.abs(await offset() - grabbed)).toBeLessThanOrEqual(1);
 
     await page.mouse.up();
     await expect(dock).not.toHaveAttribute('data-dock-resizing', '');

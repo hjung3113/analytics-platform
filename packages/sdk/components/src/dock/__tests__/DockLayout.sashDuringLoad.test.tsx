@@ -108,6 +108,27 @@ describe('#4429 a sash drag survives a loading screen', () => {
     });
   });
 
+  it('commits and lets go of the box when a context menu ends the drag before the pointer is released', async () => {
+    await withLayoutParent(async () => {
+      const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
+      await ready();
+      await flush();
+      pointer('pointerdown', sash(), 450);
+      pointer('pointermove', document, 550);
+      act(() => { sash().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
+      await flush();
+      expect(resizing()).toBe(false);
+      expect(calls.layout).toHaveLength(1);
+      expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / 900) * 100, 0);
+      observer.resize(700, 500);
+      await flush();
+      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([700, 500]);
+      pointer('pointerup', document, 600);
+      await flush();
+      expect(calls.layout).toHaveLength(1);
+    });
+  });
+
   it('keeps a nested split where the pointer left it when the box widens and moves its side of the layout', async () => {
     await withLayoutParent(async () => {
       const { calls } = mountDock({ layout: row([50, 50], group(['a']), column([50, 50], row([50, 50], group(['b']), group(['c'])), group(['d']))), ids: ['a', 'b', 'c', 'd'] });
