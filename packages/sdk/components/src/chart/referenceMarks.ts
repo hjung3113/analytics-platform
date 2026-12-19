@@ -68,9 +68,12 @@ export function scatterReferenceMarks(spec: ScatterSpec) {
 /** One row of reference-label text above a histogram plot. */
 const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.25);
 
-/** Labels on both limits point at each other, so each vertical line's label takes its own row. Returns the room above the first row. */
+const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
+  .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
+
+/** Labels of neighbouring limits point at each other, so they alternate between two rows. Returns the room the second row needs. */
 export function histogramLabelRoom(marks: readonly ChartReferenceMark[]): number {
-  return Math.max(0, marks.filter(mark => mark.type === 'line' && mark.axis === 'x').length - 1) * histogramLabelRow();
+  return verticalLines(marks).length > 1 ? histogramLabelRow() : 0;
 }
 
 type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
@@ -78,17 +81,18 @@ type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
   const histogram = placement.histogramMidpoint !== undefined;
-  let labelRow = 0;
+  const ranked = histogram ? verticalLines(marks ?? []) : [];
   return {
     ...style,
-    ...(histogram ? { symbol: ['none', 'none'] } : {}),
+    // Two-decimal rounding can move a limit off an axis that ends on it, which drops the line.
+    ...(histogram ? { symbol: ['none', 'none'], precision: -1 } : {}),
     data: marks?.flatMap<NonNullable<MarkLine['data']>[number]>(mark => {
       if (mark.type !== 'line') return [];
       const color = mark.tone ? statusColor({ tone: mark.tone, label: mark.label }) : style.lineStyle.color;
       if (mark.axis === 'x' && placement.histogramMidpoint !== undefined) {
         return [{ name: mark.label, xAxis: mark.value, lineStyle: { type: style.lineStyle.type, color },
           label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint,
-            labelRow-- * histogramLabelRow()) }];
+            ranked.indexOf(mark) % 2 ? -histogramLabelRow() : 0) }];
       }
       return [{
         name: mark.label,
