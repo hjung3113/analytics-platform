@@ -38,6 +38,12 @@ describe('inlineFirstPaint', () => {
     expect(color(':root { --link: "A; B /* C */", serif; }')).toContain('color:"A; B /* C */", serif}');
   });
 
+  it('reads a value the same however it is spaced and commented', () => {
+    expect(color(':root { --ink: 1 2 3 ; --link: var(--ink) }')).toContain('color:rgb(1 2 3)}');
+    expect(color(':root { --ink: 1 2 3 /* ink */; --link: var(/* accent */ --ink) /* link */; }')).toContain('color:rgb(1 2 3)}');
+    expect(color(':root/**/, :host { --link: 1 2 3; } :root { _--link: 7 8 9; }')).toContain('color:rgb(1 2 3)}');
+  });
+
   it('fails the build, naming the token, when a value cannot stand without the stylesheet', () => {
     expect(() => color(':root { --link: var(--gone); }')).toThrow('token gone');
     expect(() => color(':root { --ink: 1 2 3; --link: var(--ink, red); }')).toThrow('token link');
