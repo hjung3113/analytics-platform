@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { inlineFirstPaint } from './first-paint';
+import { inlineFirstPaint } from '../first-paint';
 
-const css = readFileSync(new URL('../../../packages/sdk/ui/src/styles/tokens.css', import.meta.url), 'utf8');
-const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../../../../packages/sdk/ui/src/styles/tokens.css', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
 describe('inlineFirstPaint', () => {
   it('fills every token of the real page', () => {
