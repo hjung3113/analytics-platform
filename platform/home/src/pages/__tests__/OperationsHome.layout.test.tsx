@@ -2,7 +2,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, testAdapter, testMenu, testScreen, testSession, testSpace } from '@ap/kernel/testing';
 import { Activity, House } from 'lucide-react';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import OperationsHome from '../OperationsHome';
 
@@ -100,12 +100,16 @@ it('shows the home menu icon, subtitle, description and resume together and keep
 it.each([
   ['ko', '최근 방문', '즐겨찾기', '추세', '지금 조회 조건으로 그때 보던 화면을 엽니다.', '그 화면의 기본 보기로 이동합니다.'],
   ['en', 'Recent', 'Favorites', 'Trends', 'Opens previously visited screens', 'Opens the screen\'s default view'],
-])('explains the two navigation modes in title tooltips (%s)', async (lang, recent, favorites, label, recentHint, favoriteHint) => {
+])('explains the two navigation modes on help buttons beside the titles (%s)', async (lang, recent, favorites, label, recentHint, favoriteHint) => {
   mount(lang);
   const recentTitle = await screen.findByRole('heading', { name: recent });
   const favoriteTitle = screen.getByRole('heading', { name: favorites });
-  expect(within(recentTitle).getByTitle(new RegExp(recentHint))).toBeTruthy();
-  expect(within(favoriteTitle).getByTitle(new RegExp(favoriteHint))).toBeTruthy();
+  for (const [title, hint] of [[recentTitle, recentHint], [favoriteTitle, favoriteHint]] as const) {
+    const help = within(title.closest('section')!).getByRole('button', { description: new RegExp(hint) });
+    act(() => { help.focus(); });
+    expect((await screen.findByRole('tooltip')).textContent).toContain(hint);
+    act(() => { help.blur(); });
+  }
   expect(within(recentTitle.closest('section')!).getByRole('link', { name: label }).getAttribute('href')).toContain('page=2');
   const favoriteHref = within(favoriteTitle.closest('section')!).getByRole('link', { name: label }).getAttribute('href');
   expect(favoriteHref).toContain('/mars/trends');
@@ -118,6 +122,7 @@ it('uses list-row metadata and a shared, named remove icon in the personal lists
   const favorites = within(screen.getByRole('heading', { name: '즐겨찾기' }).closest('section')!);
   for (const list of [recent, favorites]) {
     expect(list.getByRole('listitem').hasAttribute('data-list-row')).toBe(true);
+    expect(list.getByRole('link').querySelector('.truncate')).toBeNull();
     expect(list.getByText('MARS').classList.contains('row-meta')).toBe(true);
   }
   expect(recent.getByText('방금').classList.contains('row-meta')).toBe(true);

@@ -6,14 +6,14 @@ import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } 
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn } from '@ap/ui';
+import { Button, cn, InfoTip } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
 const NO_SPACE_NAMES: HomeLauncherSpaceNames = {};
 const rowFocus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
 const personalRow = 'flex min-h-9 items-center gap-2.5 rounded-md px-1 hover:bg-surface-sunken';
-const personalLink = cn('flex min-h-9 min-w-0 items-center gap-2.5 rounded-md text-sm font-medium', rowFocus);
+const personalLink = cn('flex min-h-9 min-w-0 items-center gap-2.5 rounded-md py-1 text-sm font-medium', rowFocus);
 
 export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, spaceNames = NO_SPACE_NAMES }: Partial<PageProps> & { launcherGroups?: readonly HomeLauncherGroup[]; spaceNames?: HomeLauncherSpaceNames } = {}) {
   const m = useMessages(HOME_MESSAGES);
@@ -121,7 +121,8 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
       <div className={cn('grid items-start gap-3', showTodo && '@xl:grid-cols-2 @xl:grid-rows-[auto_1fr]')}>
         {homeTodo && <div ref={todoRef} className={showTodo ? 'min-w-0 space-y-3 empty:hidden' : 'hidden empty:hidden'}><homeTodo.Todo /></div>}
         <Panel
-          title={<span title={m('operationsHomeRecentCurrentFilters')} className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-secondary" aria-hidden />{t('recent')}</span>}
+          title={<span className="inline-flex items-center gap-2"><Clock3 className="size-4 text-text-secondary" aria-hidden />{t('recent')}</span>}
+          actions={<InfoTip className="-my-0.5" label={m('operationsHomeRecentHelp')}>{m('operationsHomeRecentCurrentFilters')}</InfoTip>}
           className={cn('min-w-0', showTodo && '@xl:col-start-2 @xl:row-span-2')}
           bodyClassName="px-3 pb-3"
         >
@@ -129,15 +130,16 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
             <ul>{recentRows.map(row => <li key={row.menu.id} data-list-row className={personalRow}>
               <PlatformLink href={row.href} className={personalLink}>
                 <row.menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
-                <span className="truncate">{tx(row.menu.label)}</span>
+                <span className="break-keep wrap-anywhere">{tx(row.menu.label)}</span>
               </PlatformLink>
-              <span className="truncate text-xs row-meta">{affiliation(row.menu)}</span>
+              <span className="shrink-99 truncate text-xs row-meta">{affiliation(row.menu)}</span>
               <span className="ml-auto shrink-0 pr-1 text-xs tabular-nums row-meta">{ago(row.at)}</span>
             </li>)}</ul>}
         </Panel>
 
         <Panel
-          title={<span title={m('operationsHomeOpensTheScreenSDefaultViewWithYour')} className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>}
+          title={<span className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>}
+          actions={<InfoTip className="-my-0.5" label={m('operationsHomeFavoritesHelp')}>{m('operationsHomeOpensTheScreenSDefaultViewWithYour')}</InfoTip>}
           className="min-w-0"
           bodyClassName="px-3 pb-3"
         >
@@ -146,9 +148,9 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
             <ul>{favoriteMenus.map(menu => <li key={menu.id} data-list-row className={personalRow}>
               <PlatformLink href={linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) })} className={personalLink}>
                 <menu.icon className="size-4 shrink-0 row-meta" aria-hidden />
-                <span className="truncate">{tx(menu.label)}</span>
+                <span className="break-keep wrap-anywhere">{tx(menu.label)}</span>
               </PlatformLink>
-              <span className="truncate text-xs row-meta">{affiliation(menu)}</span>
+              <span className="shrink-99 truncate text-xs row-meta">{affiliation(menu)}</span>
               <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={t('removeFavorite')} title={t('removeFavorite')}
                 onClick={event => removeFavoriteRow(menu.id, event.currentTarget)}><X className="size-3.5" aria-hidden /></Button>
             </li>)}</ul>}

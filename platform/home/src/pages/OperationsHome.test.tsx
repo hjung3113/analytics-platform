@@ -417,8 +417,8 @@ describe('platform home launcher', () => {
     if (lang === 'en') persisted.setItem('platform:lang', 'en');
     mount(['platform:view']);
     await screen.findByRole('heading', { name: pageHeading });
-    expect(within(screen.getByRole('heading', { name: favoritesHeading })).getByTitle(favoritesCopy)).toBeTruthy();
-    expect(within(screen.getByRole('heading', { name: recentHeading })).getByTitle(recentCopy)).toBeTruthy();
+    expect(within(screen.getByRole('heading', { name: favoritesHeading }).closest('section')!).getByRole('button', { description: favoritesCopy })).toBeTruthy();
+    expect(within(screen.getByRole('heading', { name: recentHeading }).closest('section')!).getByRole('button', { description: recentCopy })).toBeTruthy();
   });
 
   it.each([
