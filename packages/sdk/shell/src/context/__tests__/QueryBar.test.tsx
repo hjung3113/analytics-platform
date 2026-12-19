@@ -8,7 +8,8 @@ import { House } from 'lucide-react';
 import { AnalysisSelectionInstances, createRegistry, I18nProvider, PlatformProvider, useQueryDraft, useMenuQuery, useSavedViewSupport, useAnalysisSelectionOutput } from '@ap/kernel';
 import { useHostPlatform, PaneQueryDraftProvider, PaneScreenProvider } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
-import { GlobalContextBar, contextBarVisible } from '../GlobalContextBar';
+import { contextBarVisible } from '../contextBarVisible';
+import { GlobalContextBar } from '../GlobalContextBar';
 import { QueryBar } from '../QueryBar';
 import { BoardContextBar } from '../../board/BoardContextBar';
 

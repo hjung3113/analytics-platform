@@ -92,12 +92,15 @@ function describeRequiredContext(samples: readonly Sample[], applied: Partial<Gl
       };
 
       for (const missing of incomplete) {
-        await inspect(missing, <RouteOutlet />, () => {
+        await inspect(missing, <RouteOutlet />, async () => {
+          // The page frame and the screen are chunks that load one after the other: no request counts only once the screen is drawn.
+          await waitFor(() => {
+            const idle = screen.queryAllByText('아직 조회하지 않았습니다');
+            const disabledApply = screen.queryAllByRole('button', { name: '적용' })
+              .filter(button => button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true');
+            expect([...idle, ...disabledApply].length, 'screen waiting message or disabled Apply').toBeGreaterThan(0);
+          }, { timeout: READY_TIMEOUT_MS, onTimeout: error => error });
           expect.soft(calls(), 'screen sent a request while required Context was missing').toHaveLength(0);
-          const idle = screen.queryAllByText('아직 조회하지 않았습니다');
-          const disabledApply = screen.queryAllByRole('button', { name: '적용' })
-            .filter(button => button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true');
-          expect.soft([...idle, ...disabledApply].length, 'screen waiting message or disabled Apply').toBeGreaterThan(0);
         });
         // Mounting the menu does not open every panel or perform every gesture (such as export).
         // Exercise the real query hook on this menu address too, once per declared endpoint.

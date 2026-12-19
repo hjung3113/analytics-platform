@@ -8,6 +8,8 @@ import { menuPermissions, type Permission } from '@ap/contracts';
 import { HomeLink, useHomeHref } from '../frame/HomeLink';
 import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPart } from '../frame/screenPart';
+import { declareStartDownloads } from '../frame/startDownloads';
+import { loadContextBar } from '../context/LazyGlobalContextBar';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -15,9 +17,10 @@ import type { ModuleScreenProps } from './ModuleScreen';
 import { useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
 
-// The page frame (module screens, planned menus) is a lazy chunk that downloads beside the first screen: only those routes draw it (#4380).
-const ModuleScreen = screenPart<ModuleScreenProps>(() => import('./ModuleScreen').then(module => ({ default: module.ModuleScreen })), { eager: true });
-const PlannedPage = screenPart<Record<string, never>>(() => import('./ModuleScreen').then(module => ({ default: module.PlannedPage })), { eager: true });
+// The page frame (module screens, planned menus) is one lazy chunk: only those routes draw it (#4380).
+const loadPageFrame = () => import('./ModuleScreen');
+const ModuleScreen = screenPart<ModuleScreenProps>(() => loadPageFrame().then(module => ({ default: module.ModuleScreen })));
+const PlannedPage = screenPart<Record<string, never>>(() => loadPageFrame().then(module => ({ default: module.PlannedPage })));
 
 // The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
 const BoardHost = lazy(() => import('../board/BoardHost').then(module => ({ default: module.BoardHost })));
@@ -39,6 +42,8 @@ export function RouteOutlet() {
     {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
   </>;
 }
+
+declareStartDownloads(RouteOutlet, () => [loadPageFrame(), loadContextBar()]);
 
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
@@ -210,4 +215,3 @@ function ContractErrorView() {
     body={<><p>{contractErrorSentence(lang, contractError)}</p><p className="t-mono mt-2 break-all">{url}</p></>}
     action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); resetContext(); }}>{t('resetContext')}</Button>} /></KernelStatePage>;
 }
-

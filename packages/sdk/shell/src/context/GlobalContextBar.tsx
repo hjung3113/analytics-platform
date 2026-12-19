@@ -14,11 +14,11 @@ import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
 import { WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type QuerySummaryItem } from '@ap/components';
 import { CONDITION_CHIP } from './contextChip';
+import { CONTEXT_KEYS, contextBarVisible } from './contextBarVisible';
 import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { SHELL_MESSAGES } from '../messages';
 
-const CONTEXT_KEYS: ContextKey[] = ['time', 'roomNames', 'line', 'prcGroup', 'condition', 'selection', 'lot', 'ppid', 'recipe', 'metric'];
 const EMPTY_GROUP_IDS: readonly string[] = [];
 
 export function contextHasValue(global: GlobalContext): Record<ContextKey, boolean> {
@@ -26,12 +26,6 @@ export function contextHasValue(global: GlobalContext): Record<ContextKey, boole
     line: global.lineNames !== null, prcGroup: global.prcGroups !== null, time: global.from !== null, roomNames: global.roomNames !== null, condition: global.condition !== null, selection: global.selection !== null,
     lot: global.lotIds !== null, ppid: global.ppid !== null, recipe: global.recipeIds !== null, metric: global.metricId !== null,
   };
-}
-
-/** A context bar is drawn when any key is usable on this screen (06 §11). Values of keys this screen
- * does not use stay in the URL and Kernel and are shown again on a screen that uses them (#1944). */
-export function contextBarVisible(context: Record<ContextKey, Capability>): boolean {
-  return CONTEXT_KEYS.some(k => context[k] !== 'unsupported');
 }
 
 export function GlobalContextBar({ label, whenEmpty = null }: {

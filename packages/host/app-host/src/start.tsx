@@ -2,7 +2,7 @@ import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { startMenuDownload } from '@ap/kernel/host';
-import { GlobalContextBar, OpenInBoardAction } from '@ap/shell';
+import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
 import { downloadAhead, installStaleChunkNotice } from './stale-chunk-notice';
@@ -11,6 +11,10 @@ import type { HostAssembly, StartAppHostOptions } from './types';
 
 /** How long a still-unsettled assembly leaves the root empty before `pendingScreen` shows: a normal start (a few hundred ms) never flashes it (#3559). */
 const STARTUP_PENDING_DELAY_MS = 1000;
+
+/** The shell's own chunks that nearly every screen draws: `@ap/shell` puts the function that starts them on `RouteOutlet` under this key (`frame/startDownloads.ts`), outside the SDK API. */
+const SHELL_START_DOWNLOADS = Symbol.for('@ap/shell/start-downloads');
+type ShellStart = { [SHELL_START_DOWNLOADS]?: () => readonly Promise<unknown>[] };
 
 /**
  * Builds the Registry from the injected declarations, asks `createAssembly` for the outcome and mounts it into `container`:
@@ -46,6 +50,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
         const base = options.basePath;
         const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
         preloadStartScreen(registry, location);
+        downloadAhead((RouteOutlet as ShellStart)[SHELL_START_DOWNLOADS] ?? (() => undefined));
         return { registry, location, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
       } catch (error) {
         if (!retired) throw error;

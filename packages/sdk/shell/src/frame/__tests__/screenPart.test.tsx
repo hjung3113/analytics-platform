@@ -38,22 +38,7 @@ const mountPart = (part: ReactNode) => {
 };
 
 describe('screenPart (#4380)', () => {
-  it('eager: starts the download when the part is defined, and a failed early download raises nothing', async () => {
-    const load = vi.fn().mockRejectedValueOnce(chunkError()).mockResolvedValue({ default: () => <p>part</p> });
-    const unhandled = vi.fn();
-    window.addEventListener('unhandledrejection', unhandled);
-    const Part = screenPart(load, { eager: true });
-    expect(load).toHaveBeenCalledTimes(1);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(unhandled).not.toHaveBeenCalled();
-    mountPart(<Part />);
-    // The mount that needs the chunk downloads it again and draws the part.
-    expect(await screen.findByText('part')).toBeInTheDocument();
-    expect(load).toHaveBeenCalledTimes(2);
-    window.removeEventListener('unhandledrejection', unhandled);
-  });
-
-  it('not eager: downloads when the part is first drawn, and keeps what the part holds through re-renders', async () => {
+  it('downloads when the part is first drawn, and keeps what the part holds through re-renders', async () => {
     const load = vi.fn(async () => ({ default: Counter }));
     const Part = screenPart<{ label: string }>(load);
     expect(load).not.toHaveBeenCalled();
@@ -72,7 +57,7 @@ describe('screenPart (#4380)', () => {
     mountPart(<Part />);
     // This file's own mocks fail the sidebar hierarchy and board chunks too, so look inside the part's box.
     await waitFor(() => expect(document.querySelector('[data-part] [data-shell-boundary]')).not.toBeNull());
-        const retry = document.querySelector('[data-part] [data-shell-boundary] button');
+    const retry = document.querySelector('[data-part] [data-shell-boundary] button');
     expect(retry?.textContent).toBe('다시 시도');
     expect((await screen.findAllByText('screen content')).length).toBeGreaterThan(0);
   });

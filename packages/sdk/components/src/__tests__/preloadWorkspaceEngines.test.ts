@@ -8,15 +8,18 @@ vi.mock('../chart/engineChunk', () => ({ chartChunk: { preload: engines.chart } 
 
 describe('preloadWorkspaceEngines', () => {
   it('returns the two engines\' own download promises, once each', async () => {
+    const { preloadWorkspaceEngines } = await import('../preloadWorkspaceEngines');
     const dock = Promise.resolve();
     const chart = Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/fixture-engine.js'));
-    const chartFailed = expect(chart).rejects.toThrow('fixture-engine.js');
-    engines.dock.mockReturnValueOnce(dock);
-    engines.chart.mockReturnValueOnce(chart);
-    const { preloadWorkspaceEngines } = await import('../preloadWorkspaceEngines');
+    engines.dock.mockReturnValue(dock);
+    engines.chart.mockReturnValue(chart);
     const downloads = preloadWorkspaceEngines();
-    expect(downloads).toEqual([dock, chart]);
-    engines.chart.mockImplementation(() => Promise.resolve());
+    const chartFailed = expect(downloads[1]).rejects.toThrow('fixture-engine.js');
+    expect(downloads).toHaveLength(2);
+    expect(downloads[0]).toBe(dock);
+    expect(downloads[1]).toBe(chart);
+    expect(engines.dock).toHaveBeenCalledOnce();
+    expect(engines.chart).toHaveBeenCalledOnce();
     await chartFailed;
   });
 });

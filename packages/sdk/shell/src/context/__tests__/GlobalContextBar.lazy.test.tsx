@@ -16,7 +16,7 @@ vi.mock('../../board/BoardHost', () => { throw chunkError(); });
 
 const source: HierarchySource = { listChildren: async () => ({ nodes: [], nextCursor: null }), resolveAncestors: async () => [] } as unknown as HierarchySource;
 function Source({ children }: { children: (source: HierarchySource) => ReactNode }) { return children(source); }
-const menu = (id: string, over: Partial<PlatformMenuEntry> = {}): PlatformMenuEntry => ({ id, group: groupId('fixture-space'), path: `/${id}`, primary: false, label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'catalog', features: { export: false, savedView: false, annotate: false, compare: true, board: true } as PlatformMenuEntry['features'], pageKeys: [], component: (() => <p>screen content</p>) as unknown as PlatformMenuEntry['component'], ...over });
+const menu = (id: string, over: Partial<PlatformMenuEntry> = {}): PlatformMenuEntry => ({ id, group: groupId('fixture-space'), path: `/${id}`, primary: false, label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view', requiresScope: false, context: { ...noContext, time: 'apply' }, pageType: 'catalog', features: { export: false, savedView: false, annotate: false, compare: true, board: true } as PlatformMenuEntry['features'], pageKeys: [], component: (() => <p>screen content</p>) as unknown as PlatformMenuEntry['component'], ...over });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'fixture-home' })],
   groups: [{ id: groupId('fixture-space'), space: spaceId('mars'), label: { ko: '공간', en: 'Space' }, icon: House }],
@@ -41,6 +41,7 @@ vi.mock('../GlobalContextBar', () => ({ GlobalContextBar: bar }));
 describe('the lazy GlobalContextBar (#4380)', () => {
   it('keeps the screen that draws it waiting until the bar arrives, then keeps the bar it mounted (and what it holds) through re-renders, and passes its props on', async () => {
     bar.mockImplementation(Draft);
+    window.history.replaceState(null, '', '/fixture-home');
     const view = mountBar();
     // The page never shows without its bar: a bar that came later would push it down.
     expect(screen.getByText('screen placeholder')).toBeInTheDocument();
