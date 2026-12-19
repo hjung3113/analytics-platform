@@ -57,17 +57,19 @@ describe('declared panel drawing (#3094)', () => {
     expect(probe.options.length).toBeGreaterThan(calls);
   });
 
-  it('still calls setOption for equal inputs after a language change', async () => {
+  it('skips setOption after a language change that changes only tooltip text (#4426)', async () => {
     const { rerender, calls } = await mountDrawing(chart(donut()));
     rerender(chart(donut()));
     expect(probe.options).toHaveLength(calls);
     fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-    expect(probe.options.length).toBeGreaterThan(calls);
+    expect(probe.options).toHaveLength(calls);
   });
 
-  it('still calls setOption for equal inputs outside a declared panel', async () => {
+  it('skips setOption for equal inputs outside a declared panel, and calls it for changed data (#4426)', async () => {
     const { rerender, calls } = await mountDrawing(chart(donut(), { hold: false }));
     rerender(chart(donut(), { hold: false }));
+    expect(probe.options).toHaveLength(calls);
+    rerender(chart(donut(9), { hold: false }));
     expect(probe.options.length).toBeGreaterThan(calls);
   });
 });

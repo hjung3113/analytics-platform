@@ -10,7 +10,7 @@ import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { dockPanelRevealDeferred, observeDockPanelGeometry } from '../dock/panelGeometry';
 import { itemAt } from '../itemAt';
-import { isOptionObject, sameDrawing } from './chartDrawing';
+import { isOptionObject, liveDrawing, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
@@ -398,6 +398,7 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
 }
 
 type AppliedOption = { resolved: EChartsCoreOption; envKey: string };
+const NO_DRAWING: EChartsCoreOption = {};
 
 function zoomDeclaration(option: EChartsCoreOption) {
   return {
@@ -611,9 +612,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         markSize,
         tooltipHost: getTooltipHost,
       });
-      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
+      // Tooltip callbacks are bound to the ones already in the engine: an option that only minted new tooltip closures draws the same
+      // picture, and the next hover still reaches the newest closure. Other callbacks draw text and compare by identity (#4426).
+      // An empty counterpart on the first draw: its tooltip callbacks are bound from the start.
+      const bound = liveDrawing(next, previous?.resolved ?? NO_DRAWING) as EChartsCoreOption;
+      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, bound, { compareFunctions: true });
       if (changed) {
-        const plan = planOptionApplication(previous, next, {
+        const plan = planOptionApplication(previous, bound, {
           wasZoomed: zoomed.current,
           defaultHost: getTooltipHost,
           markContinuity,
@@ -636,8 +641,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
           // setOption can synchronously emit its first rendered event. Publish the new axis
           // after the main painter succeeds and before ZRender sends that event.
-          reportLayout(next);
-          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+          reportLayout(bound);
+          if (!applyOption(instance, previous, bound, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
             pendingLayout.current = null;
             chart.current = null;
             releaseFailed.current?.();
@@ -645,12 +650,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
             return;
           }
           if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
-          applied.current = { resolved: next, envKey, input: option, themeRevision };
+          applied.current = { resolved: bound, envKey, input: option, themeRevision };
         }
       } else {
         cancelOptionFrame();
         pendingOption.current = false;
-        applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, themeRevision };
+        applied.current = { resolved: previous ? previous.resolved : bound, envKey, input: option, themeRevision };
       }
     } else {
       cancelOptionFrame();
@@ -703,7 +708,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!visible) cancelOptionFrame();
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
+  // The engine starts one commit after mount. Layout-phase measurements of that first commit (the plot width reported here, the fill
+  // height a frame reads when its host attaches) change the option and the size in a synchronous re-render, so the first draw takes
+  // them instead of drawing a guess and drawing again (#4426). This is still before the browser paints.
+  const [settled, setSettled] = useState(false);
+  useLayoutEffect(() => {
+    const node = el.current;
+    const width = node?.getBoundingClientRect().width ?? 0;
+    if (width > 0) onMeasureWidth?.(Math.round(width));
+    setSettled(true);
+  }, [onMeasureWidth]);
+
   useEffect(() => {
+    if (!settled) return;
     const node = el.current;
     const stage = frame.current;
     if (!node || !stage) return;
@@ -845,7 +862,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout]);
+  }, [settled, cancelOptionFrame, completeLayout]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -859,7 +876,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
     draw({ flush: shown });
-  }, [draw, visible]);
+  }, [draw, visible, settled]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

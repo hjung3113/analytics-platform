@@ -33,7 +33,7 @@ import { ChartStatusText } from './ChartStatusText';
 import { chartColorContrast, distinctStatuses, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColor, statusColorToken, statusLabel, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
-import { useHeldDrawing } from './chartDrawing';
+import { useHeldDrawing, useSameValue } from './chartDrawing';
 import type { ChartRowGroups } from './chartRowGroups';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
@@ -295,7 +295,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [table, setTable] = useState(false);
   const [panelToolsOpen, setPanelToolsOpen] = useState(false);
   const chart = useRef<ECharts | null>(null);
-  const spec = p.spec;
+  // An equal inline spec keeps its identity, so it does not rebuild the option (#4426).
+  const spec = useSameValue(p.spec);
   // `selected === null` follows the page's current item whenever it is drawn. A click, Reset or Brush makes the selection
   // local until the followed key or Context changes.
   const followedKey = followedChartKey(spec);
@@ -312,6 +313,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const controlledToken = controlledCellSupplied ? controlledKey : undefined;
   const [previousControlled, setPreviousControlled] = useState(controlledToken);
   const brush = useRef<PendingBrush>({ kind: 'idle' });
+  // The instance whose Brush last reported a selection or started a drag: the only one that can hold areas to clear.
+  const brushedInstance = useRef<ECharts | null>(null);
   const [brushMode, setBrushMode] = useState(false);
   const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
@@ -359,10 +362,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
   const minRowHeight = spec.kind === 'heatmap' ? spec.minRowHeight : undefined;
   const rowFloor = minRowHeight !== undefined && Number.isFinite(minRowHeight) && minRowHeight > 0 ? minRowHeight : undefined;
-  const fill = useElementSize(size === 'fill' || rowFloor !== undefined, true);
+  const fill = useElementSize(size === 'fill' || rowFloor !== undefined, true, true);
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
-  const measuredFillHeight = chrome === 'standard' ? Math.max(0, fill.height ?? 0) : fillChartHeight(fill.height);
+  // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
+  const measuredFillHeight = chrome === 'standard' ? Math.max(0, Math.round(fill.height ?? 0)) : fillChartHeight(fill.height);
   const height = p.height ?? (size === 'fill' && fill.height !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
   let canvasHeight = height;
   if (rowFloor && spec.kind === 'heatmap') canvasHeight = Math.max(height, heatmapMinCanvasHeight(spec.yLabels.length, rowFloor));
@@ -443,7 +447,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
     if (bound) cancelBrushDrag(chart.current, liveBrushType.current, { heatmap });
   }, [bound, heatmap]);
   useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
-  useEffect(() => { if (brushable) clearBrush(chart.current, { silent: bound }); }, [contextKey, brushable, bound]);
+  useEffect(() => {
+    const instance = chart.current;
+    // Clearing an instance that never held an area repaints a plot that has just been drawn (#4426).
+    if (brushable && instance && instance === brushedInstance.current) clearBrush(instance, { silent: bound });
+  }, [contextKey, brushable, bound]);
   useEffect(() => { setBrushMode(false); }, [spec.kind]);
   const changeSelection = (update: (previous: string[] | null) => string[], commit = p.markSelection?.onChange) => {
     if (commit) commit(update(active));
@@ -639,9 +647,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
       formatter: (params: unknown) => liveTooltip.current?.(params) ?? '',
     } };
     return { builtOption, formatTooltip: tooltip.formatter };
-  // `size`, `height` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
+  // `size` and `lang` are deliberate re-run triggers: a new option object makes ECharts re-lay out the plot for the new size/language.
+  // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
+  // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, height, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
@@ -906,6 +916,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         onPointerDownCapture={bound && brushMode ? event => {
           if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
             brush.current = { kind: 'pending', marks: [] };
+            brushedInstance.current = chart.current;
           }
         } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
@@ -920,7 +931,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
-        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; brushedInstance.current = null; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
@@ -963,6 +974,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
               }
             }
             brush.current = { kind: 'pending', marks: [...marks.values()] };
+            brushedInstance.current = chart.current;
           },
           brushEnd: (_, instance) => {
             if (!brushable) return;
