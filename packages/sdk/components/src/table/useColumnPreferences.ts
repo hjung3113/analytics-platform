@@ -5,6 +5,7 @@ import type { JsonValue } from '@ap/contracts';
 import { usePlatformOptional, usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
 
 import { browserPreferenceKey, readBrowserPreference } from '../preferences/browserPreference';
+import { usePanelPreview } from '../workspace/panelPreview';
 import { sanitizeColumnGroups, type StoredColumnGroups } from './columnGroups';
 
 export type Preferences = { sizing: ColumnSizingState; visibility: VisibilityState; pinning: ColumnPinningState; /** Column ids in display order; `[]` = declaration order (#556a). */ order: string[]; groups?: StoredColumnGroups };
@@ -25,8 +26,8 @@ function sanitize(p: { sizing?: object; visibility?: object; pinning?: { left?: 
     ...(groups !== undefined && { groups }),
   };
 }
-function readPreferences(key: string, legacyKey: string, fallback: Preferences): Preferences {
-  return readBrowserPreference(key, { legacyKey, decode: raw => {
+function readPreferences(key: string, legacyKey: string | undefined, fallback: Preferences): Preferences {
+  return readBrowserPreference(key, { ...(legacyKey !== undefined && { legacyKey }), decode: raw => {
     const value: unknown = JSON.parse(raw);
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? sanitize(value, fallback) : null;
   }, fallback });
@@ -35,6 +36,7 @@ function readPreferences(key: string, legacyKey: string, fallback: Preferences):
 type SlotOwner = {
   controller: PreferenceController | null;
   localKey: string;
+  preview?: boolean;
 };
 
 type PreferenceSlot = {
@@ -68,19 +70,20 @@ export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) =
  * carries the server preference seam (ADR-0098) — on the server under a hashed table key, shown from the server only.
  */
 export function useColumnPreferences(preferenceKey: string, initialLeft: string[] = []) {
+  const preview = usePanelPreview();
   const fallback = initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults;
   const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
   const controller = usePreferenceController();
   const controllerState = usePreferenceState(controller);
   const readSlot = () => openSlot(
-    { controller, localKey },
-    controller ? fallback : readPreferences(localKey, preferenceKey, fallback),
+    { controller, localKey, preview },
+    controller ? fallback : readPreferences(localKey, preview ? undefined : preferenceKey, fallback),
   );
   // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
   const [slot, setSlot] = useState(readSlot);
   const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
   // The controller and local key own the slot. The raw key identifies the server hash record.
-  if (slot.owner.controller !== controller || slot.owner.localKey !== localKey) {
+  if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.preview !== preview) {
     setSlot(readSlot());
   } else if (controller && controllerState.status === 'ready' && tableKey?.controller === controller && tableKey.rawKey === preferenceKey && tableKey.hash !== null) {
     const adopted = adoptStored(slot, controller.get(tableKey.hash), fallback);
@@ -124,6 +127,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   }, [flush]);
   // Capture owner and value together in the event, before a batched identity change can reset state.
   const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later') => {
+    if (preview) return;
     const key = controller ? preferenceKey : localKey;
     const previous = pending.current;
     const sameOwner = previous?.key === key && previous.controller === controller;

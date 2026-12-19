@@ -101,7 +101,7 @@ test('uses the accepted dock after a live drill and restores the classic panels 
   expect(table.y).toBeGreaterThan(bottom.y + bottom.height);
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
-  await expect(picker.getByRole('button', { name: /추세|히스토그램/ })).toHaveCount(0);
+  await expect(picker.getByRole('option', { name: /추세|히스토그램/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await tree.locator('[data-id="PM/Pump"]').getByText('Pump', { exact: true }).first().click();
   await expect(pane(page, 'motion-breakdown')).toHaveCount(0);
@@ -307,7 +307,7 @@ for (const intent of ['docked', 'hidden', 'floating'] as const) {
       expect(await activePins()).toContain('distribution');
       await expect(page.getByRole('menuitem', { name: /다시 보기.*분포|분포.*다시 보기/ })).toHaveCount(0);
       await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-      await expect(page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /히스토그램/ })).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /히스토그램/ })).toHaveCount(0);
       await page.keyboard.press('Escape');
     };
     const expectReturn = async () => {
@@ -336,7 +336,7 @@ test('adds a panel to the compact tab group after editing tabs with the drawer o
   await tab(page, 'tree').click();
   await expect(tab(page, 'tree')).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /판정 비율 도넛/ }).click();
+  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
   const compactTabs = tab(page, 'motion-equipment').locator('xpath=ancestor::*[@role="tablist"][1]');
   await expect(compactTabs.locator(tab(page, 'donut'))).toHaveCount(1);
   await expect(tab(page, 'motion-breakdown')).toHaveAttribute('aria-selected', 'true');
@@ -387,7 +387,7 @@ test.describe('raw table placement and reveal', () => {
   const main = (page: Page) => page.locator('#platform-main');
   const scrollTop = (page: Page) => main(page).evaluate(node => node.scrollTop);
   const add = (page: Page) => page.getByRole('button', { name: '패널 추가', exact: true });
-  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: '원본 표', exact: true });
+  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: '원본 표', exact: true });
 
   const outerHeight = (page: Page, id: string) => tab(page, id).evaluate(node => Math.round(node.closest('.dv-groupview')!.getBoundingClientRect().height));
 
@@ -543,7 +543,13 @@ test.describe('raw table placement and reveal', () => {
       await add(page).click();
       const reveal = await observeRawTableReveal(page, true);
       if (input === 'mouse') await choice(page).click();
-      else await choice(page).press('Enter');
+      else {
+        const search = page.getByRole('dialog', { name: '패널 추가' }).getByRole('combobox');
+        await expect(search).toBeFocused();
+        await page.keyboard.type('원본 표');
+        await expect(choice(page)).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Enter');
+      }
       await expect(rawTab(page)).toBeFocused();
       await expectRow(page);
       await expectRawTableReveal(reveal);
@@ -579,7 +585,7 @@ test.describe('raw table placement and reveal', () => {
     await visibleAnswers(page);
     await tab(page, 'current').click();
     await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
-    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
     await expect(rawTab(page)).toBeFocused();
     await expectRow(page);
   });
@@ -839,7 +845,7 @@ test.describe('raw table placement and reveal', () => {
     // Open via chart selection action ("새 패널" -> "원본 표"): keeps 420 / 270 and opens new table row at 570 px.
     await tab(page, 'current').click();
     await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
-    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
     await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);

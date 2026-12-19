@@ -1,3 +1,4 @@
+import { usePanelPreview } from '../workspace/panelPreview';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { readQueryRecovery, type ApiResponse } from '@ap/contracts';
 import { errorGuidance, useI18n, useMessages, type QueryState } from '@ap/kernel';
@@ -105,7 +106,8 @@ export function OutcomeScope({ children }: { children: ReactNode }) {
 }
 
 function useOutcomeSnapshot(response: Widget['response'], retry: () => void, name: string | undefined, status: Widget['status'], focus?: () => void) {
-  const store = useContext(OutcomeContext);
+  const scope = useContext(OutcomeContext);
+  const store = usePanelPreview() ? null : scope;
   const id = useId();
   const key = groupingKey(response);
   useLayoutEffect(() => { store?.set({ id, response, retry, name, status, focus }); }, [store, id, response, retry, name, status, focus]);

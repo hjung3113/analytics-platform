@@ -1,5 +1,6 @@
 import { AnalysisSectionContext } from './archetypes/AnalysisSectionContext';
 import { useInQueryPanel, useInWorkspacePanel } from './workspace/panelContext';
+import { usePanelPreview } from './workspace/panelPreview';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from './filters/OutcomeScope';
 import { useQueryBarStatus, useRequestContextEditor } from './filters/QueryBarStatus';
 import { useOutcomeRecovery } from './state/OutcomeActions';
@@ -54,10 +55,11 @@ export function useStateMessageBox({ tone = 'neutral', compact }: Pick<StateProp
 /** Package-internal: what a `StateMessage` box holds — icon and title, body, actions and support detail (trace folded with `foldTrace`). */
 export function StateMessageContent({ icon, title, body, action, tone = 'neutral', correlationId, detail, foldTrace }: StateProps) {
   const { t } = useI18n();
+  const preview = usePanelPreview();
   return <>
     <div className={cn("flex items-center gap-2 font-semibold text-sm", tone === 'danger' && 'text-text-danger-label')}><span className={cn(tone === 'danger' ? 'text-text-danger' : tone === 'warning' && 'text-text-warning')}>{icon}</span>{title}</div>
     {body && <div className={cn("max-w-prose text-xs leading-4 break-keep", tone === 'danger' && 'text-text-secondary')}>{body}</div>}
-    {(action || correlationId || detail) && <div className="flex flex-wrap items-center gap-3">
+    {!preview && (action || correlationId || detail) && <div className="flex flex-wrap items-center gap-3">
       {action}
       {correlationId && !foldTrace && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
       <ServerDetail detail={detail} correlationId={foldTrace ? correlationId : undefined} />
@@ -186,6 +188,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const barStatus = useQueryBarStatus();
   const m = useMessages(COMPONENTS_MESSAGES);
   const requestEditor = useRequestContextEditor();
+  const preview = usePanelPreview();
   const stagedCondition = (key: string) => {
     if (key === 'time' && barStatus?.periodAwaitingApply) return t('statePeriodAwaitingApply');
     if (key === 'required.anyContext' && barStatus?.targetAwaitingApply) return m('targetStaged');
@@ -195,7 +198,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
     ? <ul>{query.missing.map(item => {
       const staged = stagedCondition(item.key);
       if (staged !== undefined) return <li key={item.key}>{staged}</li>;
-      const canOpenEditor = barStatus?.conditionEditorKeys?.includes(item.key);
+      const canOpenEditor = !preview && barStatus?.conditionEditorKeys?.includes(item.key);
       const text = queryMissingSentence(lang, item.label);
       if (canOpenEditor) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
       return <li key={item.key}>{text}</li>;

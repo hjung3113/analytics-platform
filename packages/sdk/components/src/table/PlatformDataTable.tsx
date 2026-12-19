@@ -1,3 +1,4 @@
+import { usePanelPreview } from '../workspace/panelPreview';
 import { useCompactPageDensity } from '../pageDensity';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState } from '@tanstack/react-table';
@@ -32,8 +33,8 @@ import { useToolbarBand } from './toolbarBand';
 import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
-import { useTableSortAndFilters, useTableView } from './useTableView';
-import { useTableContextState } from './useTableContextState';
+import { usePreviewTableUrlState, useTableSortAndFilters, useTableView } from './useTableView';
+import { useTableContextKey, useTableContextState } from './useTableContextState';
 import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
 import { resolveFilterFields, type ExactTextFilterChoices, type InstantEntry, type TableFilterField } from './filterFields';
@@ -332,6 +333,7 @@ export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTab
 }
 
 function DataTable<T>(props: PlatformDataTableProps<T>) {
+  const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource(props);
   const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
@@ -367,9 +369,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
   const chainWheel = inPanel || screenMode === 'pane';
   // Registry declares export capability (§5); the table never offers Export on a menu that did not declare it.
-  const canExport = !p.pageOwnedToolbar && !!p.export && !!route?.menu.features.export;
+  const canExport = !preview && !p.pageOwnedToolbar && !!p.export && !!route?.menu.features.export;
   // Selection exists only for features that read it (export/copy, bulk actions); ADR-0037.
-  const selectable = canExport || !!p.bulkActions || !!p.bulkSelectionActions;
+  const selectable = !preview && (canExport || !!p.bulkActions || !!p.bulkSelectionActions);
   const pageSize = p.pageSize ?? 100;
   /** Column popover / export menu open: the Ctrl/⌘+C shortcut stays native while either is open. */
   const [overlayOpen, setOverlayOpen] = useState({ columns: false, export: false });
@@ -377,7 +379,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const groupEditor = useColumnGroupEditor(editorIdentity);
   const viewport = useRef<HTMLDivElement | null>(null);
   const section = useRef<HTMLElement>(null);
-  useRegisterPageBound(!!p.fill);
+  useRegisterPageBound(!preview && !!p.fill);
   const toolbar = useElementSize();
   // Lead and controls keep their own widths in both layouts, so the band choice cannot feed back into its input.
   const toolbarControls = useElementSize(canMerge);
@@ -398,24 +400,27 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }, []);
   useLayoutEffect(() => { updateFade(fade); });
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
-  const hasOutputs = outputColumns.length > 0;
-  const grid = !!p.onSelectCell || hasOutputs;
-  const sortAndFilters = useTableSortAndFilters(p.urlState, { filtersIgnored: source.filtersIgnored });
-  const { sorting: activeSorting, effectiveFilters } = sortAndFilters;
-  const tableContext = useTableContextState({ filterKey: p.filterKey ?? '', filters: effectiveFilters, grid });
-  const view = useTableView(p.urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
-  const { page: effectivePage } = view;
-  const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
-  const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
-  const columnFilters = useColumnFilters(view, declaredFilterFields);
-  const droppedNote = useDroppedNote(declaredFilterFields, columnFilters.filters, columnFilters.apply);
+  const hasOutputs = !preview && outputColumns.length > 0;
+  const grid = !preview && (!!p.onSelectCell || hasOutputs);
   // #556d: one group column (a groupable column of this table), collapse state keyed by group key. A group change returns to page 1 and
   // expands every group; the selection is kept (it is by row id, and sorting/grouping do not change the result set).
   const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
   const [groupChoice, setGroupChoice] = useState('');
   const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
+  const contextKey = useTableContextKey(p.filterKey ?? '');
+  const previewResultKey = preview ? [contextKey, pageSize, groupBy, dataVersion, source.pageSource.kind, source.filtersIgnored] : null;
+  const urlState = usePreviewTableUrlState(p.urlState, previewResultKey);
+  const sortAndFilters = useTableSortAndFilters(urlState, { filtersIgnored: source.filtersIgnored });
+  const { sorting: activeSorting, effectiveFilters } = sortAndFilters;
+  const tableContext = useTableContextState({ contextKey, filters: effectiveFilters, grid });
+  const view = useTableView(urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
+  const { page: effectivePage } = view;
+  const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
+  const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
+  const columnFilters = useColumnFilters(view, declaredFilterFields);
+  const droppedNote = useDroppedNote(declaredFilterFields, columnFilters.filters, columnFilters.apply);
   const pageResult = usePagedRows<T>({
-    source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: p.cacheKey,
+    source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: preview ? undefined : p.cacheKey,
   });
   const holdScope = p.rows !== undefined && p.withholdRowsWhileLoading
     ? JSON.stringify([tableContext.contextIdentity, effectivePage, activeSorting, groupBy, pageSize, tableSize])
@@ -438,7 +443,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const fit = useTableFit(section, grid || !showOutcome);
   const bindViewport = fit.viewportRef;
   const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); }, [bindViewport]);
-  const { onPageReadyChange } = p;
+  const onPageReadyChange = preview ? undefined : p.onPageReadyChange;
   const pageReady = !loading && success && !outOfRange;
   const completeResult = pageReady && shownPage === 0 && !p.externalPagination && data.total === data.rows.length;
   const uniformBadges = useMemo(() => pageReady
@@ -552,6 +557,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const columnOrder = useMemo(() => [...(selectable ? ['_select'] : []), ...orderedIds, ...(hasAction ? ['_action'] : [])], [selectable, orderedIds, hasAction]);
 
   const table = useReactTable({
+    enableSorting: !preview,
+    enableColumnResizing: !preview,
     data: data.rows, columns: allColumns, getRowId: p.getRowId, getCoreRowModel: getCoreRowModel(),
     meta: { headerState, clear: clearSelection, withholding } satisfies SelectionMeta,
     manualSorting: true, manualPagination: true, enableRowSelection: selectable,
@@ -696,9 +703,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut}
     onFocusCapture={holdScope === null ? undefined : event => { tableFocus.current = event.target; }}
     onBlurCapture={holdScope === null ? undefined : () => { tableFocus.current = null; }} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
-    {p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
+    {!preview && p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
-    <TableToolbar visible={!p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
+    <TableToolbar visible={!preview && !p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
       summary={mergeToolbar && resultLine} pageControls={pageControlsOnRight && pageControlsNode} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
       overflow={overflow} compact={p.compact} groupColumns={groupColumns} groupBy={groupBy} changeGroup={changeGroup}
       tableSize={tableSize} setTableSize={setTableSize}
@@ -727,7 +734,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       </div>
     </TableToolbar>
 
-    {!p.pageOwnedToolbar && !mergeToolbar && resultLine}
+    {!preview && !p.pageOwnedToolbar && !mergeToolbar && resultLine}
 
     {p.compact && p.compactDescription != null && typeof p.compactDescription !== 'boolean' &&
       <div className="min-w-0 shrink-0 px-2 pb-2 whitespace-normal wrap-anywhere">{p.compactDescription}</div>}
@@ -747,7 +754,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       <span className="text-text-secondary">{m('tableSelectionPolicy')}</span>
     </div>}
 
-    <TableBody p={p} table={table} onColumnSizingChange={onColumnSizingChange} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
+    <TableBody p={preview ? { ...p, editableColumnGroups: false, rowAction: undefined } : p} table={table} onColumnSizingChange={onColumnSizingChange} columnGroups={columnGroups} columnLayout={columnLayout} tableSize={tableSize} widthScale={widthScale}
       rowHeight={rowHeight} viewport={viewport} viewportRef={viewportRef} rowsHandle={rowsHandle} chainWheel={chainWheel} fitCap={fit.cap}
       fade={fade} updateFade={updateFade} columnPrefsId={columnPrefsId} declarations={declarations} actionCompact={actionCompact}
       selectable={selectable} grid={grid} hasOutputs={hasOutputs} cellNavigation={cellNavigation} tabStopsFor={tabStopsFor}
@@ -760,10 +767,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         reveal: pageReady && data.rows.length > 0, focus: tableFocus,
       }}
       showOutcome={showOutcome} outcomeContent={outcomeContent}
-      groupResize={groupResize} setGroupWidth={setGroupWidth} filterFields={filterFields}
+      groupResize={groupResize} setGroupWidth={setGroupWidth} filterFields={preview ? [] : filterFields}
       columnFilters={columnFilters} droppedNote={droppedNote} />
 
-    {showPager && <TablePager pager={pager} externalPagination={p.externalPagination} fill={p.fill}
+    {!preview && showPager && <TablePager pager={pager} externalPagination={p.externalPagination} fill={p.fill}
       loading={loading} effectivePage={effectivePage} onPageChange={page => view.change({ page }, 'user')} />}
   </section>;
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;

@@ -115,7 +115,7 @@ it('shows the applied aggregation period beside the raw table count despite a he
     return { ...answer(request), data: { rows: [tableRow], total: 26 } };
   }, { realWorkspace: true, children: <DraftControls /> });
   const picker = within(await openPanelPicker());
-  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
   const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
   const region = within(screen.getByRole('region', { name: 'HW Time 동작시간 표' }));
   const caption = (expected: string) => (_text: string, element: Element | null) => element?.textContent === expected;
@@ -162,10 +162,10 @@ it('reserves room for a carried trend when adding a panel after drilling down (#
   fireEvent.click(screen.getByRole('button', { name: 'PM1 단계로 이동' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1'));
   const picker = within(await openPanelPicker());
-  const blocked = picker.getByRole('button', { name: '상한 초과 파레토', description: /저장 한도 24개\. 패널 ⋯에서 삭제하세요\./ });
+  const blocked = picker.getByRole('option', { name: '상한 초과 파레토', description: /저장 한도 24개\. 패널 ⋯에서 삭제하세요\./ });
   expect(blocked.getAttribute('aria-disabled')).toBe('true');
   expect(screen.queryByRole('tab', { name: '상한 초과 파레토' })).toBeNull();
-  fireEvent.keyDown(picker.getByRole('searchbox', { name: '패널 검색' }), { key: 'Escape' });
+  fireEvent.keyDown(picker.getByRole('combobox', { name: '패널 검색' }), { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull());
 
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
@@ -215,7 +215,7 @@ it('keeps both table connections after following the second via «새 패널» (
   await activateCurrent();
   const actions = within(await screen.findByRole('group', { name: '다음 분석' }));
   fireEvent.click(actions.getByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표' }));
   expect(screen.getAllByRole('tab', { name: '원본 표 · 붙잡음' })).toHaveLength(1);
   const following = within(await openTableSettings());
   expect(following.getByRole('radio', { name: '거르기', checked: true })).toBeTruthy();
@@ -398,7 +398,7 @@ it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs 
     expect(screen.getAllByRole('tab', { name: '원본 표' })).toHaveLength(1);
   } else {
     const picker = within(await openPanelPicker());
-    fireEvent.click(picker.getByRole('button', { name: '상한 초과 파레토' }));
+    fireEvent.click(picker.getByRole('option', { name: '상한 초과 파레토' }));
   }
   const saved = await act(() => views.saveAs({ name: 'With collisions', kind: 'menu-view' }));
   if (!saved.ok || saved.value.view.kind !== 'menu-view' || !saved.value.view.panels) throw new Error('Failed to save view with panels');
@@ -533,7 +533,7 @@ it('keeps settings open when the pinned following table becomes an instance besi
   await waitFor(() => expect(views.status).toBe('ready'));
   await activateCurrent();
   fireEvent.click(await screen.findByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표 · 붙잡기' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표 · 붙잡기' }));
   const held = await screen.findByRole('tab', { name: '원본 표 · 붙잡음' });
   fireEvent.click(held);
   fireEvent.click(await screen.findByRole('button', { name: '원본 표 · 붙잡음 고정' }));
@@ -551,7 +551,7 @@ it('saves the active default publisher and can hold a selection from the chart a
   await waitFor(() => expect(views.status).toBe('ready'));
   for (const name of ['원본 표', 'PM1 · Motion별']) {
     const picker = within(await openPanelPicker());
-    const item = picker.getByRole('button', { name });
+    const item = picker.getByRole('option', { name });
     expect(item.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(item);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull());
@@ -586,7 +586,7 @@ it('saves and reopens an untouched step-3 table following the URL equipment sele
   });
   await waitFor(() => expect(views.status).toBe('ready'));
   const picker = within(await openPanelPicker());
-  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
   await waitFor(() => expect(reads.at(-1)?.params).toMatchObject({ motionEquipment: [equipment] }));
 
   const settings = within(await openTableSettings());

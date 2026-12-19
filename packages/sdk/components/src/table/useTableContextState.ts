@@ -14,11 +14,15 @@ function scopeChange(previous: Scope, current: Scope) {
   return 'none';
 }
 
-export function useTableContextState({ filterKey, filters, grid }: { filterKey: string; filters: ColumnFilter[]; grid: boolean }) {
+export function useTableContextKey(filterKey: string) {
   const { user, revision } = usePlatform();
   const global = useQueryContext();
   // §15: use the Context narrowed to the applied Condition preset.
-  const contextIdentity = JSON.stringify([serializeGlobal(global), user.id, filterKey, revision, filters]);
+  return [serializeGlobal(global), user.id, filterKey, revision] as const;
+}
+
+export function useTableContextState({ contextKey, filters, grid }: { contextKey: ReturnType<typeof useTableContextKey>; filters: ColumnFilter[]; grid: boolean }) {
+  const contextIdentity = JSON.stringify([...contextKey, filters]);
   const [previousScope, setScope] = useState<Scope>({ contextIdentity, grid });
   const [page, setPage] = useState(0);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());

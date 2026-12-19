@@ -1,4 +1,4 @@
-import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView, type AnalysisChartProps } from '@ap/components';
+import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView, usePanelPreview, type AnalysisChartProps } from '@ap/components';
 import { formatText, useI18n, useMenuQuery, useMessages, usePlatform, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
@@ -14,6 +14,7 @@ import { runColor } from './runScatterData';
 /** A page-key filter shown as «label: value» with an X; the chip leaves with its button, so focus moves to the page fallback first. */
 function ClearChip({ label, value, onClear }: { label: string; value: string; onClear: () => void }) {
   const m = useMessages(N);
+  if (usePanelPreview()) return null;
   return <Button size="toolbar" variant="ghost" aria-label={m('clearFilter', { label, value })}
     onClick={event => { focusPageFallback(event.currentTarget); onClear(); }}>{label}: {value}<X className="size-3" aria-hidden /></Button>;
 }

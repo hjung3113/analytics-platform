@@ -17,6 +17,7 @@ export { followInput, followInstead, freePanelId, holdInput, holdsSelection, nam
 export { customGroupItemId, customGroupMembers, customGroupReadState, expandCustomGroups } from './saved-view/expand-custom-groups';
 export type { ExpandCustomGroupsInput, ExpandCustomGroupsResult } from './saved-view/expand-custom-groups';
 export type { DiagnoseCode, DiagnoseContext, DiagnoseReason, Migration, SavedViewDiagnosis } from './saved-view';
+export { IsolatedMenuReadProvider } from './query/IsolatedMenuReadProvider';
 export { useMenuAction, type MenuActionState } from './query/action';
 export { useScreenReadRetry } from './platform/hierarchy-refresh';
 export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, useMenuQuery, usePlatformQuery, type AuditMore, type AuditMoreError, type AuditMoreLast, type AuditMoreStatus, type MenuFetch, type MenuQueryOptions, type MenuQueryState, type PlatformQueryOptions, type QueryState, type QueryStatus, type RequestState } from './query/query';

@@ -18,7 +18,7 @@ const addButton = () => within(screen.getByTestId('workspace-actions')).getByRol
 async function add(title: string, { pin = true } = {}) {
   const picker = within(await openPanelPicker(addButton()));
   if (!pin) fireEvent.click(picker.getByRole('checkbox', { name: '추가하면 고정' }));
-  fireEvent.click(picker.getByRole('button', { name: title }));
+  fireEvent.click(picker.getByRole('option', { name: title }));
   await settle();
 }
 let layoutStorage: Storage;
@@ -181,7 +181,7 @@ describe('HW Time saved view panels', () => {
     await real(createFakeSavedViewStore([]), <PeriodControls />);
     const picker = within(await openPanelPicker(screen.getByRole('button', { name: /패널 추가/ })));
     fireEvent.click(picker.getByRole('checkbox', { name: '추가하면 고정', checked: true }));
-    fireEvent.click(picker.getByRole('button', { name: donutTitle }));
+    fireEvent.click(picker.getByRole('option', { name: donutTitle }));
     await settle();
     expect(visible(donutTitle)).toBe(true);
     await command(donutTitle, '오른쪽으로 나누기');
@@ -286,7 +286,7 @@ describe('HW Time saved view panels', () => {
     await real(store, <Probe />, c6Search);
     async function newTable(name: string) {
       fireEvent.click(await screen.findByRole('button', { name: '새 패널' }));
-      fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name }));
+      fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name }));
       await settle();
     }
     function activateCurrent() {
@@ -405,7 +405,7 @@ describe('HW Time saved view panels', () => {
     const tables = within(await openPanelPicker(screen.getByRole('button', { name: /패널 추가/ })));
     // Unpinned on purpose: the period reset must remove this table.
     fireEvent.click(tables.getByRole('checkbox', { name: '추가하면 고정', checked: true }));
-    fireEvent.click(tables.getByRole('button', { name: '원본 표' }));
+    fireEvent.click(tables.getByRole('option', { name: '원본 표' }));
     await settle();
     expect(visible('원본 표')).toBe(true);
     flushLayout();
@@ -442,7 +442,7 @@ describe('HW Time saved view panels', () => {
     await open('A');
     const picker = within(await openPanelPicker(screen.getByRole('button', { name: /패널 추가/ })));
     expect(picker.getByRole('checkbox', { name: '추가하면 고정', checked: true })).toBeTruthy();
-    fireEvent.click(picker.getByRole('button', { name: paretoTitle }));
+    fireEvent.click(picker.getByRole('option', { name: paretoTitle }));
     await settle();
     const slots = () => screen.getAllByRole('tab', { name: paretoTitle }).map(tab => tab.dataset.tabPanelId);
     expect(slots()).toEqual(['saved-instance-pareto-2']);
@@ -569,9 +569,9 @@ describe('HW Time saved view panels', () => {
     await open('saved');
     await waitFor(() => expect(config().ids).toContain('donut'));
     const picker = within(await openPanelPicker(addButton()));
-    const blocked = picker.getByRole('button', { name: '상한 초과 파레토', description: /패널 ⋯에서 삭제하세요\./ });
+    const blocked = picker.getByRole('option', { name: '상한 초과 파레토', description: /패널 ⋯에서 삭제하세요\./ });
     expect(blocked.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.keyDown(picker.getByRole('searchbox', { name: '패널 검색' }), { key: 'Escape' });
+    fireEvent.keyDown(picker.getByRole('combobox', { name: '패널 검색' }), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: 'remove donut' }));
@@ -1006,7 +1006,7 @@ describe('HW Time approved stepped workspace', () => {
   it('disables the distribution add item without a run target', async () => {
     await renderOverview('&moduleType=PM&drillMotion=Pump');
     const picker = within(await openPanelPicker(addButton()));
-    expect(picker.getByRole('button', { name: '분포 · 히스토그램' }).getAttribute('aria-disabled')).toBe('true');
+    expect(picker.getByRole('option', { name: '분포 · 히스토그램' }).getAttribute('aria-disabled')).toBe('true');
     expect(requests.some(request => request.endpoint === 'hwTime.distribution')).toBe(false);
   });
   it('restores a pinned distribution and hides unchecked Motion without another request', async () => {

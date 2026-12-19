@@ -1,3 +1,4 @@
+import { usePanelPreview } from '../workspace/panelPreview';
 import type { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
@@ -43,6 +44,7 @@ export function FrameLegend({
   t: ReturnType<typeof useI18n>['t'];
   m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
 }) {
+  const preview = usePanelPreview();
   const periodLegendColumnCount = Math.max(series.length, compareSeries?.length ?? 0);
   const usePeriodLegendGrid = periodLegendColumnCount <= 4;
 
@@ -53,14 +55,15 @@ export function FrameLegend({
     const standard = chrome === 'standard';
     // eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for token(), not a class
     const stroke = token(kind === 'bar' && s.color === 'chart-remainder' ? 'border-control' : strokeToken(s.color));
-    return <label key={s.id} className={cn(standard && 'min-w-0 max-w-full shrink-0', 'inline-flex cursor-pointer items-center gap-1.5 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
-      <input type="checkbox" className={cn('size-3.5 accent-accent-primary', standard && 'shrink-0')} checked={visibleIds ? visibleIds.has(s.id) : !hidden.has(s.id)} onChange={() => toggleSeries(s)} />
+    const Item = preview ? 'span' : 'label';
+    return <Item key={s.id} className={cn(standard && 'min-w-0 max-w-full shrink-0', 'inline-flex items-center gap-1.5 text-text-secondary', !preview && 'cursor-pointer', compact ? 'text-tiny' : 'text-xs')}>
+      {!preview && <input type="checkbox" className={cn('size-3.5 accent-accent-primary', standard && 'shrink-0')} checked={visibleIds ? visibleIds.has(s.id) : !hidden.has(s.id)} onChange={() => toggleSeries(s)} />}
       {kind === 'bar'
         // eslint-disable-next-line shadcn/no-inline-styles -- swatch color is the series token resolved at runtime
         ? <span aria-hidden className={cn('inline-block size-3 border-2', standard && 'shrink-0')} style={{ backgroundColor: token(s.color), borderColor: stroke, borderRadius: CHART_MARKS.legendSwatchRadius }} />
         : <svg aria-hidden width="32" height="14" className={standard ? 'shrink-0' : undefined}><line x1="0" y1="7" x2="32" y2="7" stroke={stroke} strokeWidth="2" strokeDasharray={svgDasharray(linePattern(s, previous))} /></svg>}
       {standard ? <ChartLegendLabel name={s.name}>{legendText}</ChartLegendLabel> : legendText}
-    </label>;
+    </Item>;
   }
 
   function renderPeriodLegendGroup(id: string, title: string, series: ChartSeries[], previous: boolean) {

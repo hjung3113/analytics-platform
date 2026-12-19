@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
 import { useI18n, useMessages, usePlatform, usePlatformOptional, type Text } from '@ap/kernel';
@@ -90,7 +90,7 @@ export function usePinnedPanels(pageKey: string, known: readonly string[]): {
  */
 export type PanelAddItem = {
   id: string; title: Text; description?: Text; disabledReason?: Text;
-  /** Localized short form for `reasonDisplay="row"`. The full disabled reason remains accessible and appears in the preview. */
+  /** Localized short form for consumers that summarize the disabled reason. */
   shortDisabledReason?: Text;
   /** Flat group in the picker, in first declaration order. */
   category?: { id: string; title: Text };
@@ -126,36 +126,37 @@ export type PanelAddMenuProps = {
   existingIds?: readonly string[];
   /** Initial state of «추가하면 고정». Default true. The choice is kept while the menu stays mounted, not stored. */
   pinByDefault?: boolean;
-  /** Shows the actual disabled reason in categorized rows. Omit to show the generic status. */
+  /** @deprecated Categorized rows always show the full disabled reason. */
   reasonDisplay?: 'row';
-  /** Optional action in a disabled item’s categorized preview. Already shown items do not offer an action. */
+  /** Optional action in a disabled item in a popover picker. Already shown items do not offer an action. */
   reasonAction?: (item: PanelAddItem) => { label: Text; onSelect: () => void } | undefined;
+  /** Renders an available panel with the current conditions in a read-only popover. Reads are allowed. The renderer must avoid writes. */
+  preview?: (item: PanelAddItem) => ReactNode;
   className?: string;
 };
 
 /**
  * «+ 패널 추가» (#2398, #2761): declared panels and, when opted in, a chart picker with the same pin choice.
  */
-export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, reasonDisplay, reasonAction, className }: PanelAddMenuProps) {
+export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, reasonAction, preview, className }: PanelAddMenuProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang } = useI18n();
   const [pinOnAdd, setPinOnAdd] = useState(pinByDefault);
   const categorized = hasCategorizedPanels(items);
+  const popover = categorized || !!chartFields || (!!preview && items.length > 0);
   const rows = items.map(item => {
-    const { id, title, description, disabledReason, shortDisabledReason, category, kind } = item;
+    const { id, title, description, disabledReason, category, kind } = item;
     const isShown = shown.includes(id);
     const reason = isShown ? m('panelAddShown') : disabledReason?.[lang];
-    const canExplain = categorized && !isShown && reason !== undefined;
-    const wrapReason = canExplain && reasonDisplay === 'row';
-    const defaultStatus = categorized && reason !== undefined ? m(isShown ? 'panelAddShown' : 'panelAddUnavailable') : undefined;
-    const status = wrapReason ? shortDisabledReason?.[lang] : defaultStatus;
+    const canExplain = popover && !isShown && reason !== undefined;
     const action = canExplain ? reasonAction?.(item) : undefined;
-    return { id, label: title[lang], reason, status, wrapReason, category, kind,
+    return { id, label: title[lang], reason, category, kind,
+      renderPreview: preview && reason === undefined ? () => preview(item) : undefined,
       previewAction: action && { label: action.label[lang], onSelect: action.onSelect }, description: categorized ? description?.[lang] : undefined,
       note: !categorized && reason === undefined ? description?.[lang] : undefined, onSelect: () => onAdd(id, pinOnAdd) };
   });
   const trigger = <Button type="button" variant="ghost" size="toolbar" className={className} data-panel-add><Plus className="size-3.5" aria-hidden />{m('panelAdd')}</Button>;
-  if (categorized || chartFields) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
+  if (popover) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
     pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
     onAdd={instance => onAdd(instance.id, pinOnAdd, instance)} />;
   return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;
@@ -233,7 +234,7 @@ function PanelAddPopover({ trigger, chartFields, rows, categorized, pinOnAdd, se
         programmaticFocus(() => { trigger.focus({ preventScroll: true }); });
       }}
       pinning={{ checked: pinOnAdd, onChange: setPinOnAdd }} close={() => setOpen(false)} contentProps={contentProps}>
-      {chartFields && <ChartPanelPicker fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
+      {chartFields && <ChartPanelPicker heading={false} fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
         onAdd={instance => { onAdd(instance); setOpen(false); }} />}
     </PanelPickerContent>
   </Popover>;

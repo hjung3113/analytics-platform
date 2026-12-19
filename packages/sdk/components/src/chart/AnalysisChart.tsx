@@ -1,3 +1,4 @@
+import { usePanelPreview } from '../workspace/panelPreview';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { ChartGestureHint, ChartInteractionToolbar } from './ChartInteractionToolbar';
 import { chartToolVariant, type ChartChromeOptions } from './chartChrome';
@@ -276,7 +277,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const panel = useInWorkspacePanel();
   const declaredPanel = useContext(DeclaredQueryPanelContext);
   const panelVisible = useContext(WorkspacePanelVisibleContext);
-  const chrome = p.chrome ?? (panel ? 'standard' : 'full');
+  const preview = usePanelPreview();
+  const chrome = p.chrome ?? (panel || preview ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
   const size = resolveAnalysisChartSize(p.size, section);
   const compact = size === 'compact';
@@ -843,7 +845,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     </>} />;
   const emptyBody = empty ? (p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? m('chartNoData')}</p>) : null;
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
-  useDockChartHead(titleId, { mounted: rendered, acceptsHead: false });
+  useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: false });
   if (!rendered) return null;
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
@@ -883,7 +885,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
   return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), fittedDonut && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
-      {topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
+      {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </> : <>{categoryToolbar}
         {showLegend && chrome === 'full' && kindLegend}
@@ -996,8 +998,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
         </div>}
       </div>}
       </ChartLegendLayout>
-      {topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
-      {selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
+      {!preview && topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
+      {!preview && selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
           : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key}>{content}</p>)}</>}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}

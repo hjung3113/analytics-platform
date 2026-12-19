@@ -4,6 +4,7 @@ import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
 import { bindQueryRecovery } from './recovery-evidence';
 import { narrowedGlobal } from './condition-preset';
+import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
@@ -522,13 +523,17 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
   const platform = useHostPlatform();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
+  const isolated = useContext(IsolatedReadContext);
   return useMemo(() => {
     const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
-    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
-      ? send(params, signal)
-      : Promise.resolve(notReady());
+    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
+      if (!ready || (lent && !lent.current())) return Promise.resolve(notReady());
+      const readSignal = isolated ? isolated.readSignal(signal) : signal;
+      if (readSignal === null) return Promise.reject(new DOMException('aborted', 'AbortError'));
+      return send(params, readSignal);
+    };
     return { ready, fetch };
-  }, [spec, platform, queryEngine, lent]);
+  }, [spec, platform, queryEngine, lent, isolated]);
 }
 
 /**

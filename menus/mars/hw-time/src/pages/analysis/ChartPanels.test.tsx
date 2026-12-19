@@ -58,6 +58,7 @@ async function create(kind: string, measure: string, { pin = true } = {}) {
   const picker = within(await openPanelPicker());
   const pinning = picker.getByRole('checkbox', { name: '추가하면 고정' });
   if ((pinning.getAttribute('aria-checked') === 'true') !== pin) fireEvent.click(pinning);
+  fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
   fireEvent.click(picker.getByRole('radio', { name: kind }));
   fireEvent.click(picker.getByRole('radio', { name: measure }));
   fireEvent.click(picker.getByRole('radio', { name: '설비' }));

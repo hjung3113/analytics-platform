@@ -24,8 +24,7 @@ async function drill(page: Page, id: string) {
 }
 async function add(page: Page, title: string) {
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-  // With categories (#2744) «패널 추가» is a popover dialog of named row buttons, not a dropdown menu.
-  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: title, exact: true }).click();
 }
 async function selectPoint(page: Page, row: string, panelId = 'current') {
   await chartMore(page, panelId).click();
@@ -814,9 +813,9 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(check).toHaveAttribute('aria-checked', 'false');
     await page.goto(TARGETED_SCREEN);
     await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-    const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /설비 × Module 히트맵/ });
+    const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /설비 × Module 히트맵/ });
     await expect(heatmap).toHaveAttribute('aria-disabled', 'true');
-    // The categorized picker shows a short status in the row; the full reason is the row's accessible description (layout §12.8).
+    await expect(heatmap).toContainText('Module 타입을 고르면 볼 수 있음');
     await expect(heatmap).toHaveAccessibleDescription(/Module 타입을 고르면 볼 수 있음/);
   });
 

@@ -1,12 +1,14 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { onlineManager, QueryClient } from '@tanstack/react-query';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, groupId, spaceId, type ApiResponse, type EntityAuditPage, type MenuQuery, type PlatformAdapter, type Session } from '@ap/contracts';
+import { IsolatedMenuReadProvider } from '../IsolatedMenuReadProvider';
+import { useHierarchyRefreshSubscription } from '../../platform/hierarchy-refresh';
 import { I18nProvider } from '../../i18n';
 import { PaneScreenProvider, PlatformProvider, useHostPlatform, useQueryEngine } from '../../platform/platform';
-import { useAdapterRequest, useEntityAudit, useMenuQuery, usePlatformQuery, type QueryState } from '../query';
+import { useAdapterRequest, useEntityAudit, useMenuFetch, useMenuQuery, usePlatformQuery, type QueryState } from '../query';
 import { createRegistry } from '../../registry/registry';
 import { noContext, settleQueries, testAdapter, testSession, testSpace } from '../../testing';
 
@@ -647,4 +649,200 @@ describe('Kernel query engine (ADR-0086)', () => {
     await flush();
     expect(request).toMatchObject({ status: 'done', data: 2 });
   });
+});
+
+it('keeps the owner’s settled cache and hierarchy steady across an isolated answer, refusal and session change', async () => {
+  const h = harness();
+  const events = vi.fn();
+  let client!: QueryClient;
+  function Owner() {
+    const engine = useQueryEngine();
+    const subscribe = useHierarchyRefreshSubscription();
+    useLayoutEffect(() => { client = engine.client; }, [engine]);
+    useLayoutEffect(() => subscribe(events), [subscribe]);
+    return <Menu id="owner" />;
+  }
+  const withHierarchy = createRegistry({
+    spaces: [testSpace()], groups: [group], menus: [{
+      ...meta, id: 'home', group: group.id, primary: true, label: { ko: '홈', en: 'Home' }, path: '/',
+      context: noContext, features, navTree: { label: group.label, Source: () => null },
+    }],
+  });
+  const ui = (preview: boolean) => tree(h.adapter, <>
+    <Owner />
+    {preview && <IsolatedMenuReadProvider><Menu id="preview" /></IsolatedMenuReadProvider>}
+  </>, withHierarchy);
+  const view = render(ui(false));
+  await act(async () => h.calls[0]!.resolve(1));
+  await flush();
+  const entry = client.getQueryCache().getAll().find(query => query.queryKey[0] === 'menu')!;
+  const settled = entry.state;
+  expect(state('owner').response?.data).toEqual({ n: 1 });
+
+  view.rerender(ui(true));
+  expect(h.calls[1]?.request).toEqual(h.calls[0]?.request);
+  expect(state('preview').response).toBeNull();
+  expect(entry.state).toBe(settled);
+  await act(async () => h.calls[1]!.resolve(2));
+  await flush();
+  expect(state('preview').response?.data).toEqual({ n: 2 });
+  expect(entry.state).toBe(settled);
+
+  act(() => state('preview').refetch());
+  await act(async () => h.calls[2]!.forbid());
+  await flush();
+  expect(state('preview').response?.outcome).toBe('forbidden');
+  expect(state('owner')).toMatchObject({ status: 'done', response: { data: { n: 1 } } });
+  expect(client.getQueryCache().get(entry.queryHash)).toBe(entry);
+  expect(entry.state).toBe(settled);
+  expect(events).not.toHaveBeenCalled();
+
+  act(() => state('preview').refetch());
+  await act(async () => h.calls[3]!.resolve(3));
+  await flush();
+  expect(state('preview').response?.data).toEqual({ n: 3 });
+  h.switchUser('u2');
+  expect(state('preview').response).toBeNull();
+  expect(state('owner').response).toBeNull();
+});
+
+it('aborts caller-driven reads when the preview leaves, including a fetch with no caller signal', async () => {
+  const h = harness();
+  const caller = new AbortController();
+  let start!: () => void;
+  function Preview() {
+    const { fetch } = useMenuFetch(listEndpoint);
+    useLayoutEffect(() => {
+      start = () => {
+        void fetch({ page: 1 }).catch(() => {});
+        void fetch({ page: 2 }, caller.signal).catch(() => {});
+      };
+    }, [fetch]);
+    return null;
+  }
+  const view = render(tree(h.adapter, <IsolatedMenuReadProvider><Preview /></IsolatedMenuReadProvider>));
+  await flush();
+  act(start);
+  const calls = h.calls.slice();
+  expect(calls).toHaveLength(2);
+  view.unmount();
+  expect(calls.map(call => call.signal?.aborted)).toEqual([true, true]);
+  expect(caller.signal.aborted).toBe(false);
+});
+
+it.each(['row removal', 'session replacement', 'Scope replacement'])('blocks a retained preview fetch after %s', async retirement => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  const h = harness();
+  const spec = { ...listEndpoint, requiresScope: true };
+  let platform!: ReturnType<typeof useHostPlatform>;
+  let latest!: ReturnType<typeof useMenuFetch<Params, { n: number }>>;
+  function Preview() {
+    const fetcher = useMenuFetch(spec);
+    useLayoutEffect(() => { latest = fetcher; }, [fetcher]);
+    return null;
+  }
+  function Screen({ show }: { show: boolean }) {
+    const current = useHostPlatform();
+    useLayoutEffect(() => { platform = current; }, [current]);
+    return show ? <IsolatedMenuReadProvider><Preview /></IsolatedMenuReadProvider> : null;
+  }
+  const view = render(tree(h.adapter, <Screen show />));
+  await flush();
+  expect(platform.scope).toMatchObject({ status: 'valid', scopeId: 'MEM' });
+  expect(latest.ready).toBe(true);
+  const retained = latest.fetch;
+  const pending = retained({ page: 1 }).catch(() => {});
+  expect(h.calls).toHaveLength(1);
+
+  if (retirement === 'row removal') view.rerender(tree(h.adapter, <Screen show={false} />));
+  if (retirement === 'session replacement') h.switchUser('u2');
+  if (retirement === 'Scope replacement') act(() => platform.setGlobal({ scopeId: 'XIA' }));
+  await flush();
+
+  void retained({ page: 2 }).catch(() => {});
+  expect(h.calls).toHaveLength(1);
+  expect(h.calls[0]!.signal?.aborted).toBe(true);
+  h.calls[0]!.resolve(1);
+  await pending;
+  if (retirement !== 'row removal') {
+    expect(latest.ready).toBe(true);
+    const current = latest.fetch({ page: 3 });
+    expect(h.calls).toHaveLength(2);
+    expect(platform.scope).toMatchObject({ status: 'valid', scopeId: retirement === 'Scope replacement' ? 'XIA' : 'MEM' });
+    expect(h.calls[1]!.signal?.aborted).toBe(false);
+    h.calls[1]!.resolve(3);
+    await expect(current).resolves.toMatchObject({ data: { n: 3 } });
+  }
+});
+
+it('restarts a preview fetch during Strict Mode effect replay', async () => {
+  const h = harness();
+  const answered = vi.fn();
+  function Preview() {
+    const { fetch } = useMenuFetch(listEndpoint);
+    const committed = useRef(fetch);
+    useLayoutEffect(() => { committed.current = fetch; }, [fetch]);
+    useLayoutEffect(() => { void committed.current({ page: 1 }).then(answered, () => {}); }, []);
+    return null;
+  }
+  render(<StrictMode>{tree(h.adapter, <IsolatedMenuReadProvider><Preview /></IsolatedMenuReadProvider>)}</StrictMode>);
+  expect(h.calls).toHaveLength(2);
+  expect(h.calls.map(call => call.signal?.aborted)).toEqual([true, false]);
+  h.calls[0]!.resolve(1);
+  h.calls[1]!.resolve(2);
+  await flush();
+  expect(answered).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: { n: 2 } }));
+});
+
+it.each(['settled', 'pending'] as const)('refreshes live and isolated readers when the preview’s first read is %s', async previewState => {
+  const h = harness();
+  let epochs!: ReturnType<typeof useHostPlatform>['refreshEpochs'];
+  let isolatedClient!: QueryClient;
+  function Owner() {
+    const { refreshEpochs } = useHostPlatform();
+    useLayoutEffect(() => { epochs = refreshEpochs; }, [refreshEpochs]);
+    return <Menu id="owner" />;
+  }
+  function Preview() {
+    const { client } = useQueryEngine();
+    useLayoutEffect(() => { isolatedClient = client; }, [client]);
+    return <Menu id="preview" />;
+  }
+  const ui = (preview: boolean) => tree(h.adapter, <>
+    <Owner />
+    {preview && <IsolatedMenuReadProvider><Preview /></IsolatedMenuReadProvider>}
+  </>);
+  const view = render(ui(true));
+  await flush();
+  const [owner, preview] = h.calls;
+  expect(h.calls).toHaveLength(2);
+  await act(async () => {
+    owner!.resolve(1);
+    if (previewState === 'settled') preview!.resolve(2);
+  });
+  await flush();
+
+  act(() => epochs.bump(['fx.list']));
+  await flush();
+  if (previewState === 'pending') expect(preview!.signal?.aborted).toBe(true);
+  expect(h.calls).toHaveLength(4);
+  await act(async () => {
+    if (previewState === 'pending') preview!.resolve(2);
+    h.calls[2]!.resolve(3);
+    h.calls[3]!.resolve(4);
+  });
+  await flush();
+  expect([state('owner').response?.data?.n, state('preview').response?.data?.n].sort()).toEqual([3, 4]);
+  if (previewState === 'pending') expect(trail.get('preview')).not.toContain(2);
+
+  view.rerender(ui(false));
+  const cancel = vi.spyOn(isolatedClient, 'cancelQueries');
+  try {
+    act(() => epochs.bump(['fx.list']));
+    await flush();
+    expect(h.calls).toHaveLength(5);
+    expect(cancel).not.toHaveBeenCalled();
+  } finally {
+    cancel.mockRestore();
+  }
 });

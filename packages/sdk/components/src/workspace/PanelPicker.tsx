@@ -1,35 +1,18 @@
-import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
-import { Button, Checkbox, PopoverContent, SearchInput, cn } from '@ap/ui';
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { ChevronRight, CornerDownLeft } from 'lucide-react';
+import { IsolatedMenuReadProvider, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
+import { Button, Checkbox, PopoverContent, SearchInput, Skeleton, cn, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PanelAddItem } from './PanelAdd';
 import { PanelKindIcon, PanelKindPreview } from './PanelKindPreview';
-import { PANEL_ROW_SELECTOR, PanelList, type PanelListRowDrag } from './PanelListRows';
+import type { PanelListRowDrag } from './PanelListRows';
+import { PanelPreviewContext } from './panelPreview';
 
 export type PanelPickerRow = Pick<PanelAddItem, 'id' | 'category' | 'kind'> & {
-  label: string; description?: string; reason?: string; status?: string; wrapReason?: boolean; note?: string; onSelect: () => void; drag?: PanelListRowDrag;
+  label: string; description?: string; reason?: string; note?: string; onSelect: () => void; drag?: PanelListRowDrag;
+  renderPreview?: () => ReactNode;
   previewAction?: { label: string; onSelect: () => void };
 };
-
-const OTHER_COLUMN = 'other';
-
-function rowCenter(button: HTMLButtonElement) {
-  const { top, height } = button.getBoundingClientRect();
-  return top + height / 2;
-}
-
-function nearestRowByCenter(source: HTMLButtonElement, neighbours: readonly HTMLButtonElement[], sourceIndex: number) {
-  // On a tie, prefer the same row index (clamped to the last row), then the first tied row in DOM order.
-  let nearest = neighbours[Math.min(sourceIndex, neighbours.length - 1)];
-  if (!nearest) return undefined;
-  const center = rowCenter(source);
-  let distance = Math.abs(rowCenter(nearest) - center);
-  for (const row of neighbours) {
-    const nextDistance = Math.abs(rowCenter(row) - center);
-    if (nextDistance < distance) { nearest = row; distance = nextDistance; }
-  }
-  return nearest;
-}
 
 /** Keys a section to the platform generation. As the old section retires it records whether it held focus: React removes its nodes before the content's own effects run. */
 function GenerationSection({ generation, held, children }: { generation: string; held: RefObject<boolean>; children: ReactNode }) {
@@ -45,95 +28,198 @@ function RetiringSection({ held, children }: { held: RefObject<boolean>; childre
   return <div ref={body} className="contents">{children}</div>;
 }
 
-function CategorizedPanels({ rows, close }: { rows: readonly PanelPickerRow[]; close: () => void }) {
+function PreviewSkeleton() {
+  return <div aria-busy="true" className="h-full rounded-sm bg-surface-card p-4">
+    <Skeleton className="h-full w-full" />
+  </div>;
+}
+
+function LivePanelPreview({ render }: { render: () => ReactNode }) {
+  return render();
+}
+
+function RestedPreview({ render }: { render: () => ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 120);
+    return () => clearTimeout(timer);
+  }, []);
+  return <div inert aria-hidden className="flex h-96 min-w-0 flex-col overflow-hidden rounded-sm bg-surface-card">
+    {ready ? <IsolatedMenuReadProvider><PanelPreviewContext.Provider value>
+      <Suspense fallback={<PreviewSkeleton />}><LivePanelPreview render={render} /></Suspense>
+    </PanelPreviewContext.Provider></IsolatedMenuReadProvider> : <PreviewSkeleton />}
+  </div>;
+}
+
+type Point = { x: number; y: number };
+
+function towardRecovery(origin: Point, point: Point, button: DOMRect) {
+  if (point.x <= origin.x || button.left <= origin.x || point.x >= button.left) return false;
+  const fraction = (point.x - origin.x) / (button.left - origin.x);
+  const top = origin.y + fraction * (button.top - origin.y);
+  const bottom = origin.y + fraction * (button.bottom - origin.y);
+  return point.y >= top - 8 && point.y <= bottom + 8;
+}
+
+function PanelChoices({ rows, categorized, live, close }: {
+  rows: readonly PanelPickerRow[]; categorized: boolean; live: boolean; close: () => void;
+}) {
   const id = useId();
+  const searchList = useRef<HTMLDivElement>(null);
+  const recoveryButton = useRef<HTMLButtonElement>(null);
+  const recoveryPath = useRef<{
+    row: string; origin: Point; last: Point;
+    pending?: { row: string; timer: ReturnType<typeof setTimeout> };
+  } | null>(null);
+  useLayoutEffect(() => () => clearTimeout(recoveryPath.current?.pending?.timer), []);
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const search = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const ime = useImeEnterGuard();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState<string>();
-  const [focused, setFocused] = useState<string>();
-  const [hovered, setHovered] = useState<string>();
-  const [actionRow, setActionRow] = useState<string>();
+  const [picked, setPicked] = useState<string>();
+  const [pointed, setPointed] = useState<string>();
   const match = query.trim().toLocaleLowerCase();
-  const groups = new Map<string, { title: string; rows: PanelPickerRow[] }>();
+  const groups = new Map<string, { title?: string; rows: PanelPickerRow[] }>();
+  const kindLabel = (row: PanelPickerRow) => row.kind && m(`panelAddKind_${row.kind}`);
   for (const row of rows) {
-    const key = row.category ? `category-${row.category.id}` : OTHER_COLUMN;
-    const group = groups.get(key) ?? { title: row.category?.title[lang] ?? m('panelAddOther'), rows: [] };
-    if (row.label.toLocaleLowerCase().includes(match)) group.rows.push(row);
+    const title = categorized ? row.category?.title[lang] ?? m('panelAddOther') : undefined;
+    const key = row.category ? `category-${row.category.id}` : 'other';
+    const group = groups.get(key) ?? { title, rows: [] };
     groups.set(key, group);
+    const words = [row.label, title, kindLabel(row)].filter(Boolean).join(' ').toLocaleLowerCase();
+    if (words.includes(match)) group.rows.push(row);
   }
-  const columns = [...groups].filter(([, group]) => group.rows.length > 0);
-  const entry = columns.find(([key]) => key === active)?.[0] ?? columns[0]?.[0];
-  const matches = columns.flatMap(([, group]) => group.rows);
-  const hoveredRow = matches.find(row => row.id === hovered);
-  if (hovered !== undefined && !hoveredRow) setHovered(undefined);
-  // Keep a pointed recovery action while crossing the gap to the preview, even if another row still has focus.
-  const preview = hoveredRow ?? matches.find(row => row.id === actionRow && row.previewAction)
-    ?? matches.find(row => row.id === focused) ?? matches.find(row => row.reason === undefined) ?? matches[0];
-  const previewAction = preview?.previewAction;
-  const hasRowReasons = rows.some(row => row.wrapReason || row.previewAction);
-  // Keep an actionable preview mounted between pointer targets and while focus travels from the row to the button.
-  const retainAction = (rowId: string | undefined) => {
-    setActionRow(matches.find(row => row.id === rowId && row.previewAction)?.id);
-  };
+  const matches = [...groups.values()].flatMap(group => group.rows);
+  const active = matches.find(row => row.id === (pointed ?? picked)) ?? matches.find(row => row.reason === undefined) ?? matches[0];
+  const optionId = (row: PanelPickerRow) => `${id}-${row.id}`;
+  const action = active?.previewAction;
+  const recovery = action && <Button ref={recoveryButton} type="button" variant="secondary" size="toolbar" wrapText
+    onClick={() => { close(); action.onSelect(); }}>{action.label}</Button>;
 
-  function navigate(event: KeyboardEvent<HTMLElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-    if (!(event.target instanceof HTMLButtonElement) || !event.target.matches(PANEL_ROW_SELECTOR)) return;
-    setHovered(undefined);
-    retainAction(event.target.dataset.panelRow);
-    const key = event.key;
-    if (key !== '/' && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+  function clearRecoveryPath() {
+    clearTimeout(recoveryPath.current?.pending?.timer);
+    recoveryPath.current = null;
+  }
+
+  function pointAt(row: PanelPickerRow, event: PointerEvent<HTMLDivElement>) {
+    const point = { x: event.clientX, y: event.clientY };
+    const path = recoveryPath.current;
+    if (path && active?.id === path.row && row.id !== path.row) {
+      const button = recoveryButton.current?.getBoundingClientRect();
+      if (path.pending?.row === row.id && point.x === path.last.x && point.y === path.last.y) return;
+      // Delay only movement inside the triangle from the actionable row to the button. A stop promotes the crossed row.
+      if (button && point.x > path.last.x && towardRecovery(path.origin, point, button)) {
+        clearTimeout(path.pending?.timer);
+        path.last = point;
+        path.pending = { row: row.id, timer: setTimeout(() => { recoveryPath.current = null; setPointed(row.id); }, 100) };
+        return;
+      }
+    }
+    clearRecoveryPath();
+    if (row.previewAction) recoveryPath.current = { row: row.id, origin: point, last: point };
+    setPointed(row.id);
+  }
+
+  function leaveRow(row: PanelPickerRow) {
+    const path = recoveryPath.current;
+    if (path?.pending?.row === row.id) {
+      clearTimeout(path.pending.timer);
+      // Keep the corridor origin for a diagonal that crosses another row.
+      delete path.pending;
+    } else if (!row.previewAction) {
+      setPointed(undefined);
+    }
+  }
+
+  function choose(row: PanelPickerRow | undefined) {
+    if (row && row.reason === undefined) row.onSelect();
+  }
+
+  function keys(event: KeyboardEvent<HTMLInputElement>) {
+    clearRecoveryPath();
+    if (ime.isComposingEnter(event)) { event.preventDefault(); return; }
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Enter') { event.preventDefault(); choose(active); return; }
+    if (matches.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
-    event.stopPropagation();
-    if (key === '/') return search.current?.focus();
-    const column = event.currentTarget;
-    const adjacent = key === 'ArrowLeft' ? column.previousElementSibling : column.nextElementSibling;
-    const neighbours = Array.from(adjacent?.querySelectorAll<HTMLButtonElement>(PANEL_ROW_SELECTOR) ?? []);
-    const index = Array.from(column.querySelectorAll(PANEL_ROW_SELECTOR)).indexOf(event.target);
-    nearestRowByCenter(event.target, neighbours, index)?.focus();
+    const index = matches.findIndex(row => row === active);
+    const next = matches[(index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length];
+    setPointed(undefined);
+    setPicked(next?.id);
+    if (next) searchList.current?.ownerDocument.getElementById(optionId(next))?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  return <div className="space-y-2">
+  return <div className="space-y-2" onPointerLeave={clearRecoveryPath} onPointerCancel={clearRecoveryPath}
+    onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
     <h2 id={id} className="font-semibold">{m('panelAddDeclared')}</h2>
-    <SearchInput size="toolbar" className="w-full" inputRef={search} placeholder={m('panelAddSearch')} clearLabel={t('clear')}
-      value={query} onValueChange={value => { setActionRow(undefined); setQuery(value); }} onKeyDown={event => {
-        if (event.key !== 'ArrowDown' || event.nativeEvent.isComposing || columns.length === 0) return;
-        event.preventDefault();
-        list.current?.querySelector<HTMLButtonElement>(PANEL_ROW_SELECTOR)?.focus();
-      }} />
-    {columns.length === 0 ? <p role="status" className="text-text-muted">{m('panelAddNoMatch')}</p> : <div className="flex gap-3">
-      <div ref={list} role="group" aria-labelledby={id} className={cn('grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-3 p-1', hasRowReasons && 'content-start')}>
-        {columns.map(([key, { title, rows: columnRows }], index) => <section key={key} aria-labelledby={`${id}-${index}`}
-          className="min-w-0" onKeyDownCapture={navigate}
-          onFocus={event => {
-            if (!(event.target instanceof HTMLButtonElement) || !event.target.matches(PANEL_ROW_SELECTOR)) return;
-            setActive(key); setFocused(event.target.dataset.panelRow); setHovered(undefined);
-            retainAction(event.target.dataset.panelRow);
-          }}
-          onBlur={() => setFocused(undefined)}>
-          <h3 id={`${id}-${index}`} className="mb-1 flex items-baseline justify-between gap-1 px-2 text-xs font-semibold">
-            <span className="min-w-0 truncate">{title}</span><span className="tabular-nums text-text-muted">{columnRows.length}</span>
-          </h3>
-          <PanelList headingId={`${id}-${index}`} tabStop={key === entry} singleLine onHover={rowId => {
-            setHovered(rowId);
-            if (rowId !== undefined) retainAction(rowId);
-          }}
-            rows={columnRows.map(row => ({ ...row, icon: <PanelKindIcon kind={row.kind} />,
-              kindLabel: row.kind === undefined ? undefined : m(`panelAddKind_${row.kind}`) }))} />
-        </section>)}
+    <SearchInput size="toolbar" className="w-full" placeholder={m('panelAddSearch')} clearLabel={t('clear')} value={query}
+      role="combobox" aria-expanded={matches.length > 0} aria-autocomplete="list" aria-controls={`${id}-list`}
+      aria-activedescendant={active && optionId(active)}
+      onValueChange={value => { clearRecoveryPath(); setQuery(value); setPicked(undefined); setPointed(undefined); }} onKeyDown={keys} />
+    {match && <p role="status" className={matches.length ? 'sr-only' : 'px-2 py-3 text-text-secondary'}>
+      {matches.length ? m('panelAddMatches', { count: matches.length }) : m('panelAddNoMatch')}
+    </p>}
+    <div className={cn('flex gap-3', !matches.length && 'hidden')}>
+      <div ref={searchList} id={`${id}-list`} role="listbox" aria-labelledby={id}
+        className={cn('max-h-[min(34rem,60vh)] min-w-0 overflow-y-auto overscroll-contain p-px scrollbar-panel', live ? 'w-2/7 shrink-0' : 'flex-1')}>
+        {[...groups].filter(([, group]) => group.rows.length > 0).map(([key, group]) => <div key={key} role="group" aria-label={group.title} className="mb-2">
+          {group.title && <h3 className="px-2 pb-1 text-xs font-semibold text-text-secondary">{group.title}</h3>}
+          {group.rows.map(row => {
+            const selected = row === active;
+            const status = row.reason ?? row.note;
+            const detail = [kindLabel(row), row.description].filter(Boolean).join(' · ');
+            return <div key={row.id} id={optionId(row)} role="option" aria-label={row.label} aria-selected={selected}
+              aria-disabled={row.reason !== undefined || undefined} aria-describedby={status || detail ? `${optionId(row)}-detail` : undefined}
+              data-list-row data-selected={selected ? '' : undefined} data-panel-row={row.id} data-panel-add-source={row.drag?.id}
+              title={row.label} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1',
+                selected && 'popup-search-option-active forced-active-outline', row.drag && 'cursor-grab touch-none select-none')}
+              onPointerEnter={event => pointAt(row, event)} onPointerMove={event => pointAt(row, event)}
+              onPointerLeave={() => leaveRow(row)}
+              onPointerDown={row.drag?.onPointerDown} onMouseDown={event => { event.preventDefault(); }}
+              onClick={() => choose(row)}>
+              <span className="mt-0.5 shrink-0 text-text-secondary"><PanelKindIcon kind={row.kind} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{row.label}</span>
+                {(status || detail) && <span id={`${optionId(row)}-detail`} className="block text-xs">
+                  {status && <span className={cn('block', row.reason ? 'whitespace-normal break-keep wrap-anywhere text-text-secondary' : 'row-meta')}>{status}</span>}
+                  {detail && <span className="sr-only">{status ? ' · ' : ''}{detail}</span>}
+                </span>}
+              </span>
+            </div>;
+          })}
+        </div>)}
       </div>
-      <aside className={cn('w-44 shrink-0 space-y-2 self-start rounded-md border border-border-subtle bg-surface-sunken p-3', hasRowReasons && 'break-keep wrap-anywhere')}>
-        <div className="aspect-5/3 rounded-sm bg-surface-card"><PanelKindPreview kind={preview?.kind} /></div>
-        {preview && <><p className="font-semibold">{preview.label}</p>
-          {preview.reason && <p className="text-xs text-text-muted">{preview.reason}</p>}
-          {previewAction && <Button type="button" variant="secondary" size="toolbar" className="h-auto min-h-7 max-w-full whitespace-normal"
-            onClick={() => { close(); previewAction.onSelect(); }}>{previewAction.label}</Button>}
-          {preview.description && <p className="text-xs text-text-secondary">{preview.description}</p>}</>}
+      <aside onPointerEnter={clearRecoveryPath} className={cn('flex min-w-0 flex-col gap-2 self-start rounded-md border border-border-subtle bg-surface-sunken p-3 break-keep wrap-anywhere', live ? 'flex-1' : 'w-44 shrink-0')}>
+        {active && <>
+          <div className={cn('flex gap-2', live ? 'items-baseline justify-between' : 'flex-col')}>
+            <p className="font-semibold">{active.label}</p>
+            {active.reason === undefined && <span className="flex shrink-0 items-center gap-1 text-xs text-text-secondary"><CornerDownLeft className="size-3" aria-hidden />{m('panelAddEnter')}</span>}
+          </div>
+          {active.description && <p className="text-xs text-text-secondary">{active.description}</p>}
+          {active.renderPreview ? <RestedPreview key={active.id} render={active.renderPreview} />
+            : <div className={cn('flex flex-col items-center justify-center gap-3 rounded-sm bg-surface-card text-center', live ? 'h-96 p-4' : 'order-first aspect-5/3')}>
+              <div className={live ? 'w-40 max-w-full' : 'w-full'}><PanelKindPreview kind={active.kind} /></div>
+              {live && active.reason && <p className="text-xs text-text-secondary">{active.reason}</p>}
+              {live && recovery}
+            </div>}
+          {!live && active.reason && <p className="text-xs text-text-secondary">{active.reason}</p>}
+          {!live && recovery}
+        </>}
       </aside>
-    </div>}
+    </div>
+  </div>;
+}
+
+function ChartBuilderDisclosure({ children }: { children: ReactNode }) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return <div className="border-t border-border-subtle pt-2">
+    <Button type="button" variant="link" size="toolbar" padding="compact" aria-expanded={open} aria-controls={id}
+      onClick={() => setOpen(!open)}>
+      <ChevronRight className={cn('size-4', open && 'rotate-90')} aria-hidden />{m('chartPanelCreate')}
+    </Button>
+    <div id={id} hidden={!open}>{children}</div>
   </div>;
 }
 
@@ -152,14 +238,15 @@ export function PanelPickerContent({ rows, categorized, label, inputLabel, pinni
   const held = useRef(false);
   const actionClosed = useRef(false);
   // A menu, user, revision or Scope change replaces the list and the chart builder while the popover stays open. If either
-  // held focus, hand it to the replacement search (or the first row) so it never falls to the page behind the dialog.
+  // held focus, hand it to the replacement search so it never falls to the page behind the dialog.
   useLayoutEffect(() => {
     const node = content.current;
     if (!held.current || !node) return;
     held.current = false;
     if (node.contains(node.ownerDocument.activeElement)) return;
-    node.querySelector<HTMLElement>(categorized ? 'input[type="search"]' : PANEL_ROW_SELECTOR)?.focus();
-  }, [generation, categorized]);
+    node.querySelector<HTMLElement>('input[type="search"]')?.focus();
+  }, [generation]);
+  const live = rows.some(row => row.renderPreview !== undefined);
   const actions = rows.map(row => ({ ...row, onSelect: () => { row.onSelect(); close(); } }));
   return <PopoverContent align="end" aria-label={label} onCloseAutoFocus={event => {
     if (actionClosed.current) {
@@ -168,17 +255,17 @@ export function PanelPickerContent({ rows, categorized, label, inputLabel, pinni
     }
     onCloseAutoFocus?.(event);
   }} {...contentProps} {...(id === undefined ? undefined : { id })}
-    className={cn('max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] overflow-y-auto', categorized ? 'w-[60rem]' : 'w-xl')}>
+    className={cn('max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] overflow-y-auto', live ? 'w-[58rem]' : 'w-[34rem]')}>
     <div ref={content} className="text-sm">
       {inputLabel !== undefined && <p className="mb-3 w-fit max-w-full rounded-full bg-accent-primary-soft px-2 py-1 text-xs font-medium text-accent-primary wrap-anywhere">
         {m('panelAddInput', { selection: inputLabel })}
       </p>}
-      {categorized ? <GenerationSection generation={generation} held={held}><CategorizedPanels rows={actions} close={() => { actionClosed.current = true; close(); }} /></GenerationSection>
-        : <PanelList label={m('panelAddDeclared')} rows={actions} />}
+      <GenerationSection generation={generation} held={held}><PanelChoices rows={actions} categorized={categorized} live={live}
+        close={() => { actionClosed.current = true; close(); }} /></GenerationSection>
       {pinning && <label className="my-2 flex min-h-6 w-fit items-center gap-2">
         <Checkbox checked={pinning.checked} onCheckedChange={checked => pinning.onChange(checked === true)} />{m('panelAddPins')}
       </label>}
-      {children && <GenerationSection generation={generation} held={held}>{children}</GenerationSection>}
+      {children && <GenerationSection generation={generation} held={held}><ChartBuilderDisclosure>{children}</ChartBuilderDisclosure></GenerationSection>}
     </div>
   </PopoverContent>;
 }

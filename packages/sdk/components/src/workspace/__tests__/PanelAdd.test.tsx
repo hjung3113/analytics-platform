@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuEntry } from '@ap/kernel';
@@ -198,24 +198,63 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     render(<I18nProvider><PanelAddMenu items={panels} shown={['line']} onAdd={onAdd} /></I18nProvider>);
     const trigger = screen.getByRole('button', { name: '패널 추가' });
     await user.click(trigger);
-    return { user, onAdd, trigger, search: screen.getByRole('searchbox', { name: '패널 검색' }) };
+    return { user, onAdd, trigger, search: screen.getByRole('combobox', { name: '패널 검색' }) };
   }
-  const row = (name: string) => screen.getByRole('button', { name });
+  const row = (name: string) => screen.getByRole(name === '패널 추가' || name === 'Motion 고르기' ? 'button' : 'option', { name });
 
-  it('shows a short row reason while retaining the full accessible reason', async () => {
+  it.each([
+    ['추세', ['장비 가동률']],
+    ['비교', ['장비 비교', '산점도']],
+    ['막대 차트', ['장비 비교']],
+  ])('finds panels by kind and category using %s', async (query, names) => {
+    await open(items.map(item => item.id === 'line' ? { ...item, title: text('장비 가동률', 'Equipment uptime') } : item));
+    const search = screen.getByPlaceholderText('패널 검색');
+    fireEvent.change(search, { target: { value: query } });
+    expect(screen.getAllByRole('option').map(option => option.getAttribute('aria-label'))).toEqual(names);
+  });
+
+  it('keeps search focus and ignores the Enter after Safari ends composition', async () => {
+    const { user, onAdd, trigger } = await open();
+    const search = screen.getByPlaceholderText('패널 검색');
+    await user.keyboard('{ArrowDown}');
+    expect(search).toHaveFocus();
+    expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: '산점도' }).id);
+    fireEvent.compositionStart(search);
+    fireEvent.compositionEnd(search);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onAdd).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith('scatter', true);
+    await vi.waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('waits for the highlight to settle before mounting the inert live panel', async () => {
+    const preview = vi.fn(({ id }: PanelAddItem) => <div>{id} live data</div>);
+    render(<I18nProvider><PanelAddMenu items={items} onAdd={vi.fn()} preview={preview} /></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '패널 추가' }));
+    const aside = screen.getByRole('complementary');
+    expect(aside.querySelector('[aria-busy="true"]')).toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByPlaceholderText('패널 검색'), { key: 'ArrowDown' });
+    const data = await within(aside).findByText('scatter live data');
+    expect(data.closest('[inert]')).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(items[1]);
+  });
+
+  it('shows the full reason in the row and its accessible description', async () => {
     const user = userEvent.setup();
     const disabledReason = text('Module과 Motion을 고르면 볼 수 있음', 'Choose Module and Motion');
     const shortDisabledReason = text('Module·Motion 필요', 'Module and Motion needed');
     const panels = [{ ...items[0]!, disabledReason, shortDisabledReason }, ...items.slice(1)];
     const { rerender } = render(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} /></I18nProvider>);
     await user.click(row('패널 추가'));
-    expect(row('장비 비교')).toHaveTextContent('사용할 수 없음');
+    expect(row('장비 비교')).toHaveTextContent(disabledReason.ko);
     rerender(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} reasonDisplay="row" /></I18nProvider>);
-    expect(row('장비 비교')).toHaveTextContent('Module·Motion 필요');
+    expect(row('장비 비교')).toHaveTextContent(disabledReason.ko);
     expect(row('장비 비교')).toHaveAccessibleDescription(expect.stringContaining(disabledReason.ko));
   });
 
-  it('tabs from the disabled row to its preview action and closes on activation', async () => {
+  it('tabs from the highlighted row to its preview action and closes on activation', async () => {
     const user = userEvent.setup();
     const recover = vi.fn();
     const add = vi.fn();
@@ -223,10 +262,10 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     render(<I18nProvider><PanelAddMenu items={items.map(item => ({ ...item, disabledReason }))} onAdd={add}
       reasonAction={item => item.id === 'bars' ? { label: text('Motion 고르기', 'Choose Motion'), onSelect: recover } : undefined} /></I18nProvider>);
     await user.click(row('패널 추가'));
-    await user.keyboard('{ArrowDown}{ArrowDown}');
-    expect(row('산점도')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(row('산점도')).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
-    await user.keyboard('{ArrowUp}{Enter} ');
+    await user.keyboard('{ArrowUp}{Enter}');
     expect(row('장비 비교')).toHaveAttribute('aria-disabled', 'true');
     expect(add).not.toHaveBeenCalled();
     await user.tab();
@@ -244,8 +283,7 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     render(<I18nProvider><PanelAddMenu items={panels} onAdd={vi.fn()} reasonDisplay="row"
       reasonAction={item => item.id === 'bars' ? { label: text('Motion 고르기', 'Choose Motion'), onSelect: recover } : undefined} /></I18nProvider>);
     await user.click(row('패널 추가'));
-    await user.keyboard('{ArrowDown}{ArrowDown}');
-    expect(row('산점도')).toHaveFocus();
+    expect(row('산점도')).toHaveAttribute('aria-selected', 'true');
     await user.hover(row('장비 비교'));
     const action = row('Motion 고르기');
     await user.pointer({ target: action });
@@ -254,10 +292,10 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     expect(recover).toHaveBeenCalledOnce();
   });
 
-  it('groups localized rows under category headings with counts', async () => {
+  it('groups localized rows under category headings without counts', async () => {
     await open();
-    expect(within(screen.getByRole('region', { name: /비교/ })).getAllByRole('button')).toEqual([row('장비 비교'), row('산점도')]);
-    expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['비교2', '추세1']);
+    expect(within(screen.getByRole('group', { name: '비교' })).getAllByRole('option')).toEqual([row('장비 비교'), row('산점도')]);
+    expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['비교', '추세']);
   });
 
   it('groups a panel without kind or category under Other and still previews its text', async () => {
@@ -266,50 +304,50 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
       { id: 'records', title: text('원본 기록', 'Records'), description: text('전체 행', 'All rows') },
       { id: 'summary', category: { id: 'other', title: text('요약', 'Summary') }, title: text('합계', 'Total') },
     ]);
-    expect(within(screen.getByRole('region', { name: '기타 1' })).getAllByRole('button')).toEqual([row('원본 기록')]);
-    expect(within(screen.getByRole('region', { name: '요약 1' })).getAllByRole('button')).toEqual([row('합계')]);
-    await user.keyboard('{ArrowDown}{ArrowRight}{ArrowRight}');
-    expect(row('원본 기록')).toHaveFocus();
-    expect(screen.getByRole('complementary')).toHaveTextContent('원본 기록전체 행');
+    expect(within(screen.getByRole('group', { name: '기타' })).getAllByRole('option')).toEqual([row('원본 기록')]);
+    expect(within(screen.getByRole('group', { name: '요약' })).getAllByRole('option')).toEqual([row('합계')]);
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(row('원본 기록')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('complementary')).toHaveTextContent(/원본 기록.*전체 행/);
   });
 
-  it('previews the title and description on hover and keyboard focus', async () => {
+  it('previews the title and description on hover and keyboard highlight', async () => {
     const { user } = await open();
     const preview = screen.getByRole('complementary');
     await user.hover(row('장비 비교'));
-    expect(preview).toHaveTextContent('장비 비교장비별 평균');
-    await user.keyboard('{ArrowDown}{ArrowRight}');
-    expect(preview).toHaveTextContent('장비 추세이미 있음일별 평균');
+    expect(preview).toHaveTextContent(/장비 비교.*장비별 평균/);
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(preview).toHaveTextContent(/장비 추세.*일별 평균.*이미 있음/);
   });
 
-  it('shows a one-line status in the row, the full reason in the preview, and the first addable row when nothing is pointed at', async () => {
+  it('shows the full reason in the row and preview, and starts on the first addable row', async () => {
     const { user } = await open([
       { ...items[0]!, disabledReason: text('Module 타입을 고르면 볼 수 있음', 'Pick a module type to see it') },
       ...items.slice(1),
     ]);
     const preview = screen.getByRole('complementary');
-    expect(preview).toHaveTextContent(/^산점도$/);
-    expect(row('장비 비교')).toHaveTextContent(/^장비 비교사용할 수 없음/);
-    expect(row('장비 비교')).toHaveAccessibleDescription('사용할 수 없음 · Module 타입을 고르면 볼 수 있음 · 막대 차트 · 장비별 평균');
+    expect(preview).toHaveTextContent(/^산점도/);
+    expect(row('장비 비교')).toHaveTextContent(/^장비 비교Module 타입을 고르면 볼 수 있음/);
+    expect(row('장비 비교')).toHaveAccessibleDescription('Module 타입을 고르면 볼 수 있음 · 막대 차트 · 장비별 평균');
     expect(row('장비 추세')).toHaveTextContent(/^장비 추세이미 있음/);
-    await user.keyboard('{ArrowDown}');
-    expect(row('장비 비교')).toHaveFocus();
-    expect(preview).toHaveTextContent('장비 비교Module 타입을 고르면 볼 수 있음장비별 평균');
+    await user.keyboard('{ArrowUp}');
+    expect(row('장비 비교')).toHaveAttribute('aria-selected', 'true');
+    expect(preview).toHaveTextContent(/장비 비교.*장비별 평균.*Module 타입을 고르면 볼 수 있음/);
   });
 
-  it('filters both columns and hides empty columns and their previews', async () => {
+  it('filters both categories and hides empty categories and their previews', async () => {
     const { user, search } = await open();
     await user.type(search, '장비');
-    expect(screen.getAllByRole('heading', { name: /1/, level: 3 })).toHaveLength(2);
+    expect(screen.getAllByRole('heading', { name: /비교|추세/, level: 3 })).toHaveLength(2);
     const preview = screen.getByRole('complementary');
     await user.hover(row('장비 비교'));
-    expect(preview).toHaveTextContent('장비 비교장비별 평균');
+    expect(preview).toHaveTextContent(/장비 비교.*장비별 평균/);
     await user.keyboard(' 추세');
     expect(screen.queryByRole('heading', { name: /비교/ })).toBeNull();
     expect(preview).not.toHaveTextContent(/장비 비교|장비별 평균/);
     await user.keyboard('{Backspace}{Backspace}{Backspace}');
     expect(row('장비 비교')).toBeInTheDocument();
-    expect(preview).toHaveTextContent('장비 비교장비별 평균');
+    expect(preview).toHaveTextContent(/장비 비교.*장비별 평균/);
     await user.keyboard('x');
     expect(screen.getByRole('status')).toHaveTextContent('일치하는 패널이 없습니다.');
   });
@@ -318,13 +356,13 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     const { user } = await open();
     const preview = screen.getByRole('complementary');
     const bars = row('장비 비교');
-    const heading = screen.getByRole('heading', { name: '비교 2' });
+    const heading = screen.getByRole('heading', { name: '비교' });
     const scatter = row('산점도');
     fireEvent.pointerOver(scatter);
     expect(preview).toHaveTextContent('산점도');
     fireEvent.pointerOut(scatter, { relatedTarget: heading });
     expect(preview).not.toHaveTextContent('산점도');
-    await user.keyboard('{ArrowDown}{ArrowDown}');
+    await user.keyboard('{ArrowDown}');
     expect(preview).toHaveTextContent('산점도');
     fireEvent.pointerMove(bars);
     expect(preview).toHaveTextContent('장비 비교');
@@ -332,21 +370,14 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     expect(preview).toHaveTextContent('산점도');
   });
 
-  it('navigates between columns, retains the disabled reason, and returns to search or the opener', async () => {
+  it('keeps focus in search, reads a disabled reason, and returns to the opener', async () => {
     const { user, onAdd, search, trigger } = await open();
     expect(search).toHaveFocus();
-    await user.keyboard('{ArrowDown}{ArrowDown}');
-    expect(row('산점도')).toHaveFocus();
-    await user.keyboard('{ArrowRight}{Enter} ');
-    expect(row('장비 추세')).toHaveFocus();
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(search).toHaveFocus();
+    expect(row('장비 추세')).toHaveAttribute('aria-selected', 'true');
     expect(row('장비 추세')).toHaveAccessibleDescription('이미 있음 · 선 차트 · 일별 평균');
     expect(onAdd).not.toHaveBeenCalled();
-    await user.keyboard('{ArrowLeft}{ArrowDown}장');
-    expect(row('장비 비교')).toHaveFocus();
-    await user.keyboard('{ArrowDown}{ArrowUp}');
-    expect(row('장비 비교')).toHaveFocus();
-    await user.keyboard('/');
-    expect(search).toHaveFocus();
     await user.type(search, '장비');
     await user.keyboard('{Escape}');
     await vi.waitFor(() => { expect(trigger).toHaveFocus(); });
@@ -367,15 +398,15 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     const trigger = row('패널 추가');
     await user.click(trigger);
     const dialog = screen.getByRole('dialog');
-    const search = screen.getByRole('searchbox');
+    const search = screen.getByRole('combobox');
     await user.keyboard('장비{ArrowDown}');
-    expect(row('장비 비교')).toHaveFocus();
+    expect(search).toHaveFocus();
 
     act(() => platform.setGlobal({ scopeId: 'FDRY' }));
     // Radix schedules unmount autofocus on the next timer tick.
     await act(() => new Promise(resolve => { setTimeout(resolve, 0); }));
     expect(platform!.scope.scopeId).toBe('FDRY');
-    const replacement = screen.getByRole('searchbox');
+    const replacement = screen.getByRole('combobox');
     expect(replacement).toHaveFocus();
     expect(replacement).not.toBe(search);
     expect(replacement).toHaveValue('');
@@ -385,50 +416,31 @@ describe('PanelAddMenu categorized picker (#2744)', () => {
     await vi.waitFor(() => { expect(trigger).toHaveFocus(); });
   });
 
-  it('moves horizontally to the nearest visible row when the row heights differ', async () => {
-    const { user } = await open();
-    vi.spyOn(row('장비 비교'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 40));
-    vi.spyOn(row('산점도'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 100, 28));
-    vi.spyOn(row('장비 추세'), 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 100, 100));
-    await user.keyboard('{ArrowDown}{ArrowRight}{ArrowLeft}');
-    expect(row('산점도')).toHaveFocus();
-  });
-
   it('adds a declared panel with the selected pin option', async () => {
     const { user, onAdd, search } = await open();
     await user.click(screen.getByRole('checkbox', { name: '추가하면 고정' }));
     await user.type(search, '산점도');
-    await user.keyboard('{ArrowDown}{Enter}');
+    await user.keyboard('{Enter}');
     expect(onAdd).toHaveBeenCalledExactlyOnceWith('scatter', false);
   });
 
-  it('wraps category columns at a common-name width and keeps long rows single-line with truncation, title, and full accessible name (#3091)', async () => {
+  it('keeps long titles available and wraps the full disabled reason', async () => {
     const longName = '설비 × Module별 동작시간 상세 비교 히트맵';
     const longDisabledName = 'HTM 기준 변경 이력 전체 비교 목록';
     await open([
       { id: 'long', category: compare, kind: 'heatmap', title: text(longName, 'Equipment × Module detailed heatmap') },
       { id: 'long-disabled', category: trend, kind: 'history', title: text(longDisabledName, 'HTM bound history'), disabledReason: text('선택 필요', 'Select first') },
     ]);
-    const grid = screen.getByRole('group', { name: '이 메뉴의 패널' });
-    // Columns wrap to the next line at a width that fits common names, so the kind word at the end of a name stays visible.
-    expect(grid).toHaveClass('grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]');
-    expect(grid).not.toHaveClass('grid-flow-col', 'overflow-x-auto');
-    // A wrapped column starts a line, so no column draws a start divider.
-    for (const column of grid.querySelectorAll('section')) expect(column).not.toHaveClass('border-s');
-
     const longButton = row(longName);
     expect(longButton).toHaveAccessibleName(longName);
     expect(longButton).toHaveAttribute('title', longName);
-    expect(longButton).toHaveClass('h-8', 'whitespace-nowrap');
-    expect(longButton).not.toHaveClass('h-auto', 'whitespace-normal');
     expect(within(longButton).getByText(longName)).toHaveClass('truncate');
 
     const disabledButton = row(longDisabledName);
     expect(disabledButton).toHaveAccessibleName(longDisabledName);
     expect(disabledButton).toHaveAttribute('title', longDisabledName);
-    expect(disabledButton).not.toHaveClass('whitespace-normal');
     expect(within(disabledButton).getByText(longDisabledName)).toHaveClass('truncate');
-    expect(within(disabledButton).getByText('사용할 수 없음')).toHaveClass('truncate');
+    expect(within(disabledButton).getByText('선택 필요')).toHaveClass('whitespace-normal', 'break-keep', 'wrap-anywhere');
   });
 });
 
@@ -475,13 +487,23 @@ describe('PanelAddMenu chart picker (#2761)', () => {
   const radio = (name: string) => screen.getByRole('radio', { name });
   const add = () => screen.getByRole('button', { name: '더하기' });
 
+  it('opens with the chart builder collapsed', async () => {
+    const { user } = await open();
+    const disclosure = screen.getByRole('button', { name: '종류로 만들기' });
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('radio', { name: '선' })).toBeNull();
+    await user.click(disclosure);
+    expect(radio('선')).toBeVisible();
+  });
+
   it('creates a chart below the categorized list and pin check', async () => {
     const user = userEvent.setup();
     const onAdd = vi.fn();
     const title = { ko: '비교', en: 'Compare' };
     render(<I18nProvider><PanelAddMenu items={[{ id: 'bars', title, category: { id: 'compare', title } }]} chartFields={fields} onAdd={onAdd} /></I18nProvider>);
     await user.click(screen.getByRole('button', { name: '패널 추가' }));
-    expect(screen.getByRole('searchbox')).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('선'));
     await user.click(radio('평균'));
     await user.click(radio('설비'));
@@ -504,6 +526,7 @@ describe('PanelAddMenu chart picker (#2761)', () => {
     const trigger = screen.getByRole('button', { name: '패널 추가' });
     await user.click(trigger);
     const dialog = screen.getByRole('dialog');
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('선'));
     expect(radio('선')).toHaveFocus();
 
@@ -511,7 +534,8 @@ describe('PanelAddMenu chart picker (#2761)', () => {
     await act(() => new Promise(resolve => { setTimeout(resolve, 0); }));
     expect(platform!.scope.scopeId).toBe('FDRY');
     expect(screen.getByRole('dialog')).toBe(dialog);
-    expect(screen.getByRole('searchbox')).toHaveFocus();
+    expect(screen.getByRole('combobox')).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     expect(radio('선')).toHaveAttribute('aria-checked', 'false');
     await user.keyboard('{Escape}');
     await vi.waitFor(() => { expect(trigger).toHaveFocus(); });
@@ -545,8 +569,9 @@ describe('PanelAddMenu chart picker (#2761)', () => {
 
   it('offers the measures and breakdowns after a kind, with Add disabled until both are chosen', async () => {
     const { user } = await open();
-    expect(screen.getByRole('toolbar', { name: '이 메뉴의 패널' })).toBeInTheDocument();
+    expect(screen.getByRole('listbox', { name: '이 메뉴의 패널' })).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup', { name: '지표' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('선'));
     expect(radio('평균')).toBeInTheDocument();
     expect(radio('설비')).toBeInTheDocument();
@@ -556,6 +581,7 @@ describe('PanelAddMenu chart picker (#2761)', () => {
   it.each([['선', 'line', true], ['막대', 'bar', false]] as const)('previews %s and passes the created instance with the pin choice', async (label, kind, pin) => {
     const { user, onAdd } = await open();
     if (!pin) await user.click(screen.getByRole('checkbox', { name: '추가하면 고정' }));
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio(label));
     await user.click(radio('평균'));
     await user.click(radio('설비'));
@@ -570,6 +596,7 @@ describe('PanelAddMenu chart picker (#2761)', () => {
 
   it('dims a rejected breakdown with its reason and gates Add even when it was selected first', async () => {
     const { user, onAdd } = await open();
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('막대'));
     await user.click(radio('모듈'));
     await user.click(radio('평균'));
@@ -583,6 +610,7 @@ describe('PanelAddMenu chart picker (#2761)', () => {
 
   it.each([{ permissions: [] }, { permissions: ['console:access'] }] satisfies { permissions: Permission[] }[])('applies the session permission to the measure ($permissions)', async ({ permissions }) => {
     const { user } = await open({ permissions });
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('선'));
     const samples = radio('건수');
     if (permissions.length) expect(samples).not.toHaveAttribute('aria-disabled');
@@ -596,17 +624,20 @@ describe('PanelAddMenu chart picker (#2761)', () => {
 
   it('walks the list, pin check, each radio group and Add with the keyboard', async () => {
     const { user, onAdd } = await open({ keyboard: true });
-    const list = within(screen.getByRole('toolbar', { name: '이 메뉴의 패널' }));
-    const detail = list.getByRole('button', { name: '상세' });
-    await vi.waitFor(() => { expect(list.getByRole('button', { name: '추세' })).toHaveFocus(); });
+    const list = within(screen.getByRole('listbox', { name: '이 메뉴의 패널' }));
+    const detail = list.getByRole('option', { name: '상세' });
+    expect(screen.getByRole('combobox')).toHaveFocus();
     await user.keyboard('{ArrowDown}');
-    await vi.waitFor(() => { expect(detail).toHaveFocus(); });
+    expect(detail).toHaveAttribute('aria-selected', 'true');
     expect(detail).toHaveAccessibleDescription('이 단계에서는 쓸 수 없음');
     await user.keyboard('{Enter}');
     expect(onAdd).not.toHaveBeenCalled();
     await user.tab();
     expect(screen.getByRole('checkbox')).toHaveFocus();
     await user.keyboard(' ');
+    await user.tab();
+    expect(screen.getByRole('button', { name: '종류로 만들기' })).toHaveFocus();
+    await user.keyboard('{Enter}');
     await user.tab();
     expect(radio('선')).toHaveFocus();
     await user.keyboard('{ArrowRight}');
@@ -638,23 +669,133 @@ describe('PanelAddMenu chart picker (#2761)', () => {
     expect(onAdd.mock.calls[0]?.slice(0, 2)).toEqual(['chart-3', false]);
   });
 
-  it('opens with ArrowDown like the plain menu and jumps to a row by typing its name', async () => {
+  it('opens with ArrowDown like the plain menu and filters when typing in search', async () => {
     const { user } = await open({ keyboard: true, openKey: '{ArrowDown}' });
-    const list = within(screen.getByRole('toolbar', { name: '이 메뉴의 패널' }));
-    await vi.waitFor(() => { expect(list.getByRole('button', { name: '추세' })).toHaveFocus(); });
+    const list = within(screen.getByRole('listbox', { name: '이 메뉴의 패널' }));
+    expect(screen.getByRole('combobox')).toHaveFocus();
     await user.keyboard('상');
-    await vi.waitFor(() => { expect(list.getByRole('button', { name: '상세' })).toHaveFocus(); });
-    await user.keyboard('상');
-    await vi.waitFor(() => { expect(list.getByRole('button', { name: '상한 초과' })).toHaveFocus(); });
+    expect(list.getAllByRole('option')).toEqual([list.getByRole('option', { name: '상세' }), list.getByRole('option', { name: '상한 초과' })]);
+    await user.tab();
+    expect(screen.getByRole('button', { name: '지우기' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('checkbox')).toHaveFocus();
   });
 
   it('returns focus to the trigger on Escape from the chart picker', async () => {
     const { user, trigger } = await open({ keyboard: true });
+    await user.click(screen.getByRole('button', { name: '종류로 만들기' }));
     await user.click(radio('선'));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await vi.waitFor(() => { expect(trigger).toHaveFocus(); });
   });
+});
+
+it.each(['compact', 'live'])('keeps recovery on the diagonal across a second row in the %s picker', async layout => {
+  const user = userEvent.setup();
+  const recoverA = vi.fn();
+  const recoverB = vi.fn();
+  const label = (value: string) => ({ ko: value, en: value });
+  const category = { id: 'panels', title: label('Panels') };
+  const panels = ['A', 'B'].map(id => ({ id, title: label(id), category, disabledReason: label('Unavailable') }));
+  render(<I18nProvider><PanelAddMenu items={layout === 'live'
+    ? [...panels, { id: 'C', title: label('C'), category }] : panels}
+    {...(layout === 'live' ? { preview: () => <span>Preview</span> } : {})} onAdd={vi.fn()}
+    reasonAction={item => ({ label: label(`Recover ${item.id}`), onSelect: item.id === 'A' ? recoverA : recoverB })} /></I18nProvider>);
+  const trigger = screen.getByRole('button', { name: '패널 추가' });
+  await user.click(trigger);
+  const option = (name: string) => screen.getByRole('option', { name });
+  const move = (target: HTMLElement, clientX: number, clientY: number) => {
+    fireEvent(target, new MouseEvent('pointermove', { bubbles: true, clientX, clientY }));
+  };
+  const cross = () => {
+    move(option('A'), 70, 110);
+    const button = screen.getByRole('button', { name: 'Recover A' });
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 20, 100, 30));
+    fireEvent(option('A'), new MouseEvent('pointerout', { bubbles: true, relatedTarget: option('B'), clientX: 130, clientY: 76 }));
+    fireEvent(option('B'), new MouseEvent('pointerover', { bubbles: true, relatedTarget: option('A'), clientX: 130, clientY: 76 }));
+    move(option('B'), 130, 76);
+    expect(option('A')).toHaveAttribute('aria-selected', 'true');
+    return button;
+  };
+
+  cross();
+  await waitFor(() => expect(option('B')).toHaveAttribute('aria-selected', 'true'));
+  cross();
+  move(option('B'), 120, 75);
+  expect(option('B')).toHaveAttribute('aria-selected', 'true');
+
+  const button = cross();
+  fireEvent(button, new MouseEvent('pointerover', { bubbles: true, relatedTarget: option('B'), clientX: 220, clientY: 35 }));
+  await user.click(button);
+  expect(recoverA).toHaveBeenCalledOnce();
+  expect(recoverB).not.toHaveBeenCalled();
+
+  await user.click(trigger);
+  cross();
+  await user.keyboard('{ArrowDown}');
+  expect(option('B')).toHaveAttribute('aria-selected', 'true');
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Recover B' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(recoverB).toHaveBeenCalledOnce();
+});
+
+it.each(['blank list space', 'search', 'pointer cancel', 'unmount'])('cancels a deferred highlight on %s', async exit => {
+  const user = userEvent.setup();
+  const label = (value: string) => ({ ko: value, en: value });
+  const category = { id: 'panels', title: label('Panels') };
+  const items = ['A', 'B'].map(id => ({ id, title: label(id), category, disabledReason: label('Unavailable') }));
+  const view = render(<I18nProvider><PanelAddMenu items={items} onAdd={vi.fn()}
+    reasonAction={item => ({ label: label(`Recover ${item.id}`), onSelect: vi.fn() })} /></I18nProvider>);
+  await user.click(screen.getByRole('button', { name: '패널 추가' }));
+  const a = screen.getByRole('option', { name: 'A' });
+  const b = screen.getByRole('option', { name: 'B' });
+  const move = (target: HTMLElement, clientX: number, clientY: number) => {
+    fireEvent(target, new MouseEvent('pointermove', { bubbles: true, clientX, clientY }));
+  };
+  move(a, 70, 110);
+  const bounds = vi.spyOn(screen.getByRole('button', { name: 'Recover A' }), 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(200, 20, 100, 30));
+  vi.useFakeTimers();
+  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  const cancel = vi.spyOn(globalThis, 'clearTimeout');
+  try {
+    fireEvent(a, new MouseEvent('pointerout', { bubbles: true, relatedTarget: b, clientX: 130, clientY: 76 }));
+    fireEvent(b, new MouseEvent('pointerover', { bubbles: true, relatedTarget: a, clientX: 130, clientY: 76 }));
+    move(b, 130, 76);
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    const timerIndex = schedule.mock.calls.findIndex(([, delay]) => delay === 100);
+    expect(timerIndex).toBeGreaterThanOrEqual(0);
+    if (exit === 'unmount') {
+      view.unmount();
+      expect(cancel).toHaveBeenCalledWith(schedule.mock.results[timerIndex]!.value);
+      return;
+    }
+    if (exit === 'pointer cancel') fireEvent.pointerCancel(b);
+    else {
+      const target = screen.getByRole(exit === 'search' ? 'combobox' : 'listbox');
+      fireEvent(b, new MouseEvent('pointerout', { bubbles: true, relatedTarget: target }));
+      move(target, 150, 70);
+    }
+    act(() => vi.advanceTimersByTime(100));
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    expect(b).toHaveAttribute('aria-selected', 'false');
+  } finally {
+    bounds.mockRestore();
+    schedule.mockRestore();
+    cancel.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('runs recovery in an uncategorized preview-only popover', async () => {
+  const user = userEvent.setup();
+  const recover = vi.fn();
+  const title = { ko: 'Panel', en: 'Panel' };
+  render(<I18nProvider><PanelAddMenu items={[{ id: 'panel', title, disabledReason: title }]} onAdd={vi.fn()}
+    preview={() => <span>Preview</span>} reasonAction={() => ({ label: { ko: 'Recover', en: 'Recover' }, onSelect: recover })} /></I18nProvider>);
+  await user.click(screen.getByRole('button', { name: '패널 추가' }));
+  await user.click(screen.getByRole('button', { name: 'Recover' }));
+  expect(recover).toHaveBeenCalledOnce();
 });

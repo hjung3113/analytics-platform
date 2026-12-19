@@ -9,6 +9,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { rowPitchChartHeight } from '../analysisChartGeometry';
 import { itemAt } from '../../itemAt';
@@ -777,4 +778,11 @@ describe('not-applicable series points', () => {
     const remainder = table.getByRole('row', { name: /해당 없음/ });
     expect(within(remainder).getAllByRole('cell').slice(1).map(cell => cell.textContent)).toEqual(['해당 없음', 'No values in this row']);
   });
+});
+
+it('keeps the all-off notice without a Show all control in a preview', () => {
+  window.history.replaceState(null, '', '/?v=1');
+  render(<PanelPreviewContext.Provider value>{frame({ visibleSeriesIds: [] })}</PanelPreviewContext.Provider>);
+  expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
 });

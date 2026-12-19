@@ -1,8 +1,10 @@
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mount } from './test-support';
-import type { HeatmapSpec } from '../AnalysisChart';
+import { I18nProvider } from '@ap/kernel';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
+import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import type { EChartProps } from '../EChart';
 
 let plot: EChartProps;
@@ -122,4 +124,15 @@ it('disables keyboard execution after selecting a non-actionable cell in the tab
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   fireEvent.click(within(screen.getByRole('row', { name: /empty/ })).getByRole('checkbox'));
   expect(screen.getByRole('button', { name: '선택 지점 실행' })).toBeDisabled();
+});
+
+it('hides the selection summary, play and details controls in a heatmap preview', async () => {
+  render(<I18nProvider><PanelPreviewContext.Provider value>
+    <AnalysisChart chartId="preview" title="Preview" unit="s" spec={{ ...heat, selectedCell: { x: 'X', y: 'Y' },
+      cellActivation: { on: 'click', onActivate: vi.fn() }, onCellClick: vi.fn() }} />
+  </PanelPreviewContext.Provider></I18nProvider>);
+  await screen.findByRole('img');
+  expect.soft(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
+  expect.soft(screen.queryByRole('button', { name: '선택 지점 실행' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '상세' })).toBeNull();
 });

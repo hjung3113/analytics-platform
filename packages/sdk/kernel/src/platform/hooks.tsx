@@ -5,7 +5,7 @@ import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { useI18n } from '../i18n';
 
@@ -158,8 +158,9 @@ export function useEquipmentAxes(): readonly EquipmentAxisDescriptor[] {
 /** The Kernel's internal query client and session generation (ADR-0086); intentionally absent from the SDK index. */
 export function useQueryEngine(): QueryEngine {
   const app = useContext(AppContext);
+  const isolated = useContext(IsolatedReadContext);
   if (!app) throw new Error('Kernel queries outside PlatformProvider');
-  return app.internal.queryEngine;
+  return isolated?.engine ?? app.internal.queryEngine;
 }
 
 /** Internal screen request store; intentionally absent from the SDK index. */
