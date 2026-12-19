@@ -4,9 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Analytics Platform — 통합 프로토타입</title>
+    <style>
+      /* First paint: the app frame's fixed parts (52px rail, 50px header) until React's first render replaces #root's content. */
+      body { margin: 0; }
+      .boot { display: flex; height: 100vh; background: token(surface-canvas); color: token(text-muted); font: 12px/1.5 system-ui, sans-serif; }
+      .boot-rail { width: 52px; box-sizing: border-box; background: token(surface-sidebar); border-right: 1px solid token(border-chrome); }
+      .boot-main { flex: 1; }
+      .boot-head { height: 50px; box-sizing: border-box; border-bottom: 1px solid token(border-chrome); }
+      .boot p { margin: 16px; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot"><div class="boot-rail"></div><div class="boot-main"><div class="boot-head"></div><p role="status">불러오는 중…</p></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
