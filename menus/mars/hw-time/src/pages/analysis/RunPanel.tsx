@@ -1,5 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, usePanelPreview, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
 import type { ColumnFilter } from '@ap/contracts';
 import { parseAnalysisSelection, useAnalysisSelectionOutput, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
@@ -46,7 +46,7 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress, selectionNotice }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
@@ -55,6 +55,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendAddress?: readonly [slot: string, target: string];
+  /** Why this panel does not follow the selection. It shares the last line with «다음 분석» so the plot keeps its height. */
+  selectionNotice?: ReactNode;
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const n = useMessages(N);
@@ -206,7 +208,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           boundLabels={projected.trend.boundLabels} showAxisControl showDensityControl analysisSelectionOutput={equipmentSelectionOutput}
           selectionDisabled={selectionDisabled} table={multiples.table}
           toolbarStart={motionLink ? splitActions : undefined} actions={motionLink ? undefined : splitActions} /></div>}
-        {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
+        {/* Fills the visible height first, up to 15rem, so the dates never start below the fold. The verdicts follow on scroll. */}
+        {joinTrendHeader && <div className="flex min-h-min shrink-0 grow basis-[min(100%,15rem)] flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
           analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget}
           motionLink={selectionDisabled ? undefined : motionLink} markSelection={overlayMarks} /></div>}
         {/* Prototype A (#2740): the split view is the grid alone; the daily verdict counts belong to the overlay. */}
@@ -215,6 +218,9 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           legendPlacement="side" toolsReveal="hover" canApplyRange={false} emphasisFocus="none" markSelection={verdictMarks} /></div>}
       </div>}
     {kind === 'trend' && !hasTrendDates && !splitTrend && trendNotice}
-    {analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setNextAnalysisTarget} className="shrink-0" />}
+    {(selectionNotice || (analysisSelectionOutput !== undefined && joinTrendHeader)) && <div className="flex shrink-0 flex-wrap items-center">
+      {selectionNotice}
+      {analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setNextAnalysisTarget} className="ml-auto *:border-t-0 *:py-0.5" />}
+    </div>}
   </section>;
 }

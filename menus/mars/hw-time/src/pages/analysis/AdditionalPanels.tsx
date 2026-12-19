@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { PlatformDataTable, QueryView, RowAction, usePanelPreview, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
@@ -61,6 +61,7 @@ type RunQueryPanelProps = {
   equipmentSelectionInstanceId?: string; sharedTrendQuery?: TrendQuery; motionLink?: MotionRangeLink; defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendSlot?: string;
+  selectionNotice?: ReactNode;
 };
 
 export function RunQueryPanel(props: RunQueryPanelProps) {
@@ -71,7 +72,7 @@ export function RunQueryPanel(props: RunQueryPanelProps) {
   return <ResolvedRunQueryPanel {...props} resolved={resolved} />;
 }
 
-function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot,
+function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot, selectionNotice,
   resolved: { type, moduleId, motionId } }: RunQueryPanelProps & { resolved: NonNullable<ReturnType<typeof resolveTrendTarget>> }) {
   const preview = usePanelPreview();
   const panelQuery = useMenuQuery(hwTimeOverview.runs, { moduleType: type.id, drillModule: moduleId, drillMotion: motionId,
@@ -88,7 +89,7 @@ function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentS
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId} motionId={motionId} motions={moduleMotions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
-      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} />}</QueryView>
+      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} selectionNotice={selectionNotice} />}</QueryView>
   </div></>;
 }
 

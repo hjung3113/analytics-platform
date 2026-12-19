@@ -194,6 +194,37 @@ test('a direct edit clears a restored Brush range and reduced motion keeps the s
   expect(await select()).toBe(regular);
 });
 
+for (const [name, picked] of [
+  ['a date range', '&trendRange=12-05/12-06'],
+  ['an equipment', '&motionEquipment=PHOTO0105'],
+  ['an equipment and a date range', '&motionEquipment=PHOTO0105&trendRange=12-05/12-06'],
+] as const) {
+  test(`keeps the trend dates, the reason and the next actions in view with ${name} picked`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(drillPath + picked);
+    const source = trend(page);
+    const plot = source.locator('canvas').first();
+    await expect(plot).toBeVisible();
+    await expect(exclusion(page, 'default-trend')).toBeVisible();
+    const next = source.getByRole('group', { name: '다음 분석' });
+    await expect(next).toHaveCount(picked.includes('trendRange') ? 1 : 0);
+    const bottom = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().bottom);
+    // Every box that scrolls between the plot and the panel must already show the plot's last line, which is the dates.
+    await expect.poll(() => plot.evaluate((node, pane) => {
+      const end = node.getBoundingClientRect().bottom;
+      const cuts: number[] = [];
+      for (let box = node.parentElement; box; box = box.parentElement) {
+        if (getComputedStyle(box).display !== 'contents') cuts.push(end - box.getBoundingClientRect().bottom);
+        if (box.matches(pane)) break;
+      }
+      return Math.max(...cuts);
+    }, '[data-dock-panel="default-trend"]')).toBeLessThanOrEqual(0.5);
+    const panelEnd = await bottom(source);
+    expect(await bottom(exclusion(page, 'default-trend'))).toBeLessThanOrEqual(panelEnd + 0.5);
+    if (picked.includes('trendRange')) expect(await bottom(next)).toBeLessThanOrEqual(panelEnd + 0.5);
+  });
+}
+
 test.describe('overwriting an undrawable Brush', () => {
   for (const source of ['panel date filter', 'shared address'] as const) {
     test(source, async ({ page }) => {

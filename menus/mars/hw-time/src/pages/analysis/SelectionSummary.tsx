@@ -15,7 +15,7 @@ export function useRunPeriod(range: MotionDateRange | null, date?: string) {
   return date && date !== selection ? `${selection} · ${date}` : selection;
 }
 
-/** Holds a line above the chart as it was until the drag settles: the chart cancels a drag that moves it. */
+/** Holds a line around the chart as it was until the drag settles, so the plot stays still under the pointer. */
 function useSettledLine(visible: boolean, dragging: boolean) {
   const [settled, setSettled] = useState(visible);
   if (!dragging && settled !== visible) setSettled(visible);

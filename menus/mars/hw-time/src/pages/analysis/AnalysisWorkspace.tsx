@@ -1311,7 +1311,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           kind={panel} target={trendTarget} filter={filter} date={display.date}
           trendSlot={preview ? undefined : id} equipmentSelectionInstanceId={step === 4 && !preview ? id : undefined}
           sharedTrendQuery={resolved && id === 'trend' ? trendQuery : undefined}
-          defaultOverlay={linked}
+          defaultOverlay={linked} selectionNotice={preview ? undefined : selectionNote('trend')}
           motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
       }
       case 'scatter': {
@@ -1575,12 +1575,14 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (motionPanels.includes(panel) || (temporaryTable && panel.id === runTableSlot)) return panel;
     const catalogId = extraPanels.find(extra => extra.id === panel.id)?.item?.id;
     const unavailable = tables.overflow.has(panel.id);
-    const reason = panel.id === 'tree' ? 'hierarchy' : catalogId === 'trend' ? 'trend'
+    const reason = panel.id === 'tree' ? 'hierarchy'
       : catalogId === 'scatter' ? 'scatter' : catalogId === 'boundHistory' ? 'history'
         : unavailable || catalogId === 'equipmentDays' || panel.id !== 'tree' && catalogId === undefined ? 'conditions' : 'summary';
     const needsNotice = panel.id !== 'current' && panel.id !== 'previous'
-      && catalogId !== 'distribution' && (catalogId !== 'table' || tables.overflow.has(panel.id));
-    const render = needsNotice ? () => <>{selectionNote(reason)}{panel.render()}</> : panel.render;
+      && catalogId !== 'distribution' && catalogId !== 'trend' && (catalogId !== 'table' || tables.overflow.has(panel.id));
+    // The body takes what the reason leaves. Stacked as siblings, a full-height body pushed its last line out of the panel.
+    const render = needsNotice ? () => <div className="flex h-full min-h-0 flex-col">
+      {selectionNote(reason)}<div className="min-h-0 flex-1">{panel.render()}</div></div> : panel.render;
     if (tables.overflow.has(panel.id)) return { ...panel, render };
     const isOpenTable = rawTableIds.has(panel.id);
     return { ...panel, id: workspaceSlot(panel.id), render,
