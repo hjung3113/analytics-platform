@@ -148,6 +148,33 @@ describe('startAppHost', () => {
   });
 });
 
+describe('startAppHost start screen download', () => {
+  const menus = (first: () => Promise<unknown>, other: () => Promise<unknown> = async () => {}) =>
+    testDeclarations({ menus: [testMenu('first', { preload: first }), testMenu('other', { primary: false, preload: other })] });
+
+  it('starts the opened menu download before the session answers, and no other menu', async () => {
+    const order: string[] = [];
+    const other = vi.fn(async () => {});
+    await start({ declarations: menus(async () => { order.push('download'); }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
+    expect(order).toEqual(['download', 'session']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('finds the opened menu under a deployment base path', async () => {
+    window.history.replaceState(null, '', '/demo/other?v=1');
+    const first = vi.fn(async () => {});
+    const other = vi.fn(async () => {});
+    await start({ basePath: '/demo/', declarations: menus(first, other) });
+    expect(other).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('still opens the screen when the early download fails', async () => {
+    await start({ declarations: menus(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/first.js'))) });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+  });
+});
+
 describe('startAppHost invalidation', () => {
   it('subscribes the assembly invalidation source once the app is mounted', async () => {
     const unsubscribe = vi.fn();

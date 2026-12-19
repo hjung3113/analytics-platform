@@ -1,6 +1,6 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
 
 afterEach(cleanup);
@@ -20,5 +20,25 @@ describe('useLazyChunk', () => {
     fail = false;
     fireEvent.click(button);
     expect(await screen.findByText('loaded')).toBeTruthy();
+  });
+
+  it('draws a preloaded chunk in the first commit and downloads it once', async () => {
+    const load = vi.fn(async () => ({ default: ({ label }: { label: string }) => <p>{label}</p> }));
+    const chunk = lazyChunk(load);
+    await chunk.preload();
+    render(<Probe chunk={chunk} />);
+    expect(screen.getByText('loaded')).toBeTruthy();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a failed preload quiet: the mount that needs the chunk downloads it again', async () => {
+    const load = vi.fn<() => Promise<{ default: (props: { label: string }) => ReactNode }>>()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module: /assets/chunk.js'))
+      .mockResolvedValue({ default: ({ label }) => <p>{label}</p> });
+    const chunk = lazyChunk(load);
+    await expect(chunk.preload()).resolves.toBeUndefined();
+    render(<Probe chunk={chunk} />);
+    expect(await screen.findByText('loaded')).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });

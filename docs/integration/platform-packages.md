@@ -142,7 +142,7 @@ menus/<space>/<group>/
 
 생성기는 한 번에 스켈레톤 하나를 만든다 — manifest 1개, archetype은 manifest의 `pageType`(다섯 중 선택), `endpoints.ts`·`mock/`(표본 엔드포인트 1개)·테스트 — 그리고 앱의 마커 영역에 연결 다섯 줄(`menus.ts` import·spread, `style.css` `@import`, `src/dev/mock-assembly.tsx`의 `/mock` import·`MOCK_ENDPOINTS` spread, #153)과 앱 `package.json` 의존 1줄을 추가한다(#126). 앱의 `GROUPS`는 편집하지 않는다(사람이 먼저 행을 추가한다. 그룹 id 목록은 앱의 선언이고 `@ap/contracts`는 고치지 않는다, ADR-0072).
 
-`manifests`의 각 항목은 `kernel`의 `MenuEntry`(= `contracts`의 `MenuMeta` + `icon` + `component`, 06 §5 선언)이고, 화면은 `component: lazy(() => import('./pages/X'))`로 지연 로드한다. 앱은 다음처럼 조립한다.
+`manifests`의 각 항목은 `kernel`의 `MenuEntry`(= `contracts`의 `MenuMeta` + `icon` + `component`, 06 §5 선언)이고, 화면은 `component: lazy(() => import('./pages/X'))`로 지연 로드한다. 앱이 그 메뉴 주소로 시작할 때 화면 코드를 세션 확인과 함께 받으려면 같은 `import`를 `preload`에도 선언한다. `preload`는 코드만 받고 데이터를 조회하지 않는다. 패널 작업 공간과 차트로 시작하는 화면은 `@ap/components`의 `preloadWorkspaceEngines()`를 함께 부른다. 앱은 다음처럼 조립한다.
 
 ```ts
 // apps/platform-web

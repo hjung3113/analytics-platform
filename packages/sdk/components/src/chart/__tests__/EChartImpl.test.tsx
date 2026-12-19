@@ -40,6 +40,28 @@ const option: EChartsCore.EChartsCoreOption = {
 beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); state.resize.mockClear(); });
 afterEach(() => { cleanup(); document.documentElement.removeAttribute('data-motion'); vi.unstubAllGlobals(); });
 
+describe('EChartImpl first draw', () => {
+  const two = <><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" /></>;
+
+  it('spreads the first draws of charts that mount together in a panel workspace', async () => {
+    render(<div data-dock-panel="p">{two}</div>);
+    expect(state.setOption).toHaveBeenCalledOnce();
+    await waitFor(() => expect(state.setOption).toHaveBeenCalledTimes(2));
+  });
+
+  it('draws charts outside a panel workspace as they mount', () => {
+    render(two);
+    expect(state.setOption).toHaveBeenCalledTimes(2);
+  });
+
+  it('never draws a chart that left before its turn', async () => {
+    const { unmount } = render(<div data-dock-panel="p">{two}</div>);
+    unmount();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(state.setOption).toHaveBeenCalledOnce();
+  });
+});
+
 describe('EChartImpl brush cursor', () => {
   const cursor = { brushType: 'lineX', brushMode: 'single' } as const;
   const action = { type: 'takeGlobalCursor', key: 'brush', brushOption: cursor };

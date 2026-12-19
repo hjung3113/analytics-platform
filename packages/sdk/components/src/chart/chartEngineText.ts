@@ -10,9 +10,9 @@ let installed = false;
  * Without a 2d context the engine keeps its own estimate.
  */
 export function installChartEngineText(): void {
-  if (installed || !('setPlatformAPI' in echarts)) return;
+  if (installed || typeof CanvasRenderingContext2D === 'undefined' || !('setPlatformAPI' in echarts)) return;
   const context = document.createElement('canvas').getContext('2d');
-  if (typeof CanvasRenderingContext2D === 'undefined' || !(context instanceof CanvasRenderingContext2D)) return;
+  if (!(context instanceof CanvasRenderingContext2D)) return;
   installed = true;
   let current: string | undefined;
   echarts.setPlatformAPI({
