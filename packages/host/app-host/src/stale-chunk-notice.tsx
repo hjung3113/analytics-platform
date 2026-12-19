@@ -16,6 +16,31 @@ function StaleChunkNotice({ onReload }: { onReload: () => void }) {
 }
 
 let uninstall: (() => void) | null = null;
+let ahead = 0;
+const aheadFailures = new Set<{ error: unknown }>();
+
+/**
+ * Runs downloads made ahead of need. Their own failures show no notice: whatever needs the code loads it again and reports its own.
+ * Vite sends one event per failed import, and imports that wait on the same stylesheet fail with the same error object. So each failed
+ * download here accounts for one event with its error; any event beyond that comes from code that is needed now and shows the notice.
+ * The event comes before the rejection, so a failure still unmatched a task later had no event and is dropped.
+ */
+export function downloadAhead(start: () => readonly Promise<unknown>[] | undefined): void {
+  let downloads: readonly Promise<unknown>[];
+  try { downloads = start() ?? []; } catch { return; }
+  for (const download of downloads) {
+    ahead += 1;
+    void download.then(
+      () => { ahead -= 1; },
+      (error: unknown) => {
+        ahead -= 1;
+        const failure = { error };
+        aheadFailures.add(failure);
+        setTimeout(() => { aheadFailures.delete(failure); });
+      },
+    );
+  }
+}
 
 /** Drops the installed listeners and the notice (the next `installStaleChunkNotice` does this first, so the handler is installed once). */
 export function removeStaleChunkNotice(): void { uninstall?.(); uninstall = null; }
@@ -29,6 +54,7 @@ export function installStaleChunkNotice(reload: () => void = () => window.locati
   removeStaleChunkNotice();
   let host: HTMLElement | null = null;
   let root: Root | null = null;
+  let removed = false;
   const show = () => {
     if (host !== null) return;
     host = document.createElement('div');
@@ -39,11 +65,21 @@ export function installStaleChunkNotice(reload: () => void = () => window.locati
     root.render(<StaleChunkNotice onReload={reload} />);
   };
   // Never `preventDefault()` here: Vite then rethrows the original import rejection, which the nearest boundary needs to recognise a chunk failure (a prevented event makes the import resolve to `undefined` and the lazy slot's retry then fails for good).
-  const onPreloadError = () => show();
+  const onPreloadError = (event: Event) => {
+    if (ahead === 0 && aheadFailures.size === 0) { show(); return; }
+    // Vite sends the event before it rejects the import with the same error: look once the rejection has reached `downloadAhead`.
+    const error = (event as Event & { payload?: unknown }).payload;
+    setTimeout(() => {
+      const early = [...aheadFailures].find(failure => failure.error === error);
+      if (early) aheadFailures.delete(early);
+      else if (!removed) show();
+    });
+  };
   const onRejection = (event: Event) => { if (isChunkLoadFailure((event as PromiseRejectionEvent).reason)) show(); };
   window.addEventListener('vite:preloadError', onPreloadError);
   window.addEventListener('unhandledrejection', onRejection);
   uninstall = () => {
+    removed = true;
     window.removeEventListener('vite:preloadError', onPreloadError);
     window.removeEventListener('unhandledrejection', onRejection);
     root?.unmount();

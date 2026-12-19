@@ -148,6 +148,111 @@ describe('startAppHost', () => {
   });
 });
 
+describe('startAppHost start screen download', () => {
+  type Preload = () => readonly Promise<unknown>[];
+  const menus = (first: Preload, other: Preload = () => []) =>
+    testDeclarations({ menus: [testMenu('first', { preload: first }), testMenu('other', { primary: false, preload: other })] });
+  const chunkError = (name: string) => new TypeError(`Failed to fetch dynamically imported module: /assets/${name}.js`);
+  /** Vite's order: the event carries the error, then the import rejects with it. */
+  const failedImport = async (error: Error) => {
+    await Promise.resolve();
+    window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: error }));
+    throw error;
+  };
+  const notice = () => document.querySelector('[data-stale-chunk-notice]');
+  const turn = () => act(() => new Promise(resolve => { setTimeout(resolve, 5); }));
+  afterEach(() => { removeStaleChunkNotice(); });
+
+  it('starts the opened menu download before the session answers, and no other menu', async () => {
+    const order: string[] = [];
+    const other = vi.fn(() => []);
+    await start({ declarations: menus(() => { order.push('download'); return []; }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
+    expect(order).toEqual(['download', 'session']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('finds the opened menu under a deployment base path', async () => {
+    window.history.replaceState(null, '', '/demo/other?v=1');
+    const first = vi.fn(() => []);
+    const other = vi.fn(() => []);
+    await start({ basePath: '/demo/', declarations: menus(first, other) });
+    expect(other).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('still opens the screen when the menu preload throws at once', async () => {
+    await start({ declarations: menus(() => { throw new Error('menu mistake'); }) });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+  });
+
+  it('opens the screen with no new-version notice when only the early downloads fail, one after the other', async () => {
+    let later: Promise<unknown> | undefined;
+    await start({ declarations: menus(() => {
+      later = new Promise(resolve => { setTimeout(resolve, 5); }).then(() => failedImport(chunkError('engine')));
+      return [failedImport(chunkError('first')), later];
+    }) });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+    await expect(later).rejects.toThrow('engine');
+    await turn();
+    expect(notice()).toBeNull();
+  });
+
+  it('shows the notice with its reload button for another chunk that fails while an early download never ends', async () => {
+    await start({ declarations: menus(() => [new Promise(() => {}), failedImport(chunkError('first'))]) });
+    await screen.findByText('menu first');
+    await turn();
+    expect(notice()).toBeNull();
+    await act(() => failedImport(chunkError('shell')).catch(() => {}));
+    expect(await screen.findByRole('button', { name: '새로 고침' })).toBeInTheDocument();
+  });
+
+  it('shows the notice when the screen itself downloads the same file again and that fails too', async () => {
+    await start({ declarations: menus(() => [failedImport(chunkError('first')), new Promise(() => {})]) });
+    await turn();
+    await act(() => failedImport(chunkError('first')).catch(() => {}));
+    expect(await screen.findByRole('button', { name: '새로 고침' })).toBeInTheDocument();
+  });
+
+  it.each([['before', true], ['after', false]])('shows the notice when code needed now fails %s the early download, with the same error from a shared stylesheet', async (_when, first) => {
+    const error = new Error('Unable to preload CSS for /assets/shared.css');
+    let fail = () => {};
+    const stylesheet = new Promise<void>(resolve => { fail = resolve; });
+    const waiting = () => stylesheet.then(() => failedImport(error));
+    const needed: Promise<unknown>[] = [];
+    if (first) needed.push(waiting());
+    await start({ declarations: menus(() => [waiting()]) });
+    if (!first) needed.push(waiting());
+    for (const load of needed) load.catch(() => {});
+    fail();
+    await turn();
+    expect(notice()).not.toBeNull();
+  });
+
+  it('stays quiet when two early downloads fail with the same error', async () => {
+    const error = new Error('Unable to preload CSS for /assets/shared.css');
+    await start({ declarations: menus(() => [failedImport(error), failedImport(error)]) });
+    await turn();
+    expect(notice()).toBeNull();
+  });
+
+  it('forgets an early failure that came with no event, so the same error later shows the notice', async () => {
+    const error = chunkError('first');
+    await start({ declarations: menus(() => [Promise.reject(error)]) });
+    await turn();
+    await act(() => failedImport(error).catch(() => {}));
+    await turn();
+    expect(notice()).not.toBeNull();
+  });
+
+  it('drops a notice still being decided when the host is taken down', async () => {
+    await start({ declarations: menus(() => [new Promise(() => {})]) });
+    await failedImport(chunkError('shell')).catch(() => {});
+    removeStaleChunkNotice();
+    await turn();
+    expect(notice()).toBeNull();
+  });
+});
+
 describe('startAppHost invalidation', () => {
   it('subscribes the assembly invalidation source once the app is mounted', async () => {
     const unsubscribe = vi.fn();

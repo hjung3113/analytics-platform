@@ -2,6 +2,7 @@
 import { lazy } from 'react';
 import { LayoutDashboard } from 'lucide-react';
 import { contextCapabilities, groupId, menuPermission, NO_FEATURES, type SavedViewSupport } from '@ap/contracts';
+import { preloadWorkspaceEngines } from '@ap/components';
 import type { MenuEntry } from '@ap/kernel';
 import { HW_TIME_CHART_FIELDS } from './chartFields';
 import { panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
@@ -24,6 +25,8 @@ const SAVED_VIEW_SUPPORT: SavedViewSupport = {
 const GROUP = groupId('hwTime');
 const PERMISSION = menuPermission('analytics:view');
 
+const loadScreen = () => import('./HwTimePage');
+
 export const manifests: MenuEntry[] = [
   {
     id: 'hw-time', primary: true, group: GROUP,
@@ -44,6 +47,7 @@ export const manifests: MenuEntry[] = [
     drill: HW_TIME_DRILL,
     panels: Object.values(panelDeclarations),
     chartFields: HW_TIME_CHART_FIELDS,
-    component: lazy(() => import('./HwTimePage')),
+    component: lazy(loadScreen),
+    preload: () => [loadScreen(), ...preloadWorkspaceEngines()],
   },
 ];

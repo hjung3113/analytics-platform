@@ -137,6 +137,7 @@ export type EChartInternalProps = EChartProps & {
 // One chunk component for every chart (#915): once the chunk has loaded, a newly mounted chart (a drill step that swaps the panel, a new
 // pane) draws in its first commit. A lazy made per mount re-suspended each time and waited out React's fallback throttle (~400 ms a step).
 const chartChunk = lazyChunk(() => import('./EChartImpl'));
+export const preloadChartEngine = chartChunk.preload;
 
 export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
   return <EChartInternal option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} brushCursor={brushCursor} ariaLabel={ariaLabel} className={className} />;
