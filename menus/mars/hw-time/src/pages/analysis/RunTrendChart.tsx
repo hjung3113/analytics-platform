@@ -8,8 +8,8 @@ import { htmEmphasisStatus } from '../../shared/htm';
 import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
 import type { shapeRunTrend } from './runTrendData';
 
-/** Lowest plot height before the panel body scrolls (px). */
-const RUN_FILL_MIN = 200;
+/** Lowest plot height before the panel body scrolls (px). At 1440×900 the default panel leaves 161px beside the toolbar and the last line. */
+const RUN_FILL_MIN = 160;
 
 export function RunTrendChart({ chartId, trend, description, toolbarStart, analysisSelectionOutput, nextAnalysis = analysisSelectionOutput !== undefined, nextAnalysisTarget, motionLink, markSelection }: {
   chartId: string;

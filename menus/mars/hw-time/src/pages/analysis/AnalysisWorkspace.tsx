@@ -29,7 +29,7 @@ import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, 
 import { DistributionPanel } from './DistributionPanel';
 import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
 import { MOTION_ANSWERS, MOTION_ANSWER_PANELS, MotionAnswer, motionLayout, type MotionDaysQuery } from './MotionRangePanels';
-import { SelectionNotice, SelectionSummary } from './SelectionSummary';
+import { NoticedBody, SelectionNotice, SelectionSummary } from './SelectionSummary';
 import { RunSourceTable } from './RunSourceTable';
 import { createMotionRangeSelection, motionRangeDrillPatch, useMotionRangeSelection, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
@@ -61,11 +61,10 @@ function SelectionDistribution({ link, query, equipment, color, onOpen, fallback
 }) {
   const { range } = useMotionRangeSelection(link);
   if (!link || (!equipment && !range && !link.brush)) return fallback;
-  return <>
-    {!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}
+  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}>
     <MotionAnswer id="motion-distribution" link={link.distributionLinked ? link : undefined}
       query={query} color={color} focus={null} onOpen={onOpen} />
-  </>;
+  </NoticedBody>;
 }
 
 export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
@@ -1269,10 +1268,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     id, primary: index === 0, icon: ChartNoAxesCombined, ...MOTION_ANSWER_PANELS[id], preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => {
       const detached = id === 'motion-distribution' && !distributionLinked;
-      return <>
-        {detached && selectionNote('detached')}
+      return <NoticedBody notice={detached && selectionNote('detached')}>
         <MotionAnswer id={id} link={detached ? undefined : motionLink} query={detached && equipment ? detachedQuery : motionQuery} color={color} focus={focus} onOpen={openEquipment} />
-      </>;
+      </NoticedBody>;
     },
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
@@ -1293,10 +1291,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
         return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
           equipment={!!equipment} color={color} query={!distributionLinked && equipment ? detachedQuery : motionQuery}
-          onOpen={openEquipment} fallback={<>
-            {(!motionLink || distributionTarget !== target) && selectionNote('conditions')}
+          onOpen={openEquipment} fallback={<NoticedBody notice={(!motionLink || distributionTarget !== target) && selectionNote('conditions')}>
             <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
-          </>} />;
+          </NoticedBody>} />;
       }
       case 'heatmap': {
         const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
@@ -1311,7 +1308,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           kind={panel} target={trendTarget} filter={filter} date={display.date}
           trendSlot={preview ? undefined : id} equipmentSelectionInstanceId={step === 4 && !preview ? id : undefined}
           sharedTrendQuery={resolved && id === 'trend' ? trendQuery : undefined}
-          defaultOverlay={linked}
+          defaultOverlay={linked} selectionNotice={preview ? undefined : selectionNote('trend')}
           motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
       }
       case 'scatter': {
@@ -1351,7 +1348,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   };
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
-    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <>{selectionNote('summary')}<Bars {...barInputs} depth={(step - 1) as Step} previous /></> }] : []),
+    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <NoticedBody notice={selectionNote('summary')}><Bars {...barInputs} depth={(step - 1) as Step} previous /></NoticedBody> }] : []),
     { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: stepPanelHeight, preserveStackRowHeight: true,
       declarationId: currentDeclaration,
       analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
@@ -1359,18 +1356,17 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         const front = dayPanel
           ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
           : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
-        return <>{selectionNote(dayPanel ? 'conditions' : 'summary')}
-          {currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front}</>;
+        return <NoticedBody notice={selectionNote(dayPanel ? 'conditions' : 'summary')}>
+          {currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front}</NoticedBody>;
       } },
     ...motionPanels,
     ...(temporaryTable ? [{
       id: runTableSlot, title: S.table, placement: { row: 'table-pair' }, preserveStackRowHeight: true,
       minWidth: 200, preferredHeight: RAW_TABLE_STACK_HEIGHTS.table,
       onRemove: () => setSourceMode(null),
-      render: () => showingRuns ? runSource() : <>
-        {selectionNote('sourceRange')}
+      render: () => showingRuns ? runSource() : <NoticedBody notice={selectionNote('sourceRange')}>
         <WorkspaceTable selection={tableSelection(readTableSelection(), tableSource)} local={tables.open.length > 0} onDrill={drillFromTable} />
-      </>,
+      </NoticedBody>,
     }] : []),
     ...extraPanels.map(({ id, instance, item }): PanelWorkspacePanel => {
       const keep = keptSources.has(id) ? { reason: HW_TIME_WORKSPACE_MESSAGES.heldSource } : undefined;
@@ -1471,9 +1467,10 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           if (showingRuns && id === primaryTable) return runSource();
           const selection = followingTables[tableIndex]?.selection;
           const tableReason = heldTable ? 'held' : selection && filteredEquipment(selection) ? 'sourceRange' : 'conditions';
-          return <>{panel === 'table' && selectionNote(tableReason)}
-            {panel === 'distribution' && item.requirement && selectionNote('conditions')}
-            {withRecipe(id, panel, renderCatalogPanel(item, id, { markSelection, markKey, retainPanel, heldTable, secondTable, tableIndex }), { canPin })}</>;
+          const notice = panel === 'table' ? selectionNote(tableReason)
+            : panel === 'distribution' && item.requirement && selectionNote('conditions');
+          const body = withRecipe(id, panel, renderCatalogPanel(item, id, { markSelection, markKey, retainPanel, heldTable, secondTable, tableIndex }), { canPin });
+          return notice ? <NoticedBody notice={notice}>{body}</NoticedBody> : body;
         } };
     }),
   ];
@@ -1573,14 +1570,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     : { ...item, slots: tables.open.map(({ id }) => id), ...(tables.again ? { again: tables.again } : {}) });
   const workspacePanels = panels.map((panel): PanelWorkspacePanel => {
     if (motionPanels.includes(panel) || (temporaryTable && panel.id === runTableSlot)) return panel;
-    const catalogId = extraPanels.find(extra => extra.id === panel.id)?.item?.id;
+    const item = extraPanels.find(extra => extra.id === panel.id)?.item;
+    const catalogId = item?.id;
     const unavailable = tables.overflow.has(panel.id);
     const reason = panel.id === 'tree' ? 'hierarchy' : catalogId === 'trend' ? 'trend'
       : catalogId === 'scatter' ? 'scatter' : catalogId === 'boundHistory' ? 'history'
         : unavailable || catalogId === 'equipmentDays' || panel.id !== 'tree' && catalogId === undefined ? 'conditions' : 'summary';
+    // A trend with a target puts the reason on its last line (`RunQueryPanel`).
     const needsNotice = panel.id !== 'current' && panel.id !== 'previous'
-      && catalogId !== 'distribution' && (catalogId !== 'table' || tables.overflow.has(panel.id));
-    const render = needsNotice ? () => <>{selectionNote(reason)}{panel.render()}</> : panel.render;
+      && catalogId !== 'distribution' && !(catalogId === 'trend' && trendTarget && !item?.requirement) && (catalogId !== 'table' || tables.overflow.has(panel.id));
+    const render = needsNotice ? () => <NoticedBody notice={selectionNote(reason)}>{panel.render()}</NoticedBody> : panel.render;
     if (tables.overflow.has(panel.id)) return { ...panel, render };
     const isOpenTable = rawTableIds.has(panel.id);
     return { ...panel, id: workspaceSlot(panel.id), render,

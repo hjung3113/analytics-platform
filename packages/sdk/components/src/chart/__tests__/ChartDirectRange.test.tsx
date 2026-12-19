@@ -23,6 +23,8 @@ function pointer(target: EventTarget, type: string, clientX: number, pointerId =
 function gesture(osReduces = true) {
   let step = 40;
   let width = 120;
+  let height = 60;
+  let top = 0;
   let rendered: (() => void) | undefined;
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
@@ -30,6 +32,7 @@ function gesture(osReduces = true) {
   vi.stubGlobal('cancelAnimationFrame', (frame: number) => { frames.delete(frame); });
   vi.stubGlobal('matchMedia', () => ({ matches: osReduces, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const host = document.createElement('div');
+  host.getBoundingClientRect = () => new DOMRect(0, top, 120, 100);
   const dom = host.appendChild(document.createElement('div'));
   let capture = 0;
   Object.assign(host, {
@@ -39,7 +42,7 @@ function gesture(osReduces = true) {
   });
   const chart = {
     getDom: () => dom,
-    getModel: () => ({ getComponent: () => ({ coordinateSystem: { getRect: () => ({ x: 0, y: 24, width, height: 60 }) } }) }),
+    getModel: () => ({ getComponent: () => ({ coordinateSystem: { getRect: () => ({ x: 0, y: 24, width, height }) } }) }),
     convertToPixel: (_axis: unknown, index: number) => 20 + index * step,
     on: (_event: string, listener: () => void) => { rendered = listener; },
     off: vi.fn(),
@@ -59,6 +62,7 @@ function gesture(osReduces = true) {
     onChange, host, rail, flush, start, frames,
     changeCategories: (categories: string[], value?: Selection | null, callback?: typeof onChange) => mounted.rerender(view(categories, value, callback)),
     geometry: (size: number, spacing: number) => { width = size; step = spacing; rendered?.(); },
+    vertical: (size: number, offset: number) => { height = size; top = offset; rendered?.(); },
   };
 }
 
@@ -210,6 +214,20 @@ it('commits pointerup while an unchanged plot measurement is pending', () => {
   expect(host).not.toHaveAttribute('data-direct-range-moving');
   flush();
   expect(onChange.mock.calls).toEqual([[{ from: '25', to: '27' }, 'drag']]);
+});
+
+it('keeps a live drag when only the height or the vertical position of the plot changes', () => {
+  const { host, onChange, flush, start, vertical } = gesture();
+  start();
+  flush();
+  vertical(40, -5);
+  flush();
+  expect(host.hasPointerCapture(1)).toBe(true);
+  expect((host.querySelector('[data-chart-direct-range]')!.previousElementSibling as HTMLElement).style.height).toBe('40px');
+  vertical(50, 5);
+  pointer(window, 'pointerup', 100);
+  flush();
+  expect(onChange.mock.calls).toEqual([[preview, 'drag'], [{ from: '25', to: '27' }, 'drag']]);
 });
 
 it.each(['replacement', 'zoom'] as const)('restores the previous range when %s changes a live drag', change => {

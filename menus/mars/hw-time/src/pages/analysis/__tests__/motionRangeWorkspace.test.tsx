@@ -304,7 +304,10 @@ it.each(['error', 'empty', 'no candidates'] as const)('settles a shared Brush fo
   });
   for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('status')).toBeTruthy();
   expect(summary().queryByText(/\d회차/)).toBeNull();
+  const trendReason = () => within(screen.getByRole('region', { name: 'panel default-trend' })).queryByText(/^선택 미적용/);
+  expect(trendReason()).toBeTruthy();
   await act(async () => complete?.());
+  expect(trendReason()).toBeTruthy();
   if (outcome === 'error') {
     await summary().findByText(/회차 수를 불러올 수 없습니다/);
     expect(summary().queryByText(/\d회차|현재 추세에 선택한 구간이 없어/)).toBeNull();

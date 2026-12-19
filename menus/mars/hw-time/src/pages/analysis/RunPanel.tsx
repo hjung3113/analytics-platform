@@ -46,7 +46,7 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress, nextAnalysisTarget: callerTarget }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
@@ -55,6 +55,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendAddress?: readonly [slot: string, target: string];
+  /** The caller's last line for «다음 분석». Null waits for it to mount. Without one the panel adds its own. */
+  nextAnalysisTarget?: AnalysisChartFrameProps['nextAnalysisTarget'];
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const n = useMessages(N);
@@ -65,7 +67,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const subtitle = kind !== 'trend' ? m('runs', { module: moduleId, motion: motionId })
     : moduleTrend ? n('dailyModuleRuns', { module: moduleId }) : n('dailyRuns', { module: moduleId, motion: motionId });
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
-  const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
+  const [ownTarget, setOwnTarget] = useState<HTMLDivElement | null>(null);
+  const nextAnalysisTarget = callerTarget === undefined ? ownTarget : callerTarget;
   const defaultView: TrendView = motionLink && defaultOverlay ? 'overlay' : 'split';
   const [view, setView] = useState<{ defaultView: TrendView; chosen?: TrendView }>({ defaultView });
   if (view.defaultView !== defaultView) setView({ defaultView });
@@ -206,7 +209,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           boundLabels={projected.trend.boundLabels} showAxisControl showDensityControl analysisSelectionOutput={equipmentSelectionOutput}
           selectionDisabled={selectionDisabled} table={multiples.table}
           toolbarStart={motionLink ? splitActions : undefined} actions={motionLink ? undefined : splitActions} /></div>}
-        {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
+        {/* Fills the visible height first, up to 15rem, so the dates never start below the fold. The verdicts follow on scroll. */}
+        {joinTrendHeader && <div className="flex min-h-min shrink-0 grow basis-[min(100%,15rem)] flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
           analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget}
           motionLink={selectionDisabled ? undefined : motionLink} markSelection={overlayMarks} /></div>}
         {/* Prototype A (#2740): the split view is the grid alone; the daily verdict counts belong to the overlay. */}
@@ -215,6 +219,6 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           legendPlacement="side" toolsReveal="hover" canApplyRange={false} emphasisFocus="none" markSelection={verdictMarks} /></div>}
       </div>}
     {kind === 'trend' && !hasTrendDates && !splitTrend && trendNotice}
-    {analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setNextAnalysisTarget} className="shrink-0" />}
+    {callerTarget === undefined && analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setOwnTarget} className="shrink-0" />}
   </section>;
 }

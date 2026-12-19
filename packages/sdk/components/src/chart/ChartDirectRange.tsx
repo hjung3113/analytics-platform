@@ -89,7 +89,6 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     let springTarget: Selection | null = null;
     let measure = 0;
     let leftOffset = 0;
-    let topOffset = 0;
 
     const place = (node: HTMLElement, x: number, y: number, width: number, height: number) => {
       node.style.translate = `${x}px ${y}px`;
@@ -130,9 +129,9 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const previous = plot;
       plot = chart.isDisposed?.() ? null : geometryOf(chart);
       const bounds = drag ? hostElement.getBoundingClientRect() : null;
+      // Only the horizontal coordinates decide the dates. A taller or lower plot needs a repaint, not a rollback.
       if (bounds && (!previous || !plot || previous.first !== plot.first || previous.step !== plot.step
-        || previous.x !== plot.x || previous.y !== plot.y || previous.width !== plot.width || previous.height !== plot.height
-        || leftOffset !== bounds.left || topOffset !== bounds.top)) {
+        || previous.x !== plot.x || previous.width !== plot.width || leftOffset !== bounds.left)) {
         cancelGesture();
       }
       paint();
@@ -198,7 +197,6 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       if (!plot || drag || event.button !== 0 || !event.isPrimary || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const bounds = hostElement.getBoundingClientRect();
       leftOffset = bounds.left;
-      topOffset = bounds.top;
       const x = event.clientX - leftOffset;
       const y = event.clientY - bounds.top;
       const grip = (event.target as HTMLElement).closest<HTMLElement>('[data-range-grip]');
@@ -265,7 +263,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       flushMeasure();
       if (!drag) return;
       const bounds = hostElement.getBoundingClientRect();
-      if (!plot || leftOffset !== bounds.left || topOffset !== bounds.top) {
+      if (!plot || leftOffset !== bounds.left) {
         cancelGesture();
         return;
       }
