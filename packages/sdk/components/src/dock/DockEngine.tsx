@@ -880,8 +880,11 @@ export default function DockEngine({
     // Same arrangement and the same geometry rules, a new box or panel titles: neither replaces the layout, so the drag goes on and this runs
     // again once it ended. Anything else that decides the geometry falls through, cancels the drag and is applied now.
     if (dragging.current && previous && key === previous.key && previous.limits === limits && !answer) {
+      const gesture = dragging.current;
       deferred.current = true;
       followBox(api);
+      // Dockview's shell answers the same box change in the next animation frame, which it asked for before this one.
+      requestAnimationFrame(() => { if (dragging.current === gesture && gesture.phase === 'pressed') followBox(api); });
       return;
     }
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;

@@ -85,8 +85,8 @@ describe('#4429 a sash drag survives a loading screen', () => {
   });
 
   it.each([
-    ['grows in height only, as HW Time does while it loads', 900, 655, 900],
-    ['gets narrower', 700, 600, 700],
+    ['grows in height only, as HW Time does while it loads', 900, 655.2, 900],
+    ['gets narrower', 700.2, 600, 700],
   ])('keeps the last move when the box %s and the pointer is released where it was', async (_name, width, height, boxWidth) => {
     await withLayoutParent(async () => {
       const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
