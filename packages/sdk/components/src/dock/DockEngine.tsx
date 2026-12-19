@@ -337,6 +337,8 @@ type SashGesture = {
   start: number;
   index: number;
   moved: boolean;
+  /** The pointer's last place: the press, then each move. */
+  last: { clientX: number; clientY: number };
   before: number[];
 };
 
@@ -541,6 +543,17 @@ export default function DockEngine({
     }
     containerRef.current?.ownerDocument.dispatchEvent(new Event('pointercancel'));
   }, [containerRef]);
+  // A layout puts the tracks back to the shares saved before the press, and Dockview's own shell lays out on every box change. Its move handler
+  // works from the press, so repeating the last move puts the dragged sash back under the pointer in the new box (#4429).
+  const followBox = useCallback((target: DockviewApi) => {
+    const gesture = dragging.current;
+    const { box } = live.current;
+    applying.current = true;
+    try {
+      target.layout(box.width, box.height);
+      if (gesture?.moved) containerRef.current?.ownerDocument.dispatchEvent(Object.assign(new Event('pointermove'), { ...gesture.last, pointerId: gesture.press.pointerId }));
+    } finally { applying.current = false; }
+  }, [containerRef]);
   const endDrag = useCallback(() => {
     clearTimeout(dragTimer.current);
     dragging.current?.nativeEndSubscription.dispose();
@@ -625,13 +638,6 @@ export default function DockEngine({
     if (!address) return;
     const branch = nodeAt(stored, path);
     if (branch?.type !== 'branch') return;
-    // The engine still has the box it had when the drag started: move the dragged sash point with the box before reading it.
-    const { box: { width: releasedWidth, height: releasedHeight } } = live.current;
-    if (target.width !== releasedWidth || target.height !== releasedHeight) {
-      applying.current = true;
-      try { target.layout(releasedWidth, releasedHeight); }
-      finally { applying.current = false; }
-    }
     const px = readSashTracks((target.toJSON() as unknown as EngineLayout).grid.root, path);
     if (!px || before.length !== px.length || before.every((size, at) => size === px[at])) return;
     const limits = splitLimits(branch, group => engineGroupLimits(minimum, live.current.panelMinimums.get(group.active)));
@@ -690,6 +696,8 @@ export default function DockEngine({
     const up = (event: PointerEvent) => {
       const gesture = dragging.current;
       if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
+      // Dockview stores the tracks as they are at its own pointerup, right after this one.
+      if (deferred.current) followBox(api);
       gesture.phase = 'released';
       clearTimeout(dragTimer.current);
       dragTimer.current = setTimeout(() => {
@@ -698,7 +706,9 @@ export default function DockEngine({
     };
     const move = (event: PointerEvent) => {
       const gesture = dragging.current;
-      if (gesture?.phase === 'pressed' && gesture.press.pointerId === event.pointerId && event[gesture.axis] !== gesture.start) gesture.moved = true;
+      if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
+      gesture.last = { clientX: event.clientX, clientY: event.clientY };
+      if (event[gesture.axis] !== gesture.start) gesture.moved = true;
     };
     const down = (event: PointerEvent) => {
       const sash = event.target instanceof Element ? event.target.closest('.dv-sash') : null;
@@ -736,7 +746,7 @@ export default function DockEngine({
       const splitview = branch?.splitview;
       if (!splitview) return;
       const gesture: SashGesture = {
-        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, before,
+        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, last: { clientX: event.clientX, clientY: event.clientY }, before,
         // Dockview 8.11 emits this on the branch after removing its native document listeners.
         nativeEndSubscription: splitview.onDidSashEnd(() => { gesture.needsNativeShutdown = false; }),
       };
@@ -756,7 +766,7 @@ export default function DockEngine({
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
     };
-  }, [api, check, commitResize, containerRef, cancelNativeSash, endDrag, freeze]);
+  }, [api, check, commitResize, containerRef, cancelNativeSash, endDrag, followBox, freeze]);
 
   // A tab drag of this layout opens the row strip (#2508); `dropOver` is the strip's accept highlight.
   const [dropOver, setDropOver] = useState(false);
@@ -871,6 +881,7 @@ export default function DockEngine({
     // again once it ended. Anything else that decides the geometry falls through, cancels the drag and is applied now.
     if (dragging.current && previous && key === previous.key && previous.limits === limits && !answer) {
       deferred.current = true;
+      followBox(api);
       return;
     }
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
@@ -901,7 +912,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, limits, width, height, layoutScope, epoch, released, applyLayout, resizeLayout, selectSettlingBody]);
+  }, [api, key, meta, limits, width, height, layoutScope, epoch, released, applyLayout, followBox, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the

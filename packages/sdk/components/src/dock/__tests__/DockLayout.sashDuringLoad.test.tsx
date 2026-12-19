@@ -26,6 +26,11 @@ const pointer = (type: string, target: EventTarget, clientX: number) => {
   Object.assign(event, { clientX, clientY: 0, pointerId: 1 });
   act(() => { target.dispatchEvent(event); });
 };
+const pointerAt = (type: string, target: EventTarget, clientY: number) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { clientX: 0, clientY, pointerId: 1 });
+  act(() => { target.dispatchEvent(event); });
+};
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
 /** jsdom has no layout parent, and the engine ignores a resize of an element without one (#4429: the box changes mid-drag). */
 const withLayoutParent = async (run: () => Promise<void>) => {
@@ -76,6 +81,30 @@ describe('#4429 a sash drag survives a loading screen', () => {
       await flush();
       expect(calls.layout).toHaveLength(2);
       expect(sizesOf(calls.layout[1])[1]!).toBeGreaterThanOrEqual(2.8);
+    });
+  });
+
+  it.each([
+    ['grows in height only, as HW Time does while it loads', 900, 655, 900],
+    ['gets narrower', 700, 600, 700],
+  ])('keeps the last move when the box %s and the pointer is released where it was', async (_name, width, height, boxWidth) => {
+    await withLayoutParent(async () => {
+      const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
+      await ready();
+      await flush();
+      pointer('pointerdown', sash(), 450);
+      pointer('pointermove', document, 550);
+      const left = () => Number.parseFloat(document.querySelector<HTMLElement>('.dv-grid-view .dv-horizontal > .dv-view-container > .dv-view')!.style.width);
+      const dragged = left();
+      observer.resize(width, height);
+      await flush();
+      // The divider stays under the resting pointer while the button is still down.
+      expect(resizing()).toBe(true);
+      expect(left()).toBe(dragged);
+      pointer('pointerup', document, 550);
+      await flush();
+      expect(calls.layout).toHaveLength(1);
+      expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / boxWidth) * 100, 0);
     });
   });
 
@@ -252,26 +281,38 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
     await cancelled(onEdit);
   });
 
-  it('C3: new row heights with an equal outer box cancel the drag and commit nothing', async () => {
+  it('C3: new row heights with an equal outer box cancel a height drag inside a row and commit nothing', async () => {
     const onEdit = vi.fn();
-    const heights: DockRows = { heights: [300, 400], minimums: [200, 200], maximum: 700 };
+    const heights: DockRows = { heights: [300, 300], minimums: [200, 200], maximum: 700 };
+    const nested = () => document.querySelector<HTMLElement>('.dv-grid-view .dv-horizontal .dv-vertical > .dv-sash-container > .dv-sash')!;
     function Stack() {
       const [rows, setRows] = useState(heights);
       return <>
-        <button onClick={() => { setRows({ ...heights, heights: [400, 200] }); }}>shorter</button>
-        <DockLayoutBase label="Stack" panels={['a', 'b', 'c'].map(id => ({ id, title: id, render: () => <div>{id}</div> }))}
-          layout={stackFixture(column([50, 50], BASE, group(['c'])))} onEdit={onEdit} separatorLabel={() => 'Separator'} minPanelSize={MINIMUM} rows={rows} />
+        <button onClick={() => { setRows({ ...heights, heights: [400, 200] }); }}>redistribute</button>
+        <DockLayoutBase label="Stack" panels={['a', 'b', 'c', 'd'].map(id => ({ id, title: id, render: () => <div>{id}</div> }))}
+          layout={stackFixture(column([50, 50], row([50, 50], column([50, 50], group(['a']), group(['d'])), group(['b'])), group(['c'])))}
+          onEdit={onEdit} separatorLabel={() => 'Separator'} minPanelSize={MINIMUM} rows={rows} />
       </>;
     }
     render(<I18nProvider><Stack /></I18nProvider>);
     await ready();
     await flush();
-    pointer('pointerdown', divider(), 450);
-    pointer('pointermove', document, 650);
+    const outer = engineApi.current?.height;
+    pointerAt('pointerdown', nested(), 150);
+    pointerAt('pointermove', document, 200);
     expect(resizing()).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'shorter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'redistribute' }));
     await flush();
-    await cancelled(onEdit);
+    expect(engineApi.current?.height).toBe(outer);
+    expect(resizing()).toBe(false);
+    pointerAt('pointerup', document, 200);
+    await flush();
+    expect(commits(onEdit)).toEqual([]);
+    pointerAt('pointerdown', nested(), 200);
+    pointerAt('pointermove', document, 240);
+    pointerAt('pointerup', document, 240);
+    await flush();
+    expect(commits(onEdit)).toHaveLength(1);
   });
 
   it('C4: closing a floating panel cancels the drag while the free grid is unchanged', async () => {
@@ -295,5 +336,28 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
     await flush();
     await cancelled(onEdit);
     expect(screen.queryByRole('tab', { name: 'c' })).not.toBeInTheDocument();
+  });
+
+  it('C4: a floating panel that only changes its place cancels the drag', async () => {
+    const onEdit = vi.fn();
+    function WithFloat() {
+      const [x, setX] = useState(8);
+      return <>
+        <button onClick={() => { setX(120); }}>move</button>
+        <DockLayoutBase label="WithFloat" panels={['a', 'b', 'c'].map(id => ({ id, title: id, render: () => <div>{id}</div> }))}
+          layout={fitFixture(BASE)} onEdit={onEdit} separatorLabel={() => 'Separator'} minPanelSize={MINIMUM}
+          floating={{ panels: [{ panelId: 'c', x, y: 48, width: 400, height: 300 }], onDismissPeek: vi.fn() }} />
+      </>;
+    }
+    render(<I18nProvider><WithFloat /></I18nProvider>);
+    await ready();
+    await flush();
+    pointer('pointerdown', divider(), 450);
+    pointer('pointermove', document, 650);
+    expect(resizing()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    await flush();
+    await cancelled(onEdit);
+    expect(commits(onEdit)[0]).toMatchObject({ kind: 'resize' });
   });
 });
