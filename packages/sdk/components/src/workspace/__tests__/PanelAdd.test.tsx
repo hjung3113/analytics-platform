@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuEntry } from '@ap/kernel';
@@ -689,4 +689,65 @@ describe('PanelAddMenu chart picker (#2761)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await vi.waitFor(() => { expect(trigger).toHaveFocus(); });
   });
+});
+
+it.each(['compact', 'live'])('keeps recovery on the diagonal across a second row in the %s picker', async layout => {
+  const user = userEvent.setup();
+  const recoverA = vi.fn();
+  const recoverB = vi.fn();
+  const label = (value: string) => ({ ko: value, en: value });
+  const category = { id: 'panels', title: label('Panels') };
+  const panels = ['A', 'B'].map(id => ({ id, title: label(id), category, disabledReason: label('Unavailable') }));
+  render(<I18nProvider><PanelAddMenu items={layout === 'live'
+    ? [...panels, { id: 'C', title: label('C'), category }] : panels}
+    {...(layout === 'live' ? { preview: () => <span>Preview</span> } : {})} onAdd={vi.fn()}
+    reasonAction={item => ({ label: label(`Recover ${item.id}`), onSelect: item.id === 'A' ? recoverA : recoverB })} /></I18nProvider>);
+  const trigger = screen.getByRole('button', { name: '패널 추가' });
+  await user.click(trigger);
+  const option = (name: string) => screen.getByRole('option', { name });
+  const move = (target: HTMLElement, clientX: number, clientY: number) => {
+    fireEvent(target, new MouseEvent('pointermove', { bubbles: true, clientX, clientY }));
+  };
+  const cross = () => {
+    move(option('A'), 70, 110);
+    const button = screen.getByRole('button', { name: 'Recover A' });
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 20, 100, 30));
+    fireEvent(option('A'), new MouseEvent('pointerout', { bubbles: true, relatedTarget: option('B'), clientX: 130, clientY: 76 }));
+    fireEvent(option('B'), new MouseEvent('pointerover', { bubbles: true, relatedTarget: option('A'), clientX: 130, clientY: 76 }));
+    move(option('B'), 130, 76);
+    expect(option('A')).toHaveAttribute('aria-selected', 'true');
+    return button;
+  };
+
+  cross();
+  await waitFor(() => expect(option('B')).toHaveAttribute('aria-selected', 'true'));
+  cross();
+  move(option('B'), 120, 75);
+  expect(option('B')).toHaveAttribute('aria-selected', 'true');
+
+  const button = cross();
+  fireEvent(button, new MouseEvent('pointerover', { bubbles: true, relatedTarget: option('B'), clientX: 220, clientY: 35 }));
+  await user.click(button);
+  expect(recoverA).toHaveBeenCalledOnce();
+  expect(recoverB).not.toHaveBeenCalled();
+
+  await user.click(trigger);
+  cross();
+  await user.keyboard('{ArrowDown}');
+  expect(option('B')).toHaveAttribute('aria-selected', 'true');
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Recover B' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(recoverB).toHaveBeenCalledOnce();
+});
+
+it('runs recovery in an uncategorized preview-only popover', async () => {
+  const user = userEvent.setup();
+  const recover = vi.fn();
+  const title = { ko: 'Panel', en: 'Panel' };
+  render(<I18nProvider><PanelAddMenu items={[{ id: 'panel', title, disabledReason: title }]} onAdd={vi.fn()}
+    preview={() => <span>Preview</span>} reasonAction={() => ({ label: { ko: 'Recover', en: 'Recover' }, onSelect: recover })} /></I18nProvider>);
+  await user.click(screen.getByRole('button', { name: '패널 추가' }));
+  await user.click(screen.getByRole('button', { name: 'Recover' }));
+  expect(recover).toHaveBeenCalledOnce();
 });

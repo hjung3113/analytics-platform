@@ -128,7 +128,7 @@ export type PanelAddMenuProps = {
   pinByDefault?: boolean;
   /** @deprecated Categorized rows always show the full disabled reason. */
   reasonDisplay?: 'row';
-  /** Optional action in a disabled item’s categorized preview. Already shown items do not offer an action. */
+  /** Optional action in a disabled item in a popover picker. Already shown items do not offer an action. */
   reasonAction?: (item: PanelAddItem) => { label: Text; onSelect: () => void } | undefined;
   /** Renders an available panel with the current conditions in a read-only popover. Reads are allowed. The renderer must avoid writes. */
   preview?: (item: PanelAddItem) => ReactNode;
@@ -143,11 +143,12 @@ export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingId
   const { lang } = useI18n();
   const [pinOnAdd, setPinOnAdd] = useState(pinByDefault);
   const categorized = hasCategorizedPanels(items);
+  const popover = categorized || !!chartFields || (!!preview && items.length > 0);
   const rows = items.map(item => {
     const { id, title, description, disabledReason, category, kind } = item;
     const isShown = shown.includes(id);
     const reason = isShown ? m('panelAddShown') : disabledReason?.[lang];
-    const canExplain = categorized && !isShown && reason !== undefined;
+    const canExplain = popover && !isShown && reason !== undefined;
     const action = canExplain ? reasonAction?.(item) : undefined;
     return { id, label: title[lang], reason, category, kind,
       renderPreview: preview && reason === undefined ? () => preview(item) : undefined,
@@ -155,7 +156,7 @@ export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingId
       note: !categorized && reason === undefined ? description?.[lang] : undefined, onSelect: () => onAdd(id, pinOnAdd) };
   });
   const trigger = <Button type="button" variant="ghost" size="toolbar" className={className} data-panel-add><Plus className="size-3.5" aria-hidden />{m('panelAdd')}</Button>;
-  if (categorized || chartFields || (preview && items.length)) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
+  if (popover) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
     pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
     onAdd={instance => onAdd(instance.id, pinOnAdd, instance)} />;
   return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;

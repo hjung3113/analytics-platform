@@ -1,6 +1,6 @@
-import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronRight, CornerDownLeft } from 'lucide-react';
-import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
+import { IsolatedMenuReadProvider, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, PopoverContent, SearchInput, Skeleton, cn, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PanelAddItem } from './PanelAdd';
@@ -35,7 +35,7 @@ function PreviewSkeleton() {
 }
 
 function LivePanelPreview({ render }: { render: () => ReactNode }) {
-  return <PanelPreviewContext.Provider value>{render()}</PanelPreviewContext.Provider>;
+  return render();
 }
 
 function RestedPreview({ render }: { render: () => ReactNode }) {
@@ -45,8 +45,20 @@ function RestedPreview({ render }: { render: () => ReactNode }) {
     return () => clearTimeout(timer);
   }, []);
   return <div inert aria-hidden className="flex h-96 min-w-0 flex-col overflow-hidden rounded-sm bg-surface-card">
-    {ready ? <Suspense fallback={<PreviewSkeleton />}><LivePanelPreview render={render} /></Suspense> : <PreviewSkeleton />}
+    {ready ? <IsolatedMenuReadProvider><PanelPreviewContext.Provider value>
+      <Suspense fallback={<PreviewSkeleton />}><LivePanelPreview render={render} /></Suspense>
+    </PanelPreviewContext.Provider></IsolatedMenuReadProvider> : <PreviewSkeleton />}
   </div>;
+}
+
+type Point = { x: number; y: number };
+
+function towardRecovery(origin: Point, point: Point, button: DOMRect) {
+  if (point.x <= origin.x || button.left <= origin.x || point.x >= button.left) return false;
+  const fraction = (point.x - origin.x) / (button.left - origin.x);
+  const top = origin.y + fraction * (button.top - origin.y);
+  const bottom = origin.y + fraction * (button.bottom - origin.y);
+  return point.y >= top - 8 && point.y <= bottom + 8;
 }
 
 function PanelChoices({ rows, categorized, live, close }: {
@@ -54,6 +66,9 @@ function PanelChoices({ rows, categorized, live, close }: {
 }) {
   const id = useId();
   const searchList = useRef<HTMLDivElement>(null);
+  const recoveryButton = useRef<HTMLButtonElement>(null);
+  const recoveryPath = useRef<{ row: string; origin: Point; last: Point; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => () => clearTimeout(recoveryPath.current?.timer), []);
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const ime = useImeEnterGuard();
@@ -75,14 +90,39 @@ function PanelChoices({ rows, categorized, live, close }: {
   const active = matches.find(row => row.id === (pointed ?? picked)) ?? matches.find(row => row.reason === undefined) ?? matches[0];
   const optionId = (row: PanelPickerRow) => `${id}-${row.id}`;
   const action = active?.previewAction;
-  const recovery = action && <Button type="button" variant="secondary" size="toolbar" wrapText
+  const recovery = action && <Button ref={recoveryButton} type="button" variant="secondary" size="toolbar" wrapText
     onClick={() => { close(); action.onSelect(); }}>{action.label}</Button>;
+
+  function clearRecoveryPath() {
+    clearTimeout(recoveryPath.current?.timer);
+    recoveryPath.current = null;
+  }
+
+  function pointAt(row: PanelPickerRow, event: PointerEvent<HTMLDivElement>) {
+    const point = { x: event.clientX, y: event.clientY };
+    const path = recoveryPath.current;
+    if (path && active?.id === path.row && row.id !== path.row) {
+      const button = recoveryButton.current?.getBoundingClientRect();
+      if (path.timer && point.x === path.last.x && point.y === path.last.y) return;
+      // Delay only movement inside the triangle from the actionable row to the button. A stop promotes the crossed row.
+      if (button && point.x > path.last.x && towardRecovery(path.origin, point, button)) {
+        clearTimeout(path.timer);
+        path.last = point;
+        path.timer = setTimeout(() => { recoveryPath.current = null; setPointed(row.id); }, 100);
+        return;
+      }
+    }
+    clearRecoveryPath();
+    if (row.previewAction) recoveryPath.current = { row: row.id, origin: point, last: point };
+    setPointed(row.id);
+  }
 
   function choose(row: PanelPickerRow | undefined) {
     if (row && row.reason === undefined) row.onSelect();
   }
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
+    clearRecoveryPath();
     if (ime.isComposingEnter(event)) { event.preventDefault(); return; }
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Enter') { event.preventDefault(); choose(active); return; }
@@ -95,12 +135,12 @@ function PanelChoices({ rows, categorized, live, close }: {
     if (next) searchList.current?.ownerDocument.getElementById(optionId(next))?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  return <div className="space-y-2" onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
+  return <div className="space-y-2" onPointerLeave={clearRecoveryPath} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
     <h2 id={id} className="font-semibold">{m('panelAddDeclared')}</h2>
     <SearchInput size="toolbar" className="w-full" placeholder={m('panelAddSearch')} clearLabel={t('clear')} value={query}
       role="combobox" aria-expanded={matches.length > 0} aria-autocomplete="list" aria-controls={`${id}-list`}
       aria-activedescendant={active && optionId(active)}
-      onValueChange={value => { setQuery(value); setPicked(undefined); setPointed(undefined); }} onKeyDown={keys} />
+      onValueChange={value => { clearRecoveryPath(); setQuery(value); setPicked(undefined); setPointed(undefined); }} onKeyDown={keys} />
     {match && <p role="status" className={matches.length ? 'sr-only' : 'px-2 py-3 text-text-secondary'}>
       {matches.length ? m('panelAddMatches', { count: matches.length }) : m('panelAddNoMatch')}
     </p>}
@@ -118,8 +158,8 @@ function PanelChoices({ rows, categorized, live, close }: {
               data-list-row data-selected={selected ? '' : undefined} data-panel-row={row.id} data-panel-add-source={row.drag?.id}
               title={row.label} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1',
                 selected && 'popup-search-option-active forced-active-outline', row.drag && 'cursor-grab touch-none select-none')}
-              onPointerEnter={() => setPointed(row.id)} onPointerMove={() => setPointed(row.id)}
-              onPointerLeave={() => { if (!row.previewAction) setPointed(undefined); }}
+              onPointerEnter={event => pointAt(row, event)} onPointerMove={event => pointAt(row, event)}
+              onPointerLeave={() => { if (!row.previewAction && !recoveryPath.current?.timer) setPointed(undefined); }}
               onPointerDown={row.drag?.onPointerDown} onMouseDown={event => { event.preventDefault(); }}
               onClick={() => choose(row)}>
               <span className="mt-0.5 shrink-0 text-text-secondary"><PanelKindIcon kind={row.kind} /></span>
@@ -134,7 +174,7 @@ function PanelChoices({ rows, categorized, live, close }: {
           })}
         </div>)}
       </div>
-      <aside className={cn('flex min-w-0 flex-col gap-2 self-start rounded-md border border-border-subtle bg-surface-sunken p-3 break-keep wrap-anywhere', live ? 'flex-1' : 'w-44 shrink-0')}>
+      <aside onPointerEnter={clearRecoveryPath} className={cn('flex min-w-0 flex-col gap-2 self-start rounded-md border border-border-subtle bg-surface-sunken p-3 break-keep wrap-anywhere', live ? 'flex-1' : 'w-44 shrink-0')}>
         {active && <>
           <div className={cn('flex gap-2', live ? 'items-baseline justify-between' : 'flex-col')}>
             <p className="font-semibold">{active.label}</p>

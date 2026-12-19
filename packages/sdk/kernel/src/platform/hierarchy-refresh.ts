@@ -2,7 +2,7 @@ import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'reac
 import { onlineManager } from '@tanstack/react-query';
 import type { ApiResponse } from '@ap/contracts';
 import type { MenuEntry, Registry } from '../registry/registry';
-import { AppContext, LentPanelPlatformContext } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext } from './contexts';
 import { useHostPlatform } from './hooks';
 
 export type HierarchyRefresh =
@@ -65,8 +65,9 @@ export function screenReadRoute(route: ReturnType<typeof useHostPlatform>['route
 function useScreenHierarchy(endpointMenuId?: string, requestRoute?: string | null) {
   const { route, registry, canOpen, isCurrentGeneration } = useHostPlatform();
   const lent = useContext(LentPanelPlatformContext);
+  const isolated = useContext(IsolatedReadContext);
   const menu = route?.menu;
-  const owner = menu && !lent && canOpen(menu.id) ? hierarchyOwner(registry, menu) : undefined;
+  const owner = menu && !lent && !isolated && canOpen(menu.id) ? hierarchyOwner(registry, menu) : undefined;
   const menuId = owner && canOpen(owner.id) && (requestRoute === undefined || requestRoute === screenReadRoute(route))
     && (!endpointMenuId || (registry.has(endpointMenuId) && hierarchyOwner(registry, registry.menuById(endpointMenuId)) === owner))
     ? owner.id : undefined;

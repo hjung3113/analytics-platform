@@ -11,8 +11,8 @@ type AuditRead =
   | { status: 'reopened'; after: number };
 
 /**
- * The Kernel's internal query client (ADR-0086). One per `PlatformProvider`, never recreated: a mounted observer stays
- * bound to its first client. It is passed to `useQuery(options, client)` explicitly, so it is not the client a menu or
+ * The Kernel's internal query client (ADR-0086). One per `PlatformProvider` or isolated preview, stable for its lifetime:
+ * a mounted observer stays bound to its first client. It is passed to `useQuery(options, client)` explicitly, so it is not the client a menu or
  * feature-screen `QueryClientProvider` sees, and no TanStack type leaves `@ap/kernel`.
  */
 export type QueryEngine = {
@@ -63,7 +63,7 @@ function createAuditReads(client: QueryClient) {
   };
 }
 
-export function createQueryClient(): QueryClient {
+export function createQueryClient(gcTime = 5 * 60 * 1000): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({
       // Fetch success keeps reaching the committed store while Suspense hides the Provider.
@@ -76,7 +76,7 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 0,
-        gcTime: 5 * 60 * 1000,
+        gcTime,
         retry: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,

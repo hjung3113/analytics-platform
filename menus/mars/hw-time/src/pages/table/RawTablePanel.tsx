@@ -173,11 +173,15 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   // The page owns its resets (TableUrlState): a new query starts the local table on its first page again.
   const queryKey = JSON.stringify(queryDrill);
   if (local && localState.query !== queryKey) setLocalState(current => ({ ...current, page: current.query === '' ? current.page : null, query: queryKey }));
-  const tableInvalid = !local && (legacyChartSort ? !parsedPage.ok : tableState.invalid);
-  const urlState: TableUrlState | undefined = local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) } : legacyChartSort && parsedPage.ok ? {
+  const tableInvalid = (!local || preview) && (legacyChartSort ? !parsedPage.ok : tableState.invalid);
+  const addressState: TableUrlState | undefined = legacyChartSort && parsedPage.ok ? {
     page: parsedPage.page === 1 ? null : parsedPage.page, sorting: [],
     onChange: ({ page, sorting }, reason) => setPage({ sort: encodeTableSort(sorting), page: page === null ? null : String(page) }, { replace: reason === 'clamp' }),
   } : tableState.urlState;
+  // The SDK keeps automatic writes local in preview mode. Start from the first table's sort, with its page reset.
+  const urlState: TableUrlState | undefined = preview ? (addressState && { ...addressState, page: null })
+    : local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) }
+      : addressState;
 
   const listed = response ? levelRowsOf(response) : NO_ROWS;
   const dataRows = listed.filter(row => !row.auxiliary);

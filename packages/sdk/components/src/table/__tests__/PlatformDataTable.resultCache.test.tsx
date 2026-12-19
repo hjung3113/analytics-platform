@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { Activity, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type TableQuery } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
 import { PlatformDataTable, type TableLoadPage } from '../PlatformDataTable';
 
 // #2380: a table remounted by a tab switch shows the page the Kernel query engine keeps under its cacheKey, with no request and no loading state.
@@ -307,4 +308,54 @@ it('replaces the read when a render-time clamp returns to the committed request 
   await act(async () => { replacement.reject(new DOMException('signal timed out', 'TimeoutError')); });
   expect(document.querySelector('section > div[aria-busy]')).toHaveAttribute('aria-busy', 'false');
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+});
+
+it('keeps a preview’s controlled sort and filters while clamping locally and staying silent through teardown', async () => {
+  const load = vi.fn<TableLoadPage<Row>>(async () => ok('preview', 1));
+  const onChange = vi.fn();
+  const onPageReadyChange = vi.fn();
+  const { unmount } = render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
+    <PanelPreviewContext.Provider value>
+      <PlatformDataTable title="Preview" ariaLabel="preview" columns={columns} getRowId={row => row.id} pageSize={10}
+        preferenceKey="preview" loadPage={load} onPageReadyChange={onPageReadyChange}
+        urlState={{ page: 7, sorting: [{ id: 'id', desc: true }], filters: [{ id: 'id', op: 'contains', value: 'preview' }], onChange }} />
+    </PanelPreviewContext.Provider>
+  </PlatformProvider></I18nProvider>);
+  await screen.findByText('preview1');
+  unmount();
+  expect.soft(onChange).not.toHaveBeenCalled();
+  expect.soft(onPageReadyChange).not.toHaveBeenCalled();
+  expect(load.mock.calls.map(([query]) => query)).toEqual([6, 0].map(page => ({
+    page, pageSize: 10, sorting: [{ id: 'id', desc: true }], filters: [{ id: 'id', op: 'contains', value: 'preview' }],
+  })));
+});
+
+it.each(['publish', 'prune'])('keeps preview pages from changing the normal cache (%s)', async operation => {
+  const adapter = testAdapter({ session: () => session });
+  const current = vi.fn<TableLoadPage<Row>>(async () => ok('live', 1));
+  const preview = vi.fn<TableLoadPage<Row>>(async () => ok('preview', 1));
+  const filterKey = operation === 'publish' ? 'preview-filters' : '';
+  const fixture = (mode: 'live' | 'preview' | 'again') => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    {mode === 'preview' ? <PanelPreviewContext.Provider value>
+      <PlatformDataTable key="preview" title="Preview" ariaLabel="preview" columns={columns} getRowId={row => row.id}
+        preferenceKey="preview" loadPage={preview} cacheKey="shared-preview" filterKey={filterKey}
+        {...(operation === 'prune' ? { refreshOn: [{ id: 'preview-endpoint' }] } : {})} />
+    </PanelPreviewContext.Provider> : <>
+      <PlatformDataTable key={mode} title="Live" ariaLabel="live" columns={columns} getRowId={row => row.id}
+        preferenceKey="live" loadPage={current} cacheKey="shared-preview" {...(mode === 'again' ? { filterKey } : {})} />
+      {mode === 'again' && <PlatformDataTable key="live-again" title="Reopened" ariaLabel="reopened" columns={columns} getRowId={row => row.id}
+        preferenceKey="live" loadPage={current} cacheKey="shared-preview" />}
+    </>}
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture('live'));
+  await screen.findByText('live1');
+  view.rerender(fixture('preview'));
+  await screen.findByText('preview1');
+  view.rerender(fixture('again'));
+  if (operation === 'prune') {
+    expect(within(screen.getByRole('table', { name: 'reopened' })).queryByText('live1')).toBeInTheDocument();
+  } else {
+    expect(within(screen.getByRole('table', { name: 'live' })).queryByText('preview1')).toBeNull();
+    expect(current).toHaveBeenCalledTimes(2);
+  }
 });

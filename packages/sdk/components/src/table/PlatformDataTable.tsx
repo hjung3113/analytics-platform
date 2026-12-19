@@ -33,7 +33,7 @@ import { useToolbarBand } from './toolbarBand';
 import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
-import { useTableSortAndFilters, useTableView } from './useTableView';
+import { usePreviewTableUrlState, useTableSortAndFilters, useTableView } from './useTableView';
 import { useTableContextState } from './useTableContextState';
 import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
@@ -402,10 +402,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = !preview && outputColumns.length > 0;
   const grid = !preview && (!!p.onSelectCell || hasOutputs);
-  const sortAndFilters = useTableSortAndFilters(p.urlState, { filtersIgnored: source.filtersIgnored });
+  const urlState = usePreviewTableUrlState(p.urlState, preview);
+  const sortAndFilters = useTableSortAndFilters(urlState, { filtersIgnored: source.filtersIgnored });
   const { sorting: activeSorting, effectiveFilters } = sortAndFilters;
   const tableContext = useTableContextState({ filterKey: p.filterKey ?? '', filters: effectiveFilters, grid });
-  const view = useTableView(p.urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
+  const view = useTableView(urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
   const { page: effectivePage } = view;
   const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
   const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
@@ -417,7 +418,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const [groupChoice, setGroupChoice] = useState('');
   const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
   const pageResult = usePagedRows<T>({
-    source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: p.cacheKey,
+    source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: preview ? undefined : p.cacheKey,
   });
   const holdScope = p.rows !== undefined && p.withholdRowsWhileLoading
     ? JSON.stringify([tableContext.contextIdentity, effectivePage, activeSorting, groupBy, pageSize, tableSize])
@@ -440,7 +441,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const fit = useTableFit(section, grid || !showOutcome);
   const bindViewport = fit.viewportRef;
   const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); }, [bindViewport]);
-  const { onPageReadyChange } = p;
+  const onPageReadyChange = preview ? undefined : p.onPageReadyChange;
   const pageReady = !loading && success && !outOfRange;
   const completeResult = pageReady && shownPage === 0 && !p.externalPagination && data.total === data.rows.length;
   const uniformBadges = useMemo(() => pageReady

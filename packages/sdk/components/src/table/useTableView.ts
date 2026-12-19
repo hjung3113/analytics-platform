@@ -7,6 +7,18 @@ const NO_FILTERS: ColumnFilter[] = [];
 type ViewPatch = { page?: number; sorting?: PageSort[]; filters?: ColumnFilter[] };
 export type TableViewChange = (patch: ViewPatch, reason: Parameters<TableUrlState['onChange']>[1]) => void;
 
+/** A controlled preview follows the caller's inputs and keeps automatic view changes to itself. */
+export function usePreviewTableUrlState(urlState: TableUrlState | undefined, preview: boolean): TableUrlState | undefined {
+  const seed = preview && urlState ? JSON.stringify([urlState.page, urlState.sorting, urlState.filters]) : null;
+  const [local, setLocal] = useState<{ seed: string; view: Parameters<TableUrlState['onChange']>[0] } | null>(null);
+  if (local && local.seed !== seed) setLocal(null);
+  if (seed === null || !urlState) return urlState;
+  const onChange: TableUrlState['onChange'] = view => {
+    setLocal(previous => ({ seed, view: { ...(previous?.seed === seed ? previous.view : {}), ...view } }));
+  };
+  return { ...urlState, ...(local?.seed === seed ? local.view : {}), onChange };
+}
+
 export function useTableSortAndFilters(urlState: TableUrlState | undefined, { filtersIgnored }: { filtersIgnored: boolean }) {
   const [ownSorting, setSorting] = useState<PageSort[]>([]);
   const [ownFilters, setFilters] = useState<ColumnFilter[]>([]);

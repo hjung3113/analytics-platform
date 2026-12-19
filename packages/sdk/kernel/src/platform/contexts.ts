@@ -67,6 +67,7 @@ export type AppInternal = {
 export type UsageNavTrail = { user: string; via: MainUsageVia | null; seen: boolean; prev: string | null };
 export type AppValue = { pub: AppState; internal: AppInternal };
 
+export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
 export const MainBoundContext = createContext<MainBound | null>(null);
 export const ScreenContext = createContext<ScreenState | null>(null);
