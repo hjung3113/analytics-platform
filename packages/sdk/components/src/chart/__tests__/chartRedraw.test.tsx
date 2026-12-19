@@ -1,7 +1,10 @@
 import { act, cleanup, render } from '@testing-library/react';
 import type { ECharts } from 'echarts/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, useI18n } from '@ap/kernel';
+import { House } from 'lucide-react';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
+import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { groupId, spaceId } from '@ap/contracts';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
@@ -10,12 +13,12 @@ import { InWorkspacePanelProvider } from '../../workspace/panelContext';
 // `chartOpenDraw.test.tsx` (SVG painter, stubbed 900×480 container).
 
 /** The editor's annotation list, replaced on demand as a query answer replaces it. */
-const notes = vi.hoisted(() => ({ annotations: [] as unknown[] }));
+const notes = vi.hoisted(() => ({ annotations: [] as unknown[], reads: 0 }));
 vi.mock('../useAnnotationEditor', async importOriginal => {
   const actual = await importOriginal<typeof import('../useAnnotationEditor')>();
   return {
     ...actual,
-    useAnnotationEditor: () => ({ ...actual.useNoAnnotationEditor(), annotations: notes.annotations }),
+    useAnnotationEditor: () => { notes.reads += 1; return { ...actual.useNoAnnotationEditor(), annotations: notes.annotations }; },
   };
 });
 
@@ -45,8 +48,8 @@ const CONTAINER = { width: 900, fillHostHeight: 480 };
 let observed: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
 /** The height the layout reports, in px: the test moves it to change the container after the open. */
 let layoutHeight = CONTAINER.fillHostHeight;
-/** Computed-style heights read while attaching, in px: a fraction off from what the observer reports later (the case F2 names). */
-let attachHeights: number[] = [];
+/** The resolved CSS height a chart's host gives when it attaches, in px: a fraction off from the box the observer reports later. */
+let attachHeight: number | null = null;
 
 const inlineHeight = (node: HTMLElement) => {
   for (let el: HTMLElement | null = node; el; el = el.parentElement) {
@@ -64,7 +67,7 @@ beforeEach(() => {
   state.charts.length = 0;
   observed = [];
   layoutHeight = CONTAINER.fillHostHeight;
-  attachHeights = [];
+  attachHeight = null;
   notes.annotations = [];
   vi.stubGlobal('ResizeObserver', class {
     private entry = { callback: undefined as unknown as ResizeObserverCallback, targets: new Set<Element>() };
@@ -79,8 +82,13 @@ beforeEach(() => {
   const getComputedStyle = window.getComputedStyle.bind(window);
   vi.spyOn(window, 'getComputedStyle').mockImplementation((node: Element, pseudo?: string | null) => {
     const style = getComputedStyle(node, pseudo ?? undefined);
-    const next = attachHeights.shift();
-    return next === undefined ? style : new Proxy(style, { get: (target, key) => (key === 'height' ? `${next}px` : target[key as keyof CSSStyleDeclaration]) });
+    // The theme reads its tokens from the root element: only a host inside the page gives the attach height.
+    if (attachHeight === null || !(node instanceof HTMLDivElement)) return style;
+    const height = `${attachHeight}px`;
+    return new Proxy(style, { get: (target, key) => {
+      const value: unknown = key === 'height' ? height : Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) as unknown : value;
+    } });
   });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     const context: Record<string, unknown> = { canvas: this, measureText: (text: string) => ({ width: text.length * 7 }) };
@@ -114,6 +122,18 @@ const panel = (chart: React.ReactElement, extra?: React.ReactNode) => <I18nProvi
 const frame = (unit = 's', extra?: React.ReactNode) => panel(<AnalysisChartFrame chartId="open" title="Open" unit={unit} xType="time" series={[series()]} size="fill" />, extra);
 // A histogram names its unit on the axis.
 const analysis = (unit = 's', extra?: React.ReactNode) => panel(<AnalysisChart chartId="open" title="Open" unit={unit} size="fill" spec={{ kind: 'histogram', xLabel: 'Duration', xUnit: unit, bins: [{ start: 0, end: 1, count: 3 }] }} />, extra);
+// Only a chart on the platform reads the annotation list.
+const registry = createRegistry({
+  spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [{ id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'analysis', query: { mode: 'live' as const }, features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }],
+});
+const session = testSession(['platform:view']);
+const adapter = testAdapter({ session: () => session });
+const platformFrame = () => (
+  <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><InWorkspacePanelProvider value>
+    <AnalysisChartFrame chartId="open" title="Open" unit="s" xType="time" series={[series()]} size="fill" />
+  </InWorkspacePanelProvider></PlatformProvider></I18nProvider>
+);
 type ChartCase = { open: (unit?: string, extra?: React.ReactNode) => React.ReactElement };
 type ChartName = 'AnalysisChartFrame' | 'AnalysisChart';
 const CHARTS: Record<ChartName, ChartCase> = {
@@ -136,16 +156,19 @@ function LangButton() {
 }
 describe('a chart does not paint again when nothing drawn changed (#4426)', () => {
   it('an annotation answer with nothing to draw keeps the first paint (AnalysisChartFrame)', async () => {
-    const { view, paints } = await open(frame());
+    window.history.replaceState(null, '', '/?v=1');
+    const { view, paints } = await open(platformFrame());
     expect(paints).toHaveLength(1);
+    const before = notes.reads;
     notes.annotations = [];
-    await act(async () => { view.rerender(frame()); });
+    await act(async () => { view.rerender(platformFrame()); });
+    expect(notes.reads).toBeGreaterThan(before);
     await settle();
     expect(paints).toHaveLength(1);
   }, 30_000);
 
   it('a fill height the observer reports a fraction off from the attach read keeps the first paint, and a later height change is followed', async () => {
-    attachHeights = [CONTAINER.fillHostHeight - 0.4];
+    attachHeight = CONTAINER.fillHostHeight - 0.4;
     const { paints } = await open(analysis());
     expect(paints).toEqual([{ width: CONTAINER.width, height: CONTAINER.fillHostHeight }]);
     layoutHeight = CONTAINER.fillHostHeight - 60;
