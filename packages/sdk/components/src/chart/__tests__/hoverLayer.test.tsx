@@ -88,9 +88,20 @@ const lines: EChartsCoreOption = {
     lineStyle: { width: 2 }, emphasis: { lineStyle: { width: 6 } },
   })),
 };
-type Mark = { type: string; zlevel: number; z: number; z2: number; style: { lineWidth?: number; fill?: unknown; text?: string }; parent?: { type: string; __temp?: boolean; zlevel: number } };
-/** Marks as they lie on screen, back to front: the canvases by layer, and the engine's own order within each. */
-const marks = (instance: ECharts) => ([...instance.getZr().storage.getDisplayList(true)] as unknown as Mark[]).sort((a, b) => a.zlevel - b.zlevel);
+type Mark = { type: string; incremental?: number | boolean; zlevel: number; z: number; z2: number; style: { lineWidth?: number; fill?: unknown; text?: string }; parent?: { type: string; __temp?: boolean; zlevel: number } };
+/**
+ * Marks as they lie on screen, back to front. The engine stacks its canvases by layer. Within a layer, progressive marks get a canvas
+ * of their own, and every ordinary mark listed after the first of them goes to a third canvas above it.
+ */
+function stacked(list: Mark[]) {
+  const progressive = new Set<number>();
+  const placed = list.map(mark => {
+    if (mark.incremental) progressive.add(mark.zlevel);
+    return { mark, canvas: mark.incremental ? 1 : progressive.has(mark.zlevel) ? 2 : 0 };
+  });
+  return placed.sort((a, b) => a.mark.zlevel - b.mark.zlevel || a.canvas - b.canvas).map(({ mark }) => mark);
+}
+const marks = (instance: ECharts) => stacked([...instance.getZr().storage.getDisplayList(true)] as unknown as Mark[]);
 const dots = (instance: ECharts) => marks(instance).filter(mark => mark.parent?.__temp);
 const guides = (instance: ECharts) => marks(instance).filter(mark => mark.type.toLowerCase() === 'line' && mark.z === 50);
 const canvases = (instance: ECharts) => instance.getDom().querySelectorAll('canvas').length;
@@ -106,7 +117,7 @@ function declaredOrder(instance: ECharts, declared: (mark: Mark) => number = () 
   for (const { owner, level } of held) owner.zlevel = level;
   // The engine's own list, without the split.
   const storage = instance.getZr().storage;
-  const order = [...Object.getPrototypeOf(storage).getDisplayList.call(storage, true)] as Mark[];
+  const order = stacked([...Object.getPrototypeOf(storage).getDisplayList.call(storage, true)] as Mark[]);
   for (const { owner, zlevel } of held) owner.zlevel = zlevel;
   return order;
 }
@@ -195,6 +206,29 @@ it.each([
   await repaints(instance, () => leave(instance));
   expectDeclaredOrder(instance, declared);
   expect(marks(instance).map(mark => mark.zlevel)).toEqual(marks(instance).map(declared));
+});
+
+it.each([
+  ['behind the hover dots', 50, 2],
+  ['in front of the hover dots', 200, 1],
+])('keeps the order on screen with progressive marks %s', async (_, z2, layers) => {
+  const { instance } = await open(<EChart ariaLabel="progressive" option={lines} />);
+  const rect = (at: object, fill: string) => new echarts.graphic.Rect({ z: 3, silent: true, shape: { x: 0, y: 0, width: 90, height: 90 }, style: { fill }, ...at });
+  act(() => {
+    for (const mark of [rect({ z2: 30, incremental: 1 }, '#aa0000'), rect({ z2: 80 }, '#00aa00'), rect({ z2, incremental: 1 }, '#bb0000')]) instance.getZr().add(mark);
+  });
+  await repaints(instance, () => pointer(instance, 10, 0));
+  expect(dots(instance)).toHaveLength(2);
+  expectDeclaredOrder(instance);
+  expect(new Set(marks(instance).map(mark => mark.zlevel)).size).toBe(layers);
+  await repaints(instance, () => leave(instance));
+  expectDeclaredOrder(instance);
+});
+
+it('leaves a chart alone that declares the layer the split would use', async () => {
+  const { instance } = await open(<EChart ariaLabel="taken" option={{ ...lines, graphic: [{ ...note({ blend: 'destination-out' }), silent: true, zlevel: Number.MIN_VALUE }] }} />);
+  await repaints(instance, () => pointer(instance, 10, 0));
+  expect(dots(instance).map(mark => mark.zlevel)).toEqual([0, 0]);
 });
 
 it('paints on one canvas while a mark in front blends with the data', async () => {
