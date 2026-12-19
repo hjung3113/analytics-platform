@@ -13,7 +13,7 @@ The in-house adoption intro page. Not product code. Use only static HTML/CSS/cla
 - Publishing before the maintenance issue is resolved needs `--assumption`. Keep executed pass counts and declared test counts apart.
 - The demo links D1–D10 are checked one by one in a browser on the deployed demo before publishing. Render no link when there is no demo.
 - The D1–D10 instruction sentences exist only in `<template id="demo-step-copy">` at the end of `index.html`; assembly plants them into each `demo-link`'s empty `<p data-demo-step="D#">`. Never edit the copies by hand.
-- AI-tell check: before copy or decks go to the owner, a worker who did not write them reviews them. Sentences: `korean-humanizer` (detect only; fix every S1) and `copy-plain-ko`. Screen/slide shape: `design-deslop`. The report keeps the evidence lines and fixes. Reason: a decision maker who reads the material as AI-made stops trusting the content.
+- AI-tell check: before copy or decks go to the owner, a worker who did not write them reviews them. Sentences: `korean-humanizer` (detect only; fix every S1) and `copy-plain-ko`. Screen/slide shape: the `impeccable` skill's critique. The report keeps the evidence lines and fixes. Reason: a decision maker who reads the material as AI-made stops trusting the content.
 - `presentation/intro.html` is the owner's offline standalone HTML from Claude Design (no external requests), inserted as is. Do not rewrite or edit it; replace the whole file at the same path for a new version. Ledger, glossary, voice rules and the assembled check do not apply to it. Reason: it is the owner's own deck and the intro page only links to it.
 
 ## Build and check

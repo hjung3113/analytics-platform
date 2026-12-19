@@ -27,7 +27,7 @@ pnpm dev           # http://127.0.0.1:5173
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-에이전트 공통 지침: [AGENTS.md](AGENTS.md)(폴더별 `AGENTS.md`로 이어짐). 스킬·명령·레퍼런스 공유 구조: [.agents/README.md](.agents/README.md).
+에이전트 공통 지침: [AGENTS.md](AGENTS.md)(폴더별 `AGENTS.md`로 이어짐). 스킬 공유 구조: [.agents/README.md](.agents/README.md).
 
 ## 누가 어디부터 읽나
 

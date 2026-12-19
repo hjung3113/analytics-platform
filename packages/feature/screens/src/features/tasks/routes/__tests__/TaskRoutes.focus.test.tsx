@@ -414,7 +414,7 @@ it('does not focus a list row when the selected request is absent from the shown
   const mounted = mount('requests');
   await screen.findByRole('heading', { name: request.requested_outcome });
   await settleQueries(mounted.client);
-  // Radix tabs activate on mouseDown (see .claude/rules/frontend-tests.md). The
+  // Radix tabs activate on mouseDown (see packages/feature/screens/docs/traps.md). The
   // approved tab excludes the pending_review request, so its row unmounts.
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /^승인됨/ }));
   await screen.findByRole('heading', { name: request.requested_outcome });

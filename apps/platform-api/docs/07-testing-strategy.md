@@ -65,7 +65,8 @@ This document owns what must be tested, not the commands. Run commands, environm
 - docs/agents/feature-implementation.md -> Verification: feature-specific gates
 - apps/platform-api/AGENTS.md -> Verification: backend integration env, database reset contract, skip opt-out
 - ops/platform-api/scripts/gates/AGENTS.md: frontend typecheck and lint gates, baselines, allowlists
-- packages/feature/screens/AGENTS.md -> Visual Verification: retired standalone harness and current platform verification
+- packages/feature/screens/docs/traps.md: jsdom, React Query and component traps
+- apps/platform-api/docs/08-integration-test-traps.md: integration test traps
 ```
 
 ## Integration Flows

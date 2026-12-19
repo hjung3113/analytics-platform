@@ -9,7 +9,7 @@
 // Usage:  node check-doc-code-paths.mjs [--self-test] [--json]
 //
 // Scope: git-tracked *.md (symlinks skipped) except the frozen or dated records below (ADRs, any `history/`, reviews, research, planning,
-//   the intro site, fixtures), local scratch and vendored skill or reference folders (those with a SOURCE.md record).
+//   the intro site, fixtures), local scratch and vendored skill folders (those with a SOURCE.md record).
 // A path is an inline code span outside fenced blocks that starts with a repo root (apps/ packages/ menus/ platform/ tooling/ ops/ docs/
 //   .agents/ .github/). A `:line`, `:line:col` or `#anchor` suffix is dropped. Spans with whitespace, glob or placeholder characters
 //   (* ? { } < > $ [ ]) or an ellipsis (... or …) are not paths and are skipped.
@@ -24,7 +24,9 @@
 //   path (no whitespace) must exist like any other path. Reviewers and implementers cite these IDs, so a renamed or deleted guard test fails
 //   here instead of leaving a rule nobody can check.
 //
-// Exit status: 0 = clean, 1 = at least one missing path or broken review rule, 2 = usage / git error.
+// Claude-only documents: a tracked Markdown file under `.claude/` fails. Only Claude loads it, so the rule misses every other agent.
+//
+// Exit status: 0 = clean, 1 = at least one missing path, broken review rule or Claude-only document, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
@@ -38,7 +40,7 @@ const EXCLUDED_PREFIXES = [
   '.planning/', // planning snapshots
   'site/', // the intro site is its own product
   LOCAL_SCRATCH,
-]; // plus vendored skill and reference folders (lib/markdown.mjs isVendored)
+]; // plus vendored skill folders (lib/markdown.mjs isVendored)
 const EXCLUDED_SEGMENTS = ['history', 'reviews', 'research'];
 // An ellipsis abbreviates a family of paths (`docs/adr/0095...`), so it is not one path either.
 const NOT_A_PATH = /[\s*?{}<>$[\]…]|\.\.\./;
@@ -78,6 +80,9 @@ export function findMissing(documents, exists) {
   }
   return missing;
 }
+
+/** Tracked Markdown that only Claude loads. Rules belong where every agent reads them (.agents/README.md). */
+export const claudeOnlyDocs = (files) => files.filter((file) => file.startsWith('.claude/'));
 
 const INVARIANTS_MAX_BYTES = 4096;
 const GUIDE_MAX_BYTES = 8192;
@@ -251,6 +256,7 @@ function selfTest() {
   assert(excluded('packages/x/__fixtures__/a.md') && !excluded('docs/contract/kernel.md'), 'fixtures excluded, living docs kept');
   const record = (folder) => folder === '.agents/skills/vendored';
   assert(excluded('.agents/skills/vendored/SKILL.md', (f) => isVendored(f, '', record)) && !excluded('.agents/skills/ours/SKILL.md', (f) => isVendored(f, '', record)), 'only skill folders with a SOURCE.md record are vendored');
+  assert(claudeOnlyDocs(['.claude/rules/a.md', '.claude/x.local.md', '.agents/README.md', 'docs/.claude.md']).length === 2, 'Markdown under .claude/ is reported');
   // The git-backed half on this checkout: tracked files and folders, an absent ignored output folder (a `dir/` pattern), a missing file.
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   const exists = repoExists(root);
@@ -367,6 +373,7 @@ function main() {
   let root;
   try { root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim(); } catch { console.error('not inside a git repository'); process.exit(2); }
   const files = git(root, ['ls-files', '-z', '--', '*.md']).split('\0').filter(Boolean);
+  const claudeOnly = claudeOnlyDocs(files);
   const documents = [];
   const guides = [];
   for (const file of files) {
@@ -388,15 +395,16 @@ function main() {
   const baseAllowlist = readBase(ALLOWLIST_FILE);
   const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
   const rules = ceilings.length ? ceilings : findRuleProblems(guides, exists, legacySizes);
-  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules }, null, 2));
+  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, claudeOnly }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
     if (missing.length) console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
     for (const item of rules) console.error(`${item.file}:${item.line}: ${item.problem}`);
     if (rules.length) console.error(`\n${rules.length} guide problem(s). Fix the rule format, path or byte budget above.`);
-    if (!missing.length && !rules.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
+    for (const file of claudeOnly) console.error(`${file}: only Claude loads this file. Move the rule to the folder guide or a docs/ file it points to (.agents/README.md).`);
+    if (!missing.length && !rules.length && !claudeOnly.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
   }
-  process.exit(missing.length || rules.length ? 1 : 0);
+  process.exit(missing.length || rules.length || claudeOnly.length ? 1 : 0);
 }
 
 // Imported by tooling/scripts/hotspots.mjs for guideRules: run only as a script.
