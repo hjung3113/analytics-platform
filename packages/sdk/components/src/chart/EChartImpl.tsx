@@ -886,7 +886,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   return <><div ref={frame} className={cn('relative', className, 'w-full')} style={{ height }}>
     <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible">
       {/* The engine listens on the parent of its canvases, so the pointer keeps one target when a hover adds a canvas (#4426). */}
-      <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full [&_canvas+canvas]:pointer-events-none" />
+      <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full [&_canvas[data-zr-dom-id]~canvas[data-zr-dom-id]]:pointer-events-none" />
       <div ref={tooltipHost} data-chart-tooltip="" className="pointer-events-none absolute inset-0" />
     </div>
   </div>

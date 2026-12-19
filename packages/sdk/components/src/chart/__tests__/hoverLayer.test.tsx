@@ -137,6 +137,20 @@ it('moves the guide line and the hover dots without repainting the lines', async
   expect(guides(instance)).toHaveLength(0);
 });
 
+it('lets the pointer through its own added canvas only', async () => {
+  const { instance, data } = await open(<EChart option={lines} ariaLabel="through" />);
+  const host = instance.getDom();
+  // A caller may put its tooltip, with canvases of its own, inside the chart.
+  const tooltip = host.appendChild(document.createElement('div'));
+  tooltip.append(document.createElement('canvas'), document.createElement('canvas'));
+  await repaints(instance, () => pointer(instance, 10, 0));
+  // jsdom has no stylesheet, so the rule is read from the class and matched by the DOM.
+  const rule = /\[&_(\S+)\]:pointer-events-none/.exec(host.className)![1]!;
+  const added = [...data.parentElement!.querySelectorAll('canvas')].filter(canvas => canvas !== data);
+  expect(added).toHaveLength(1);
+  expect([...host.querySelectorAll(rule)]).toEqual(added);
+});
+
 it('still widens the line under the pointer and restores it', async () => {
   const { instance } = await open(<EChart option={lines} ariaLabel="emphasis" />);
   const width = () => Math.max(...marks(instance).filter(mark => mark.type === 'ec-polyline').map(mark => mark.style.lineWidth ?? 0));
