@@ -1,6 +1,6 @@
 # 남은 일 한눈에 보기
 
-> 마지막 갱신 2026-12-19(v0.67.1 범위 기록). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
+> 마지막 갱신 2026-12-20(v0.67.1·sdk-v0.67.1 릴리스 문서 준비). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
 
 ## 지금 어디까지
 
@@ -32,7 +32,7 @@
 
 **`v0.67.0`·`sdk-v0.67.0`(2026-12-19 발행).** [#4410](https://github.com/hjung3113/analytics-platform/issues/4410)의 승인 범위를 병합했다. HW Time: 고른 설비와 기간을 패널과 회차 원본까지 잇기(#4390). 화면: 더 촘촘한 홈, 앱을 여는 동안의 첫 표시 틀, 현재 조회 조건으로 미리 보는 HW Time «패널 추가»(#4380), 겹치지 않는 상한·하한 글자(#4423), Motion 단계의 기본 배치에서 설비나 구간을 골라도 날짜가 보이는 추세(#4425). 속도: 미리 받기를 선언한 메뉴의 코드를 앱 시작 때와 링크에 포인터를 올렸을 때 먼저 받기 시작하기(#4380). 화면을 쓸 수 있게 되는 시점은 목표 10배에 이르지 못해 #4380은 남은 속도 작업을 위해 열어 둔다. 분석 흐름(#4381)은 다음 릴리스로 넘겼다. [범위·병합 결과](releases/v0.67.0.md), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
 
-**`v0.67.1`(진행 중, 2026-12-19).** [#4431](https://github.com/hjung3113/analytics-platform/issues/4431). 기능 변경 없이 속도를 줄인다: 시작 파일과 HW Time 첫 화면(#4380), 차트(#4426). 결함: 화면이 뜨는 동안의 패널 경계 끌기(#4429). [범위](releases/v0.67.1.md).
+**`v0.67.1`·`sdk-v0.67.1`(발행 준비, 2026-12-20).** [#4431](https://github.com/hjung3113/analytics-platform/issues/4431)의 승인 범위를 병합했다. 기능은 그대로다. 속도: 데이터가 많은 선 차트와 열지도에서 마우스를 더 빨리 따라오는 안내선, 열릴 때 한 번만 그리는 차트(#4426), 670KB에서 516KB로 줄인 시작 파일(#4380). 결함: 화면이 뜨는 동안 끌던 패널 경계가 되돌아가던 것(#4429). 모습: 앱 안과 같은 글꼴과 색을 쓰는 첫 표시 틀(#4380). 시작 파일 목표 250KB와 여는 속도 목표 10배에 이르지 못해 #4380은 열어 둔다. 분석 흐름(#4381)은 다음 마이너다. [범위·병합 결과](releases/v0.67.1.md), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
 
 끝난 릴리스(`v0.62.0` 이전)와 끝난 갈래(FeedbackOps 합류·구조·용어 정리·소개 사이트·플랫폼 API 토큰)의 문단은 [release-history.md](release-history.md)에 있다.
 
