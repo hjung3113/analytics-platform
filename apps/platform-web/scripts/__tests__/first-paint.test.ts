@@ -27,9 +27,21 @@ describe('inlineFirstPaint', () => {
     expect(() => color(`${theme} :root { --old--link: 7 7 7; }`)).toThrow('token link');
   });
 
+  it('reads the values a screen has without conditions, in a list of selectors too', () => {
+    const conditional = '@media print { :root { --link: 7 8 9; } }';
+    expect(color(`:root, :host { --link: 1 2 3; } ${conditional}`)).toContain('color:rgb(1 2 3)');
+    expect(() => color(conditional)).toThrow('token link');
+  });
+
+  it('is not misled by braces, semicolons and comment marks inside a string', () => {
+    expect(color(':root { --note: "}"; --link: 1 2 3; } :root { --sample: "x; --link: 7 8 9; y"; }')).toContain('color:rgb(1 2 3)');
+    expect(color(':root { --link: "A; B /* C */", serif; }')).toContain('color:"A; B /* C */", serif}');
+  });
+
   it('fails the build, naming the token, when a value cannot stand without the stylesheet', () => {
     expect(() => color(':root { --link: var(--gone); }')).toThrow('token gone');
     expect(() => color(':root { --ink: 1 2 3; --link: var(--ink, red); }')).toThrow('token link');
+    expect(() => color(String.raw`:root { --ink: 1 2 3; --link: v\61 r(--ink, red); }`)).toThrow('token link');
     expect(() => color(':root { --link: var(--ink); --ink: var(--link); }')).toThrow('link → ink → link');
   });
 

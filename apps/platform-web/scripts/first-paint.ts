@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
+import postcss from 'postcss';
 import type { Plugin } from 'vite';
 
 const TOKENS = new URL('../../../packages/sdk/ui/src/styles/tokens.css', import.meta.url);
 
-/** The default theme's declarations: only a bare `:root` counts, and the last one wins as in the browser. */
+/** The default theme's declarations: a `:root` without a theme or a condition, and the last one wins as in the browser. */
 function defaultTokens(css: string): Map<string, string> {
   const tokens = new Map<string, string>();
-  for (const [, block = ''] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^|[}\s]):root\s*\{([^}]*)\}/g)) {
-    for (const [, name = '', value = ''] of block.matchAll(/(?:^|[;\s])--([\w-]+)\s*:\s*([^;]+)/g)) tokens.set(name, value.trim());
+  for (const rule of postcss.parse(css).nodes) {
+    if (rule.type !== 'rule' || !rule.selectors.includes(':root')) continue;
+    for (const node of rule.nodes) if (node.type === 'decl' && node.variable) tokens.set(node.prop.slice(2), node.value);
   }
   return tokens;
 }
@@ -19,7 +21,8 @@ function tokenValue(name: string, tokens: Map<string, string>, path: string[] = 
   if (!value) throw new Error(`index.html needs the token ${name}, which tokens.css does not define for the default theme`);
   const next = /^var\(\s*--([\w-]+)\s*\)$/.exec(value)?.[1];
   if (next) return tokenValue(next, tokens, [...path, name]);
-  if (value.includes('var(')) throw new Error(`index.html cannot use the token ${name}: its value ${value} needs the app's stylesheet`);
+  // An escape can spell `var` too.
+  if (/var\(|\\/i.test(value)) throw new Error(`index.html cannot use the token ${name}: its value ${value} needs the app's stylesheet`);
   return value;
 }
 
