@@ -39,6 +39,33 @@ describe('histogram limit labels', () => {
     expect(shape(lines)).toEqual({ top: 32, rows: [0, -14, 0, -14, 0] });
   });
 
+  it.each([[176, 128], [200, 128], [240, 128], [250, 280]])('keeps both labels, the axis name and the tick labels apart at %ix%i', (width, height) => {
+    const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height });
+    const option = buildHistogramOption({
+      spec: { kind: 'histogram', bins: [], xLabel: 'time', xUnit: 's', referenceLines: [
+        { id: 'lower', value: 2.75, label: 'HTM lower 2.75s' }, { id: 'upper', value: 4.35, label: 'HTM upper 4.35s' }] },
+      bins: [{ start: 2, end: 3.5, count: 1240 }, { start: 3.5, end: 5, count: 900 }],
+      rows: [{ key: 'a', label: 'a', value: 1240 }, { key: 'b', label: 'b', value: 900 }], countLabel: 'Count',
+    });
+    chart.setOption({ ...option, animation: false });
+    chart.renderToSVGString();
+    const texts = chart.getZr().storage.getDisplayList(true).flatMap(item => {
+      const text = (item as { style?: { text?: unknown } }).style?.text;
+      if (typeof text !== 'string' || !text) return [];
+      const rect = item.getBoundingRect().clone();
+      const transform = item.getComputedTransform();
+      if (transform) rect.applyTransform(transform);
+      return [{ text, rect }];
+    });
+    chart.dispose();
+    const named = ['HTM lower 2.75s', 'HTM upper 4.35s', 'Count'].map(text => texts.find(item => item.text === text));
+    expect(named.every(Boolean)).toBe(true);
+    const name = named[2]!;
+    expect(name.rect.x).toBeGreaterThanOrEqual(0);
+    const overlaps = named.flatMap(item => texts.filter(other => other !== item && other.rect.intersect(item!.rect)).map(other => `${item!.text} / ${other.text}`));
+    expect(overlaps).toEqual([]);
+  });
+
   it('draws a limit just outside the bins, where rounding its value would put it off the axis', () => {
     const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 400, height: 280 });
     chart.setOption({ ...build([{ id: 'lower', value: 1.494, label: 'lower 1.494s' }, upper]), animation: false });

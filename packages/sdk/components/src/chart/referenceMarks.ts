@@ -68,7 +68,8 @@ export function scatterReferenceMarks(spec: ScatterSpec) {
 /** One row of reference-label text above a histogram plot. Two rows fit the histogram grid's 32px top margin. */
 const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.1);
 
-const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
+/** Vertical reference lines in value order. */
+export const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
   .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
 
 type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
