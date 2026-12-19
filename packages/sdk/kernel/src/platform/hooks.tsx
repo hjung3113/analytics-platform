@@ -7,6 +7,7 @@ import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, IsolatedReadContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, preloadMenu, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 
 function useMerged(): HostPlatform | null {
@@ -119,10 +120,30 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
   const compare = useLinkEquipmentSelectionChange(platform);
   const noticeId = useId();
   const enabled = rest['aria-disabled'] !== true && rest['aria-disabled'] !== 'true' && rest.download === undefined;
+  // #4380: a rest (pointer or focus) starts the linked menu's code download after a short wait; leaving, blurring or unmounting cancels the wait.
+  const downloadAhead = useContext(AppContext)?.internal.downloadAhead;
+  const restTimer = useRef<Timeout | null>(null);
+  const endRest = useCallback(() => { clearTimeout(restTimer.current ?? undefined); restTimer.current = null; }, []);
+  useEffect(() => endRest, [endRest]);
+  const startRest = () => {
+    endRest();
+    if (!downloadAhead) return;
+    restTimer.current = setTimeout(() => {
+      restTimer.current = null;
+      // A rest that is not a link to another menu, or that the person asked the browser to spare, downloads nothing.
+      const target = enabled && !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? linkPreloadTarget(href, platform) : null;
+      if (target) preloadMenu(target, downloadAhead);
+    }, LINK_PRELOAD_DELAY_MS);
+  };
   const change = useMemo(() => enabled ? compare(href) : null, [href, compare, enabled]);
   const showNotice = change !== null;
   const description = showNotice ? [rest['aria-describedby'], noticeId].filter(Boolean).join(' ') : rest['aria-describedby'];
-  return <a href={location.href(href)} className={className} {...rest} aria-describedby={description} onClick={e => {
+  return <a href={location.href(href)} className={className} {...rest} aria-describedby={description}
+    onPointerEnter={e => { rest.onPointerEnter?.(e); startRest(); }}
+    onPointerLeave={e => { rest.onPointerLeave?.(e); endRest(); }}
+    onFocus={e => { rest.onFocus?.(e); startRest(); }}
+    onBlur={e => { rest.onBlur?.(e); endRest(); }}
+    onClick={e => {
     rest.onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();

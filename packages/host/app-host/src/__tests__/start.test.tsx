@@ -1,8 +1,8 @@
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { lazy, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { menuPermission } from '@ap/contracts';
-import { usePlatform } from '@ap/kernel';
+import { PlatformLink, usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { removeStaleChunkNotice } from '../stale-chunk-notice';
 import { startAppHost } from '../start';
@@ -183,6 +183,20 @@ describe('startAppHost start screen download', () => {
   it('still opens the screen when the menu preload throws at once', async () => {
     await start({ declarations: menus(() => { throw new Error('menu mistake'); }) });
     expect(await screen.findByText('menu first')).toBeInTheDocument();
+  });
+
+  it('a rest on a link to another menu starts that menu download, and its failure shows no new-version notice (#4380)', async () => {
+    const other = vi.fn(() => [failedImport(chunkError('other'))]);
+    await start({ declarations: menus(() => [], other), children: () => <PlatformLink data-testid="link" href="/other">other</PlatformLink> });
+    const link = await screen.findByTestId('link');
+    const before = window.location.href;
+    act(() => { fireEvent.pointerEnter(link); });
+    await waitFor(() => expect(other).toHaveBeenCalledOnce());
+    await turn();
+    await turn();
+    expect(notice()).toBeNull();
+    expect(window.location.href).toBe(before);
+    expect(screen.getByTestId('link')).toBeInTheDocument();
   });
 
   it('opens the screen with no new-version notice when only the early downloads fail, one after the other', async () => {

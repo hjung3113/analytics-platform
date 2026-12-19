@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { HostPlatform, LinkOptions, LinkResolution, ObjectLink, ObjectLinkOptions, ObjectSelectionLink, SelectionLinkResolution } from '../platform';
 import { I18nProvider } from '../../i18n';
@@ -795,5 +795,144 @@ describe('unregistered destination (06 §22, ADR-0158, #1903)', () => {
     window.history.replaceState(null, '', URL_MEM);
     render(<I18nProvider><PlatformProvider equipmentAxes={equipmentAxes} adapter={fixture(ANALYST)} registry={registry}><LinkingScreen /></PlatformProvider></I18nProvider>);
     expect(screen.getByTestId('no-link')).toBeTruthy();
+  });
+});
+
+describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
+  const never = () => new Promise<unknown>(() => {});
+  /** The Host's own `downloadAhead` stand-in: starts the downloads and keeps quiet about their failures. */
+  type Ahead = (start: () => readonly Promise<unknown>[] | undefined) => void;
+  function fixtureAhead() {
+    const download = { source: vi.fn<() => readonly Promise<unknown>[]>(() => [never()]), analysis: vi.fn<() => readonly Promise<unknown>[]>(() => [never()]) };
+    const menus = [
+      { ...entry('source', 'equipment', '/source', 'platform:view', []), primary: true, preload: download.source },
+      { ...entry('analysis', 'equipment', '/analysis', menuPermission('analytics:view'), ['tab']), preload: download.analysis },
+      entry('plain', 'equipment', '/plain', 'platform:view', []),
+    ];
+    const reg = createRegistry({ permissions: [menuPermission('analytics:view')], spaces: [testSpace({ homeMenuId: 'source' })], groups: [{ id: groupId('equipment'), label: { ko: '설비관리', en: 'Equipment' }, icon: House, space: spaceId('mars') }], menus });
+    const host = vi.fn<Ahead>(start => { start(); });
+    return { download, reg, host };
+  }
+  function mountLink(props: ComponentProps<typeof PlatformLink>, permissions: Session['user']['permissions'] = ANALYST, withHost = true) {
+    const f = fixtureAhead();
+    window.history.replaceState(null, '', '/mars/source');
+    const view = render(<I18nProvider><PlatformProvider downloadAhead={withHost ? f.host : undefined} adapter={fixture(permissions)} registry={f.reg}><PlatformLink data-testid="link" {...props} /></PlatformProvider></I18nProvider>);
+    return { ...f, view, link: screen.getByTestId('link') };
+  }
+  const rest = (link: HTMLElement) => act(() => { fireEvent.pointerEnter(link); });
+  const leave = (link: HTMLElement) => act(() => { fireEvent.pointerLeave(link); });
+  const settle = () => act(async () => { await Promise.resolve(); });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+
+  it('a rest starts one download after the wait: no navigation, no address change', () => {
+    const { host, download, link } = mountLink({ href: '/mars/analysis?tab=a' });
+    const before = window.location.href;
+    rest(link);
+    act(() => { vi.advanceTimersByTime(49); });
+    expect(download.analysis).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+    expect(host).toHaveBeenCalledOnce();
+    expect(window.location.href).toBe(before);
+    expect(document.querySelector('[data-testid="link"]')).toBe(link);
+  });
+
+  it.each([
+    ['a quick pass (leave inside the wait)', async (link: HTMLElement) => { leave(link); }],
+    ['a leave', async (link: HTMLElement) => { act(() => { vi.advanceTimersByTime(30); }); leave(link); }],
+    ['a blur', async (link: HTMLElement) => { act(() => { fireEvent.focus(link); }); act(() => { fireEvent.blur(link); }); }],
+    ['an unmount', async (_link: HTMLElement, view: ReturnType<typeof render>) => { view.unmount(); }],
+  ])('%s starts none', async (_name, actOn) => {
+    const { download, host, link, view } = mountLink({ href: '/mars/analysis' });
+    rest(link);
+    await actOn(link, view);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(download.analysis).not.toHaveBeenCalled();
+    expect(host).not.toHaveBeenCalled();
+  });
+
+  it('focus starts one download', () => {
+    const { download, link } = mountLink({ href: '/mars/analysis' });
+    act(() => { fireEvent.focus(link); });
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a disabled link', { href: '/mars/analysis', 'aria-disabled': true }, ANALYST],
+    ['a link with aria-disabled="true"', { href: '/mars/analysis', 'aria-disabled': 'true' }, ANALYST],
+    ['a download link', { href: '/mars/analysis', download: 'report.csv' }, ANALYST],
+    ['an address that matches no menu', { href: '/mars/nowhere' }, ANALYST],
+    ['a menu the person cannot open', { href: '/mars/analysis' }, VIEWER],
+    ['the menu already open', { href: '/mars/source' }, ANALYST],
+    ['a menu without preload', { href: '/mars/plain' }, ANALYST],
+  ])('nothing for %s', (_name, props, permissions) => {
+    const { host, link } = mountLink(props as ComponentProps<typeof PlatformLink>, permissions);
+    rest(link);
+    act(() => { fireEvent.focus(link); });
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(host).not.toHaveBeenCalled();
+  });
+
+  it('nothing without a Host-supplied download function', () => {
+    const { download, link } = mountLink({ href: '/mars/analysis' }, ANALYST, false);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(download.analysis).not.toHaveBeenCalled();
+  });
+
+  it('nothing while the person asks the browser to save data', () => {
+    Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true });
+    try {
+      const { download, link } = mountLink({ href: '/mars/analysis' });
+      rest(link);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(download.analysis).not.toHaveBeenCalled();
+    } finally { delete (navigator as { connection?: unknown }).connection; }
+  });
+
+  it.each(['still downloading', 'downloaded'] as const)('a second rest does not repeat a download that is %s', async state => {
+    const { download, link } = mountLink({ href: '/mars/analysis' });
+    if (state === 'downloaded') download.analysis.mockImplementationOnce(() => [Promise.resolve()]);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+    await settle();
+    leave(link);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+  });
+
+  it('a failed download is tried again on a later rest, and its failure is not left unhandled', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const error = new TypeError('Failed to fetch dynamically imported module: /assets/analysis.js');
+    const { download, link } = mountLink({ href: '/mars/analysis' });
+    download.analysis.mockImplementationOnce(() => [Promise.reject(error)]);
+    try {
+      rest(link);
+      act(() => { vi.advanceTimersByTime(50); });
+      expect(download.analysis).toHaveBeenCalledOnce();
+      await settle();
+      leave(link);
+      rest(link);
+      act(() => { vi.advanceTimersByTime(50); });
+      expect(download.analysis).toHaveBeenCalledTimes(2);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally { process.off('unhandledRejection', unhandled); }
+  });
+
+  it('the caller handlers still run', () => {
+    const onPointerEnter = vi.fn(), onPointerLeave = vi.fn(), onFocus = vi.fn(), onBlur = vi.fn();
+    const { link } = mountLink({ href: '/mars/analysis', onPointerEnter, onPointerLeave, onFocus, onBlur });
+    rest(link); leave(link);
+    act(() => { fireEvent.focus(link); }); act(() => { fireEvent.blur(link); });
+    expect(onPointerEnter).toHaveBeenCalledOnce();
+    expect(onPointerLeave).toHaveBeenCalledOnce();
+    expect(onFocus).toHaveBeenCalledOnce();
+    expect(onBlur).toHaveBeenCalledOnce();
   });
 });

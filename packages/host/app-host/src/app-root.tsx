@@ -3,6 +3,7 @@ import type { EquipmentAxisDescriptor, QueryHistoryStore } from '@ap/contracts';
 import { PlatformProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { AppShell, RouteOutlet } from '@ap/shell';
 import { EndpointInvalidationBridge } from './endpoint-invalidation-bridge';
+import { downloadAhead } from './stale-chunk-notice';
 import type { HostAssembly } from './types';
 
 /**
@@ -22,7 +23,7 @@ export function AppRoot({ assembly, registry, queryHistory, location, slots, spa
   children?: ReactNode;
 }) {
   return (
-    <PlatformProvider serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} addressMode={assembly.addressMode} addressStates={assembly.addressStates} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
+    <PlatformProvider downloadAhead={downloadAhead} serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} addressMode={assembly.addressMode} addressStates={assembly.addressStates} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
       {children}
       {assembly.invalidation && <EndpointInvalidationBridge source={assembly.invalidation} />}
       <AppShell productName={productName}><RouteOutlet /></AppShell>
