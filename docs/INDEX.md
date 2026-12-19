@@ -86,4 +86,4 @@
 
 ## 상태 표기
 
-문서는 Decided / Candidate / Open / Deferred를 구분한다. 규칙은 [docs/AGENTS.md](AGENTS.md). `.agents/`의 스킬·명령·외부 레퍼런스는 tooling 자산이며 제품 설계를 확정하지 않는다([`.agents/README.md`](../.agents/README.md)). 조사·리뷰 기록(`docs/research/`, `docs/reviews/`)은 권위 문서가 아니라 읽기 경로에 두지 않는다(#4007).
+문서는 Decided / Candidate / Open / Deferred를 구분한다. 규칙은 [docs/AGENTS.md](AGENTS.md). `.agents/`의 스킬과 작업 흐름 설정은 tooling 자산이며 제품 설계를 확정하지 않는다([`.agents/README.md`](../.agents/README.md)). 조사·리뷰 기록(`docs/research/`, `docs/reviews/`)은 권위 문서가 아니라 읽기 경로에 두지 않는다(#4007).

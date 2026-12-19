@@ -22,7 +22,7 @@ Before implementation, read every `AGENTS.md` from the root to the target folder
 
 When two sources disagree:
 
-1. An ADR wins on the decision it made. A current platform ADR wins over an FO ADR on identity, session, layout and navigation (ADR-0097, ADR-0100).
+1. An ADR wins on the decision it made. A current platform ADR wins over an FO ADR where it states so, including identity, session, layout and navigation (ADR-0097, ADR-0100).
 2. `GLOSSARY.md` wins on words, not on architecture.
 3. The root `AGENTS.md` wins over a folder guide.
 4. Fix the stale document in the same change.
@@ -54,7 +54,7 @@ The shipped screen is the reference for an existing surface (FO ADR-0060). A new
 - Controllers parse HTTP and map responses. Application services own transactions, permissions, audits, idempotency and cross-system commands. Repositories write only tables their module owns.
 - A source-shaped route does not give the source module write ownership of the target.
 - Screens compose typed API hooks and shared components. The backend decides permissions.
-- `packages/feature/screens/src/features/*` is frozen for new screens (ADR-0133); a new feature goes in `platform/<feature>/`. Existing folders: `home`, `my-work`, `voc`, `findings`, `voc-cluster`, `surveys`, `tasks`, `cross-system`, `integration`, `admin`, `api-tokens`, `log-lifecycle`, `log-datasets`.
+- `packages/feature/screens/src/features/*` is frozen for new screens (ADR-0133); a new feature goes in `platform/<feature>/`. Existing folders: `home`, `voc`, `findings`, `voc-cluster`, `surveys`, `tasks`, `cross-system`, `integration`, `admin`, `api-tokens`, `log-lifecycle`, `log-datasets`.
 - Findings mount at `/findings` and VOC Clusters at `/voc-clusters`. Evidence, Coverage and Links belong to Integration under `/integration/*` (FO ADR-0065). Managed System Registry, Analytics Areas, Permission Requests and workspace settings are Admin routes.
 - `packages/feature/shared` imports neither app. `packages/feature/screens/src/ui` calls no API and owns no domain mutation.
 

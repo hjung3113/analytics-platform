@@ -1,6 +1,6 @@
 # Domain Docs
 
-One glossary and one ADR set serve the whole repository. Use glossary terms in issue titles, proposals and tests. A missing concept is a gap to record, not a synonym to invent. Reading paths are in [docs/INDEX.md](../INDEX.md); which document wins is in [feature implementation](feature-implementation.md#source-of-truth) for feature domains and [platform-ui-contract.md](../contract/platform-ui-contract.md) for the platform. FO ADRs keep their own prefix and [index](../integration/feature-history.md).
+One glossary and one ADR set serve the whole repository. Use glossary terms in issue titles, proposals and tests. A missing concept is a gap to record, not a synonym to invent. Reading paths are in [docs/INDEX.md](../INDEX.md); which document wins is in [feature implementation](feature-implementation.md#source-of-truth) for feature domains. For the platform, a Decided item in the [roadmap](../overview/roadmap-and-open-questions.md) or an ADR beats older prose, then [platform-ui-contract.md](../contract/platform-ui-contract.md), then the folder guide; fix the stale document in the same change. FO ADRs keep their own prefix and [index](../integration/feature-history.md).
 
 ## Changing the glossary
 
