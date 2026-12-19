@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { lazy, useEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { menuPermission } from '@ap/contracts';
 import { PlatformLink, usePlatform } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -200,8 +200,19 @@ describe('startAppHost start screen download', () => {
   });
 
   it.each(['still downloading', 'downloaded'])('a link back to the start screen does not repeat its download that is %s', async state => {
+    const scrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
-    const first = vi.fn(() => [state === 'downloaded' ? Promise.resolve() : new Promise(() => {})]);
+    let finish = () => {};
+    const download = new Promise<void>(resolve => { finish = resolve; });
+    if (state === 'downloaded') finish();
+    // The Host counts a pending download for the whole file, so it ends with this test.
+    onTestFinished(async () => {
+      if (scrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', scrollTo);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+      finish();
+      await download;
+    });
+    const first = vi.fn(() => [download]);
     const other = vi.fn(() => []);
     function Leave() {
       const { navigate } = usePlatform();

@@ -127,7 +127,8 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
   const latest = useRef({ enabled, href, platform, downloadAhead });
   useLayoutEffect(() => { latest.current = { enabled, href, platform, downloadAhead }; });
   const endRest = useCallback(() => { clearTimeout(restTimer.current ?? undefined); restTimer.current = null; }, []);
-  useEffect(() => endRest, [endRest]);
+  // A layout effect, so a link hidden behind a Suspense fallback ends its wait too: while hidden it no longer follows the permission.
+  useLayoutEffect(() => endRest, [endRest]);
   const startRest = () => {
     endRest();
     if (!downloadAhead) return;

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import type { ComponentProps, ReactNode } from 'react';
+import { Suspense, use, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { HostPlatform, LinkOptions, LinkResolution, ObjectLink, ObjectLinkOptions, ObjectSelectionLink, SelectionLinkResolution } from '../platform';
 import { I18nProvider } from '../../i18n';
@@ -872,6 +872,30 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
     expect(screen.getByTestId('link')).toBe(link);
     act(() => { vi.advanceTimersByTime(5000); });
     expect(download.analysis).not.toHaveBeenCalled();
+  });
+
+  it('a link hidden behind a Suspense fallback during the wait starts nothing', () => {
+    const f = fixtureAhead();
+    const adapter = fixture(ANALYST);
+    const waiting = never();
+    function Neighbour({ loading }: { loading: boolean }) {
+      if (loading) use(waiting);
+      return null;
+    }
+    const ui = (loading: boolean) => <I18nProvider><PlatformProvider downloadAhead={f.host} adapter={adapter} registry={f.reg}>
+      <Suspense fallback={<p>loading</p>}><PlatformLink data-testid="link" href="/mars/analysis">link</PlatformLink><Neighbour loading={loading} /></Suspense>
+    </PlatformProvider></I18nProvider>;
+    window.history.replaceState(null, '', '/mars/source');
+    const view = render(ui(false));
+    const link = screen.getByTestId('link');
+    rest(link);
+    act(() => { vi.advanceTimersByTime(25); });
+    view.rerender(ui(true));
+    expect(screen.getByText('loading')).toBeTruthy();
+    expect(link.isConnected).toBe(true);
+    expect(link.style.display).toBe('none');
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(f.download.analysis).not.toHaveBeenCalled();
   });
 
   it('a new address during the wait downloads the menu the link points at now', () => {
