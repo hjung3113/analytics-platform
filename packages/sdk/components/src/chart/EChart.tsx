@@ -62,10 +62,10 @@ export const chartReferenceLineTheme = {
   // A band label sits inside its band's start corner, clear of the line label at the plot's end.
   bandLabel: (color: string, axis: 'x' | 'y') => ({ show: true, color, fontSize: chartMarkFontSize(), position: axis === 'y' ? 'insideTopLeft' as const : 'insideTop' as const }),
   scatterXLabel: { position: 'end' as const, rotate: 0, offset: [0, 8], verticalAlign: 'top' as const },
-  // Point labels toward the plot's middle to keep the outermost labels inside.
-  histogramXLabel: (position: 'insideEndTop', color: string, label: string, leftHalf: boolean) => ({
+  // Point labels toward the plot's middle to keep the outermost labels inside; `offsetY` lifts a label onto its own row.
+  histogramXLabel: (position: 'insideEndTop', color: string, label: string, leftHalf: boolean, offsetY: number) => ({
     show: true, formatter: () => label, position, rotate: 0, color,
-    ...(leftHalf ? { align: 'left' as const, offset: [10, 0] } : { align: 'right' as const }),
+    ...(leftHalf ? { align: 'left' as const, offset: [10, offsetY] } : { align: 'right' as const, offset: [0, offsetY] }),
   }),
 };
 

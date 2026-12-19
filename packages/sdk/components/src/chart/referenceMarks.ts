@@ -1,5 +1,6 @@
 import type { ScatterSeriesOption } from 'echarts/charts';
 import { chartReferenceLineTheme, type chartTheme } from './EChart';
+import { chartMarkFontSize } from './chartMarks';
 import type { ScatterSpec } from './AnalysisChart';
 import { statusColor, type ChartStatus } from './chartStatus';
 
@@ -64,11 +65,20 @@ export function scatterReferenceMarks(spec: ScatterSpec) {
   return (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line' })))?.filter(isFiniteReferenceMark);
 }
 
+/** One row of reference-label text above a histogram plot. */
+const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.25);
+
+/** Labels on both limits point at each other, so each vertical line's label takes its own row. Returns the room above the first row. */
+export function histogramLabelRoom(marks: readonly ChartReferenceMark[]): number {
+  return Math.max(0, marks.filter(mark => mark.type === 'line' && mark.axis === 'x').length - 1) * histogramLabelRow();
+}
+
 type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
 
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
   const histogram = placement.histogramMidpoint !== undefined;
+  let labelRow = 0;
   return {
     ...style,
     ...(histogram ? { symbol: ['none', 'none'] } : {}),
@@ -77,7 +87,8 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
       const color = mark.tone ? statusColor({ tone: mark.tone, label: mark.label }) : style.lineStyle.color;
       if (mark.axis === 'x' && placement.histogramMidpoint !== undefined) {
         return [{ name: mark.label, xAxis: mark.value, lineStyle: { type: style.lineStyle.type, color },
-          label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint) }];
+          label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint,
+            labelRow-- * histogramLabelRow()) }];
       }
       return [{
         name: mark.label,
