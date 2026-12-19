@@ -199,7 +199,7 @@ for (const [name, picked] of [
   ['an equipment', '&motionEquipment=PHOTO0105'],
   ['an equipment and a date range', '&motionEquipment=PHOTO0105&trendRange=12-05/12-06'],
 ] as const) {
-  test(`keeps the trend dates, the reason and the next actions in view with ${name} picked`, async ({ page }) => {
+  test(`keeps the trend dates, the reason and the next actions in view with ${name} picked`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(drillPath + picked);
     const source = trend(page);
@@ -222,8 +222,26 @@ for (const [name, picked] of [
     const panelEnd = await bottom(source);
     expect(await bottom(exclusion(page, 'default-trend'))).toBeLessThanOrEqual(panelEnd + 0.5);
     if (picked.includes('trendRange')) expect(await bottom(next)).toBeLessThanOrEqual(panelEnd + 0.5);
+    await evidence(page, testInfo, `trend-in-view-${name.replaceAll(' ', '-')}`);
   });
 }
+
+test('keeps a panel body inside the panel under the reason it ignores the selection', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(drillPath + '&motionEquipment=PHOTO0105&distributionLink=detached');
+  for (const id of ['previous', 'current', 'motion-distribution']) {
+    await tab(page, id).click();
+    const body = pane(page, id);
+    await expect(exclusion(page, id)).toBeVisible();
+    await expect(body.locator('canvas').first()).toBeVisible();
+    // The pane scrolls. A full-height body under the reason overflows it by the height of the reason.
+    await expect.poll(() => body.evaluate(node => {
+      const scroller = node.closest('.scrollbar-panel') ?? node.querySelector('.scrollbar-panel')!;
+      return scroller.scrollHeight - scroller.clientHeight;
+    }), id).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, `reason-above-${id}`);
+  }
+});
 
 test.describe('overwriting an undrawable Brush', () => {
   for (const source of ['panel date filter', 'shared address'] as const) {

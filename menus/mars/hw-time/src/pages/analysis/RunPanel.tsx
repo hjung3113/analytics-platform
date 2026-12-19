@@ -1,5 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, usePanelPreview, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
 import type { ColumnFilter } from '@ap/contracts';
 import { parseAnalysisSelection, useAnalysisSelectionOutput, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
@@ -46,7 +46,7 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress, selectionNotice }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, defaultOverlay = true, markSelection, trendAddress, nextAnalysisTarget: callerTarget }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
@@ -55,8 +55,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendAddress?: readonly [slot: string, target: string];
-  /** Why this panel does not follow the selection. It shares the last line with «다음 분석» so the plot keeps its height. */
-  selectionNotice?: ReactNode;
+  /** The caller's last line for «다음 분석». Null waits for it to mount. Without one the panel adds its own. */
+  nextAnalysisTarget?: AnalysisChartFrameProps['nextAnalysisTarget'];
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const n = useMessages(N);
@@ -67,7 +67,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const subtitle = kind !== 'trend' ? m('runs', { module: moduleId, motion: motionId })
     : moduleTrend ? n('dailyModuleRuns', { module: moduleId }) : n('dailyRuns', { module: moduleId, motion: motionId });
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
-  const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
+  const [ownTarget, setOwnTarget] = useState<HTMLDivElement | null>(null);
+  const nextAnalysisTarget = callerTarget === undefined ? ownTarget : callerTarget;
   const defaultView: TrendView = motionLink && defaultOverlay ? 'overlay' : 'split';
   const [view, setView] = useState<{ defaultView: TrendView; chosen?: TrendView }>({ defaultView });
   if (view.defaultView !== defaultView) setView({ defaultView });
@@ -218,9 +219,6 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           legendPlacement="side" toolsReveal="hover" canApplyRange={false} emphasisFocus="none" markSelection={verdictMarks} /></div>}
       </div>}
     {kind === 'trend' && !hasTrendDates && !splitTrend && trendNotice}
-    {(selectionNotice || (analysisSelectionOutput !== undefined && joinTrendHeader)) && <div className="flex shrink-0 flex-wrap items-center">
-      {selectionNotice}
-      {analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setNextAnalysisTarget} className="ml-auto *:border-t-0 *:py-0.5" />}
-    </div>}
+    {callerTarget === undefined && analysisSelectionOutput !== undefined && joinTrendHeader && <div ref={setOwnTarget} className="shrink-0" />}
   </section>;
 }

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { formatNumber, formatPeriod } from '@ap/contracts';
 import { useI18n, useMessages, useQueryContext } from '@ap/kernel';
 import { Button } from '@ap/ui';
@@ -35,6 +35,11 @@ export function SelectionNotice({ reason, link, equipment, requestedRange }: {
   const visible = useSettledLine(!!range || requestedRange || (equipment && reason !== 'sourceRange'), !!dragUpdate);
   if (!visible) return null;
   return <p className="shrink-0 px-2 py-1 t-caption text-text-secondary break-keep">{m('ignored', { reason: m(reason) })}</p>;
+}
+
+/** Gives the body the height the notice leaves. As plain siblings, a full-height body runs out of the panel by the notice. */
+export function NoticedBody({ notice, children }: { notice: ReactNode; children: ReactNode }) {
+  return <div className="flex h-full min-h-0 flex-col">{notice}<div className="min-h-0 flex-1">{children}</div></div>;
 }
 
 export function SelectionSummary({ equipment, link, query, date, changedTarget, missingEquipment, requestedRange, targetExcluded, onOpen }: {

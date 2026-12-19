@@ -239,7 +239,7 @@ it('places the trend selection row after both charts at the panel bottom', async
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><AnalysisTrend /></PlatformProvider></I18nProvider>);
   const panel = await screen.findByTestId('hw-overview-trend');
   const row = within(panel).getByRole('group', { name: '다음 분석' });
-  expect(panel.lastElementChild?.contains(row)).toBe(true);
+  expect(panel.lastElementChild).toBe(row.parentElement?.parentElement);
   const clear = within(row).getByRole('button', { name: '지우기' });
   const verdict = within(panel).getByRole('region', { name: '일별 HTM 판정 건수' });
   expect(clear.tabIndex).toBe(0);

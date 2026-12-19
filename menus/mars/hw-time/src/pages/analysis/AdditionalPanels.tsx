@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
 import { PlatformDataTable, QueryView, RowAction, usePanelPreview, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
@@ -61,19 +61,30 @@ type RunQueryPanelProps = {
   equipmentSelectionInstanceId?: string; sharedTrendQuery?: TrendQuery; motionLink?: MotionRangeLink; defaultOverlay?: boolean;
   markSelection?: AnalysisChartProps['markSelection'];
   trendSlot?: string;
+  /** Why this panel does not follow the selection. It stays on the last line in every query state and shares it with «다음 분석». */
   selectionNotice?: ReactNode;
 };
 
 export function RunQueryPanel(props: RunQueryPanelProps) {
   const { target, filter } = props;
   const { tx } = useI18n();
+  const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
   const resolved = resolveTrendTarget(filter.types, target, filter.moduleType?.id);
-  if (!resolved) return <PanelNotice title={tx(P.noTarget)} />;
-  return <ResolvedRunQueryPanel {...props} resolved={resolved} />;
+  const ownsLastLine = props.selectionNotice !== undefined;
+  const body = resolved ? <ResolvedRunQueryPanel {...props} resolved={resolved} nextAnalysisTarget={ownsLastLine ? nextAnalysisTarget : undefined} />
+    : <PanelNotice title={tx(P.noTarget)} />;
+  if (!ownsLastLine) return body;
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className="min-h-0 flex-1">{body}</div>
+    <div className="flex shrink-0 flex-wrap items-center">
+      {props.selectionNotice}
+      <div ref={setNextAnalysisTarget} className="ml-auto *:border-t-0 *:py-0.5" />
+    </div>
+  </div>;
 }
 
-function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot, selectionNotice,
-  resolved: { type, moduleId, motionId } }: RunQueryPanelProps & { resolved: NonNullable<ReturnType<typeof resolveTrendTarget>> }) {
+function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot, nextAnalysisTarget,
+  resolved: { type, moduleId, motionId } }: RunQueryPanelProps & { resolved: NonNullable<ReturnType<typeof resolveTrendTarget>>; nextAnalysisTarget?: HTMLDivElement | null }) {
   const preview = usePanelPreview();
   const panelQuery = useMenuQuery(hwTimeOverview.runs, { moduleType: type.id, drillModule: moduleId, drillMotion: motionId,
     ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: !sharedTrendQuery });
@@ -89,7 +100,7 @@ function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentS
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId} motionId={motionId} motions={moduleMotions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
-      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} selectionNotice={selectionNotice} />}</QueryView>
+      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} nextAnalysisTarget={nextAnalysisTarget} />}</QueryView>
   </div></>;
 }
 
