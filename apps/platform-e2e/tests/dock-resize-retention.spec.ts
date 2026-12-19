@@ -103,3 +103,42 @@ test('HW Time viewport resize retains workspace panes and their scroll positions
   await expect(workspace.locator('canvas').first()).toBeVisible();
   await expectResizeRetainsContent(page, workspace.locator('[data-dock-layout]'), '[data-dock-visible="true"] > [data-dock-panel-content]', 2);
 });
+
+// HW Time's dock changes size once while it loads; the viewport makes the same change here, in the middle of a drag and with the pointer at rest (#4429).
+for (const [change, viewport] of [['taller', { width: 1440, height: 1000 }], ['narrower', { width: 1340, height: 900 }], ['wider', { width: 1540, height: 900 }]] as const) {
+  test(`a panel separator stays under the pointer when the window gets ${change} during the drag`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD');
+    const workspace = page.locator('[data-panel-workspace]');
+    await expect(workspace).toHaveAttribute('data-workspace-mode', 'fit');
+    await expect(workspace.locator('canvas').first()).toBeVisible();
+    await nextFrames(page);
+    const dock = workspace.locator('[data-dock-layout]');
+    const groups = dock.locator('.dv-groupview');
+    const box = async (target: Locator) => (await target.boundingBox())!;
+    const left = await box(groups.first());
+    const outer = await box(dock);
+    const [x, y] = [left.x + left.width + 3, left.y + left.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y, { steps: 6 });
+    await expect(dock).toHaveAttribute('data-dock-resizing', '');
+    const dragged = (await box(groups.first())).width;
+    // The separator's distance from the resting pointer, on the screen.
+    const offset = async () => { const pane = await box(groups.first()); return pane.x + pane.width - (x + 60); };
+    const grabbed = await offset();
+    expect(Math.abs(dragged - left.width - 60)).toBeLessThanOrEqual(2);
+
+    await page.setViewportSize(viewport);
+    await expect.poll(async () => { const now = await box(dock); return [now.width, now.height]; }).not.toEqual([outer.width, outer.height]);
+    await nextFrames(page);
+    await expect(dock).toHaveAttribute('data-dock-resizing', '');
+    expect(Math.abs(await offset() - grabbed)).toBeLessThanOrEqual(1);
+
+    await page.mouse.up();
+    await expect(dock).not.toHaveAttribute('data-dock-resizing', '');
+    // The share at release is kept in the new box.
+    const share = dragged / outer.width;
+    await expect.poll(async () => Math.abs((await box(groups.first())).width / (await box(dock)).width - share)).toBeLessThanOrEqual(0.01);
+  });
+}
