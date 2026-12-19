@@ -16,7 +16,11 @@ export function installResizeObserver(options: { deferred?: boolean } = {}) {
   const unobserved: Element[] = [];
   const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
   const report = (observer: { callback: ResizeObserverCallback }, target: Element) => {
-    const rect = { width: size.width, height: size.height, top: 0, left: 0, right: size.width, bottom: size.height, x: 0, y: 0 };
+    // As in a browser, what is inside the box a sash drag holds keeps that box's size.
+    const held = target.closest<HTMLElement>('[data-dock-held]');
+    const width = held ? Number.parseFloat(held.style.width) : size.width;
+    const height = held ? Number.parseFloat(held.style.height) : size.height;
+    const rect = { width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0 };
     observer.callback([{ target, contentRect: rect } as ResizeObserverEntry], observer as unknown as ResizeObserver);
   };
   class FakeResizeObserver {
