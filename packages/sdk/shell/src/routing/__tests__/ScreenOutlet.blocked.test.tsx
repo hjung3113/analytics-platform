@@ -160,11 +160,11 @@ describe('Kernel blocked screens (#1893, 06 §26)', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
-  it('leaves arrival focus for the final menu title while the metric version is stamped', () => {
+  it('leaves arrival focus for the final menu title while the metric version is stamped', async () => {
     mount();
     act(() => { platform.navigate('/mars/metric?v=1&metricId=CT', { focus: 'page' }); });
     expect(new URLSearchParams(window.location.search).get('metricVersion')).toBe('7');
-    expect(within(screen.getByRole('main')).getByRole('heading', { level: 1, name: '지표 화면' })).toHaveFocus();
+    expect(await within(screen.getByRole('main')).findByRole('heading', { level: 1, name: '지표 화면' })).toHaveFocus();
   });
 
   it('does not move focus to the new title when permission alone recovers before the dialog gate opens', () => {

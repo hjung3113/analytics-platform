@@ -6,7 +6,8 @@ import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
-import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
+import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
+import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
 import { stackedTree, visiblePanelIds } from './displayModel';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
@@ -157,11 +158,6 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean): boolean 
   focusRevealing(target, root, rowMode);
   return true;
 }
-
-// One engine chunk component for every layout (#915): once Dockview has loaded, a newly mounted layout (a board revisit, a workspace on the
-// next page) draws in its first commit instead of suspending again and waiting out React's fallback throttle.
-const engineChunk = lazyChunk(() => import('./DockEngine'));
-export const preloadDockEngine = engineChunk.preload;
 
 /**
  * Controlled dock layout (ADR-0067): the caller owns a `DockNode` tree, the engine renders it and reports what the user did to it.

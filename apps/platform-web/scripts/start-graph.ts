@@ -8,11 +8,15 @@ import type { Plugin, Rollup } from 'vite';
  */
 
 /** The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. */
-export const START_BUDGET_GZIP_KB = 615;
+export const START_BUDGET_GZIP_KB = 516;
 
 const FORBIDDEN: { label: string; test: (id: string) => boolean }[] = [
   { label: 'menu message table', test: id => /\/menus\/[^/]+\/[^/]+\/src\/messages\.ts$/.test(id) },
   { label: 'menu screen', test: id => /\/menus\/[^/]+\/[^/]+\/src\/pages\//.test(id) },
+  // The parts that left the start in the second cut (#4380): each loads in its own chunk beside the screen that draws it.
+  { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/(QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx$/.test(id) },
+  { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/SavedViewControl\.tsx$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
+  { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/ModuleScreen\.tsx$/.test(id) },
 ];
 
 export type StartModule = { id: string; renderedBytes: number };

@@ -71,6 +71,14 @@ describe('findStartOffenders (#4380)', () => {
     ['menu message table', 'C:\\repo\\menus\\mars\\hw-time\\src\\messages.ts'],
     ['menu screen', '/repo/menus/log-dev/log-models/src/pages/vf-item/VfItemViewBody.tsx'],
     ['menu screen', '/repo/menus/mars/hw-time/src/pages/analysis/lentTrendInputs.ts'],
+    // #4380 second cut: the parts that left the start may not come back through a static import.
+    ['shell condition bar', '/repo/packages/sdk/shell/src/context/QueryBar.tsx'],
+    ['shell condition bar', 'C:\\repo\\packages\\sdk\\shell\\src\\context\\TargetPicker.tsx'],
+    ['shell condition bar', '/repo/packages/sdk/shell/src/context/ShareControl.tsx'],
+    ['saved views', '/repo/packages/sdk/shell/src/saved-view/SavedViewControl.tsx'],
+    ['saved views', '/repo/packages/sdk/components/src/saved-view/ViewSelector.tsx'],
+    ['saved views', '/repo/packages/sdk/components/src/saved-view/ShareTargetPicker.tsx'],
+    ['module screen frame', '/repo/packages/sdk/shell/src/routing/ModuleScreen.tsx'],
   ])('names a forbidden module with its rule: %s', (rule, id) => {
     expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
   });
@@ -79,6 +87,10 @@ describe('findStartOffenders (#4380)', () => {
     expect(findStartOffenders({ ...entry, modules: [
       { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
       { id: '/repo/platform/improvement-items/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-knowledge/src/manifestLabels.ts', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-models/src/start-board-review-slot.ts', renderedBytes: 1 },

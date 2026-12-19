@@ -9,6 +9,17 @@ import { startAppHost } from '../start';
 import type { StartAppHostOptions } from '../types';
 import { AXES, QUERY_HISTORY, testAssembly, testDeclarations, testMenu } from '../test-support';
 
+/** What `@ap/shell` puts on `RouteOutlet` for the Host to start; the tests replace it. */
+const shell = vi.hoisted(() => ({ start: undefined as undefined | (() => readonly Promise<unknown>[]), own: undefined as unknown }));
+vi.mock('@ap/shell', async original => {
+  const actual = await original<typeof import('@ap/shell')>();
+  const key = Symbol.for('platform:shell-start-downloads');
+  shell.own = Reflect.get(actual.RouteOutlet, key);
+  const Outlet = () => <actual.RouteOutlet />;
+  Object.defineProperty(Outlet, key, { value: () => shell.start?.() ?? [] });
+  return { ...actual, RouteOutlet: Outlet };
+});
+
 let container: HTMLElement;
 beforeEach(() => {
   container = document.createElement('div');
@@ -169,6 +180,22 @@ describe('startAppHost start screen download', () => {
     await start({ declarations: menus(() => { order.push('download'); return []; }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
     expect(order).toEqual(['download', 'session']);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it("starts the shell's own chunks before the session answers, and their failure shows no new-version notice until a screen needs one (#4380)", async () => {
+    expect(shell.own).toBeTypeOf('function');
+    const order: string[] = [];
+    shell.start = vi.fn(() => { order.push('shell'); return [failedImport(chunkError('frame')), failedImport(chunkError('bar'))]; });
+    onTestFinished(() => { shell.start = undefined; });
+    await start({ createAssembly: () => { order.push('session'); return testAssembly(); } });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+    await turn();
+    expect(order).toEqual(['shell', 'session']);
+    expect(shell.start).toHaveBeenCalledOnce();
+    expect(notice()).toBeNull();
+    await act(() => failedImport(chunkError('frame')).catch(() => {}));
+    await turn();
+    expect(notice()).not.toBeNull();
   });
 
   it('finds the opened menu under a deployment base path', async () => {

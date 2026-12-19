@@ -1,13 +1,13 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { KeyRound, ServerCrash, UserX } from 'lucide-react';
-import { useI18n, useMessages, type ModuleMenuEntry } from '@ap/kernel';
-import { useModuleHost, type ModuleShellPorts } from '@ap/kernel/host';
-import { DetailDrawer, PlatformPage, StateMessage, focusPageFallback } from '@ap/components';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { PlatformLink, routeParamNames, useI18n, useMessages, type ModuleMenuEntry } from '@ap/kernel';
+import { isImplementedMenu, useHostPlatform, useModuleHost, type ModuleShellPorts } from '@ap/kernel/host';
+import { DetailDrawer, Panel, PlatformPage, StateMessage, focusPageFallback } from '@ap/components';
 import { Button } from '@ap/ui';
 import type { ModuleStatus } from '@ap/contracts';
 import { SHELL_MESSAGES } from '../messages';
 
-type Props = { entry: ModuleMenuEntry; params: Readonly<Record<string, string>> };
+export type ModuleScreenProps = { entry: ModuleMenuEntry; params: Readonly<Record<string, string>> };
 
 /**
  * Renders a module screen with `{ params, host }` (ADR-0053). The outer component owns the screen status and survives a
@@ -17,7 +17,7 @@ type Props = { entry: ModuleMenuEntry; params: Readonly<Record<string, string>> 
  * platform page frame (head, Context bar, Scope gate) once around both branches, so a status change swaps only the body
  * (#804); arrival focus has one owner there, which lands on the registered `focusTarget` before the heading.
  */
-export function ModuleScreen({ entry, params }: Props) {
+export function ModuleScreen({ entry, params }: ModuleScreenProps) {
   const [status, setStatus] = useState<ModuleStatus>('ready');
   const [instance, setInstance] = useState(0);
   const target = useRef<HTMLElement | null>(null);
@@ -30,7 +30,7 @@ export function ModuleScreen({ entry, params }: Props) {
   </PlatformPage>;
 }
 
-function ReadyInstance({ entry, params, setStatus, registerTarget }: Props & { setStatus: (next: ModuleStatus) => void; registerTarget: (el: HTMLElement | null) => void }) {
+function ReadyInstance({ entry, params, setStatus, registerTarget }: ModuleScreenProps & { setStatus: (next: ModuleStatus) => void; registerTarget: (el: HTMLElement | null) => void }) {
   const m = useMessages(SHELL_MESSAGES);
   // A setter from an instance that was released (status change, Retry, key change, unmount) must change nothing.
   const [token] = useState(() => ({ alive: true }));
@@ -68,4 +68,30 @@ function StatusView({ status, onRetry }: { status: Exclude<ModuleStatus, 'ready'
   }[status];
   return <div className="p-6"><StateMessage tone="warning" icon={view.icon} title={view.title}
     action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); onRetry(); }}>{t('retry')}</Button>} /></div>;
+}
+
+/** Registry-only menu: proves shell, permissions and Context transfer work before the screen exists. Lives with `ModuleScreen`: both draw the platform page frame, which only their routes need (#4380). */
+export function PlannedPage() {
+  const { route, registry, canOpen, linkTo } = useHostPlatform();
+  const { tx } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  if (route === null) throw new Error('PlannedPage is shown only on a route');
+  const menu = route.menu;
+  const space = registry.spaceOf(menu);
+  const siblings = registry.menus.filter(candidate =>
+    (candidate.group === menu.group || (space !== null && registry.spaceOf(candidate) === space))
+    && isImplementedMenu(candidate) && !candidate.navHidden
+    && routeParamNames(candidate.path).length === 0 && canOpen(candidate.id));
+  return <PlatformPage>
+    <Panel title={m('plannedScreen', { menu: tx(menu.label) })} subtitle={tx(menu.description)} className="break-keep">
+      {siblings.length > 0 && <>
+        <h3 className="mb-2 text-xs font-medium text-text-secondary">{m('plannedLinks')}</h3>
+        <div className="flex flex-wrap items-center gap-3">
+          {siblings.map(candidate => <Button key={candidate.id} size="sm" variant="secondary" asChild>
+            <PlatformLink className="break-keep" href={linkTo(candidate.id)}>{tx(candidate.label)}</PlatformLink>
+          </Button>)}
+        </div>
+      </>}
+    </Panel>
+  </PlatformPage>;
 }
