@@ -313,8 +313,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const controlledToken = controlledCellSupplied ? controlledKey : undefined;
   const [previousControlled, setPreviousControlled] = useState(controlledToken);
   const brush = useRef<PendingBrush>({ kind: 'idle' });
-  // The instance whose Brush last reported a selection or started a drag: the only one that can hold areas to clear.
-  const brushedInstance = useRef<ECharts | null>(null);
   const [brushMode, setBrushMode] = useState(false);
   const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
@@ -366,7 +364,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
   const donutMinimumHeight = 112;
   // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
-  const measuredFillHeight = chrome === 'standard' ? Math.max(0, Math.round(fill.height ?? 0)) : fillChartHeight(fill.height);
+  const fillHeight = fill.height === null ? null : Math.round(fill.height);
+  const measuredFillHeight = chrome === 'standard' ? Math.max(0, fillHeight ?? 0) : fillChartHeight(fillHeight);
   const height = p.height ?? (size === 'fill' && fill.height !== null ? measuredFillHeight : spec.kind === 'topNBar' ? Math.max(120, rows.length * CHART_HEIGHTS.rowPitch + 24) : analysisChartHeight(size, CHART_HEIGHTS.regular));
   let canvasHeight = height;
   if (rowFloor && spec.kind === 'heatmap') canvasHeight = Math.max(height, heatmapMinCanvasHeight(spec.yLabels.length, rowFloor));
@@ -447,11 +446,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
     if (bound) cancelBrushDrag(chart.current, liveBrushType.current, { heatmap });
   }, [bound, heatmap]);
   useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
+  const brushReset = JSON.stringify([contextKey, brushable, bound]);
+  const previousBrushReset = useRef(brushReset);
   useEffect(() => {
-    const instance = chart.current;
-    // Clearing an instance that never held an area repaints a plot that has just been drawn (#4426).
-    if (brushable && instance && instance === brushedInstance.current) clearBrush(instance, { silent: bound });
-  }, [contextKey, brushable, bound]);
+    // Not on mount: there is no area yet, and clearing repaints the plot that has just been drawn (#4426).
+    if (previousBrushReset.current === brushReset) return;
+    previousBrushReset.current = brushReset;
+    if (brushable) clearBrush(chart.current, { silent: bound });
+  }, [brushReset, brushable, bound]);
   useEffect(() => { setBrushMode(false); }, [spec.kind]);
   const changeSelection = (update: (previous: string[] | null) => string[], commit = p.markSelection?.onChange) => {
     if (commit) commit(update(active));
@@ -916,7 +918,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
         onPointerDownCapture={bound && brushMode ? event => {
           if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
             brush.current = { kind: 'pending', marks: [] };
-            brushedInstance.current = chart.current;
           }
         } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
@@ -931,7 +932,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
-        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; brushedInstance.current = null; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
@@ -974,7 +975,6 @@ export function AnalysisChart(p: AnalysisChartProps) {
               }
             }
             brush.current = { kind: 'pending', marks: [...marks.values()] };
-            brushedInstance.current = chart.current;
           },
           brushEnd: (_, instance) => {
             if (!brushable) return;

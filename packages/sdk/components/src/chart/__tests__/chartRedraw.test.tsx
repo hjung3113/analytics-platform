@@ -4,10 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
-import { EChart } from '../EChart';
 import { InWorkspacePanelProvider } from '../../workspace/panelContext';
 
-// #4426 fix round 1: a re-render that changes nothing drawn does not paint, whatever rebuilt the option. Same harness as
+// #4426: a re-render that brings equal data does not paint. Same harness as
 // `chartOpenDraw.test.tsx` (SVG painter, stubbed 900×480 container).
 
 /** The editor's annotation list, replaced on demand as a query answer replaces it. */
@@ -20,7 +19,6 @@ vi.mock('../useAnnotationEditor', async importOriginal => {
   };
 });
 
-type TooltipModel = { getComponent: (name: string, index: number) => { get: (key: string) => unknown } };
 const state = vi.hoisted(() => ({
   charts: [] as { chart: ECharts; paints: { width: number; height: number }[] }[],
 }));
@@ -80,7 +78,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return rectOf(this); });
   const getComputedStyle = window.getComputedStyle.bind(window);
   vi.spyOn(window, 'getComputedStyle').mockImplementation((node: Element, pseudo?: string | null) => {
-    const style =     getComputedStyle(node, pseudo ?? undefined);
+    const style = getComputedStyle(node, pseudo ?? undefined);
     const next = attachHeights.shift();
     return next === undefined ? style : new Proxy(style, { get: (target, key) => (key === 'height' ? `${next}px` : target[key as keyof CSSStyleDeclaration]) });
   });
@@ -114,7 +112,7 @@ const heatmap = (): ChartSpec => ({ kind: 'heatmap', xLabels: ['x1', 'x2'], yLab
 /** `extra`: a sibling that shares the chart's providers (the language switch). */
 const panel = (chart: React.ReactElement, extra?: React.ReactNode) => <I18nProvider><InWorkspacePanelProvider value>{chart}{extra}</InWorkspacePanelProvider></I18nProvider>;
 const frame = (unit = 's', extra?: React.ReactNode) => panel(<AnalysisChartFrame chartId="open" title="Open" unit={unit} xType="time" series={[series()]} size="fill" />, extra);
-// A histogram names its unit on the axis; a heatmap keeps the unit in its tooltip only.
+// A histogram names its unit on the axis.
 const analysis = (unit = 's', extra?: React.ReactNode) => panel(<AnalysisChart chartId="open" title="Open" unit={unit} size="fill" spec={{ kind: 'histogram', xLabel: 'Duration', xUnit: unit, bins: [{ start: 0, end: 1, count: 3 }] }} />, extra);
 type ChartCase = { open: (unit?: string, extra?: React.ReactNode) => React.ReactElement };
 type ChartName = 'AnalysisChartFrame' | 'AnalysisChart';
@@ -136,12 +134,6 @@ function LangButton() {
   const { setLang } = useI18n();
   return <button onClick={() => setLang('en')}>en</button>;
 }
-/** The engine keeps its tooltip formatter on the tooltip model; a hover calls it from there. */
-function tooltipFormatter(chart: ECharts): (params: unknown) => string {
-  const model = (chart as unknown as { getModel: () => TooltipModel }).getModel();
-  return model.getComponent('tooltip', 0).get('formatter') as (params: unknown) => string;
-}
-
 describe('a chart does not paint again when nothing drawn changed (#4426)', () => {
   it('an annotation answer with nothing to draw keeps the first paint (AnalysisChartFrame)', async () => {
     const { view, paints } = await open(frame());
@@ -183,21 +175,6 @@ describe('a chart does not paint again when nothing drawn changed (#4426)', () =
     expect(paints).toHaveLength(afterUnit);
     await act(async () => { view.getByRole('button', { name: 'en' }).click(); });
     await settle();
-    if (name === 'AnalysisChart') expect(paints.length).toBeGreaterThan(afterUnit);
-    // This Frame draws no translated text (its translated strings are tooltip text, read at the hover): the language switch paints nothing.
-    else expect(paints).toHaveLength(afterUnit);
-  }, 30_000);
-
-  it('a changed tooltip callback paints nothing and the next hover uses it', async () => {
-    const first = vi.fn(() => 'first');
-    const second = vi.fn(() => 'second');
-    const option = (formatter: () => string) => ({ tooltip: { formatter }, xAxis: { type: 'category', data: ['a', 'b'] }, yAxis: {}, series: [{ type: 'bar', data: [1, 2] }] });
-    const { view, paints } = await open(panel(<EChart option={option(first)} height={480} ariaLabel="plot" />));
-    expect(paints).toHaveLength(1);
-    await act(async () => { view.rerender(panel(<EChart option={option(second)} height={480} ariaLabel="plot" />)); });
-    await settle();
-    expect(paints).toHaveLength(1);
-    expect(tooltipFormatter(state.charts[0]!.chart)({})).toBe('second');
-    expect(first).not.toHaveBeenCalled();
+    expect(paints.length).toBeGreaterThan(afterUnit);
   }, 30_000);
 });

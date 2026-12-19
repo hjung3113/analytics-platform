@@ -57,12 +57,12 @@ describe('declared panel drawing (#3094)', () => {
     expect(probe.options.length).toBeGreaterThan(calls);
   });
 
-  it('skips setOption after a language change that changes only tooltip text (#4426)', async () => {
+  it('still calls setOption for equal inputs after a language change', async () => {
     const { rerender, calls } = await mountDrawing(chart(donut()));
     rerender(chart(donut()));
     expect(probe.options).toHaveLength(calls);
     fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-    expect(probe.options).toHaveLength(calls);
+    expect(probe.options.length).toBeGreaterThan(calls);
   });
 
   it('skips setOption for equal inputs outside a declared panel, and calls it for changed data (#4426)', async () => {

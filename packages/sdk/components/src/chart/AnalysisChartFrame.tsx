@@ -585,7 +585,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const [engineMounted, setEngineMounted] = useState(0);
   const reportWidth = useCallback((width: number) => {
     setChartWidth(width);
-    if (chart.current === null) setEngineMounted(revision => revision + 1);
+    if (!chart.current || chart.current.isDisposed?.()) setEngineMounted(revision => revision + 1);
   }, []);
   const { state: range, actions: rangeActions } = useChartRange(contextKey);
   const { analysisSelectionOutput: output, nextAnalysis, nextAnalysisTarget } = p;

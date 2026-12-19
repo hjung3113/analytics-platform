@@ -10,7 +10,7 @@ import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { dockPanelRevealDeferred, observeDockPanelGeometry } from '../dock/panelGeometry';
 import { itemAt } from '../itemAt';
-import { isOptionObject, liveDrawing, sameDrawing } from './chartDrawing';
+import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
@@ -398,7 +398,6 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
 }
 
 type AppliedOption = { resolved: EChartsCoreOption; envKey: string };
-const NO_DRAWING: EChartsCoreOption = {};
 
 function zoomDeclaration(option: EChartsCoreOption) {
   return {
@@ -612,13 +611,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         markSize,
         tooltipHost: getTooltipHost,
       });
-      // Tooltip callbacks are bound to the ones already in the engine: an option that only minted new tooltip closures draws the same
-      // picture, and the next hover still reaches the newest closure. Other callbacks draw text and compare by identity (#4426).
-      // An empty counterpart on the first draw: its tooltip callbacks are bound from the start.
-      const bound = liveDrawing(next, previous?.resolved ?? NO_DRAWING) as EChartsCoreOption;
-      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, bound, { compareFunctions: true });
+      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
       if (changed) {
-        const plan = planOptionApplication(previous, bound, {
+        const plan = planOptionApplication(previous, next, {
           wasZoomed: zoomed.current,
           defaultHost: getTooltipHost,
           markContinuity,
@@ -641,8 +636,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
           // setOption can synchronously emit its first rendered event. Publish the new axis
           // after the main painter succeeds and before ZRender sends that event.
-          reportLayout(bound);
-          if (!applyOption(instance, previous, bound, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+          reportLayout(next);
+          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
             pendingLayout.current = null;
             chart.current = null;
             releaseFailed.current?.();
@@ -650,12 +645,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
             return;
           }
           if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
-          applied.current = { resolved: bound, envKey, input: option, themeRevision };
+          applied.current = { resolved: next, envKey, input: option, themeRevision };
         }
       } else {
         cancelOptionFrame();
         pendingOption.current = false;
-        applied.current = { resolved: previous ? previous.resolved : bound, envKey, input: option, themeRevision };
+        applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, themeRevision };
       }
     } else {
       cancelOptionFrame();
@@ -713,9 +708,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // them instead of drawing a guess and drawing again (#4426). This is still before the browser paints.
   const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
-    const node = el.current;
-    const width = node?.getBoundingClientRect().width ?? 0;
-    if (width > 0) onMeasureWidth?.(Math.round(width));
+    // `clientWidth` is the box the engine sizes its canvas from: whole px, without an ancestor's transform.
+    const width = el.current?.clientWidth ?? 0;
+    if (width > 0) onMeasureWidth?.(width);
     setSettled(true);
   }, [onMeasureWidth]);
 

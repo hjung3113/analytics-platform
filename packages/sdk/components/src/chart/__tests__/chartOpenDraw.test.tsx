@@ -35,6 +35,8 @@ vi.mock('echarts/core', async importOriginal => {
 });
 
 const CONTAINER = { width: 900, fillHostHeight: 480 };
+/** Four rows of 28px and the axis room. */
+const ROWS_HEIGHT = 172;
 let observed: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
 
 /** The nearest ancestor with an inline height (the sized plot frame) gives the layout height, as a browser would. */
@@ -92,42 +94,42 @@ async function settle() {
 }
 
 const CATEGORIES = ['EQ1', 'EQ2', 'EQ3', 'EQ4'];
-const line: ChartSeries = { id: 'cycle', name: 'Cycle', color: 'chart-blue', kind: 'line', points: CATEGORIES.map((x, i) => [`2026-01-0${i + 1}T00:00:00`, (i + 1) * 10] as [string, number]) };
-const bars: ChartSeries = { ...line, kind: 'bar' };
+const line: ChartSeries = { id: 'cycle', name: 'Cycle', color: 'chart-blue', kind: 'line', points: CATEGORIES.map((_, i) => [`2026-01-0${i + 1}T00:00:00`, (i + 1) * 10] as [string, number]) };
+const bars: ChartSeries = { ...line, kind: 'bar', points: CATEGORIES.map((x, i) => [x, (i + 1) * 10] as [string, number]) };
 const panel = (chart: React.ReactElement) => <I18nProvider><InWorkspacePanelProvider value>{chart}</InWorkspacePanelProvider></I18nProvider>;
 const frame = (series: ChartSeries, extra: Record<string, unknown> = {}) => panel(
   <AnalysisChartFrame chartId="open" title="Open" unit="s" xType="time" series={[series]} size="fill" {...extra} />,
 );
 const analysis = (spec: ChartSpec) => panel(<AnalysisChart chartId="open" title="Open" unit="s" size="fill" spec={spec} />);
 
-const CHARTS: Record<string, { cold: React.ReactElement; warm: React.ReactElement }> = {
+// The very first chart of the file waits for the engine chunk; every later one mounts the engine in its own first commit.
+const CHARTS: Record<string, { first: React.ReactElement; second: React.ReactElement }> = {
   trend: {
-    cold: frame(line),
-    // A second chart in the session finds the engine chunk loaded and mounts the engine in its own first commit.
-    warm: frame(line),
+    first: frame(line),
+    second: frame(line),
   },
   bars: {
-    cold: frame(bars, { orientation: 'horizontal', horizontal: { rowPitch: 28, rowGroups: { header: 'Equipment', byCategory: new Map(CATEGORIES.map(id => [id, { group: id, label: 'Module 1' }])) } } }),
-    warm: frame(bars, { orientation: 'horizontal', horizontal: { rowPitch: 28, rowGroups: { header: 'Equipment', byCategory: new Map(CATEGORIES.map(id => [id, { group: id, label: 'Module 1' }])) } } }),
+    first: frame(bars, { xType: 'category', orientation: 'horizontal', horizontal: { rowPitch: 28, rowGroups: { header: 'Equipment', byCategory: new Map(CATEGORIES.map(id => [id, { group: id, label: 'Module 1' }])) } } }),
+    second: frame(bars, { xType: 'category', orientation: 'horizontal', horizontal: { rowPitch: 28, rowGroups: { header: 'Equipment', byCategory: new Map(CATEGORIES.map(id => [id, { group: id, label: 'Module 1' }])) } } }),
   },
   histogram: {
-    cold: analysis({ kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 7 }] }),
-    warm: analysis({ kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 7 }] }),
+    first: analysis({ kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 7 }] }),
+    second: analysis({ kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 7 }] }),
   },
   heatmap: {
-    cold: analysis({ kind: 'heatmap', xLabels: ['x1', 'x2'], yLabels: ['y1', 'y2'], cells: [{ x: 'x1', y: 'y1', value: 3 }, { x: 'x2', y: 'y2', value: 5 }] }),
-    warm: analysis({ kind: 'heatmap', xLabels: ['x1', 'x2'], yLabels: ['y1', 'y2'], cells: [{ x: 'x1', y: 'y1', value: 3 }, { x: 'x2', y: 'y2', value: 5 }] }),
+    first: analysis({ kind: 'heatmap', xLabels: ['x1', 'x2'], yLabels: ['y1', 'y2'], cells: [{ x: 'x1', y: 'y1', value: 3 }, { x: 'x2', y: 'y2', value: 5 }] }),
+    second: analysis({ kind: 'heatmap', xLabels: ['x1', 'x2'], yLabels: ['y1', 'y2'], cells: [{ x: 'x1', y: 'y1', value: 3 }, { x: 'x2', y: 'y2', value: 5 }] }),
   },
   scatter: {
-    cold: analysis({ kind: 'scatter', points: [{ id: 'p1', x: 1, y: 2 }, { id: 'p2', x: 2, y: 3 }], xUnit: 's', xLabel: 'X', yLabel: 'Y' }),
-    warm: analysis({ kind: 'scatter', points: [{ id: 'p1', x: 1, y: 2 }, { id: 'p2', x: 2, y: 3 }], xUnit: 's', xLabel: 'X', yLabel: 'Y' }),
+    first: analysis({ kind: 'scatter', points: [{ id: 'p1', x: 1, y: 2 }, { id: 'p2', x: 2, y: 3 }], xUnit: 's', xLabel: 'X', yLabel: 'Y' }),
+    second: analysis({ kind: 'scatter', points: [{ id: 'p1', x: 1, y: 2 }, { id: 'p2', x: 2, y: 3 }], xUnit: 's', xLabel: 'X', yLabel: 'Y' }),
   },
 };
 
 describe('a chart paints its plot once when it opens in a stable container (#4426)', () => {
   it.each(Object.keys(CHARTS))('%s', async kind => {
     const charts: { paints: { width: number; height: number }[]; at: { width: number; height: number } }[] = [];
-    for (const mount of ['cold', 'warm'] as const) {
+    for (const mount of ['first', 'second'] as const) {
       const before = state.charts.length;
       render(CHARTS[kind]![mount]);
       await act(() => vi.dynamicImportSettled());
@@ -137,9 +139,11 @@ describe('a chart paints its plot once when it opens in a stable container (#442
       charts.push({ paints: opened[0]!.paints, at: { width: opened[0]!.chart.getWidth(), height: opened[0]!.chart.getHeight() } });
       cleanup();
     }
+    // Horizontal rows size the plot by their count; every other chart fills its host.
+    const height = kind === 'bars' ? ROWS_HEIGHT : CONTAINER.fillHostHeight;
     for (const opened of charts) {
-      expect(opened.paints).toEqual([{ width: CONTAINER.width, height: CONTAINER.fillHostHeight }]);
-      expect(opened.at).toEqual({ width: CONTAINER.width, height: CONTAINER.fillHostHeight });
+      expect(opened.paints).toEqual([{ width: CONTAINER.width, height }]);
+      expect(opened.at).toEqual({ width: CONTAINER.width, height });
     }
   }, 30_000);
 });

@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useState, type Dispatch, type SetStateAct
 import { observeDockPanelGeometry } from '../dock/panelGeometry';
 
 type ElementSize = { width: number; height: number };
+/** A size belongs to the element it was read from: after the host is replaced, the old host's size is not the new one's. */
+type ObservedSize = ElementSize & { node: HTMLElement };
 
 /**
  * The content box of the element the returned `ref` is attached to, in px, kept current by a `ResizeObserver`; null until measured or
@@ -12,26 +14,28 @@ export function useElementSize(enabled = true, dockFit = false, atAttach = false
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [attached, setAttached] = useState<ElementSize | null>(null);
   const size = useObservedElementSize(node, { enabled, dockFit });
+  // Turning `enabled` on gives a new ref callback, which React calls with the same element: the box is read again then, never kept from before.
+  const reads = atAttach && enabled;
   const ref = useCallback((next: HTMLElement | null) => {
     setNode(next);
-    setAttached(atAttach && next ? contentBox(next) : null);
-  }, [atAttach]);
-  const first = enabled ? attached : null;
-  return { ref, width: size?.width ?? first?.width ?? null, height: size?.height ?? first?.height ?? null };
+    setAttached(reads && next && isShown(next) ? contentBox(next) : null);
+  }, [reads]);
+  const current = size ?? attached;
+  return { ref, width: current?.width ?? null, height: current?.height ?? null };
 }
 
 export function useObservedElementSize(node: HTMLElement | null, { enabled = true, dockFit = false } = {}) {
-  const [size, setSize] = useState<ElementSize | null>(null);
+  const [size, setSize] = useState<ObservedSize | null>(null);
   useLayoutEffect(() => {
     if (!enabled || !node) { setSize(null); return; }
     return observeElementSize(node, setSize, dockFit);
   }, [enabled, node, dockFit]);
-  return size;
+  return enabled && size?.node === node ? size : null;
 }
 
-function observeElementSize(node: HTMLElement, setSize: Dispatch<SetStateAction<ElementSize | null>>, dockFit: boolean) {
+function observeElementSize(node: HTMLElement, setSize: Dispatch<SetStateAction<ObservedSize | null>>, dockFit: boolean) {
   const update = ({ width, height }: ElementSize) => {
-    setSize(prev => prev && prev.width === width && prev.height === height ? prev : { width, height });
+    setSize(prev => prev && prev.node === node && prev.width === width && prev.height === height ? prev : { node, width, height });
   };
   if (typeof ResizeObserver === 'undefined') {
     update(node.getBoundingClientRect());
@@ -51,7 +55,7 @@ function observeElementSize(node: HTMLElement, setSize: Dispatch<SetStateAction<
 }
 
 /** A chart fill host is measured in content-box px, just like ResizeObserver. Resolved CSS width/height are untransformed and preserve
- * fractional px. Zero while detached or hidden: the element has no box to size a chart from. */
+ * fractional px. Null when there is no box to size a chart from. */
 function contentBox(node: HTMLElement): ElementSize | null {
   const style = getComputedStyle(node);
   const rect = node.getBoundingClientRect();
@@ -60,4 +64,10 @@ function contentBox(node: HTMLElement): ElementSize | null {
   const width = (Number.parseFloat(style.width) || rect.width) - (subtract ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth) : 0);
   const height = (Number.parseFloat(style.height) || rect.height) - (subtract ? px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth) : 0);
   return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/** A hidden or detached element can still resolve a CSS px size; its rect is empty. */
+function isShown(node: HTMLElement): boolean {
+  const { width, height } = node.getBoundingClientRect();
+  return width > 0 && height > 0;
 }
