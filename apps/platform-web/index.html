@@ -7,12 +7,14 @@
     <style>
       /* First paint: the app frame's fixed parts until React's first render replaces #root's content. The build fills in the token values. */
       body { margin: 0; }
-      .boot { display: flex; height: 100vh; background: token(surface-canvas); color: token(text-muted); font: 12px/1.5 system-ui, sans-serif; }
+      .boot { display: flex; height: 100vh; background: token(surface-canvas); color: token(text-secondary); font: token(text-body)/token(leading-normal) token(font-sans); -webkit-font-smoothing: antialiased; }
       .boot-rail { width: token(rail-width); box-sizing: border-box; background: token(surface-sidebar); border-right: 1px solid token(border-chrome); }
       .boot-main { flex: 1; }
       .boot-head { height: token(topbar-height); box-sizing: border-box; border-bottom: 1px solid token(border-chrome); }
       .boot p { margin: 16px; }
-      .boot a { text-decoration: underline; }
+      .boot a { color: token(text-link); text-decoration: none; }
+      .boot a:hover { text-decoration: underline; }
+      .boot a:focus-visible { outline: 2px solid token(focus-ring); outline-offset: 2px; }
       /* If the app's files never arrive, nothing can run to say so: the advice is here from the start and shows after 15 s. Its inline delay outranks the reduced-motion reset. */
       .boot-late { visibility: hidden; animation: boot-late 0s 15s forwards; }
       @keyframes boot-late { to { visibility: visible; } }
