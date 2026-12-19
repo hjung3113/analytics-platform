@@ -330,6 +330,35 @@ it('keeps a preview’s controlled sort and filters while clamping locally and s
   })));
 });
 
+it('drops a preview page clamp when the page size or filter key changes', async () => {
+  const load = vi.fn<TableLoadPage<Row>>(async query => ok('preview-page-', query.page, 1));
+  const adapter = testAdapter({ session: () => session });
+  const onChange = vi.fn();
+  const fixture = (pageSize: number, filterKey: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PanelPreviewContext.Provider value>
+      <PlatformDataTable title="Preview" ariaLabel="preview" columns={columns} getRowId={row => row.id}
+        preferenceKey="preview" loadPage={load} pageSize={pageSize} filterKey={filterKey}
+        urlState={{ page: 7, sorting: [], onChange }} />
+    </PanelPreviewContext.Provider>
+  </PlatformProvider></I18nProvider>;
+  const view = render(fixture(100, 'original'));
+  await screen.findByText('preview-page-0');
+  const pages = () => load.mock.calls.map(([query]) => query.page);
+  expect(pages()).toEqual([6, 0]);
+
+  load.mockClear();
+  view.rerender(fixture(10, 'original'));
+  await waitFor(() => expect(pages().at(-1)).toBe(0));
+  expect.soft(pages()).toEqual([6, 0]);
+
+  load.mockClear();
+  load.mockImplementation(async query => ok('new-page-', query.page, 100));
+  view.rerender(fixture(10, 'new filter'));
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  expect(pages()).toEqual([6]);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it.each(['publish', 'prune'])('keeps preview pages from changing the normal cache (%s)', async operation => {
   const adapter = testAdapter({ session: () => session });
   const current = vi.fn<TableLoadPage<Row>>(async () => ok('live', 1));

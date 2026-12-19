@@ -741,6 +741,54 @@ it.each(['compact', 'live'])('keeps recovery on the diagonal across a second row
   expect(recoverB).toHaveBeenCalledOnce();
 });
 
+it.each(['blank list space', 'search', 'pointer cancel', 'unmount'])('cancels a deferred highlight on %s', async exit => {
+  const user = userEvent.setup();
+  const label = (value: string) => ({ ko: value, en: value });
+  const category = { id: 'panels', title: label('Panels') };
+  const items = ['A', 'B'].map(id => ({ id, title: label(id), category, disabledReason: label('Unavailable') }));
+  const view = render(<I18nProvider><PanelAddMenu items={items} onAdd={vi.fn()}
+    reasonAction={item => ({ label: label(`Recover ${item.id}`), onSelect: vi.fn() })} /></I18nProvider>);
+  await user.click(screen.getByRole('button', { name: '패널 추가' }));
+  const a = screen.getByRole('option', { name: 'A' });
+  const b = screen.getByRole('option', { name: 'B' });
+  const move = (target: HTMLElement, clientX: number, clientY: number) => {
+    fireEvent(target, new MouseEvent('pointermove', { bubbles: true, clientX, clientY }));
+  };
+  move(a, 70, 110);
+  const bounds = vi.spyOn(screen.getByRole('button', { name: 'Recover A' }), 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(200, 20, 100, 30));
+  vi.useFakeTimers();
+  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  const cancel = vi.spyOn(globalThis, 'clearTimeout');
+  try {
+    fireEvent(a, new MouseEvent('pointerout', { bubbles: true, relatedTarget: b, clientX: 130, clientY: 76 }));
+    fireEvent(b, new MouseEvent('pointerover', { bubbles: true, relatedTarget: a, clientX: 130, clientY: 76 }));
+    move(b, 130, 76);
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    const timerIndex = schedule.mock.calls.findIndex(([, delay]) => delay === 100);
+    expect(timerIndex).toBeGreaterThanOrEqual(0);
+    if (exit === 'unmount') {
+      view.unmount();
+      expect(cancel).toHaveBeenCalledWith(schedule.mock.results[timerIndex]!.value);
+      return;
+    }
+    if (exit === 'pointer cancel') fireEvent.pointerCancel(b);
+    else {
+      const target = screen.getByRole(exit === 'search' ? 'combobox' : 'listbox');
+      fireEvent(b, new MouseEvent('pointerout', { bubbles: true, relatedTarget: target }));
+      move(target, 150, 70);
+    }
+    act(() => vi.advanceTimersByTime(100));
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    expect(b).toHaveAttribute('aria-selected', 'false');
+  } finally {
+    bounds.mockRestore();
+    schedule.mockRestore();
+    cancel.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('runs recovery in an uncategorized preview-only popover', async () => {
   const user = userEvent.setup();
   const recover = vi.fn();

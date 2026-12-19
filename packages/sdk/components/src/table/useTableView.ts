@@ -8,8 +8,8 @@ type ViewPatch = { page?: number; sorting?: PageSort[]; filters?: ColumnFilter[]
 export type TableViewChange = (patch: ViewPatch, reason: Parameters<TableUrlState['onChange']>[1]) => void;
 
 /** A controlled preview follows the caller's inputs and keeps automatic view changes to itself. */
-export function usePreviewTableUrlState(urlState: TableUrlState | undefined, preview: boolean): TableUrlState | undefined {
-  const seed = preview && urlState ? JSON.stringify([urlState.page, urlState.sorting, urlState.filters]) : null;
+export function usePreviewTableUrlState(urlState: TableUrlState | undefined, resultKey: readonly unknown[] | null): TableUrlState | undefined {
+  const seed = resultKey && urlState ? JSON.stringify([resultKey, urlState.page, urlState.sorting, urlState.filters]) : null;
   const [local, setLocal] = useState<{ seed: string; view: Parameters<TableUrlState['onChange']>[0] } | null>(null);
   if (local && local.seed !== seed) setLocal(null);
   if (seed === null || !urlState) return urlState;

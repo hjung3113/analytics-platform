@@ -1,12 +1,44 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { useColumnPreferences } from '../useColumnPreferences';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
 let userId = 'alice';
 vi.mock('@ap/kernel', async original => ({ ...await original<typeof import('@ap/kernel')>(), usePlatformOptional: () => ({ session: { user: { id: userId } } }) }));
 beforeEach(() => { userId = 'alice'; vi.stubGlobal('localStorage', memoryStorage()); vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('browser columns: migration and account ownership', () => {
+  it('leaves a legacy key untouched in a preview and migrates it in the ordinary table', () => {
+    const legacy = JSON.stringify({ sizing: { a: 135 } });
+    const scoped = 'platform:columns:v1:alice:table';
+    localStorage.setItem('table', legacy);
+    const preview = renderHook(() => useColumnPreferences('table'), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(PanelPreviewContext.Provider, { value: true }, children),
+    });
+    preview.unmount();
+    expect(localStorage.getItem('table')).toBe(legacy);
+    expect(localStorage.getItem(scoped)).toBeNull();
+
+    const table = renderHook(() => useColumnPreferences('table'));
+    expect(table.result.current.preferences.sizing).toEqual({ a: 135 });
+    expect(localStorage.getItem('table')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(scoped)!).sizing).toEqual({ a: 135 });
+  });
+
+  it('uses owned preferences in a preview without persisting column edits', () => {
+    const scoped = 'platform:columns:v1:alice:table';
+    const stored = JSON.stringify({ sizing: { a: 135 } });
+    localStorage.setItem(scoped, stored);
+    const preview = renderHook(() => useColumnPreferences('table'), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(PanelPreviewContext.Provider, { value: true }, children),
+    });
+    expect(preview.result.current.preferences.sizing).toEqual({ a: 135 });
+    act(() => preview.result.current.onColumnSizingChange({ a: 175 }));
+    preview.unmount();
+    expect(localStorage.getItem(scoped)).toBe(stored);
+  });
+
   it('migrates once, sanitizes columns, and deletes the legacy key', () => {
     localStorage.setItem('table', JSON.stringify({ visibility: { a: false }, sizing: { a: 130 }, order: ['a'] }));
     const { result, unmount } = renderHook(() => useColumnPreferences('table'));

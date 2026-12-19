@@ -34,7 +34,7 @@ import { groupedOrder, groupedPins } from './columnOrder';
 import { useColumnPreferences } from './useColumnPreferences';
 import { usePagedRows } from './usePagedRows';
 import { usePreviewTableUrlState, useTableSortAndFilters, useTableView } from './useTableView';
-import { useTableContextState } from './useTableContextState';
+import { useTableContextKey, useTableContextState } from './useTableContextState';
 import { useRowsSource } from './useRowsSource';
 import { useColumnFilters } from './columnFilters';
 import { resolveFilterFields, type ExactTextFilterChoices, type InstantEntry, type TableFilterField } from './filterFields';
@@ -402,21 +402,23 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = !preview && outputColumns.length > 0;
   const grid = !preview && (!!p.onSelectCell || hasOutputs);
-  const urlState = usePreviewTableUrlState(p.urlState, preview);
+  // #556d: one group column (a groupable column of this table), collapse state keyed by group key. A group change returns to page 1 and
+  // expands every group; the selection is kept (it is by row id, and sorting/grouping do not change the result set).
+  const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
+  const [groupChoice, setGroupChoice] = useState('');
+  const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
+  const contextKey = useTableContextKey(p.filterKey ?? '');
+  const previewResultKey = preview ? [contextKey, pageSize, groupBy, dataVersion, source.pageSource.kind, source.filtersIgnored] : null;
+  const urlState = usePreviewTableUrlState(p.urlState, previewResultKey);
   const sortAndFilters = useTableSortAndFilters(urlState, { filtersIgnored: source.filtersIgnored });
   const { sorting: activeSorting, effectiveFilters } = sortAndFilters;
-  const tableContext = useTableContextState({ filterKey: p.filterKey ?? '', filters: effectiveFilters, grid });
+  const tableContext = useTableContextState({ contextKey, filters: effectiveFilters, grid });
   const view = useTableView(urlState, { sortAndFilters, ownPage: tableContext.page, setPage: tableContext.setPage, viewport });
   const { page: effectivePage } = view;
   const { collapsed, setCollapsed, selectionFocus, setSelectionFocus } = tableContext;
   const declaredFilterFields = useMemo(() => resolveFilterFields(p.columns, p.filterFields, lang), [p.columns, p.filterFields, lang]);
   const columnFilters = useColumnFilters(view, declaredFilterFields);
   const droppedNote = useDroppedNote(declaredFilterFields, columnFilters.filters, columnFilters.apply);
-  // #556d: one group column (a groupable column of this table), collapse state keyed by group key. A group change returns to page 1 and
-  // expands every group; the selection is kept (it is by row id, and sorting/grouping do not change the result set).
-  const groupColumns = useMemo(() => p.columns.filter(c => c.groupable), [p.columns]);
-  const [groupChoice, setGroupChoice] = useState('');
-  const groupBy = groupColumns.some(c => c.id === groupChoice) ? groupChoice : null;
   const pageResult = usePagedRows<T>({
     source: source.pageSource, contextIdentity: tableContext.contextIdentity, view, pageSize, groupBy, dataVersion, cacheKey: preview ? undefined : p.cacheKey,
   });

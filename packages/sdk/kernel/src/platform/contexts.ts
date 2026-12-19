@@ -5,7 +5,7 @@ import type { PageFocus, createPageNavigation } from '../context/pageNavigation'
 import type { PortCache } from '../scope/selection-port-cache';
 import type { MenuEntry } from '../registry/registry';
 import type { DraftStore } from '../query/draft-state';
-import type { QueryEngine } from '../query/query-engine';
+import type { createQueryClient, QueryEngine } from '../query/query-engine';
 import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@ap/contracts';
 import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
@@ -40,6 +40,7 @@ export type AppInternal = {
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;
+  registerIsolatedReadClient: (client: ReturnType<typeof createQueryClient>) => () => void;
   hierarchyRefresh: ReturnType<typeof createHierarchyRefresh>;
   screenSessionGeneration: string;
   currentRevision: () => number;
@@ -67,7 +68,7 @@ export type AppInternal = {
 export type UsageNavTrail = { user: string; via: MainUsageVia | null; seen: boolean; prev: string | null };
 export type AppValue = { pub: AppState; internal: AppInternal };
 
-export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal } | null>(null);
+export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
 export const MainBoundContext = createContext<MainBound | null>(null);
 export const ScreenContext = createContext<ScreenState | null>(null);

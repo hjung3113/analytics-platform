@@ -67,8 +67,11 @@ function PanelChoices({ rows, categorized, live, close }: {
   const id = useId();
   const searchList = useRef<HTMLDivElement>(null);
   const recoveryButton = useRef<HTMLButtonElement>(null);
-  const recoveryPath = useRef<{ row: string; origin: Point; last: Point; timer?: ReturnType<typeof setTimeout> } | null>(null);
-  useEffect(() => () => clearTimeout(recoveryPath.current?.timer), []);
+  const recoveryPath = useRef<{
+    row: string; origin: Point; last: Point;
+    pending?: { row: string; timer: ReturnType<typeof setTimeout> };
+  } | null>(null);
+  useLayoutEffect(() => () => clearTimeout(recoveryPath.current?.pending?.timer), []);
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const ime = useImeEnterGuard();
@@ -94,7 +97,7 @@ function PanelChoices({ rows, categorized, live, close }: {
     onClick={() => { close(); action.onSelect(); }}>{action.label}</Button>;
 
   function clearRecoveryPath() {
-    clearTimeout(recoveryPath.current?.timer);
+    clearTimeout(recoveryPath.current?.pending?.timer);
     recoveryPath.current = null;
   }
 
@@ -103,18 +106,29 @@ function PanelChoices({ rows, categorized, live, close }: {
     const path = recoveryPath.current;
     if (path && active?.id === path.row && row.id !== path.row) {
       const button = recoveryButton.current?.getBoundingClientRect();
-      if (path.timer && point.x === path.last.x && point.y === path.last.y) return;
+      if (path.pending?.row === row.id && point.x === path.last.x && point.y === path.last.y) return;
       // Delay only movement inside the triangle from the actionable row to the button. A stop promotes the crossed row.
       if (button && point.x > path.last.x && towardRecovery(path.origin, point, button)) {
-        clearTimeout(path.timer);
+        clearTimeout(path.pending?.timer);
         path.last = point;
-        path.timer = setTimeout(() => { recoveryPath.current = null; setPointed(row.id); }, 100);
+        path.pending = { row: row.id, timer: setTimeout(() => { recoveryPath.current = null; setPointed(row.id); }, 100) };
         return;
       }
     }
     clearRecoveryPath();
     if (row.previewAction) recoveryPath.current = { row: row.id, origin: point, last: point };
     setPointed(row.id);
+  }
+
+  function leaveRow(row: PanelPickerRow) {
+    const path = recoveryPath.current;
+    if (path?.pending?.row === row.id) {
+      clearTimeout(path.pending.timer);
+      // Keep the corridor origin for a diagonal that crosses another row.
+      delete path.pending;
+    } else if (!row.previewAction) {
+      setPointed(undefined);
+    }
   }
 
   function choose(row: PanelPickerRow | undefined) {
@@ -135,7 +149,8 @@ function PanelChoices({ rows, categorized, live, close }: {
     if (next) searchList.current?.ownerDocument.getElementById(optionId(next))?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  return <div className="space-y-2" onPointerLeave={clearRecoveryPath} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
+  return <div className="space-y-2" onPointerLeave={clearRecoveryPath} onPointerCancel={clearRecoveryPath}
+    onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}>
     <h2 id={id} className="font-semibold">{m('panelAddDeclared')}</h2>
     <SearchInput size="toolbar" className="w-full" placeholder={m('panelAddSearch')} clearLabel={t('clear')} value={query}
       role="combobox" aria-expanded={matches.length > 0} aria-autocomplete="list" aria-controls={`${id}-list`}
@@ -159,7 +174,7 @@ function PanelChoices({ rows, categorized, live, close }: {
               title={row.label} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1',
                 selected && 'popup-search-option-active forced-active-outline', row.drag && 'cursor-grab touch-none select-none')}
               onPointerEnter={event => pointAt(row, event)} onPointerMove={event => pointAt(row, event)}
-              onPointerLeave={() => { if (!row.previewAction && !recoveryPath.current?.timer) setPointed(undefined); }}
+              onPointerLeave={() => leaveRow(row)}
               onPointerDown={row.drag?.onPointerDown} onMouseDown={event => { event.preventDefault(); }}
               onClick={() => choose(row)}>
               <span className="mt-0.5 shrink-0 text-text-secondary"><PanelKindIcon kind={row.kind} /></span>

@@ -36,8 +36,9 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 
 ## Query lifecycle (`query/`)
 
-- Keep the query lifecycle, endpoint invalidation and Provider generation aligned with [query status §19](../../../docs/contract/components.md). A write may settle after its screen leaves; still publish the invalidation to the Provider so open reads refresh.
-- Check contracts, HTTP adapter and mock adapter when changing action request/concurrency shape. Keep query history and Condition presets scoped to their declared owners.
+- Follow [§19](../../../docs/contract/components.md) for query generations. Publish write invalidation after screen exit too.
+- Test retired preview fetches and write invalidation across live and isolated readers, including pending first reads, to catch late dispatch and stale replies.
+- Check contracts and HTTP/mock adapters for action or concurrency shape changes. Scope query history and Condition presets to their owners.
 
 ## Host entry and shared helpers
 
