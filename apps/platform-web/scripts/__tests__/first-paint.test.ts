@@ -14,11 +14,23 @@ describe('inlineFirstPaint', () => {
     expect(html).toContain('height: 50px');
   });
 
+  const color = (tokens: string) => inlineFirstPaint('<style>a{color:token(link)}</style></body>', tokens);
+
   it('follows a token that names another token down to its value', () => {
-    const tokens = '--ink: 1 2 3; --accent: var(--ink); --link: var(--accent); --lost: var(--gone);';
-    expect(inlineFirstPaint('<style>a{color:token(link)}</style></body>', tokens)).toContain('color:rgb(1 2 3)');
-    expect(() => inlineFirstPaint('<style>a{color:token(lost)}</style></body>', tokens)).toThrow('gone');
+    expect(color(':root { --ink: 1 2 3; --accent: var( --ink ); --link: var(--accent); }')).toContain('color:rgb(1 2 3)');
     expect(inlineFirstPaint(page, css)).not.toContain('var(');
+  });
+
+  it('reads only the default theme and whole token names', () => {
+    const theme = ':root[data-theme="violet"] { --ink: 9 9 9; --link: 8 8 8; }';
+    expect(color(`${theme} :root { --old--ink: 7 7 7; --ink: 1 2 3; --link: var(--ink); } ${theme}`)).toContain('color:rgb(1 2 3)');
+    expect(() => color(`${theme} :root { --old--link: 7 7 7; }`)).toThrow('token link');
+  });
+
+  it('fails the build, naming the token, when a value cannot stand without the stylesheet', () => {
+    expect(() => color(':root { --link: var(--gone); }')).toThrow('token gone');
+    expect(() => color(':root { --ink: 1 2 3; --link: var(--ink, red); }')).toThrow('token link');
+    expect(() => color(':root { --link: var(--ink); --ink: var(--link); }')).toThrow('link → ink → link');
   });
 
   it('moves the stylesheets behind the frame and keeps their order', () => {

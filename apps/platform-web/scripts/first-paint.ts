@@ -3,20 +3,33 @@ import type { Plugin } from 'vite';
 
 const TOKENS = new URL('../../../packages/sdk/ui/src/styles/tokens.css', import.meta.url);
 
-/** A token's value. One that names another token (`--text-link: var(--accent-primary)`) is followed to its end. */
-function tokenValue(name: string, css: string): string {
-  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim();
-  if (!value) throw new Error(`index.html needs the token ${name}, which tokens.css does not define`);
-  const next = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
-  return next ? tokenValue(next, css) : value;
+/** The default theme's declarations: only a bare `:root` counts, and the last one wins as in the browser. */
+function defaultTokens(css: string): Map<string, string> {
+  const tokens = new Map<string, string>();
+  for (const [, block = ''] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^|[}\s]):root\s*\{([^}]*)\}/g)) {
+    for (const [, name = '', value = ''] of block.matchAll(/(?:^|[;\s])--([\w-]+)\s*:\s*([^;]+)/g)) tokens.set(name, value.trim());
+  }
+  return tokens;
+}
+
+/** A token's value. One that only names another token (`--text-link: var(--accent-primary)`) is followed to its end. */
+function tokenValue(name: string, tokens: Map<string, string>, path: string[] = []): string {
+  if (path.includes(name)) throw new Error(`tokens.css defines a token through itself: ${[...path, name].join(' → ')}`);
+  const value = tokens.get(name);
+  if (!value) throw new Error(`index.html needs the token ${name}, which tokens.css does not define for the default theme`);
+  const next = /^var\(\s*--([\w-]+)\s*\)$/.exec(value)?.[1];
+  if (next) return tokenValue(next, tokens, [...path, name]);
+  if (value.includes('var(')) throw new Error(`index.html cannot use the token ${name}: its value ${value} needs the app's stylesheet`);
+  return value;
 }
 
 /** `token(name)` becomes the value in `tokens.css` and the stylesheet links move behind the frame. Anything missing fails the build. */
 export function inlineFirstPaint(html: string, css: string): string {
   const links: string[] = [];
+  const tokens = defaultTokens(css);
   const painted = html
     .replace(/token\(([\w-]+)\)/g, (_, name: string) => {
-      const value = tokenValue(name, css);
+      const value = tokenValue(name, tokens);
       return /^\d+ \d+ \d+$/.test(value) ? `rgb(${value})` : value;
     })
     .replace(/\s*<link rel="stylesheet"[^>]*>/g, link => { links.push(link.trim()); return ''; });
