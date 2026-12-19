@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rollup } from 'vite';
-import { findStartOffenders, START_BUDGET_GZIP_KB, startGraph, startGraphGuard } from './start-graph.ts';
+import { findStartOffenders, START_BUDGET_GZIP_KB, startGraph, startGraphGuard } from '../start-graph.ts';
 
 const HTML = 'index.html';
 const html = (src: string) => `<!doctype html><html><head><script type="module" crossorigin src="/${src}"></script></head><body></body></html>`;
