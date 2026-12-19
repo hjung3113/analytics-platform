@@ -1291,7 +1291,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     render(addingPickerPage(category));
     const user = userEvent.setup();
     await user.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     const added = await screen.findByRole('tab', { name: '수신 패널' });
     expect(added).toHaveAttribute('data-tab-panel-id', 'receiver-copy');
     expect(screen.getByRole('img', { name: /Adding chart/ })).toBeVisible();
@@ -1309,15 +1309,15 @@ describe('Categorized panel picker from a selection (#2744)', () => {
   it.each(entries)('labels the input and lists only compatible panels from %s', async entry => {
     const { user, onAdd } = await mountPicker(entry);
     expect(picker().getByText('입력: equipmentId a')).toBeVisible();
-    const column = picker().getByRole('toolbar', { name: /^기타/ });
-    expect(within(column).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['수신 패널', '둘째 수신 패널']);
+    const column = picker().getByRole('group', { name: /^기타/ });
+    expect(within(column).getAllByRole('option').map(option => option.getAttribute('aria-label'))).toEqual(['수신 패널', '둘째 수신 패널']);
     expect(picker().queryByText('종류로 만들기')).toBeNull();
     expect(picker().queryByRole('checkbox', { name: '추가하면 고정' })).toBeNull();
-    expect(picker().getByRole('searchbox')).toHaveFocus();
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
-    const unavailable = within(column).getByRole('button', { name: '둘째 수신 패널' });
-    expect(unavailable).toHaveFocus();
-    expect(unavailable).toHaveTextContent('사용할 수 없음');
+    expect(picker().getByRole('combobox')).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    const unavailable = within(column).getByRole('option', { name: '둘째 수신 패널' });
+    expect(unavailable).toHaveAttribute('aria-selected', 'true');
+    expect(unavailable).toHaveTextContent(disabledReason);
     expect(unavailable).toHaveAccessibleDescription(expect.stringContaining(disabledReason));
     expect(within(picker().getByRole('complementary')).getByText(disabledReason)).toBeVisible();
     expect(onAdd).not.toHaveBeenCalled();
@@ -1325,15 +1325,15 @@ describe('Categorized panel picker from a selection (#2744)', () => {
 
   it.each(entries)('adds from %s with the exact selection draft', async entry => {
     const { user, onAdd, opener } = await mountPicker(entry, true, true);
-    const column = within(picker().getByRole('toolbar', { name: /^기타/ }));
-    await user.click(column.getByRole('button', { name: '수신 패널 · 붙잡기' }));
+    const column = within(picker().getByRole('group', { name: /^기타/ }));
+    await user.click(column.getByRole('option', { name: '수신 패널 · 붙잡기' }));
     expect(onAdd).toHaveBeenCalledExactlyOnceWith({ source: 'home/receiver', inputs: { equipment: { shape: 'set', values: ['a'] } }, mode: 'hold' });
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it.each([...entries, 'folded chip'] as const)('returns focus to the %s opener on Escape', async entry => {
     const { user, opener } = await mountPicker(entry);
-    expect(picker().getByRole('searchbox')).toHaveFocus();
+    expect(picker().getByRole('combobox')).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '새 패널' })).toBeNull();
     await waitFor(() => expect(opener).toHaveFocus());
@@ -1411,7 +1411,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     const opener = entry === 'chart' ? within(nextRow()).getByRole('button', { name: '새 패널' }) : chipOpener();
     if (entry === 'chart') await user.click(opener);
     else await openChipPicker();
-    expect(picker().getByRole('searchbox')).toHaveFocus();
+    expect(picker().getByRole('combobox')).toHaveFocus();
     act(changeScope);
     expect(search().get('scopeId')).toBe('FDRY');
     expect(opener).not.toBeInTheDocument();
@@ -1440,9 +1440,9 @@ describe('Categorized panel picker from a selection (#2744)', () => {
       await user.click(chipOpener());
       expect(subscribe).toHaveBeenCalledWith({ ...setOutput, panelId: 'labeled-bars' });
       await user.click(screen.getByRole('menuitem', { name: '새 패널' }));
-      expect(picker().getByRole('button', { name: '수신 패널' })).toBeVisible();
+      expect(picker().getByRole('option', { name: '수신 패널' })).toBeVisible();
       renameReceiver('바뀐 수신 패널');
-      expect(picker().getByRole('button', { name: '바뀐 수신 패널' })).toBeVisible();
+      expect(picker().getByRole('option', { name: '바뀐 수신 패널' })).toBeVisible();
       await user.keyboard('{Escape}');
       subscribe.mockClear();
       renameReceiver('닫힌 뒤 바뀐 수신 패널');
@@ -1459,12 +1459,12 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     const { user, onAdd, openChipPicker } = await mountRoundOne({ selected });
     await user.click(within(nextRow()).getByRole('button', { name: '새 패널' }));
     expect(picker().getByText(`입력: ${label}`)).toBeVisible();
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     const draft = { source: 'home/receiver', inputs: { [key]: selected } };
     expect(onAdd).toHaveBeenCalledExactlyOnceWith(draft);
     await openChipPicker();
     expect(picker().getByText(`입력: ${label}`)).toBeVisible();
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     expect(onAdd.mock.calls).toEqual([[draft], [draft]]);
   });
 });

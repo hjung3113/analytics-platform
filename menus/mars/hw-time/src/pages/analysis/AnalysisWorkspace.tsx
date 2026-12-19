@@ -1276,6 +1276,79 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     },
   })) : [];
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
+  const renderCatalogPanel = (item: (typeof catalog)[number], id: string, {
+    markSelection, markKey, retainPanel, heldTable, secondTable = false, tableIndex = -1, preview = false,
+  }: {
+    markSelection?: AnalysisChartProps['markSelection']; markKey?: ReturnType<typeof catalogMarkKey>; retainPanel?: () => void;
+    heldTable?: PanelInstance; secondTable?: boolean; tableIndex?: number; preview?: boolean;
+  } = {}) => {
+    const panel = item.id;
+    if (item.requirement) {
+      const fact = unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
+      return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice
+        next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
+    }
+    switch (panel) {
+      case 'distribution': {
+        const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
+        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
+          equipment={!!equipment} color={color} query={!distributionLinked && equipment ? detachedQuery : motionQuery}
+          onOpen={openEquipment} fallback={<>
+            {(!motionLink || distributionTarget !== target) && selectionNote('conditions')}
+            <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
+          </>} />;
+      }
+      case 'heatmap': {
+        const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
+        const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
+        const query = input.moduleType ? queries[input.moduleType] : undefined;
+        return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} markSelection={markSelection} />
+          : <PanelNotice title={tx(P.noTypeData)} />;
+      }
+      case 'trend': {
+        const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
+        return trendTarget ? <RunQueryPanel
+          kind={panel} target={trendTarget} filter={filter} date={display.date}
+          trendSlot={preview ? undefined : id} equipmentSelectionInstanceId={step === 4 && !preview ? id : undefined}
+          sharedTrendQuery={resolved && id === 'trend' ? trendQuery : undefined}
+          defaultOverlay={linked}
+          motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
+      }
+      case 'scatter': {
+        const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
+        const target = panelRunTarget(panel, input);
+        return target ? <RunQueryPanel kind={panel} target={target} filter={filter} verdict={input.verdict} date={input.date} markSelection={markSelection} /> : <PanelNotice title={tx(P.noTarget)} />;
+      }
+      case 'motionTable': {
+        const input = projectQueryInputs(panelDeclarations.motionTable, panelContext);
+        return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} onMotion={changeMotion} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
+      }
+      case 'moduleMotions': {
+        const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
+        const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
+        if (preview) return <Bars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions />;
+        return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions
+          markTarget={frameTarget(id)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === id ? sourceId : undefined} />;
+      }
+      case 'table': {
+        if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} onDrill={drillFromTable} />;
+        const selection = preview ? tableSelection(readTableSelection(), tableSource) : followingTables[tableIndex]?.selection;
+        return selection ? <WorkspaceTable selection={selection} local={preview || secondTable} onDrill={drillFromTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
+      }
+      case 'donut': {
+        const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
+        return matricesView(queries, data.required, <VerdictDonut matrices={data.matrices} filter={filter} verdict={verdict}
+          markSelection={markSelection} onVerdictChange={markKey
+            ? next => setPage({ verdict: next, [markKey]: null, [DISTRIBUTION_LINK_KEY]: null }, { onWritten: retainPanel }) : undefined} />);
+      }
+      case 'pareto': {
+        const data = matrixData(projectQueryInputs(panelDeclarations.pareto, panelContext));
+        return matricesView(queries, data.required, <ParetoPanel matrices={data.matrices} filter={filter} markSelection={markSelection} />);
+      }
+      case 'equipmentDays': return renderEquipmentDays(markSelection);
+      case 'boundHistory': return <BoundHistoryPanel input={endpointInput(panel)} />;
+    }
+  };
   const panels: PanelWorkspacePanel[] = [
     { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
     ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <>{selectionNote('summary')}<Bars {...barInputs} depth={(step - 1) as Step} previous /></> }] : []),
@@ -1366,72 +1439,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const heldTable = panel === 'table' && instance && holdsSelection(instance) ? instance : undefined;
       const secondTable = tables.local(id);
       const tableIndex = followingTables.findIndex(table => table.id === id);
-      const renderPanel = (panel: CatalogId) => {
-        if (item.requirement) {
-          const fact = unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
-          return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice
-            next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
-        }
-        switch (panel) {
-          case 'distribution': {
-            const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
-            return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined}
-              equipment={!!equipment} color={color} query={!distributionLinked && equipment ? detachedQuery : motionQuery}
-              onOpen={openEquipment} fallback={<>
-                {(!motionLink || distributionTarget !== target) && selectionNote('conditions')}
-                <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
-              </>} />;
-          }
-          case 'heatmap': {
-            const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
-            const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
-            const query = input.moduleType ? queries[input.moduleType] : undefined;
-            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} markSelection={markSelection} />
-              : <PanelNotice title={tx(P.noTypeData)} />;
-          }
-          case 'trend': {
-            const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
-            return trendTarget ? <RunQueryPanel
-              kind={panel} target={trendTarget} filter={filter} date={display.date}
-              trendSlot={id} equipmentSelectionInstanceId={step === 4 ? id : undefined}
-              sharedTrendQuery={resolved && id === 'trend' ? trendQuery : undefined}
-              defaultOverlay={linked}
-              motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
-          }
-          case 'scatter': {
-            const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
-            const target = panelRunTarget(panel, input);
-            return target ? <RunQueryPanel kind={panel} target={target} filter={filter} verdict={input.verdict} date={input.date} markSelection={markSelection} /> : <PanelNotice title={tx(P.noTarget)} />;
-          }
-          case 'motionTable': {
-            const input = projectQueryInputs(panelDeclarations.motionTable, panelContext);
-            return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} onMotion={changeMotion} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
-          }
-          case 'moduleMotions': {
-            const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
-            const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
-            return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions
-              markTarget={frameTarget(id)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === id ? sourceId : undefined} />;
-          }
-          case 'table': {
-            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} onDrill={drillFromTable} />;
-            const selection = followingTables[tableIndex]?.selection;
-            return selection ? <WorkspaceTable selection={selection} local={secondTable} onDrill={drillFromTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
-          }
-          case 'donut': {
-            const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
-            return matricesView(queries, data.required, <VerdictDonut matrices={data.matrices} filter={filter} verdict={verdict}
-              markSelection={markSelection} onVerdictChange={markKey
-                ? next => setPage({ verdict: next, [markKey]: null, [DISTRIBUTION_LINK_KEY]: null }, { onWritten: retainPanel }) : undefined} />);
-          }
-          case 'pareto': {
-            const data = matrixData(projectQueryInputs(panelDeclarations.pareto, panelContext));
-            return matricesView(queries, data.required, <ParetoPanel matrices={data.matrices} filter={filter} markSelection={markSelection} />);
-          }
-          case 'equipmentDays': return renderEquipmentDays(markSelection);
-          case 'boundHistory': return <BoundHistoryPanel input={endpointInput(panel)} />;
-        }
-      };
       // A held table is named apart from the following one; two of one mode are numbered (R C5).
       const both = (message: Text, text: Text): Text => ({ ko: formatText(message, 'ko', { panel: text.ko }), en: formatText(message, 'en', { panel: text.en }) });
       const base = heldTable ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item.title) : item.title;
@@ -1466,7 +1473,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           const tableReason = heldTable ? 'held' : selection && filteredEquipment(selection) ? 'sourceRange' : 'conditions';
           return <>{panel === 'table' && selectionNote(tableReason)}
             {panel === 'distribution' && item.requirement && selectionNote('conditions')}
-            {withRecipe(id, panel, renderPanel(panel), { canPin })}</>;
+            {withRecipe(id, panel, renderCatalogPanel(item, id, { markSelection, markKey, retainPanel, heldTable, secondTable, tableIndex }), { canPin })}</>;
         } };
     }),
   ];
@@ -1650,12 +1657,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
         toolbarActions={<>
           {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
           <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
-          <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
-          const next = toolbarRequirements.get(item.id as CatalogId);
-          return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
-        }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
-          chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
-          onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
+          <PanelAddMenu items={toolbarCatalog} preview={item => {
+            const declared = toolbarCatalog.find(panel => panel.id === item.id);
+            return declared && renderCatalogPanel(declared, declared.id, { preview: true });
+          }} reasonAction={item => {
+            const next = toolbarRequirements.get(item.id as CatalogId);
+            return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
+          }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
+            chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
+            onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
         </>}
         analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
           // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).

@@ -157,6 +157,7 @@
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `outputs`
 - **P11** 쓸 수 없는 패널은 이유를 보인다: 히트맵은 Module 타입, Motion 표는 Module, 회차 패널은 Module과 Motion(또는 추세 대상), Module별 Motion 막대는 4단계가 필요하다.
   - 이유: 패널 추가 목록에서 왜 비활성인지 알아야 다음 동작을 고른다([ADR-0165](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)).
+  - «패널 추가»는 조회 조건으로 실제 패널을 미리 보여 준다. 원본 표는 미리보기 안에서 첫 페이지부터 읽고 주소의 페이지 번호를 바꾸지 않는다. 사용할 수 없는 패널은 행에 전체 사유를 표시하고, 선택을 이어 갈 수 있으면 오른쪽에서 계층으로 이동한다(#4380, 소유자 B안 2026-12-19).
   - 제안: 역채움, `availability`·`disabledReason`
 - **P12** 거르기 체크는 반복·숨김 page 키 `module`·`motion`에 고른 값을 적는다. 키가 없으면 전부, `~none` 하나는 명시적 빈 선택이다.
   - 이유: 긴 체크 목록을 주소창에 보이지 않되 공유 링크·저장된 뷰는 싣는다(#2336).
@@ -164,7 +165,7 @@
 - **P13** 추세 패널을 Configuration에 빌려준다. 받는 쪽은 Context와 Module·Motion 값을 묶고, 추세의 날짜 범위 출력(`trendRange`)은 받는 화면의 page 키에만 쓴다.
   - 이유: 설정 변경일과 동작시간 변화를 한 화면에서 맞춰 본다(#2763).
   - 제안: [ADR-0176](../../../../docs/adr/0176-user-analysis-menu-one-definition-two-homes.md) 빌린 패널의 출력, `menus/mars/configuration/src/index.ts` `lentPanels`
-- **P14** «종류로 만들기»에 지표 둘(Module 평균, Motion 평균, 재집계 없음), 기준 하나(설비), 시간 축 하루를 낸다. Module·Motion 기준은 내지 않는다.
+- **P14** 접혀 있는 «종류로 만들기»를 펼치면 지표 둘(Module 평균, Motion 평균, 재집계 없음), 기준 하나(설비), 시간 축 하루를 낸다. Module·Motion 기준은 내지 않는다.
   - 이유: 서버가 설비를 넘는 Module별 값과 Motion별 일별 값을 내지 않아 그릴 수 없다.
   - 제안: #2761, `menus/mars/hw-time/src/chartFields.ts`
 - **P15** 패널을 더하면 고정(기본 켬)하고, 고정 집합은 반복·숨김 page 키 `pins`에 싣는다.

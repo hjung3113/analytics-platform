@@ -168,9 +168,8 @@ function ChoiceRows({ choices }: { choices: readonly Choice[] }) {
 export function SelectionPanelPicker({ action, close, onCloseAutoFocus, id }: {
   action: SelectionPanelAction; close: () => void; onCloseAutoFocus?: (event: Event) => void; id?: string;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
   const rows = action.choices.map(({ previewDescription, ...choice }) => ({
-    ...choice, description: previewDescription, status: choice.reason === undefined ? undefined : m('panelAddUnavailable'),
+    ...choice, description: previewDescription,
     onSelect: () => { choice.onSelect?.(); },
   }));
   return <PanelPickerContent rows={rows} categorized label={action.label} inputLabel={action.inputLabel}

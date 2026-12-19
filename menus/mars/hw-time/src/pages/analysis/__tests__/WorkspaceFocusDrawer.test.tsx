@@ -123,7 +123,7 @@ it('clears focus on close and stays closed when the removed table is added again
   await mount();
   async function addTable() {
     const picker = within(await openPanelPicker());
-    fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+    fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
     return within(await screen.findByRole('region', tablePanel));
   }
 
@@ -146,7 +146,7 @@ it('clears focus on close and stays closed when the removed table is added again
 it('keeps a table-opened detail when its table is removed and closes it only on close', async () => {
   await mount();
   async function addTable() {
-    fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '원본 표' }));
+    fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '원본 표' }));
     return within(await screen.findByRole('region', tablePanel));
   }
 
@@ -172,7 +172,7 @@ it('keeps a table-opened detail when its table is removed and closes it only on 
 
 it('keeps heatmap detail when another table is removed', async () => {
   await mount();
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '원본 표' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '원본 표' }));
   const table = within(await screen.findByRole('region', tablePanel));
   await openHeatmapDetail();
   await drawer('PHOTO0103');
@@ -186,7 +186,7 @@ it('keeps heatmap detail when its catalog panel is removed', async () => {
   await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', respond, {
     showDetail: true, realChart: 'hw-overview-matrix',
   });
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '설비 × Module 히트맵' }));
   await openHeatmapDetail();
   await drawer('PHOTO0103');
   expect(screen.getByRole('region', { name: 'panel heatmap' })).toBeTruthy();
@@ -323,7 +323,7 @@ it('restores valid URL focus without a click and keeps it when a table is remove
   await mount('&focus=PHOTO0103');
   expect(await within(await drawer('PHOTO0103')).findByRole('list', { name: '구성 범례' })).toBeTruthy();
 
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '원본 표' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '원본 표' }));
   const table = within(await screen.findByRole('region', tablePanel));
   fireEvent.click(table.getByRole('button', { name: 'remove table' }));
   await waitFor(() => expect(screen.queryByRole('region', tablePanel)).toBeNull());

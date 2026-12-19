@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { Inbox, TriangleAlert } from 'lucide-react';
-import { focusPageFallback, OUTCOME_OPEN_CONDITIONS, StateMessage, useFocusContextEditor } from '@ap/components';
+import { focusPageFallback, OUTCOME_OPEN_CONDITIONS, StateMessage, useFocusContextEditor, usePanelPreview } from '@ap/components';
 import { useI18n, useMessages, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { HW_TIME_PANEL_MESSAGES as P } from '../../messages';
@@ -11,6 +11,7 @@ type PanelAction = { label: Text; run: () => void; focusFallback?: boolean };
 
 function NoticeAction({ action }: { action: PanelAction }) {
   const { tx } = useI18n();
+  if (usePanelPreview()) return null;
   return <Button type="button" variant="secondary" size="sm" onClick={event => {
     if (action.focusFallback) focusPageFallback(event.currentTarget);
     action.run();
@@ -65,7 +66,8 @@ const FilterNotices = createContext<{
 } | null>(null);
 
 export function FilteredPanelNotice({ exclusions }: { exclusions: Exclusions }) {
-  const scope = useContext(FilterNotices);
+  const filterScope = useContext(FilterNotices);
+  const scope = usePanelPreview() ? null : filterScope;
   const m = useMessages(P);
   const id = useId();
   const key = exclusionKey(exclusions);

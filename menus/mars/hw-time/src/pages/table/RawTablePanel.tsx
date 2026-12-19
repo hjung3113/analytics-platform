@@ -13,6 +13,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useI18n, useMenuFetch, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import {
   LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
+  usePanelPreview,
 } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { useHwTimeFilterContext } from '../../shared/HwTimeFilterContext';
@@ -121,6 +122,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   /** The analysis workspace owns the range and writes it with the destination drill. */
   onDrill?: (id: string) => void;
 }) {
+  const preview = usePanelPreview();
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
@@ -204,7 +206,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
   }, [filter, onDrill, pageParam, responseType, setPage]);
-  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
+  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: !preview && (filter?.moduleType || responseType) ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;
   const rowCount = megRows > 0 ? (m('tablePageSubItemRowsMegRows', { length: String(dataRows.length), megRows: String(megRows) }))
@@ -226,9 +228,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
-        rowAction={(row, { compact }) => row.auxiliary ? null
+        rowAction={preview ? undefined : (row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => openRow(row.id)} />}
-        export={panelDeclarations.table.csvExport ? {
+        export={!preview && panelDeclarations.table.csvExport ? {
           rows: async (request, signal) => {
             const response = await exports.fetch(exportParams(queryDrill, { ...request, sorting: serverSorting(request.sorting) }), signal);
             return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;

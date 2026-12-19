@@ -328,7 +328,7 @@ describe('categorized chip picker open across a lane width change (#3092)', () =
     await user.keyboard('{Enter}');
     screen.getByRole('menuitem', { name: '새 패널' }).focus();
     await user.keyboard('{Enter}');
-    expect(within(picker()!).getByRole('searchbox')).toHaveFocus();
+    expect(within(picker()!).getByRole('combobox')).toHaveFocus();
     return { lane };
   }
   // Both Radix close-autofocus callbacks (the list's and the picker's) run on a timer after the unmount.

@@ -41,8 +41,8 @@ function ChipGroup({ label, choices, value, onPick }: {
 const kindMessage = { line: 'chartPanelKindLine', bar: 'chartPanelKindBar' } as const;
 const chipProblem = (problem: ChartPanelProblem | null) => problem?.code === 'incomplete' ? null : problem;
 
-export function ChartPanelPicker({ fields, granted, existingIds, onAdd }: {
-  fields: MenuChartFields; granted: ChartPermissionCheck; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
+export function ChartPanelPicker({ fields, granted, existingIds, onAdd, heading = true }: {
+  heading?: boolean; fields: MenuChartFields; granted: ChartPermissionCheck; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { tx } = useI18n();
@@ -58,8 +58,8 @@ export function ChartPanelPicker({ fields, granted, existingIds, onAdd }: {
   };
   // Judge measures on their own. A new measure can make the chosen breakdown invalid, with the reason on that breakdown.
   const breakdownMeasure = draft && !detail({ kind: draft.kind, measure: draft.measure }) ? draft.measure : undefined;
-  return <section className="border-t border-border-subtle pt-3">
-    <div className="mb-3 font-semibold">{m('chartPanelCreate')}</div>
+  return <section className={heading ? "border-t border-border-subtle pt-3" : "pt-2"}>
+    {heading && <div className="mb-3 font-semibold">{m('chartPanelCreate')}</div>}
     <div className="grid grid-cols-[minmax(0,1fr)_repeat(2,minmax(0,2.1fr))] gap-3">
       <ChipGroup label={m('chartPanelKind')} value={draft?.kind ?? ''} choices={kinds.map(kind => ({ id: kind, label: m(kindMessage[kind]) }))}
         onPick={id => { const kind = kinds.find(choice => choice === id); if (kind) setDraft({ ...draft, kind }); }} />

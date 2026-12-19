@@ -1,6 +1,6 @@
 import { SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
+import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, usePanelPreview, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
 import type { ColumnFilter } from '@ap/contracts';
 import { parseAnalysisSelection, useAnalysisSelectionOutput, useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
@@ -101,7 +101,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       scatter: shapeRunScatter({ points: sampled.rows, bounds: data.bounds }, settings, motions, lang),
       trend: shapeRunTrend(daily.rows, settings, motions, lang) };
   }, [data, fields, filters, lang, motions, settings]);
-  const linkStore = motionLink?.store;
+  const preview = usePanelPreview();
+  const linkStore = preview ? undefined : motionLink?.store;
   useLayoutEffect(() => {
     if (!linkStore || selectionDisabled) return;
     const current = projected.trend;
@@ -194,7 +195,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   </div>;
   return <section aria-label={m('runs', { module: moduleId, motion: motionId })} data-testid={`hw-overview-${kind}`} className="flex h-full min-h-0 flex-col">
     <p className="sr-only">{contextNote}</p>
-    {!joinTrendHeader && !splitTrend && panelHeader}
+    {!preview && !joinTrendHeader && !splitTrend && panelHeader}
     {kind === 'scatter' && <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col"><AnalysisChart legendPlacement="bottom" toolsReveal="always" legendCaption={contextNote} description={contextNote} chartId="hw-overview-runs-scatter" emptyContent={emptyContent} title={m('distribution')} spec={scatter} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={selectionDisabled && markSelection ? { keys: [], onChange: () => {} } : markSelection} /></div>
       </div>}

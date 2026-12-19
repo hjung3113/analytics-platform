@@ -63,6 +63,7 @@ import { FrameTable } from './FrameTable';
 import { useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
+import { usePanelPreview } from '../workspace/panelPreview';
 import { compareRangeTimes, useFrameOutputSuspended, useFrameSelectionOutput } from './useFrameSelectionOutput';
 
 export type ChartSeries = {
@@ -387,7 +388,8 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const { setGlobal, toast, global, route, url } = platform;
   const features = route?.menu.features;
   const analyticsAllowed = platform.can('analytics:view');
-  const output = p.analysisSelectionOutput;
+  const previewMode = usePanelPreview();
+  const output = previewMode ? undefined : p.analysisSelectionOutput;
   const instanceOutput = useChartInstanceSelectionOutput(output?.key, output?.instanceId);
   const declaration = instanceOutput === undefined ? route?.menu.panels?.find(panel => panel.id === output?.panelId)
     ?.outputs.find(item => item.key === output?.key)?.selection : undefined;
@@ -401,7 +403,7 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
   const next = drill.levels[drill.depth];
   const pointTarget = p.nextAnalysisPointDrill;
   const outputLevel = !instanceOutput && declaration?.shape === 'set' ? declaration.drillLevel : undefined;
-  const canChooseBasis = !p.zoomOnly && route && platform.canOpen(route.menu.id) && !drill.invalid && next &&
+  const canChooseBasis = !previewMode && !p.zoomOnly && route && platform.canOpen(route.menu.id) && !drill.invalid && next &&
     (pointTarget?.level ?? outputLevel) === next.key;
   const basisDrill: ChartBasisDrill | undefined = canChooseBasis && route.menu.drill?.levels[drill.depth]?.bases?.length ? {
     choices: value => {
@@ -414,7 +416,7 @@ function PlatformFrame<P, T>({ platform, ...p }: AnalysisChartFrameProps<P, T> &
       drill.enter(next.key, value, { ...pointTarget?.options?.(value), basis });
     },
   } : undefined;
-  const canAnnotate = !p.zoomOnly && !!features?.annotate && analyticsAllowed;
+  const canAnnotate = !previewMode && !p.zoomOnly && !!features?.annotate && analyticsAllowed;
   const contextKey = JSON.stringify([platform.user?.id, platform.revision, analyticsAllowed, global]);
   const editor = useAnnotationEditor({ contextKey, chartId: p.chartId, scopeId: global.scopeId, canAnnotate, axisKind: p.xType ?? 'time', ...(p.xType !== 'category' ? { from: global.from, to: global.to } : {}) });
   const host: FrameHost = {
@@ -468,13 +470,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const priorResult = queryPanel === 'prior';
   const panel = useInWorkspacePanel();
   const zoomOnly = p.zoomOnly === true;
-  const chrome = (zoomOnly ? 'standard' : p.chrome) ?? (panel ? 'standard' : 'full');
+  const previewMode = usePanelPreview();
+  const chrome = (zoomOnly ? 'standard' : p.chrome) ?? (panel || previewMode ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
   const titleId = useId();
   const gestureDescriptionId = useId();
   const rangeLockReasonId = useId();
-  const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId);
-  const docked = Boolean(dockHead?.toolbar);
+  const { targets: dockHead, stripWidth, layoutActions: dockLayoutActions, setMaximize: setDockMaximize } = useDockChartHead(titleId, { mounted: !previewMode });
+  const docked = !previewMode && Boolean(dockHead?.toolbar);
   const compactTools = docked || compactChrome;
   const dockPaneEngaged = useContext(DockChartPaneEngaged);
   const { contextKey } = host;
@@ -1481,7 +1484,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
   return <section role="region" aria-labelledby={titleId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-min' : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
-      {dockHead?.toolbar ? <>
+      {previewMode ? <h3 id={titleId} className="sr-only">{p.title}</h3> : dockHead?.toolbar ? <>
         <h2 id={titleId} className="sr-only">{p.title}</h2>
         {zoomOnly && p.legendCaption != null && <p className="t-caption px-2">{p.legendCaption}</p>}
         {(p.description || gestureHint) && dockHead.description && createPortal(
@@ -1489,8 +1492,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         )}
         {createPortal(<DockChartToolbarWidth.Provider value={stripWidth ?? null}>{toolbar}</DockChartToolbarWidth.Provider>, dockHead.toolbar)}
       </> : toolbar}
-      {showAnnotate && annotateReason && <p id={annotateReasonId} className="px-2 py-0.5 text-xs text-text-secondary">{annotateReason}</p>}
-      {!pointToolsInMore && pointTools && <div className="px-4 pt-1">{pointTools}</div>}
+      {!previewMode && showAnnotate && annotateReason && <p id={annotateReasonId} className="px-2 py-0.5 text-xs text-text-secondary">{annotateReason}</p>}
+      {!previewMode && !pointToolsInMore && pointTools && <div className="px-4 pt-1">{pointTools}</div>}
       {menuAnchor && <FrameAnchoredPointMenu {...pointMenuProps} />}
       {chrome === 'full' && frameLegend}
       {chartNotes}
@@ -1529,7 +1532,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       markContinuity={p.markContinuity}
       brushCursor={zoomOnly && p.markContinuity ? undefined : brushMode ? { brushType: brushAxis, brushMode: 'single' } : { brushType: false }}
       ariaLabel={`${typeof p.title === 'string' ? p.title : p.chartId}: ${visible.map(s => s.name).join(', ')}`} />
-      {direct && directChart && categories.length >= 2 && <ChartDirectRange chart={directChart} categories={categories} value={selection ? null : direct.value}
+      {!previewMode && direct && directChart && categories.length >= 2 && <ChartDirectRange chart={directChart} categories={categories} value={selection ? null : direct.value}
         brushing={brushMode} onChange={directChange} />}
       {basisDrill && basisChoices && <ChartDrillBasisMenu anchor={basisActivation?.anchor} choices={basisChoices}
         current={basisChoices.some(choice => choice.id === rememberedBasis) ? rememberedBasis ?? undefined : undefined}
@@ -1562,7 +1565,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
-    {showSummary && <FrameSummary summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
+    {!previewMode && showSummary && <FrameSummary summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
       quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} format={format} selectedSeries={selectedSeries} equalIds={equalIds}
@@ -1575,7 +1578,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
     </AnalysisChartPart>
-    {!priorResult && nextAnalysis && !outputSuspended && (selection || urlSet || selectedPointKeys.length > 0) &&
+    {!previewMode && !priorResult && nextAnalysis && !outputSuspended && (selection || urlSet || selectedPointKeys.length > 0) &&
       <NextAnalysisItems chartId={p.chartId} output={output} selection={selectionOutput.selection}
         pointDrill={!setOutput && !selection && chosenPoints.length > 0 && p.nextAnalysisPointDrill ? {
           level: p.nextAnalysisPointDrill.level,

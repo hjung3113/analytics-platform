@@ -215,7 +215,7 @@ it('uses the context-menu target and the keyboard cursor while preserving the ea
 it.each(['hw-current', 'hw-module-motions'])('publishes the first equipment when clicking %s with an empty set', async realChart => {
   await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', respond, { realChart, showSelectionChips: true });
   if (realChart === 'hw-module-motions') {
-    fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: 'PM1 · Motion별' }));
+    fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: 'PM1 · Motion별' }));
   }
   const chart = await screen.findByRole('region', { name: realChart });
   await waitFor(() => expect([...engine.handlers.keys()].some(element => chart.contains(element))).toBe(true));

@@ -282,7 +282,7 @@ it('keeps the current chart mounted when the dedicated moduleMotions panel is ad
   expect(screen.queryByTestId('hw-module-motions')).toBeNull();
 
   const picker = within(await openPanelPicker());
-  fireEvent.click(picker.getByRole('button', { name: 'PM1 · Motion별' }));
+  fireEvent.click(picker.getByRole('option', { name: 'PM1 · Motion별' }));
 
   expect(await screen.findByTestId('hw-module-motions')).toBeTruthy();
   expect(screen.getByTestId('hw-current')).toBe(current);
@@ -319,8 +319,8 @@ it('adds the eligible raw table and follows the equipment set from the workspace
   fireEvent.click(add);
   // A catalog with categories opens the categorized picker from a selection (#2744): one row per eligible panel, follow and hold (#2862).
   const picker = within(await screen.findByRole('dialog', { name: '새 패널' }));
-  expect(picker.getAllByRole('button').map(item => item.getAttribute('aria-label'))).toEqual(['원본 표', '원본 표 · 붙잡기']);
-  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  expect(picker.getAllByRole('option').map(item => item.getAttribute('aria-label'))).toEqual(['원본 표', '원본 표 · 붙잡기']);
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
   await waitFor(() => expect(tableReads()[0]?.params).toMatchObject({ motionEquipment: ['PHOTO0105'] }));
   expect(row.queryByRole('button', { name: '새 패널' })).not.toBeNull();
   fireEvent.click(within(screen.getByRole('group', { name: '분석 선택' })).getByRole('button', { name: '설비 PHOTO0105' }));
@@ -341,7 +341,7 @@ async function showCurrentStep() {
 const newPanel = async (name: string) => {
   await showCurrentStep();
   fireEvent.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name }));
   await settle();
 };
 const pickEquipment = async (from: string, to: string) => {
@@ -527,9 +527,9 @@ it('offers «원본 표 · 붙잡기» beside a placed following table in the re
   fireEvent.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
   // The following table is placed: only its other mode is offered.
   const picker = within(await screen.findByRole('dialog', { name: '새 패널' }));
-  expect(picker.getByRole('button', { name: '원본 표 · 붙잡기' })).toBeTruthy();
-  expect(picker.queryByRole('button', { name: '원본 표' })).toBeNull();
-  fireEvent.click(picker.getByRole('button', { name: '원본 표 · 붙잡기' }));
+  expect(picker.getByRole('option', { name: '원본 표 · 붙잡기' })).toBeTruthy();
+  expect(picker.queryByRole('option', { name: '원본 표' })).toBeNull();
+  fireEvent.click(picker.getByRole('option', { name: '원본 표 · 붙잡기' }));
   await settle();
   await waitFor(() => expect(tabOf('saved-instance-table-held')?.textContent).toMatch(/^원본 표 · 붙잡음/));
   expect(tabOf('table')!.textContent).toMatch(/^원본 표\d*$/);
@@ -686,7 +686,7 @@ it.each([
   await settle();
   if (addLater) {
     const picker = within(await openPanelPicker());
-    fireEvent.click(picker.getByRole('button', { name: /Motion별/ }));
+    fireEvent.click(picker.getByRole('option', { name: /Motion별/ }));
     await settle();
   }
   const config = JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!);
@@ -702,7 +702,7 @@ it('opens the raw table body on the first add from a maximized chart', async () 
   expect(screen.getByRole('button', { name: '원래 크기로' })).toBeTruthy();
   const add = within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' });
   fireEvent.click(add);
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표' }));
   await waitFor(() => {
     expect(document.querySelector('[role="tab"][data-tab-panel-id="table"]')?.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('region', { name: 'HW Time 동작시간 표' })

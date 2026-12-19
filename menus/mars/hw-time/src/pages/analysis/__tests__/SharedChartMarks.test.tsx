@@ -163,7 +163,7 @@ const panelAddress = (key: string) => screen.getByRole('status', { name: key }).
 
 async function addMotionPanel() {
   await renderOverview(drill, respond, { realChart: 'hw-module-motions', children: <PanelAddress /> });
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: 'PM1 · Motion별' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: 'PM1 · Motion별' }));
   const panel = within(await screen.findByRole('region', { name: 'panel moduleMotions' }));
   await panel.findByRole('region', { name: '선택 요약' });
   return panel;
@@ -172,6 +172,7 @@ async function addMotionPanel() {
 it('opens a shared address from a user-built chart without errors or stray selection', async () => {
   await renderOverview(drill, respond, { realChart: 'hw-chart-1' });
   const picker = within(await openPanelPicker());
+  fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
   fireEvent.click(picker.getByRole('radio', { name: '막대' }));
   fireEvent.click(picker.getByRole('radio', { name: 'Module 평균 동작시간' }));
   fireEvent.click(picker.getByRole('radio', { name: '설비' }));
@@ -574,7 +575,7 @@ it('deletes a marked and pinned catalog panel in one write and restores both on 
   }
   const pins = () => screen.getByRole('status', { name: 'pins' }).textContent;
   await renderOverview(drill, respond, { realChart: 'hw-overview-matrix', children: <PinState /> });
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '설비 × Module 히트맵' }));
   const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
   fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
   const selected = summary(panel).textContent;

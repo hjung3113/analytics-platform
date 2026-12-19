@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useI18n, useMenuQuery, useMessages } from '@ap/kernel';
-import { PlatformDataTable, QueryView, RowAction, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, QueryView, RowAction, usePanelPreview, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
 import { HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, type HtmStatus, type HwTimeMotionStats } from '../../endpoints';
@@ -20,6 +20,7 @@ type MotionRow = HwTimeMotionStats['rows'][number];
 function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwTimeMotionStats; filter: HwTimeFilter; moduleId: string; motionId: string | null; onMotion: (motionId: string) => void }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
+  const preview = usePanelPreview();
   const rows = useMemo(() => data.rows.filter(row => filter.motions.includes(row.motion)), [data.rows, filter.motions]);
   // Stable columns keep the focused Motion link mounted across the drill write (a new cell function remounts it).
   const drill = useRef(onMotion);
@@ -29,7 +30,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
     return [
     // The Motion name is the drill link (no separate action column), so the four columns fit the half-width panel at 1280 wide.
     { id: 'motion', header: m('motions'), value: row => row.motion, hideable: false, size: 100,
-      cell: row => <RowAction compact={false} textLink="primary" icon={ChartScatter} label={m('viewRuns', { motion: row.motion })} text={row.motion} onClick={() => drill.current(row.motion)} /> },
+      cell: row => preview ? row.motion : <RowAction compact={false} textLink="primary" icon={ChartScatter} label={m('viewRuns', { motion: row.motion })} text={row.motion} onClick={() => drill.current(row.motion)} /> },
     { id: 'average', header: m('average'), value: row => row.judgement.value, cell: row => valueText(row.judgement.value), align: 'right', size: 72 },
     { id: 'bounds', header: m('bounds'), size: 124, cell: row => row.judgement.lower === null && row.judgement.upper === null ? missingText(lang)
       : `${row.judgement.lower === null ? '' : formatSeconds(row.judgement.lower, lang)} ~ ${row.judgement.upper === null ? '' : formatSeconds(row.judgement.upper, lang)} ${HW_TIME_UNIT[lang]}` },
@@ -37,7 +38,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
       const status = htmStatusView(row.judgement, lang);
       return <StatusBadge tone={status?.tone ?? 'success'}>{htmStatusText(row.judgement, lang)}</StatusBadge>;
     } },
-  ]; }, [m, lang]);
+  ]; }, [m, lang, preview]);
   const title = m('table', { module: moduleId });
   if (data.rows.length === 0) return <EmptyPanelNotice />;
   return <PlatformDataTable title={title} ariaLabel={title} columns={columns} rows={rows} getRowId={row => row.motion}
@@ -72,6 +73,7 @@ export function RunQueryPanel(props: RunQueryPanelProps) {
 
 function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink, defaultOverlay, markSelection, trendSlot,
   resolved: { type, moduleId, motionId } }: RunQueryPanelProps & { resolved: NonNullable<ReturnType<typeof resolveTrendTarget>> }) {
+  const preview = usePanelPreview();
   const panelQuery = useMenuQuery(hwTimeOverview.runs, { moduleType: type.id, drillModule: moduleId, drillMotion: motionId,
     ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: !sharedTrendQuery });
   const query = sharedTrendQuery ?? panelQuery;
@@ -79,7 +81,7 @@ function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentS
   const moduleMotions = checks.motionsByModule.get(moduleId) ?? NO_MOTIONS;
   const exclusion = filterExclusion(filter, type.id, moduleId, motionId);
   const hidden = exclusion !== undefined;
-  const trendOutput = query.showingPrevious ? null : TREND_RANGE_OUTPUT;
+  const trendOutput = preview || query.showingPrevious ? null : TREND_RANGE_OUTPUT;
   // Use the existing equipment channel without reporting availability on behalf of its publishing instance.
   const equipmentOutput = equipmentSelectionInstanceId === undefined ? undefined
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };

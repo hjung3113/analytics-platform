@@ -72,7 +72,7 @@ async function beginFocusedReveal(page: Page) {
     window.workspaceScrollProbe.main = document.getElementById('platform-main')!;
   });
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-  await page.getByRole('dialog', { name: '패널 추가', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+  await page.getByRole('dialog', { name: '패널 추가', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
   const tab = page.locator('[role=tab][data-tab-panel-id=table]');
   await expect(tab).toBeFocused();
   await page.waitForFunction(() =>

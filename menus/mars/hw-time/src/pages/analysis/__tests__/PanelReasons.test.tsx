@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { MenuQuery } from '@ap/contracts';
 import { useRegisterContextEditorFocus } from '@ap/components';
@@ -36,10 +36,10 @@ it.each([
 it('shows a full preview reason, transfers focus to the hierarchy, and keeps the already-shown row', async () => {
   await renderOverview('&pins=donut');
   const dialog = within(await openPanelPicker());
-  expect(dialog.getByRole('button', { name: '판정 비율 도넛' }).textContent).toContain('이미 있음');
-  const row = dialog.getByRole('button', { name: /히스토그램/ });
-  expect(row.textContent).toContain('Module 타입 필요');
-  act(() => row.focus());
+  expect(dialog.getByRole('option', { name: '판정 비율 도넛' }).textContent).toContain('이미 있음');
+  const row = dialog.getByRole('option', { name: /히스토그램/ });
+  expect(row.textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
+  fireEvent.pointerOver(row);
   expect(dialog.getByRole('complementary').textContent).toContain('Module 타입, Motion, Module을 차례로 고르면 볼 수 있음');
   fireEvent.click(dialog.getByRole('button', { name: 'Module 타입 고르기' }));
   await waitFor(() => expect(screen.getByRole('tree').contains(document.activeElement)).toBe(true));
@@ -129,7 +129,7 @@ it('shows the confirmed lack of selectable Motion in the row and body without a 
   expect(panel('distribution').getByText('선택할 Motion 없음')).toBeTruthy();
   expect(panel('distribution').queryByRole('button', { name: 'Motion 고르기' })).toBeNull();
   const dialog = within(await openPanelPicker());
-  expect(dialog.getByRole('button', { name: '분포' }).textContent).toContain('선택할 Motion 없음');
+  expect(dialog.getByRole('option', { name: '분포' }).textContent).toContain('선택할 Motion 없음');
 });
 
 it.each(['body', 'preview'])('exits maximize and focuses the hierarchy from the %s action', async entry => {
@@ -149,7 +149,7 @@ it.each(['body', 'preview'])('exits maximize and focuses the hierarchy from the 
   let actions = within(document.querySelector('[data-dock-panel="distribution"]') as HTMLElement);
   if (entry === 'preview') {
     actions = within(await openPanelPicker(screen.getByText('패널 추가').closest('button')!));
-    act(() => actions.getByRole('button', { name: '분포' }).focus());
+    fireEvent.pointerOver(actions.getByRole('option', { name: '분포' }));
   }
   fireEvent.click(actions.getByRole('button', { name: 'Motion 고르기' }));
   await waitFor(() => {
@@ -165,8 +165,8 @@ it('shows the dead-end pair fact in the pinned panel and focused unplaced previe
   await renderOverview('&moduleType=PM&pins=distribution', query => query.endpoint === 'hwTime.hierarchy'
     ? { ...answer(query), data: [deadEnd] } : answer(query));
   const dialog = within(await openPanelPicker());
-  const row = dialog.getByRole('button', { name: '분포' });
-  act(() => row.focus());
+  const row = dialog.getByRole('option', { name: '분포' });
+  fireEvent.pointerOver(row);
   expect.soft(panel('distribution').queryByText(deadEndFact)).toBeTruthy();
   expect.soft(row.textContent).toContain(deadEndFact);
   expect.soft(within(dialog.getByRole('complementary')).queryByText(deadEndFact)).toBeTruthy();
