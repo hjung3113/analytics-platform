@@ -1,18 +1,23 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
-import { lazy, Suspense, useRef } from 'react';
+import { Suspense, lazy, useRef } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type AccessRequestState } from '@ap/kernel';
 import { isImplementedMenu, ScreenContentLoading, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
-import { Panel, PlatformPage, PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
+import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import { menuPermissions, type Permission } from '@ap/contracts';
 import { HomeLink, useHomeHref } from '../frame/HomeLink';
 import { ScreenLoading } from '../frame/ScreenLoading';
+import { screenPart } from '../frame/screenPart';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
-import { ModuleScreen } from './ModuleScreen';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
+import type { ModuleScreenProps } from './ModuleScreen';
 import { useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
+
+// The page frame (module screens, planned menus) is a lazy chunk that downloads beside the first screen: only those routes draw it (#4380).
+const ModuleScreen = screenPart<ModuleScreenProps>(() => import('./ModuleScreen').then(module => ({ default: module.ModuleScreen })), { eager: true });
+const PlannedPage = screenPart<Record<string, never>>(() => import('./ModuleScreen').then(module => ({ default: module.PlannedPage })), { eager: true });
 
 // The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
 const BoardHost = lazy(() => import('../board/BoardHost').then(module => ({ default: module.BoardHost })));
@@ -206,28 +211,3 @@ function ContractErrorView() {
     action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); resetContext(); }}>{t('resetContext')}</Button>} /></KernelStatePage>;
 }
 
-/** Registry-only menu: proves shell, permissions and Context transfer work before the screen exists. */
-function PlannedPage() {
-  const { route, registry, canOpen, linkTo } = useHostPlatform();
-  const { tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
-  if (route === null) throw new Error('PlannedPage is shown only on a route');
-  const menu = route.menu;
-  const space = registry.spaceOf(menu);
-  const siblings = registry.menus.filter(candidate =>
-    (candidate.group === menu.group || (space !== null && registry.spaceOf(candidate) === space))
-    && isImplementedMenu(candidate) && !candidate.navHidden
-    && routeParamNames(candidate.path).length === 0 && canOpen(candidate.id));
-  return <PlatformPage>
-    <Panel title={m('plannedScreen', { menu: tx(menu.label) })} subtitle={tx(menu.description)} className="break-keep">
-      {siblings.length > 0 && <>
-        <h3 className="mb-2 text-xs font-medium text-text-secondary">{m('plannedLinks')}</h3>
-        <div className="flex flex-wrap items-center gap-3">
-          {siblings.map(candidate => <Button key={candidate.id} size="sm" variant="secondary" asChild>
-            <PlatformLink className="break-keep" href={linkTo(candidate.id)}>{tx(candidate.label)}</PlatformLink>
-          </Button>)}
-        </div>
-      </>}
-    </Panel>
-  </PlatformPage>;
-}

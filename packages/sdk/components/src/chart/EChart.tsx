@@ -5,7 +5,8 @@ import { useI18n } from '@ap/kernel';
 import { Button, Skeleton, cn } from '@ap/ui';
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { StateMessage } from '../StateView';
-import { ChunkLoadBoundary, lazyChunk, useLazyChunk } from '../lazyChunk';
+import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
+import { chartChunk } from './engineChunk';
 import { CHART_HEIGHTS, chartFontFamily, chartMarkFontSize } from './chartMarks';
 
 /** Palette contract consumed by charts (chart/DESIGN.md color roles). Read from CSS variables so tokens stay single-sourced. */
@@ -133,11 +134,6 @@ export type EChartInternalProps = EChartProps & {
   /** Pre-draw container width notification so internal width-driven options join the same engine resize. */
   onMeasureWidth?: (width: number) => void;
 };
-
-// One chunk component for every chart (#915): once the chunk has loaded, a newly mounted chart (a drill step that swaps the panel, a new
-// pane) draws in its first commit. A lazy made per mount re-suspended each time and waited out React's fallback throttle (~400 ms a step).
-const chartChunk = lazyChunk(() => import('./EChartImpl'));
-export const preloadChartEngine = chartChunk.preload;
 
 export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onReady, onResize, brushCursor, ariaLabel, className }: EChartProps) {
   return <EChartInternal option={option} height={height} onEvents={onEvents} onReady={onReady} onResize={onResize} brushCursor={brushCursor} ariaLabel={ariaLabel} className={className} />;

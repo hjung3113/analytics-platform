@@ -1,6 +1,6 @@
 export { AppShell } from './frame/AppShell';
 export { CommandPalette } from './routing/CommandPalette';
-export { GlobalContextBar } from './context/GlobalContextBar';
+export { GlobalContextBar } from './context/LazyGlobalContextBar';
 export { RouteOutlet, ScreenOutlet } from './routing/RouteOutlet';
 export { AppSidebar } from './frame/AppSidebar';
 export { ScopeSelector } from './context/ScopeSelector';
