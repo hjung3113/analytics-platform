@@ -19,6 +19,7 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
+import { onFirstHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
@@ -663,7 +664,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
 
     // Bind events after the first draw succeeds and before the initial Brush cursor so synchronous cursor events are delivered (#3798).
-    if (!ready.current) syncEvents(instance);
+    if (!ready.current) {
+      onFirstHover(instance, paint.splitHover);
+      syncEvents(instance);
+    }
 
     const armed = appliedBrushCursor.current;
     const rearm = changed && !retained.current && brushCursor?.brushType !== false;
@@ -753,6 +757,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         height: height + lineWidth,
         r: heatmapCellRadius(width, height) + lineWidth / 2,
       };
+      paint.splitHover();
       if (hover) hover.setShape(shape);
       else {
         hover = new echarts.graphic.Rect({
