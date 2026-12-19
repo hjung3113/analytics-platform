@@ -13,7 +13,7 @@ const STARTUP_PENDING_DELAY_MS = 1000;
 
 /**
  * Builds the Registry from the injected declarations, asks `createAssembly` for the outcome and mounts it into `container`:
- * `{ redirect }` calls `redirect` once and renders nothing, `{ screen }` renders the node without `PlatformProvider`, an assembly is
+ * `{ redirect }` calls `redirect` once and renders nothing (what the page's own HTML put in the container stays), `{ screen }` renders the node without `PlatformProvider`, an assembly is
  * mounted as `<StrictMode><I18nProvider><AppRoot/></I18nProvider></StrictMode>`. A throw in any step renders `StartupFailure`, and so does a later
  * render throw that no inner boundary contains (`StartupBoundary`, #1876).
  * It also installs the global stale-chunk notice once (`vite:preloadError`, unhandled chunk-load rejection: a reload button, never an automatic reload, #1981).
@@ -59,7 +59,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     if (retired || settled === undefined) return;
     const { registry, location, outcome } = settled;
     if ('redirect' in outcome) {
-      // A redirect leaves the root empty, also when the pending screen already showed.
+      // A redirect leaves what the page's own HTML put in the root; only a shown pending screen is cleared.
       if (pendingShown) render(null);
       (options.redirect ?? ((url: string) => window.location.replace(url)))(outcome.redirect);
       return;

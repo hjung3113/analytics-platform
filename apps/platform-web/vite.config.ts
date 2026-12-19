@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { ASSEMBLY_SPECIFIER, prodGraphGuard } from './scripts/prod-graph.ts';
 import { realDevProxy } from './scripts/real-dev-proxy.ts';
 import { chooseAssembly, MOCK_MODES, type AssemblyChoice } from './scripts/assembly-choice.ts';
-import { firstPaint } from './first-paint-plugin.ts';
+import { firstPaint } from './scripts/first-paint.ts';
 
 /** `#platform-assembly` (src/platform-assembly.d.ts) is resolved here by mode — #153, ADR-0009. */
 const MOCK_ASSEMBLY = fileURLToPath(new URL('./src/dev/mock-assembly.tsx', import.meta.url));
