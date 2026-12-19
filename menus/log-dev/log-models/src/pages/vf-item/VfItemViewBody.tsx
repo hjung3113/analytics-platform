@@ -6,7 +6,7 @@ import { projectRoundAddress } from '../../round-address';
 import { adapterEpoch, protectedLifecycleApi, lifecycleIds } from '../lifecycleApi';
 import { ProtectedVfItemDetail } from './VfItemDetail';
 import { VfIssueDraftScope } from './VfIssueLink';
-import type { VfItemSelection, VfItemViewProps } from './VfItemView';
+import type { VfItemSelection, VfItemViewProps } from '../../vf-item-view';
 
 const NO_LABELS: Record<string, string> = {};
 // The native Lifecycle host currently uses the default workspace (LifecyclePage).

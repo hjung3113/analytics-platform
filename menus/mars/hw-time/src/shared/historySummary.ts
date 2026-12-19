@@ -1,7 +1,7 @@
 import type { MenuMeta, Pair, Text } from '@ap/contracts';
 import { formatText } from '@ap/kernel';
 import { verdictCodec } from '../endpoints';
-import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES } from '../messages';
+import { HW_TIME_LABELS as HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_LABELS as HW_TIME_NEW_PANEL_MESSAGES } from '../manifestLabels';
 import { TREND_RANGE_OUTPUT } from '../panels';
 import { CHART_MARK_PAGE_KEYS } from './chartMarkKeys';
 import { HW_TIME_FILTER_KEYS, HW_TIME_FILTER_NONE } from './useHwTimeFilter';

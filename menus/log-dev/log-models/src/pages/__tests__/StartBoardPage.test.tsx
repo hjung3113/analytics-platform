@@ -11,7 +11,7 @@ import { actionNamed, endpointNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, R
 import { manifests } from '../../index';
 import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
-import { VfItemView } from '../vf-item/VfItemView';
+import { VfItemView } from '../../vf-item-view';
 import { protectedLifecycleApi } from '../lifecycleApi';
 
 const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

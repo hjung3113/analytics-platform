@@ -1,6 +1,8 @@
 import type { Text } from '@ap/kernel';
+import { HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
 
 export const HW_TIME_MESSAGES = {
+  ...HW_TIME_LABELS,
   judgement: { ko: '판정', en: 'Judgement' },
   judgementSummary: { ko: '판정: {summary}', en: 'Judgement: {summary}' },
   judgementCount: { ko: '{label} {count}', en: '{label} {count}' },
@@ -52,7 +54,6 @@ export const HW_TIME_MESSAGES = {
   trendPanelRemoveRowFromTrend: { ko: "추세에서 제거 {row}", en: "Remove from trend {row}" },
   trendPanelRemove: { ko: "제거", en: "Remove" },
 
-  endpointHwTimeUnit: { ko: "초", en: "s" },
   htmStatusOver: { ko: "HTM 상한 초과", en: "Above HTM upper" },
   htmStatusUnder: { ko: "HTM 하한 미달", en: "Below HTM lower" },
   htmStatusNormal: { ko: "정상", en: "Normal" },
@@ -65,19 +66,13 @@ export const HW_TIME_MESSAGES = {
   htmReasonNotMeasured: { ko: "미측정 상태여서 HTM과 비교할 수 없습니다.", en: "Not measured, so the value cannot be compared with an HTM." },
   htmReasonPartlyNotMeasured: { ko: "일부 Motion이 미측정 상태여서 HTM과 비교할 수 없습니다.", en: "Some Motions are not measured, so the value cannot be compared with an HTM." },
   filterModuleType: { ko: "Module 타입", en: "Module type" },
-  filterModule: { ko: "선택한 Module", en: "Selected Module" },
-  filterMotion: { ko: "선택한 Motion", en: "Selected Motion" },
-  filterNoneSelected: { ko: "선택한 항목 없음", en: "Nothing selected" },
   filterUnusable: { ko: "이 화면에서 쓸 수 없는 값", en: "Values this page cannot use" },
-  filterSplit: { ko: "Recipe/PPID 구분", en: "Recipe/PPID split" },
 } satisfies Record<string, Text>;
 
 // Linked analysis and shared filter panel copy.
 export const HW_TIME_OVERVIEW_MESSAGES = {
   recipe: { ko: 'Recipe/PPID', en: 'Recipe/PPID' },
-  moduleType: { ko: 'Module 타입', en: 'Module type' },
-  modules: { ko: 'Module', en: 'Module' },
-  motions: { ko: 'Motion', en: 'Motion' },
+  ...HW_TIME_OVERVIEW_LABELS,
   heatmap: { ko: '설비 × Module', en: 'Equipment × Module' },
   heatmapNote: { ko: '선택한 Motion 평균의 합 · 서버 판정별 색상 표시', en: 'Sum of checked Motion averages · color shows server verdict' },
   bars: { ko: 'Module별 Motion 구성', en: 'Motion composition by Module' },
@@ -100,7 +95,6 @@ export const HW_TIME_OVERVIEW_MESSAGES = {
   axis: { ko: '가로축', en: 'Horizontal axis' },
   color: { ko: '색', en: 'Color' },
   value: { ko: '값', en: 'Value' },
-  equipment: { ko: '설비', en: 'Equipment' },
   equipmentModule: { ko: '설비·Module', en: 'Equipment · Module' },
   motionTime: { ko: '고른 Motion 회차 시간', en: 'Picked Motion run time' },
   moduleTime: { ko: 'Module 시간', en: 'Module time' },
@@ -217,25 +211,15 @@ export const HW_TIME_STEPPED_MESSAGES = {
   align: { ko: '시작 맞춤', en: 'Start alignment' },
   on: { ko: '켬', en: 'On' },
   off: { ko: '끔', en: 'Off' },
-  heatmap: { ko: '설비 × Module 히트맵', en: 'Equipment × Module heatmap' },
-  trend: { ko: 'HTM 추세', en: 'HTM trend' },
-  scatter: { ko: '분포', en: 'Distribution' },
+  ...HW_TIME_STEPPED_LABELS,
   distribution: { ko: '분포', en: 'Distribution' },
-  distributionCatalog: { ko: '분포 · 히스토그램', en: 'Distribution · Histogram' },
   distributionCaption: { ko: '{module} · {motion} 회차 {total}개 · 설비 {equipment}', en: '{module} · {motion} · {total} runs · {equipment} equipment' },
   distributionX: { ko: '회차별', en: 'Per run' },
   distributionCount: { ko: '회차', en: 'Runs' },
   distributionUpper: { ko: 'HTM 상한 {value}s', en: 'HTM upper {value}s' },
   distributionLower: { ko: 'HTM 하한 {value}s', en: 'HTM lower {value}s' },
-  motionTable: { ko: 'HTM 판정 표', en: 'HTM judgement table' },
-  moduleMotions: { ko: '{module} · Motion별', en: '{module} · By Motion' },
-  table: { ko: '원본 표', en: 'Source table' },
   selectionEquipment: { ko: '분석 선택 설비', en: 'Analysis selection equipment' },
   selectionInvalid: { ko: '원본 표 거르기에 사용할 설비는 1대 이상, 최대 {limit}대까지 지정할 수 있습니다.', en: 'The raw table filter needs between 1 and {limit} distinct equipment IDs.' },
-  needsType: { ko: 'Module 타입을 고르면 볼 수 있음', en: 'Choose a Module type to view' },
-  needsModule: { ko: 'Module을 고르면 볼 수 있음', en: 'Choose a Module to view' },
-  needsPoint: { ko: 'Module과 Motion 또는 막대 지점을 고르면 볼 수 있음', en: 'Choose Module and Motion, or a bar point to view' },
-  needsStep4: { ko: 'Module 단계에서 볼 수 있음', en: 'Available at the Module step' },
   openTrend: { ko: 'HTM 추세 열기', en: 'Open HTM trend' },
   drillTo: { ko: '{value}로 내려가기', en: 'Drill into {value}' },
   recipe: { ko: 'Recipe: 분리 안 됨', en: 'Recipe: unsplit' },
@@ -243,20 +227,10 @@ export const HW_TIME_STEPPED_MESSAGES = {
 
 export const HW_TIME_NEW_PANEL_MESSAGES = {
   all: { ko: '전체', en: 'All' },
-  donut: { ko: '판정 비율 도넛', en: 'Verdict share' },
-  pareto: { ko: '상한 초과 파레토', en: 'Upper-limit exceedance Pareto' },
-  dayBasis: { ko: '일별', en: 'By day' },
+  ...HW_TIME_NEW_PANEL_LABELS,
   equipmentDaysUnavailable: { ko: '현재 선택 범위로는 설비 × 날짜 히트맵을 조회할 수 없습니다.', en: 'The equipment × day heatmap is unavailable for the current selection.' },
-  equipmentDays: { ko: '설비 × 날짜 히트맵', en: 'Equipment × day heatmap' },
-  boundHistory: { ko: 'HTM 기준 변경 이력', en: 'HTM bound history' },
-  verdict: { ko: '판정', en: 'Verdict' },
-  date: { ko: '날짜', en: 'Date' },
   clearFilter: { ko: '{label} {value} 필터 해제', en: 'Clear {label} filter: {value}' },
   markLimit: { ko: '최대 {limit}개까지 선택할 수 있습니다.', en: 'You can select up to {limit} marks.' },
-  normal: { ko: '정상', en: 'Normal' },
-  over: { ko: '상한 초과', en: 'Over upper limit' },
-  under: { ko: '하한 미달', en: 'Under lower limit' },
-  unjudgeable: { ko: '판정 불가', en: 'Unjudgeable' },
   count: { ko: '건', en: 'count' },
   population: { ko: '현재 기간의 설비·Module·Motion 평균 판정 건수', en: 'Equipment–Module–Motion mean judgements in the current range' },
   paretoNote: { ko: 'Motion·Module별 상한 초과 평균 판정 건수와 누적 비율', en: 'Over-limit mean judgements by Motion/Module (equipment–Module–Motion means judged over) and cumulative share' },
@@ -294,8 +268,7 @@ export const HW_TIME_CATALOG_MESSAGES = {
 
 /** Charts made from settings (#2761): the declared measure, breakdown and time labels, and why a chart panel is not drawn. */
 export const HW_TIME_CHART_MESSAGES = {
-  moduleSeconds: { ko: 'Module 평균 동작시간', en: 'Module mean operation time' },
-  motionSeconds: { ko: 'Motion 평균 동작시간', en: 'Motion mean operation time' },
+  ...HW_TIME_CHART_LABELS,
   needsModule: { ko: 'Module 단계에서 그릴 수 있습니다.', en: 'Available at the Module step.' },
   filtered: { ko: '현재 Module·Motion 선택으로는 이 차트를 조회할 수 없습니다.', en: 'This chart is unavailable for the current Module and Motion selection.' },
   cannotDraw: { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' },

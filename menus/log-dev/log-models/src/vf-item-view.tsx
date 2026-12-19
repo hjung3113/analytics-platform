@@ -10,9 +10,9 @@ export type VfItemViewProps = {
 };
 export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;
 
-const VfItemViewBody = lazy(() => import('./VfItemViewBody'));
+const VfItemViewBody = lazy(() => import('./pages/vf-item/VfItemViewBody'));
 
-/** ADR-0128: load on the first open, then keep the write owner mounted when the drawer closes. */
+/** ADR-0128: load on the first open, then keep the write owner mounted when the drawer closes. Thin on purpose: `main.tsx` imports it at start-up. */
 export function VfItemView(props: VfItemViewProps) {
   const [opened, setOpened] = useState(false);
   if (props.selection && !opened) setOpened(true);

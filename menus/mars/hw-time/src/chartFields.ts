@@ -1,6 +1,6 @@
 import { EQUIPMENT_SELECTION_DIMENSION, type MenuChartFields } from '@ap/contracts';
 import { HW_TIME_UNIT } from './endpoints';
-import { HW_TIME_CHART_MESSAGES as C, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O } from './messages';
+import { HW_TIME_CHART_LABELS as C, HW_TIME_NEW_PANEL_LABELS as N, HW_TIME_OVERVIEW_LABELS as O } from './manifestLabels';
 
 /** Row fields of the chart query (`pages/analysis/ChartPanel.tsx`): ids are also the saved `ChartConfig` fields. */
 export const HW_TIME_CHART_FIELD = { module: 'moduleSeconds', motion: 'motionSeconds', equipment: 'equipment', day: 'day' } as const;

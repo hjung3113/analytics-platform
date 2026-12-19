@@ -6,7 +6,7 @@ import { lazy } from 'react';
 import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { messages } from './messages';
+import { DEFECTS_LABELS as messages } from './manifestLabels';
 
 const GROUP = groupId('logCross');
 

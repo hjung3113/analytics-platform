@@ -1,7 +1,7 @@
 import { disambiguateLabels, isUuid, labelComparisonKey, shortestUniqueIdSuffix, shortId } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import type { VfMyQueueRow } from './endpoints';
-import { messages } from './messages';
+import { MY_QUEUE_LABELS as messages } from './manifestLabels';
 
 type ReviewRow = Pick<VfMyQueueRow, 'requestId' | 'itemId' | 'title' | 'modelCode' | 'roundSeq'>;
 type ReviewItemLabel = { itemText: string; requestSuffix: string; collisionSuffix?: string };

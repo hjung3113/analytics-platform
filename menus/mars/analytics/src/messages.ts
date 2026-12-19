@@ -1,15 +1,8 @@
 import type { Text } from '@ap/kernel';
+import { CYCLE_PANEL_LABELS, cycleVersionNote } from './manifestLabels';
 
-/** Local copy of the host mock-server definitions; mock tests keep both languages aligned. */
-export const CYCLE_VERSION_TEXT = {
-  '3': { ko: 'PRC 구간만, 큐 대기 제외', en: 'Process interval only, queue wait excluded' },
-  '4': { ko: 'PRC 구간과 큐 대기 포함', en: 'Process interval plus queue wait included' },
-} as const;
-
-const cycleVersionNote = {
-  ko: `완료 Job 건수는 버전과 무관하고, 적용된 조건(Context)이 같을 때 두 화면에서 같습니다. Lot은 사이클타임 상세에만 적용되므로 Lot이 걸려 있으면 건수가 다를 수 있습니다. 생산성 개요는 cycle_time v4 (${CYCLE_VERSION_TEXT['4'].ko}), 사이클타임 상세 기본값은 v3 (${CYCLE_VERSION_TEXT['3'].ko})입니다. 그래서 P50·P95는 다를 수 있습니다.`,
-  en: `Completed-job counts ignore version and match across the two screens only when the applied Context is the same; Lot applies on cycle-time detail only, so a Lot filter makes the counts differ. Productivity uses cycle_time v4 (${CYCLE_VERSION_TEXT['4'].en}); cycle-time detail defaults to v3 (${CYCLE_VERSION_TEXT['3'].en}), so P50/P95 can differ.`,
-};
+/** `CYCLE_VERSION_TEXT` lives in `./manifestLabels`: the endpoint declarations name it before any screen mounts. */
+export { CYCLE_VERSION_TEXT } from './manifestLabels';
 
 export const ANALYTICS_MESSAGES = {
 
@@ -53,7 +46,7 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownBalanced: { ko: "기본", en: "Balanced" },
   cycleTimeDrilldownFocus: { ko: "집중", en: "Focus" },
   cycleTimeDrilldownStacked: { ko: "세로", en: "Stacked" },
-  cycleTimeDrilldownCycleTimeSummary: { ko: "사이클타임 요약", en: "Cycle time summary" },
+  ...CYCLE_PANEL_LABELS,
   cycleTimeDrilldownCycleTimeSummary2: { ko: "사이클타임 요약", en: "Cycle time summary" },
   cycleTimeDrilldownMin: { ko: "분", en: "min" },
   cycleTimeDrilldownMin2: { ko: "분", en: "min" },
@@ -62,7 +55,6 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownAtOrAboveTheDisplayedP95: { ko: "표시된 P95 이상", en: "At or above the displayed P95" },
   cycleTimeDrilldownAppliedPopulationCompletedSyntheticJobs: { ko: "적용 모집단: 완료된 합성 Job", en: "Applied population: completed synthetic jobs" },
   cycleTimeDrilldownRoundedTo01MinCompletedJobs: { ko: "0.1분 반올림 · 완료 Job만 · 느린 실행 = P95 이상(같은 값 포함) · 증감: 직전 같은 길이 기간 대비, 감소가 개선 · 빈 구간 = 데이터 없음", en: "Rounded to 0.1 min · completed jobs only · slow = at or above P95 (including ties) · deltas: previous equal-length period, decreases improve · empty bucket = no data" },
-  cycleTimeDrilldownCycleTimeTrend: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownCycleTimeTrend2: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownCycleTimeTrend3: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownP50P95ByBucketMinutes: { ko: "버킷별 P50/P95 · {grain} · 단위 분", en: "P50/P95 by bucket · {grain} · minutes" },
@@ -71,14 +63,12 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownP95PreviousPeriod: { ko: "P95 이전 기간", en: "P95 previous period" },
   cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe: { ko: "이전 기간 점은 비교용입니다. 목록은 현재 전역 기간의 버킷만 필터합니다.", en: "Previous-period points are for comparison. The list only filters buckets in the current global period." },
   cycleTimeDrilldownTheGrainIsChangingClickAPoint: { ko: "집계 단위를 바꾸는 중입니다. 새 추세가 나타난 뒤 점을 더블클릭하세요.", en: "The grain is changing. Double-click a point once the new trend is shown." },
-  cycleTimeDrilldownCycleTimeDistribution: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownCycleTimeDistribution2: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownCycleTimeDistribution3: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownSplitIntoBinsOnlyShowExecutionsIn: { ko: "구간으로 나눕니다. “이 구간 실행 보기”만 목록을 줄입니다.", en: "Split into bins. Only “Show executions in this range” filters the list." },
   cycleTimeDrilldownJobs: { ko: "건", en: "jobs" },
   cycleTimeDrilldownExecutions2: { ko: "실행 수", en: "Executions" },
   cycleTimeDrilldownShowExecutionsInThisRange: { ko: "이 구간 실행 보기", en: "Show executions in this range" },
-  cycleTimeDrilldownSlowExecutions2: { ko: "느린 실행", en: "Slow executions" },
   cycleTimeDrilldownSlowExecutions3: { ko: "느린 실행", en: "Slow executions" },
   cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation: { ko: "페이지 조건 적용 목록입니다. 느린 실행 기준 {predicate} · 모집단 {population}.", en: "Page-filtered list. Slow-execution predicate {predicate} · population {population}." },
   cycleTimeDrilldownSlowExecutions4: { ko: "느린 실행 목록", en: "Slow executions" },

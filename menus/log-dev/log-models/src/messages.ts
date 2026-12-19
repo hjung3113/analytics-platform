@@ -1,13 +1,11 @@
 import type { Text } from '@ap/contracts';
+import { LIFECYCLE_LABELS } from './manifestLabels';
 
 /** Labels for menu-owned diagnostic URL state and the screens' names. */
 export const lifecycleMessages = {
-  startBoard: { ko: '개발 작업', en: 'Development work' },
-  startBoardDescription: { ko: '모델을 등록하고, 받은 로그를 올리고, 검수할 항목을 확인합니다.', en: 'Register models, upload received logs, and find items to review.' },
+  ...LIFECYCLE_LABELS,
   roundsEmpty: { ko: '이 개발 건에는 차수가 없습니다.', en: 'No Rounds for this development project.' },
   /** The list screens' names (#3728): the manifest label and the screen header read one text, so the two cannot drift. */
-  models: { ko: '모델 목록', en: 'Model list' },
-  requests: { ko: '검증 요청', en: 'Validation requests' },
   /** The Round page's crumb to its development project. */
   project: { ko: '개발 건', en: 'Development project' },
   pageFallback: { ko: '모델 개발', en: 'Model development' },

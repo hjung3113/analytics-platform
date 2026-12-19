@@ -4,7 +4,7 @@ import { Settings } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId, menuPermission } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { CONFIGURATION_CONTEXT, CONFIGURATION_TARGET_KEYS, HW_DAYS_KEY, PAGE_KEYS, SAVED_VIEW_SUPPORT } from './endpoints';
-import { MESSAGES } from './messages';
+import { CONFIGURATION_LABELS as MESSAGES } from './manifestLabels';
 import { HW_TIME_TREND } from './lentTrendMapping';
 import { configurationPanels } from './panels';
 

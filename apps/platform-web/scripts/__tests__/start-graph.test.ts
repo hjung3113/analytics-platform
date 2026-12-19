@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import type { Rollup } from 'vite';
+import { findStartOffenders, START_BUDGET_GZIP_KB, startGraph, startGraphGuard } from '../start-graph.ts';
+
+const HTML = 'index.html';
+const html = (src: string) => `<!doctype html><html><head><script type="module" crossorigin src="/${src}"></script></head><body></body></html>`;
+
+function chunk(fileName: string, code: string, imports: string[] = [], modules: Record<string, { renderedLength: number }> = { [fileName]: { renderedLength: code.length } }): Rollup.OutputChunk {
+  return { type: 'chunk', fileName, name: fileName, isEntry: false, isDynamicEntry: false, code, imports, dynamicImports: [], moduleIds: Object.keys(modules), modules, exports: [] } as unknown as Rollup.OutputChunk;
+}
+
+const CODE = 'console.log("start");';
+/** Long enough that the entry alone is over the budget; the budget is in KB gzip, so repeat text the deflate step cannot shrink. */
+const BIG = Array.from({ length: 70_000 }, (_, i) => `const v${i}=${Math.random()};`).join('');
+
+describe('startGraph (#4380)', () => {
+  it('takes the HTML script as the entry and follows static imports only', () => {
+    const lazy = chunk('lazy.js', 'console.log("lazy")');
+    const shared = chunk('shared.js', 'console.log("shared")');
+    const entry = chunk('entry.js', CODE, ['shared.js'], { '/repo/apps/platform-web/src/main.tsx': { renderedLength: 10 }, '/repo/packages/sdk/kernel/src/index.ts': { renderedLength: 8 } });
+    entry.isEntry = true;
+    entry.dynamicImports = ['lazy.js'];
+    const graph = startGraph({ 'index.html': { type: 'asset', fileName: HTML, source: html('entry.js') } as unknown as Rollup.OutputAsset, 'entry.js': entry, 'shared.js': shared, 'lazy.js': lazy });
+    expect(graph.file).toBe('entry.js');
+    expect(graph.rawBytes).toBe(CODE.length + 'console.log("shared")'.length);
+    expect(graph.gzipBytes).toBeGreaterThan(0);
+    expect(graph.modules.map(m => m.id).sort()).toEqual(['/repo/apps/platform-web/src/main.tsx', '/repo/packages/sdk/kernel/src/index.ts', 'shared.js']);
+  });
+
+  it('reads the entry under a base path', () => {
+    const entry = chunk('assets/entry.js', CODE);
+    entry.isEntry = true;
+    const graph = startGraph({ [HTML]: { type: 'asset', fileName: HTML, source: html('/prefix/assets/entry.js') } as unknown as Rollup.OutputAsset, 'assets/entry.js': entry });
+    expect(graph.file).toBe('assets/entry.js');
+    expect(graph.rawBytes).toBe(CODE.length);
+  });
+
+  it('counts a chunk only the HTML preloads, a second module script, and raw size in UTF-8 bytes', () => {
+    const source = `${html('entry.js')}<link rel="modulepreload" crossorigin href="/ahead.js"><script type="module" src="/second.js"></script><link rel="stylesheet" href="/a.css">`;
+    const graph = startGraph({
+      'other.html': { type: 'asset', fileName: 'other.html', source: html('missing.js') } as unknown as Rollup.OutputAsset,
+      [HTML]: { type: 'asset', fileName: HTML, source } as unknown as Rollup.OutputAsset,
+      'entry.js': chunk('entry.js', "'가'"), 'second.js': chunk('second.js', 'b'),
+      'ahead.js': chunk('ahead.js', 'a', [], { '/repo/menus/mars/hw-time/src/messages.ts': { renderedLength: 1 } }),
+    });
+    expect(graph.file).toBe('entry.js');
+    expect(graph.rawBytes).toBe(5 + 1 + 1);
+    expect(findStartOffenders(graph).modules.map(m => m.rule)).toEqual(['menu message table']);
+  });
+
+  it('throws when the HTML has no module script', () => {
+    expect(() => startGraph({ [HTML]: { type: 'asset', fileName: HTML, source: '<html></html>' } as unknown as Rollup.OutputAsset })).toThrow(/module script/);
+  });
+});
+
+describe('findStartOffenders (#4380)', () => {
+  const entry = { file: 'entry.js', rawBytes: 1, gzipBytes: 1, modules: [{ id: '/repo/apps/platform-web/src/main.tsx', renderedBytes: 1 }] };
+
+  it('passes a start under the budget with no forbidden module', () => {
+    expect(findStartOffenders(entry)).toEqual({ overBudget: [], modules: [] });
+    expect(START_BUDGET_GZIP_KB).toBeGreaterThan(0);
+  });
+
+  it('names a start over the budget with both sizes and the budget', () => {
+    const gzipBytes = (START_BUDGET_GZIP_KB + 1) * 1024;
+    expect(findStartOffenders({ ...entry, rawBytes: 900_000, gzipBytes }).overBudget).toEqual([{ rawBytes: 900_000, gzipBytes, budgetBytes: START_BUDGET_GZIP_KB * 1024 }]);
+  });
+
+  it.each([
+    ['menu message table', '/repo/menus/log-dev/log-knowledge/src/messages.ts'],
+    ['menu message table', 'C:\\repo\\menus\\mars\\hw-time\\src\\messages.ts'],
+    ['menu screen', '/repo/menus/log-dev/log-models/src/pages/vf-item/VfItemViewBody.tsx'],
+    ['menu screen', '/repo/menus/mars/hw-time/src/pages/analysis/lentTrendInputs.ts'],
+  ])('names a forbidden module with its rule: %s', (rule, id) => {
+    expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
+  });
+
+  it('does not flag a sibling outside the forbidden folders', () => {
+    expect(findStartOffenders({ ...entry, modules: [
+      { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/platform/improvement-items/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/menus/log-dev/log-knowledge/src/manifestLabels.ts', renderedBytes: 1 },
+      { id: '/repo/menus/log-dev/log-models/src/start-board-review-slot.ts', renderedBytes: 1 },
+    ] }).modules).toEqual([]);
+  });
+});
+
+describe('startGraphGuard (#4380)', () => {
+  const run = (bundle: Record<string, unknown>): string | null => {
+    const guard = startGraphGuard();
+    const hook = guard.writeBundle as (this: unknown, o: unknown, b: unknown) => void;
+    let message: string | null = null;
+    const ctx = { error: (m: string) => { message = m; throw new Error(m); } };
+    try {
+      hook.call(ctx, {}, bundle);
+    } catch (error) {
+      if (message === null) throw error;
+    }
+    return message;
+  };
+  const entry = (code: string, modules: Record<string, { renderedLength: number }>) => ({ [HTML]: { type: 'asset', fileName: HTML, source: html('entry.js') }, 'entry.js': chunk('entry.js', code, [], modules) });
+
+  it('fails the finished build naming the message table in the start', () => {
+    const message = run(entry(CODE, { '/repo/menus/log-dev/log-knowledge/src/messages.ts': { renderedLength: 99_837 } }));
+    expect(message).toMatch(/start chunk .*(raw, [\d.]+ KB gzip).*\n {2}- \[menu message table\] \/repo\/menus\/log-dev\/log-knowledge\/src\/messages\.ts \(97\.5 KB\)/);
+  });
+
+  it('fails the build naming a start over the budget', () => {
+    const message = run(entry(BIG, { 'main.tsx': { renderedLength: BIG.length } }));
+    expect(message).toMatch(/it is over its budget: [\d.]+ KB gzip of [\d.]+ KB allowed/);
+    expect(message).toMatch(/Reduce the start or move code out of it/);
+  });
+
+  it('passes a start inside the rules', () => {
+    expect(run(entry(CODE, { '/repo/apps/platform-web/src/main.tsx': { renderedLength: CODE.length } }))).toBeNull();
+  });
+});

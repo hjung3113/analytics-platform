@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
-import { HW_TIME_MESSAGES } from '../messages';
+import { HW_TIME_LABELS as HW_TIME_MESSAGES } from '../manifestLabels';
 import { checkedMotionsByModule, modulesForMotion, NO_TYPES, type CheckedAxes } from './hierarchy';
 import { useStableCallback } from './useStableCallback';
 

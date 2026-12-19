@@ -18,7 +18,7 @@ import {
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
 import { protectedLifecycleApi } from '../lifecycleApi';
-import { VfItemView } from '../vf-item/VfItemView';
+import { VfItemView } from '../../vf-item-view';
 
 vi.setConfig({ testTimeout: 30_000 });
 

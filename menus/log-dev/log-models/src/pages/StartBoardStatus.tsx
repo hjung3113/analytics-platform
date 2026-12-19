@@ -9,7 +9,7 @@ import { projectRoundAddress } from '../round-address';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewItemLabel, type StartBoardReviewItemNames, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 import { protectedLifecycleApi } from './lifecycleApi';
-import type { VfItemSelection, VfItemViewProps } from './vf-item/VfItemView';
+import type { VfItemSelection, VfItemViewProps } from '../vf-item-view';
 
 type ModelPage = { rows: Model[]; total: number };
 type ModelParams = Record<string, unknown>;

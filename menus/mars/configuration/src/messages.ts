@@ -1,4 +1,5 @@
 import type { Text } from '@ap/contracts';
+import { CONFIGURATION_LABELS } from './manifestLabels';
 
 export const MESSAGES = {
   hwTimeTrend: { ko: 'HW Time', en: 'HW Time' },
@@ -8,7 +9,7 @@ export const MESSAGES = {
   hwTimeFollowAgain: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
   hwTimeComparisonNeedsMotion: { ko: 'HW Time과 연결된 항목을 선택하세요.', en: 'Select an item linked to HW Time.' },
   closeHwTimeComparison: { ko: 'HW Time 비교 닫기', en: 'Close HW Time comparison' },
-  hwDays: { ko: 'HW Time 날짜', en: 'HW Time days' },
+  ...CONFIGURATION_LABELS,
   closeHwTime: { ko: 'HW Time 추세 닫기', en: 'Close HW Time trend' },
   openHwTime: { ko: 'HW Time에서 열기', en: 'Open in HW Time' },
   hwTimeMappingFailed: { ko: 'HW Time 연결 정보를 불러오지 못했습니다.', en: 'Could not load the HW Time mapping.' },
@@ -27,7 +28,6 @@ export const MESSAGES = {
   numberFilter: { ko: '{eq} 숫자 값', en: '{eq} numeric value' },
   textFilter: { ko: '{eq} 문자 값', en: '{eq} text value' },
   identity: { ko: 'Module / Category / Item / Filename', en: 'Module / Category / Item / Filename' },
-  title: { ko: 'Configuration', en: 'Configuration' },
   equipment: { ko: '설비', en: 'Equipment' }, compare: { ko: '비교', en: 'Compare' },
   allMode: { ko: '전체 설비 간', en: 'All equipment' }, referenceMode: { ko: '기준 설비 비교', en: 'Against reference equipment' },
   reference: { ko: '기준', en: 'Reference' }, asOf: { ko: '조회 시점', en: 'As of' }, latest: { ko: '기간 종료 시점 · 합성', en: 'End of period · synthetic' },
@@ -79,8 +79,6 @@ export const MESSAGES = {
   valueDifference: { ko: '값 차이', en: 'Value difference' }, missingLegend: { ko: '미수집/불가', en: 'Missing / unavailable' },
   groupDifferences: { ko: '{count}건 차이', en: '{count} differences' }, combinedStatus: { ko: '위반 · 차이', en: 'Violation · difference' },
   compareDetail: { ko: '비교 상세', en: 'Comparison detail' }, distributionTab: { ko: '분포', en: 'Distribution' }, history: { ko: '이력', en: 'History' },
-  trend: { ko: '설정값 추세', en: 'Configuration trend' },
-  trendItem: { ko: '추세 항목', en: 'Trend item' },
   closeTrend: { ko: '추세 닫기', en: 'Close trend' },
   openTrend: { ko: '추세 열기', en: 'Open trend' },
   trendLegend: { ko: '추세 범례', en: 'Trend legend' },
