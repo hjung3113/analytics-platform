@@ -50,7 +50,6 @@ const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 
-// ── helpers ──────────────────────────────────────────────────────────────
 // ── mock storage with get() support ──────────────────────────────────────
 interface MockStorage extends StorageBackend {
   store: Map<string, { bytes: Buffer; mimeType: string }>;

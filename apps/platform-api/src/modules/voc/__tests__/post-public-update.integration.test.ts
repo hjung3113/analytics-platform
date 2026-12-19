@@ -46,8 +46,6 @@ const SUMMARY_KEYS = [
   'reporter_facing_status',
 ];
 
-// ── Audit helpers ─────────────────────────────────────────────────────────────
-
 describe.skipIf(!runIntegration)('POST /vocs/:id/public-updates (#16 C5)', () => {
   let dbHandle: DbHandle;
   let app: FastifyInstance;

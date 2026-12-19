@@ -23,7 +23,6 @@ const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 
-// ── helpers ──────────────────────────────────────────────────────────────────
 describe.skipIf(!runIntegration)('GET /vocs smoke (#15 C3)', () => {
   let dbHandle: DbHandle;
   let app: FastifyInstance;

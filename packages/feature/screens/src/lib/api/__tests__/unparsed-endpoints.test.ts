@@ -32,13 +32,6 @@ const ALLOWLIST_PATH = path.join(API_DIR, 'api-unparsed-allowlist.txt');
 // endpoint. Comments are stripped first; `apiRequest` does not match.
 const UNPARSED_CALL = /\bapiClient\b/g;
 
-/**
- * Removes // and block comments with a scanner that understands string and
- * template literals (copied from
- * features/integration/__tests__/no-cross-feature-imports.test.ts). Strings
- * are preserved verbatim, so call-lookalikes inside strings still count —
- * the scanner is comment-aware, not string-blind.
- */
 function countUnparsedCalls(source: string): number {
   const stripped = stripComments(source);
   return [...stripped.matchAll(UNPARSED_CALL)].length;

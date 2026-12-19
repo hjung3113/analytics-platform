@@ -135,7 +135,7 @@ describe.skipIf(!runIntegration)('GET /actors actorType filter', () => {
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     dbHandle = createDb(APP_URL);
-    await dbHandle.pool.query("delete from core.rate_limits where key like '127.0.0.%'");
+    await dbHandle.pool.query("delete from core.rate_limits");
     app = await buildServer({ config: loadConfig(), dbHandle });
     await app.ready();
     cookie = await loginAs(app, 'mock-admin-1');

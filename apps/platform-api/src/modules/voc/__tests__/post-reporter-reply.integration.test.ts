@@ -26,8 +26,6 @@ const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 
 const SLUG_PREFIX = 'it-reptreply';
 
-// ── Audit helpers ─────────────────────────────────────────────────────────────
-
 describe.skipIf(!runIntegration)('POST /vocs/:id/reporter-replies (#16 C5)', () => {
   let dbHandle: DbHandle;
   let app: FastifyInstance;

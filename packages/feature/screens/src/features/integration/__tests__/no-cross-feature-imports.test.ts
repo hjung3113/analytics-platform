@@ -23,12 +23,6 @@ const FEATURES = path.join(SRC, 'features');
 const STATIC_SPECIFIER = /^[ \t]*(?:import|export)\b[^;'"`]*?(?:\bfrom\s*)?['"]([^'"\n]+)['"]/gm;
 const DYNAMIC_SPECIFIER = /\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 
-/**
- * Removes // and block comments with a scanner that understands string and
- * template literals, so a comment marker inside a string neither hides real
- * code nor is mistaken for a comment, and quotes inside a comment (e.g.
- * `import /* legacy "VOC" *\/ {x} from '…'`) cannot be picked up as a specifier.
- */
 function importSpecifiers(source: string): string[] {
   const code = stripComments(source);
   return [

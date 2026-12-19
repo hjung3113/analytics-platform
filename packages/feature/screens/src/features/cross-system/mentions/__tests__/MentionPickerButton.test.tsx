@@ -33,8 +33,6 @@ vi.mock('../../../../lib/api/client', () => ({ apiClient: vi.fn() }));
 import { MentionPickerButton } from '../MentionPickerButton';
 import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('<MentionPickerButton>', () => {

@@ -29,7 +29,7 @@ const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 
 const SLUG_PREFIX = 'it-intcmnt';
 
-// ── Audit helpers ─────────────────────────────────────────────────────────────
+// ── Document helpers ────────────────────────────────────────────────────────────
 
 /** Build a TipTap doc with one mention node referencing actor_id */
 function mentionDoc(actorId: string, text = 'hi') {
