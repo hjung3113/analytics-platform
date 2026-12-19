@@ -20,11 +20,11 @@ type Mark = ReturnType<ZRender['storage']['getDisplayList']>[number];
 /** `__temp` is how the engine's line view marks a dot that exists only while it is hovered. The dot shares its `z` with the line. */
 const isInFront = (mark: Mark) => mark.z > DATA_Z || (mark.parent as { __temp?: boolean } | null)?.__temp === true;
 
-/**
- * Marks that cannot leave the canvases they are on: one that blends needs what is behind it, and the engine stacks progressive marks
- * below the ordinary marks of their layer.
- */
-const isBound = ({ style, incremental }: Mark) => !!incremental || (!!style?.blend && style.blend !== 'source-over');
+/** Such a mark needs what is behind it on its own canvas. */
+const blends = ({ style }: Mark) => !!style?.blend && style.blend !== 'source-over';
+
+/** The engine spreads a layer with progressive marks over canvases of its own, by where those marks are in the list. */
+const isTaken = (mark: Mark) => !!mark.incremental || mark.zlevel === FRONT_ZLEVEL;
 
 /**
  * From now on, what lies in front of the data paints on a canvas of its own. The cut is made in the list the engine builds for each
@@ -42,9 +42,9 @@ export function splitHover(instance: ECharts) {
     moved = [];
     const order = list.call(this, update, includeIgnore);
     const cut = order.findIndex(mark => mark.zlevel === 0 && isInFront(mark));
-    if (cut < 0 || order.some(mark => mark.zlevel === FRONT_ZLEVEL)) return order;
+    if (cut < 0 || order.some(isTaken)) return order;
     const front = order.slice(cut).filter(mark => mark.zlevel === 0);
-    if (front.some(isBound)) return order;
+    if (front.some(blends)) return order;
     moved = front;
     // The front layer sorts right behind 0, so the list is still in order.
     for (const mark of moved) mark.zlevel = FRONT_ZLEVEL;
