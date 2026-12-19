@@ -1,16 +1,14 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { Component, useLayoutEffect, type ReactNode } from 'react';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
-import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
-import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import EChartImpl from '../EChartImpl';
 
 type EChartsModule = typeof EChartsCore;
 
 // The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), resize: vi.fn(), surface: vi.fn(), width: 640, getDataURL: undefined as (() => string) | undefined }));
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), resize: vi.fn(), width: 640 }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -18,8 +16,8 @@ vi.mock('echarts/core', async importOriginal => {
     ...actual,
     init: vi.fn(() => ({
       setOption: state.setOption,
-      getZr: () => ({ flush: vi.fn(), resize: state.surface }),
-      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width, getDataURL: state.getDataURL,
+      getZr: () => ({ flush: vi.fn() }),
+      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
     })),
   };
 });
@@ -39,200 +37,8 @@ const option: EChartsCore.EChartsCoreOption = {
   ],
 };
 
-beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); state.resize.mockClear(); state.surface.mockClear(); });
+beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); state.resize.mockClear(); });
 afterEach(() => { cleanup(); document.documentElement.removeAttribute('data-motion'); vi.unstubAllGlobals(); });
-
-describe('EChartImpl first draw', () => {
-  const two = <><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" /></>;
-
-  it('spreads the first draws of charts that mount together in a panel workspace', async () => {
-    render(<div data-dock-panel="p">{two}</div>);
-    expect(state.setOption).toHaveBeenCalledOnce();
-    await waitFor(() => expect(state.setOption).toHaveBeenCalledTimes(2));
-  });
-
-  it('draws charts outside a panel workspace as they mount', () => {
-    render(two);
-    expect(state.setOption).toHaveBeenCalledTimes(2);
-  });
-
-  it('never draws a chart that left before its turn', async () => {
-    const { unmount } = render(<div data-dock-panel="p">{two}</div>);
-    unmount();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(state.setOption).toHaveBeenCalledOnce();
-  });
-
-  it('draws once, with the newest option, when the option changes while the draw waits', async () => {
-    const view = (title: string) => <div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={{ ...option, title: { text: title } }} ariaLabel="two" /></div>;
-    const { rerender } = render(view('old'));
-    rerender(view('new'));
-    await waitFor(() => expect(state.setOption).toHaveBeenCalledTimes(2));
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(state.setOption).toHaveBeenCalledTimes(2);
-    expect(state.setOption.mock.calls[1]?.[0].title.text).toBe('new');
-  });
-
-  it('draws a waiting chart first when its image is asked for', () => {
-    const instances: EChartsCore.ECharts[] = [];
-    const image = vi.fn(() => `image after ${state.setOption.mock.calls.length} draws`);
-    state.getDataURL = image;
-    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" onInit={instance => { instances.push(instance); }} /></div>);
-    expect(instances[0]?.getDataURL()).toBe('image after 2 draws');
-    state.getDataURL = undefined;
-  });
-
-  it('reports no size before the first draw', async () => {
-    let notify: (() => void) | undefined;
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly callback: (entries: unknown[]) => void) {}
-      observe(node: Element) { if (node.getAttribute('aria-label') === 'two') notify = () => { this.callback([{ contentRect: { width: 640, height: 120 } }]); }; }
-      disconnect() {}
-    });
-    const onResize = vi.fn();
-    const onReady = vi.fn();
-    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={option} ariaLabel="two" onResize={onResize} onReady={onReady} /></div>);
-    notify?.();
-    expect(onReady).not.toHaveBeenCalled();
-    expect(onResize).not.toHaveBeenCalled();
-    await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
-    notify?.();
-    expect(onResize).toHaveBeenCalledOnce();
-  });
-
-  class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-    override state = { failed: false };
-    static getDerivedStateFromError() { return { failed: true }; }
-    override render() { return this.state.failed ? <p>panel failed</p> : this.props.children; }
-  }
-
-  it('hands a failure of a waiting draw to the error boundary', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><Boundary><EChartImpl option={option} ariaLabel="two" onReady={() => { throw new Error('ready failed'); }} /></Boundary></div>);
-    expect(await screen.findByText('panel failed')).toBeInTheDocument();
-    error.mockRestore();
-  });
-
-  describe('when something happens before the turn', () => {
-    const sizes: ((width: number) => void)[] = [];
-    const frames: (() => void)[] = [];
-    const runFrames = () => { for (const frame of frames.splice(0)) frame(); };
-    beforeEach(async () => {
-      // The charts of the test before may still hold the queue.
-      await new Promise(resolve => { setTimeout(resolve, 5); });
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      sizes.length = 0;
-      frames.length = 0;
-      vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
-      vi.stubGlobal('ResizeObserver', class {
-        constructor(private readonly callback: (entries: unknown[]) => void) {}
-        observe() { sizes.push(width => { this.callback([{ contentRect: { width, height: 120 } }]); }); }
-        disconnect() {}
-      });
-    });
-    afterEach(() => { vi.runAllTimers(); vi.useRealTimers(); });
-    /** Runs the next waiting draw right after the commit, before React's passive effects. */
-    function TurnAtCommit({ now, children }: { now: boolean; children: ReactNode }) {
-      useLayoutEffect(() => { if (now) vi.advanceTimersToNextTimer(); }, [now]);
-      return children;
-    }
-
-    it('resized charts still draw one at a time, each once and at its new size', () => {
-      render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" />{two}</div>);
-      expect(state.setOption).toHaveBeenCalledOnce();
-      act(() => { sizes[1]!(500); sizes[2]!(500); runFrames(); });
-      expect(state.setOption).toHaveBeenCalledOnce();
-      act(() => { vi.advanceTimersToNextTimer(); });
-      expect(state.setOption).toHaveBeenCalledTimes(2);
-      act(() => { vi.advanceTimersToNextTimer(); });
-      expect(state.setOption).toHaveBeenCalledTimes(3);
-      expect(state.surface.mock.calls.filter(([size]) => size.width === 500)).toHaveLength(2);
-      act(() => { vi.runAllTimers(); runFrames(); });
-      expect(state.setOption).toHaveBeenCalledTimes(3);
-    });
-
-    it('a failing first draw of a resized chart reaches the error boundary', () => {
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-      render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><Boundary><EChartImpl option={option} ariaLabel="two" onReady={() => { throw new Error('ready failed'); }} /></Boundary></div>);
-      act(() => { sizes[1]!(500); runFrames(); });
-      act(() => { vi.runAllTimers(); });
-      expect(screen.getByText('panel failed')).toBeInTheDocument();
-      error.mockRestore();
-    });
-
-    it('draws the option committed just before the turn', () => {
-      const view = (title: string, now: boolean) => <TurnAtCommit now={now}><div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><EChartImpl option={{ ...option, title: { text: title } }} ariaLabel="two" /></div></TurnAtCommit>;
-      const { rerender } = render(view('old', false));
-      rerender(view('new', true));
-      expect(state.setOption).toHaveBeenCalledTimes(2);
-      expect(state.setOption.mock.calls[1]?.[0].title.text).toBe('new');
-    });
-
-    it('leaves a chart hidden just before the turn undrawn until it shows again', () => {
-      const onReady = vi.fn();
-      const view = (visible: boolean, now: boolean) => <TurnAtCommit now={now}><div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /><WorkspacePanelVisibleContext value={visible}><EChartImpl option={option} ariaLabel="two" onReady={onReady} /></WorkspacePanelVisibleContext></div></TurnAtCommit>;
-      const { rerender } = render(view(true, false));
-      rerender(view(false, true));
-      act(() => { vi.runAllTimers(); });
-      expect(state.setOption).toHaveBeenCalledOnce();
-      expect(onReady).not.toHaveBeenCalled();
-      rerender(view(true, false));
-      act(() => { vi.runAllTimers(); });
-      expect(onReady).toHaveBeenCalledOnce();
-    });
-
-    it('draws a chart hidden and shown again while it waits only at the size the dock commits', () => {
-      const onReady = vi.fn();
-      const view = (visible: boolean) => <>
-        <div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /></div>
-        <div data-dock-panel="q"><WorkspacePanelVisibleContext value={visible}><EChartImpl option={option} ariaLabel="two" onReady={onReady} /></WorkspacePanelVisibleContext></div>
-      </>;
-      const { rerender, container } = render(view(true));
-      const panel = container.querySelector('[data-dock-panel="q"]')!;
-      rerender(view(false));
-      deferDockPanelReveal(panel, true);
-      rerender(view(true));
-      act(() => { vi.runAllTimers(); });
-      expect(state.setOption).toHaveBeenCalledOnce();
-      expect(onReady).not.toHaveBeenCalled();
-
-      vi.spyOn(screen.getByRole('img', { name: 'two' }), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 120));
-      deferDockPanelReveal(panel, false);
-      act(() => { commitDockPanelGeometry([panel]); });
-      expect(state.setOption).toHaveBeenCalledTimes(2);
-      expect(state.surface).toHaveBeenCalledWith({ width: 500, height: 120 });
-      expect(onReady).toHaveBeenCalledOnce();
-    });
-
-    it('a chart that fails while the dock fits its panel reaches the error boundary, and the next chart still draws', () => {
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const onReady = vi.fn();
-      const view = (visible: boolean) => <WorkspacePanelVisibleContext value={visible}><div data-dock-panel="p">
-        <Boundary><EChartImpl option={option} ariaLabel="one" onReady={() => { throw new Error('ready failed'); }} /></Boundary>
-        <EChartImpl option={option} ariaLabel="two" onReady={onReady} />
-      </div></WorkspacePanelVisibleContext>;
-      const { rerender, container } = render(view(false));
-      const panel = container.querySelector('[data-dock-panel]')!;
-      deferDockPanelReveal(panel, true);
-      rerender(view(true));
-      deferDockPanelReveal(panel, false);
-      act(() => { commitDockPanelGeometry([panel]); });
-      expect(screen.getByText('panel failed')).toBeInTheDocument();
-      expect(onReady).toHaveBeenCalledOnce();
-      error.mockRestore();
-    });
-
-    it('keeps the turn of waiting charts when the dock fits their panel', () => {
-      const { container } = render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" />{two}</div>);
-      act(() => { commitDockPanelGeometry([container.querySelector('[data-dock-panel]')!]); });
-      expect(state.setOption).toHaveBeenCalledOnce();
-      act(() => { vi.advanceTimersToNextTimer(); });
-      expect(state.setOption).toHaveBeenCalledTimes(2);
-      act(() => { vi.runAllTimers(); });
-      expect(state.setOption).toHaveBeenCalledTimes(3);
-    });
-  });
-});
 
 describe('EChartImpl brush cursor', () => {
   const cursor = { brushType: 'lineX', brushMode: 'single' } as const;

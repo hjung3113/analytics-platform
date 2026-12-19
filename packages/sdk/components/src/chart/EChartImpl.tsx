@@ -19,7 +19,6 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
-import { queueFirstDraw } from './firstDrawQueue';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
@@ -565,7 +564,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, []);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
-  const [drawFailure, setDrawFailure] = useState<{ cause: unknown }>();
   const hasAxisHost = axisViewport !== null;
   useLayoutEffect(() => {
     const plot = el.current;
@@ -705,24 +703,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!visible) cancelOptionFrame();
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
-  const cancelFirstDraw = useRef<(() => void) | undefined>(undefined);
-  /** For a draw that runs outside React: a failure goes back through a render to reach the panel's error boundary. */
-  const drawOutsideReact = useCallback((flush: boolean) => {
-    try { latest.current.draw({ flush }); } catch (cause) { setDrawFailure({ cause }); }
-  }, []);
-  /** Draws asked for by an effect or a resize go through here. In a workspace, where several charts mount at once, a first draw waits its turn and then draws what is committed by that time. */
-  const drawInTurn = useCallback((flush: boolean) => {
-    if (!latest.current.visible) return;
-    if (ready.current || !el.current?.closest('[data-dock-panel]')) { latest.current.draw({ flush }); return; }
-    if (cancelFirstDraw.current) return;
-    cancelFirstDraw.current = queueFirstDraw(() => {
-      cancelFirstDraw.current = undefined;
-      // A panel that shows again has its old size until the dock's fit, which then draws this chart.
-      if (dockPanelRevealDeferred(el.current)) return;
-      drawOutsideReact(flush);
-    });
-  }, [drawOutsideReact]);
-
   useEffect(() => {
     const node = el.current;
     const stage = frame.current;
@@ -790,8 +770,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       finish() {
         fittingDock.current = false;
         if (resizeFrame !== null) { cancelAnimationFrame(resizeFrame); resizeFrame = null; }
-        // A chart still waiting keeps its turn and draws at this size. Any other, such as a tab opened now, draws with the fit.
-        if (!cancelFirstDraw.current) drawOutsideReact(true);
+        latest.current.draw({ flush: true });
       },
     });
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
@@ -803,15 +782,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       dockSize = null;
       if (!measure(rect)) return;
       if (!pendingResizeNotify.current) {
-        // Before the first draw, onReady will report the size.
-        if (current.visible && ready.current) current.onResize?.(instance.getWidth());
+        if (current.visible) current.onResize?.(instance.getWidth());
         return;
       }
       if (current.visible && resizeFrame === null) {
         // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = null;
-          if (pendingResizeNotify.current) drawInTurn(false);
+          if (pendingResizeNotify.current) latest.current.draw();
         });
       }
     }) : null;
@@ -833,7 +811,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     });
     const getDataURL = instance.getDataURL;
     if (getDataURL) instance.getDataURL = function (opts) {
-      if (catchingUp || (ready.current && latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
+      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
         return getDataURL.call(this, opts);
       }
       catchingUp = true;
@@ -846,8 +824,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     };
     latest.current.onInit?.(instance);
     return () => {
-      cancelFirstDraw.current?.();
-      cancelFirstDraw.current = undefined;
       unsubscribe();
       unobserveDock?.();
       pendingLayout.current = null;
@@ -869,7 +845,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, [cancelOptionFrame, completeLayout, drawInTurn, drawOutsideReact]);
+  }, [cancelOptionFrame, completeLayout]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -882,10 +858,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
-    drawInTurn(shown);
-  }, [draw, visible, drawInTurn]);
+    draw({ flush: shown });
+  }, [draw, visible]);
 
-  if (drawFailure) throw drawFailure.cause;
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and
   // CHART_TOOLTIP_FIT's `max-width: 100%` both use the plot size (#3496, #3498). It is positioned on its own: a caller class such as
