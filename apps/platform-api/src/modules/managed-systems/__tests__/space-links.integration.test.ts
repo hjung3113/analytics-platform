@@ -16,27 +16,12 @@ import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { createManagedSystemService } from '../managed-system-service.js';
+import { loginAs } from '../../../test-support/auth.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
-
-async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/auth/mock-login',
-    headers: { 'user-agent': 'integration-test' },
-    payload: { external_id: externalId },
-  });
-  const header = res.headers['set-cookie'];
-  const arr = Array.isArray(header) ? header : header ? [header] : [];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  throw new Error(`mock-login failed: ${res.statusCode}`);
-}
 
 describe.skipIf(!runIntegration)('GET /managed-systems/space-links', () => {
   let appHandle: DbHandle;

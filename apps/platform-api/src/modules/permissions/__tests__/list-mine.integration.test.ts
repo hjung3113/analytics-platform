@@ -7,32 +7,11 @@ import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
+import { loginAs } from '../../../test-support/auth.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
-
-function extractSessionCookie(setCookie: string | string[] | undefined): string | null {
-  if (!setCookie) return null;
-  const arr = Array.isArray(setCookie) ? setCookie : [setCookie];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
-
-async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/auth/mock-login',
-    headers: { 'user-agent': 'integration-test' },
-    payload: { external_id: externalId },
-  });
-  const cookie = extractSessionCookie(res.headers['set-cookie']);
-  if (!cookie) throw new Error(`mock-login failed: ${res.statusCode} ${res.body}`);
-  return cookie;
-}
 
 describe.skipIf(!runIntegration)('GET /permission-requests/mine', () => {
   let dbHandle: DbHandle;

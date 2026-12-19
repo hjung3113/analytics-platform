@@ -18,50 +18,15 @@ import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { cleanupAuditLog, getAuditRows } from './_audit-helpers.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
-const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
 
 const SLUG_PREFIX = 'it-reptreply';
 
 // ── Audit helpers ─────────────────────────────────────────────────────────────
-
-async function getAuditRows(
-  vocId: string,
-): Promise<Array<{ event_type: string; detail: Record<string, unknown> }>> {
-  if (!MIGRATE_URL) return [];
-  const ops = createDb(MIGRATE_URL);
-  try {
-    const rows = await ops.pool.query<{ event_type: string; detail: Record<string, unknown> }>(
-      `select event_type, detail from core.audit_log where subject_id = $1 order by created_at asc`,
-      [vocId],
-    );
-    return rows.rows;
-  } finally {
-    await ops.close();
-  }
-}
-
-async function cleanupAuditLog(_dbHandle: DbHandle): Promise<void> {
-  if (!MIGRATE_URL) return;
-  const ops = createDb(MIGRATE_URL);
-  try {
-    await ops.pool.query(
-      `delete from core.audit_log
-        where subject_id in (
-          select id from voc.vocs
-           where primary_managed_system_id in (
-             select id from core.managed_systems where slug like $1 and workspace_id = $2
-           )
-        )`,
-      [`${SLUG_PREFIX}%`, WORKSPACE_ID],
-    );
-  } finally {
-    await ops.close();
-  }
-}
 
 describe.skipIf(!runIntegration)('POST /vocs/:id/reporter-replies (#16 C5)', () => {
   let dbHandle: DbHandle;
@@ -125,13 +90,13 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/reporter-replies (#16 C5)', () 
   }
 
   beforeEach(async () => {
-    await cleanupAuditLog(dbHandle);
+    await cleanupAuditLog(SLUG_PREFIX, WORKSPACE_ID);
     await cleanupReadTestTables(dbHandle, WORKSPACE_ID, SLUG_PREFIX);
     await cleanupRateLimits();
   });
 
   afterAll(async () => {
-    await cleanupAuditLog(dbHandle);
+    await cleanupAuditLog(SLUG_PREFIX, WORKSPACE_ID);
     await cleanupReadTestTables(dbHandle, WORKSPACE_ID, SLUG_PREFIX);
     await app?.close();
     await dbHandle?.close();
