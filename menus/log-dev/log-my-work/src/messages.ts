@@ -1,10 +1,11 @@
 /** UI messages for @ap/menu-log-my-work (내 로그 검증 대기, #3428). */
 import type { Text } from '@ap/kernel';
-import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints';
+import { MY_QUEUE_LABELS } from './manifestLabels';
+import type { VfMyQueueOrder } from './endpoints';
 
 export const messages = {
   /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
-  title: { ko: '검수 대기', en: 'Review queue' },
+  ...MY_QUEUE_LABELS,
   scope: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items you can decide on' },
   deniedTitle: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
   /** The permission refresh and the menu reopen are the two ways back: a read that was refused stays refused until one of them (no retry button, #3728). */
@@ -26,13 +27,8 @@ export const messages = {
   item: { ko: '로그 검증 항목', en: 'Log validation item' },
   openItem: { ko: '로그 검증 항목 {itemId} 열기', en: 'Open log validation item {itemId}' },
   kind: { ko: '종류', en: 'Kind' },
-  reviewKindDefect: { ko: '결함 후보', en: 'Defect candidate' },
-  reviewKindReview: { ko: '검토 후보', en: 'Review candidate' },
   waitingReason: { ko: '대기 사유', en: 'Waiting reason' },
-  waitingReasonUndecided: { ko: '결정 필요', en: 'Decision needed' },
-  waitingReasonBindingChanged: { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' },
   waitingSince: { ko: '대기 시작', en: 'Waiting since' },
-  requestDiscriminator: { ko: '요청 {prefix}', en: 'request {prefix}' },
   sort: { ko: '정렬', en: 'Sort' },
   orderOldest: { ko: '대기 시작 오래된 순', en: 'Waiting since (oldest)' },
   orderNewest: { ko: '대기 시작 최신순', en: 'Waiting since (newest)' },
@@ -43,15 +39,7 @@ export const messages = {
 
 export type MyQueueMessageKey = keyof typeof messages;
 
-export const REVIEW_KIND_KEY: Record<VfReviewKind, MyQueueMessageKey> = {
-  defect_candidate: 'reviewKindDefect',
-  review_candidate: 'reviewKindReview',
-};
-
-export const WAITING_REASON_KEY: Record<VfWaitingReason, MyQueueMessageKey> = {
-  undecided: 'waitingReasonUndecided',
-  binding_changed: 'waitingReasonBindingChanged',
-};
+export { REVIEW_KIND_KEY, WAITING_REASON_KEY } from './manifestLabels';
 
 export const ORDER_OPTION_KEY: Record<VfMyQueueOrder, MyQueueMessageKey> = {
   oldest: 'orderOldest',

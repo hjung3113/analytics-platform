@@ -1,4 +1,4 @@
-import { HW_TIME_MESSAGES } from './messages';
+import { HW_TIME_LABELS as HW_TIME_MESSAGES } from './manifestLabels';
 /** Client-safe endpoint contracts shared by all four HW Time menus and their mock handlers. */
 import { EQUIPMENT_ID_PATTERN, defineEndpoint, menuPermission, type AuditEvent, type PageQuery, type PageResult, type PageSort, type Text } from '@ap/contracts';
 

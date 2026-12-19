@@ -1,6 +1,6 @@
 import type { DrillLevel } from '@ap/contracts';
 import { formatText } from '@ap/kernel';
-import { RCC_MESSAGES as M } from './messages';
+import { RCC_LABELS as M } from './manifestLabels';
 import { COHORTS, STRUCTURES } from './prototype/comparisonCatalog';
 import { comparisonUnits, layerLabel } from './prototype/comparisonUnits';
 

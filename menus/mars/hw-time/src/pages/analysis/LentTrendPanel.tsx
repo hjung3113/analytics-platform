@@ -5,7 +5,7 @@ import { useI18n, useMenuQuery, useMessages, type LentPanelProps } from '@ap/ker
 import { hwTimeOverview, type HwTimeRunQueryParams, type HwTimeRuns } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES, HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
 import { LENT_EQUIPMENT_LABELS, TREND_RANGE_OUTPUT } from '../../panels';
-import { readLentTrendInputs } from './lentTrendInputs';
+import { readLentTrendInputs } from '../../shared/lentTrendInputs';
 import { RunTrendChart } from './RunTrendChart';
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
 

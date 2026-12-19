@@ -1,6 +1,6 @@
 import { EQUIPMENT_SELECTION_DIMENSION, type PanelDeclaration } from '@ap/contracts';
 import { hwTime, hwTimeOverview, MOTION_EQUIPMENT_KEY } from './endpoints';
-import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_STEPPED_MESSAGES as S } from './messages';
+import { HW_TIME_NEW_PANEL_LABELS as N, HW_TIME_OVERVIEW_LABELS as O, HW_TIME_STEPPED_LABELS as S } from './manifestLabels';
 
 /** HW Time adds two menu-only fields the SDK neither reads nor validates: `kind` (rendered form,
  * for the panel recipe) and `csvExport` (table CSV opt-in shared with the renderer).

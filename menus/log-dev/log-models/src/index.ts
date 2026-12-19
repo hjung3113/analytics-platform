@@ -8,7 +8,7 @@ import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
 import { endpointNamed } from './endpoints';
-import { lifecycleMessages } from './messages';
+import { LIFECYCLE_LABELS as lifecycleMessages } from './manifestLabels';
 
 const EmptySearchAction = lazy(() => import('./pages/MissingModelRegistration').then(module => ({ default: module.MissingModelRegistration })));
 

@@ -7,7 +7,7 @@ import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { MY_QUEUE_PERMISSION } from './endpoints';
-import { messages } from './messages';
+import { MY_QUEUE_LABELS as messages } from './manifestLabels';
 
 const GROUP = groupId('logMyWork');
 

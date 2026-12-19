@@ -6,7 +6,7 @@ import { lazy } from 'react';
 import { BookOpen, Cpu, FileText, ListChecks, Search } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION } from './endpoints';
-import { itemMessages, searchMessages, specMessages } from './messages';
+import { ITEM_LABELS as itemMessages, SEARCH_LABELS as searchMessages, SPEC_LABELS as specMessages } from './manifestLabels';
 import type { MenuEntry } from '@ap/kernel';
 
 export const manifests: MenuEntry[] = [

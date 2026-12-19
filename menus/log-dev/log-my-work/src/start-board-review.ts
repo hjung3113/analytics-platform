@@ -1,5 +1,5 @@
 import { VF_MY_QUEUE_INVALIDATED_BY, vfMyQueue, type VfWaitingReason } from './endpoints';
-import { messages, REVIEW_KIND_KEY, WAITING_REASON_KEY } from './messages';
+import { MY_QUEUE_LABELS as messages, REVIEW_KIND_KEY, WAITING_REASON_KEY } from './manifestLabels';
 import { reviewRowLabels } from './review-row-labels';
 
 export const startBoardReviewSource = {

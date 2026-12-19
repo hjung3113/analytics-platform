@@ -1,6 +1,6 @@
 import type { EndpointSpec } from '@ap/contracts';
 import type { Lang, Text } from '@ap/kernel';
-import type { VfItemViewComponent } from './pages/vf-item/VfItemView';
+import type { VfItemViewComponent } from './vf-item-view';
 
 export type StartBoardReviewRow = {
   requestId: string;

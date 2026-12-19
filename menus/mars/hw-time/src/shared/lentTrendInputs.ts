@@ -1,7 +1,7 @@
 import { missingRequiredContext, normalizeSet } from '@ap/contracts';
-import { isHierarchyId } from '../../shared/hierarchy';
+import { isHierarchyId } from './hierarchy';
 import type { LentPanelProps } from '@ap/kernel';
-import { HW_TIME_LENT_EQUIPMENT_LIMIT, HW_TIME_TARGET_KEYS, type HwTimeRunQueryParams } from '../../endpoints';
+import { HW_TIME_LENT_EQUIPMENT_LIMIT, HW_TIME_TARGET_KEYS, type HwTimeRunQueryParams } from '../endpoints';
 
 export function readLentTrendInputs({ page, context }: LentPanelProps['inputs']): { params: HwTimeRunQueryParams } | { missing: string } {
   const { moduleType, drillModule, drillMotion } = page;

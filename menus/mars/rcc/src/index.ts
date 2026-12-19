@@ -3,7 +3,7 @@ import { lazy } from 'react';
 import { Workflow } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId, menuPermission, type SavedViewSupport } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { RCC_MESSAGES as M } from './messages';
+import { RCC_LABELS as M } from './manifestLabels';
 import { RCC_DRILL, RCC_FACET_KEYS } from './pageKeys';
 
 // This host mode loads the mock app assembly. Real and built assemblies keep the planned entry.
