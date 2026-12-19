@@ -53,7 +53,7 @@ function Scoped({ onEdit }: { onEdit: (edit: unknown) => void }) {
 }
 
 describe('#4429 a sash drag survives a loading screen', () => {
-  it('keeps the drag and commits the released width when the box resizes mid-drag, laid out at the new box', async () => {
+  it('keeps the drag and commits the released share when the box resizes mid-drag, then lays out at the new box', async () => {
     await withLayoutParent(async () => {
       const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
       await ready();
@@ -64,16 +64,16 @@ describe('#4429 a sash drag survives a loading screen', () => {
       await flush();
       expect(resizing()).toBe(true);
       expect(calls.layout).toHaveLength(0);
+      // The engine keeps the box the drag started in, so the pointer and the sash stay together.
+      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([900, 600]);
       pointer('pointermove', document, 600);
       pointer('pointerup', document, 600);
       await flush();
       expect(resizing()).toBe(false);
       expect(calls.layout).toHaveLength(1);
-      const [first, second] = sizesOf(calls.layout[0]);
-      expect(first!).toBeGreaterThan(second!);
-      // The sash follows the pointer: 600 of the 700 px box, not a share of the box the drag started in.
-      expect(first!).toBeGreaterThan(80);
-      expect(first!).toBeLessThan(90);
+      // The share the person saw when letting go: 600 of 900 px. The new box applies after it.
+      expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((600 / 900) * 100, 0);
+      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([700, 500]);
       // Far past the edge, the last panel keeps its 20 px track minimum in the final layout (a track share is 20 of 700).
       pointer('pointerdown', sash(), 600);
       pointer('pointermove', document, 1000);
@@ -85,26 +85,47 @@ describe('#4429 a sash drag survives a loading screen', () => {
   });
 
   it.each([
-    ['grows in height only, as HW Time does while it loads', 900, 655.2, 900],
-    ['gets narrower', 700.2, 600, 700],
-  ])('keeps the last move when the box %s and the pointer is released where it was', async (_name, width, height, boxWidth) => {
+    ['grows in height only, as HW Time does while it loads', 900, 655.2],
+    ['gets narrower', 700.2, 600],
+    ['gets wider', 1200.4, 600],
+  ])('keeps the last move when the box %s and the pointer is released where it was', async (_name, width, height) => {
     await withLayoutParent(async () => {
       const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
       await ready();
       await flush();
       pointer('pointerdown', sash(), 450);
       pointer('pointermove', document, 550);
-      const left = () => Number.parseFloat(document.querySelector<HTMLElement>('.dv-grid-view .dv-horizontal > .dv-view-container > .dv-view')!.style.width);
-      const dragged = left();
       observer.resize(width, height);
       await flush();
-      // The divider stays under the resting pointer while the button is still down.
       expect(resizing()).toBe(true);
-      expect(left()).toBe(dragged);
+      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([900, 600]);
       pointer('pointerup', document, 550);
       await flush();
       expect(calls.layout).toHaveLength(1);
-      expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / boxWidth) * 100, 0);
+      expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / 900) * 100, 0);
+      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([width, height]);
+      expect(document.querySelector('[data-dock-held]')).toBeNull();
+    });
+  });
+
+  it('keeps a nested split where the pointer left it when the box widens and moves its side of the layout', async () => {
+    await withLayoutParent(async () => {
+      const { calls } = mountDock({ layout: row([50, 50], group(['a']), column([50, 50], row([50, 50], group(['b']), group(['c'])), group(['d']))), ids: ['a', 'b', 'c', 'd'] });
+      await ready();
+      await flush();
+      const nested = document.querySelectorAll<HTMLElement>('.dv-horizontal > .dv-sash-container > .dv-sash')[1]!;
+      pointer('pointerdown', nested, 677);
+      pointer('pointermove', document, 707);
+      observer.resize(1100, 600);
+      await flush();
+      pointer('pointerup', document, 707);
+      await flush();
+      expect(calls.layout).toHaveLength(1);
+      const outer = calls.layout[0]!;
+      const side = outer.type === 'branch' ? outer.children[1] : undefined;
+      const split = side?.type === 'branch' ? side.children[0] : undefined;
+      // 30 px of the half the drag started in.
+      expect(sizesOf(split)[0]!).toBeCloseTo(50 + (30 / 450) * 100, 0);
     });
   });
 

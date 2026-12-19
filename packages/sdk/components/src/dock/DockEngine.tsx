@@ -337,8 +337,6 @@ type SashGesture = {
   start: number;
   index: number;
   moved: boolean;
-  /** The pointer's last place: the press, then each move. */
-  last: { clientX: number; clientY: number };
   before: number[];
 };
 
@@ -369,6 +367,8 @@ export default function DockEngine({
   const appliedScope = useRef({ value: layoutScope });
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frozen = useRef<HTMLElement[]>([]);
+  /** The element Dockview fills. */
+  const engineBox = useRef<HTMLDivElement>(null);
   const fitFrame = useRef<number | undefined>(undefined);
   const fitBefore = useRef(new Map<HTMLElement, ReturnType<typeof overlayBox>>());
   const maximized = useRef<string | null>(null);
@@ -429,8 +429,8 @@ export default function DockEngine({
   // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
-  const live = useRef({ interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits, box: { width: 0, height: 0 } });
-  useLayoutEffect(() => { live.current = { interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits, box: { width, height } }; });
+  const live = useRef({ interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits });
+  useLayoutEffect(() => { live.current = { interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits }; });
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const width = dimensions?.width ?? 0;
   const height = rowsBox ?? dimensions?.height ?? 0;
@@ -512,6 +512,15 @@ export default function DockEngine({
     const hosts = Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).filter(host => host.closest('[data-dock-layout]') === root);
     const sizes = hosts.map(host => ({ host, width: host.clientWidth, height: host.clientHeight }));
     root.setAttribute('data-dock-resizing', '');
+    // The engine keeps the box the drag started in until it ends. Dockview works a drag out from its press (tracks, limits, origin), and its own
+    // shell lays out on every box change, so a new box under a running drag moves the sash away from the pointer (#4429).
+    const held = engineBox.current;
+    const box = applied.current;
+    if (held && box) {
+      held.setAttribute('data-dock-held', '');
+      held.style.width = `${box.width}px`;
+      held.style.height = `${box.height}px`;
+    }
     for (const { host, width, height } of sizes) {
       host.setAttribute('data-dock-frozen', '');
       const content = host.querySelector<HTMLElement>('[data-dock-panel-content]');
@@ -528,6 +537,8 @@ export default function DockEngine({
       if (content) { content.style.width = ''; content.style.height = ''; }
     }
     frozen.current = [];
+    const held = engineBox.current;
+    if (held) { held.removeAttribute('data-dock-held'); held.style.width = ''; held.style.height = ''; }
     root.removeAttribute('data-dock-resizing');
     root.dispatchEvent(new Event(RESIZE_END));
   }, [containerRef]);
@@ -542,17 +553,6 @@ export default function DockEngine({
       return;
     }
     containerRef.current?.ownerDocument.dispatchEvent(new Event('pointercancel'));
-  }, [containerRef]);
-  // A layout puts the tracks back to the shares saved before the press, and Dockview's own shell lays out on every box change. Its move handler
-  // works from the press, so repeating the last move puts the dragged sash back under the pointer in the new box (#4429).
-  const followBox = useCallback((target: DockviewApi) => {
-    const gesture = dragging.current;
-    const { box } = live.current;
-    applying.current = true;
-    try {
-      target.layout(box.width, box.height);
-      if (gesture?.moved) containerRef.current?.ownerDocument.dispatchEvent(Object.assign(new Event('pointermove'), { ...gesture.last, pointerId: gesture.press.pointerId }));
-    } finally { applying.current = false; }
   }, [containerRef]);
   const endDrag = useCallback(() => {
     clearTimeout(dragTimer.current);
@@ -696,8 +696,6 @@ export default function DockEngine({
     const up = (event: PointerEvent) => {
       const gesture = dragging.current;
       if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
-      // Dockview stores the tracks as they are at its own pointerup, right after this one.
-      if (deferred.current) followBox(api);
       gesture.phase = 'released';
       clearTimeout(dragTimer.current);
       dragTimer.current = setTimeout(() => {
@@ -706,9 +704,7 @@ export default function DockEngine({
     };
     const move = (event: PointerEvent) => {
       const gesture = dragging.current;
-      if (gesture?.phase !== 'pressed' || gesture.press.pointerId !== event.pointerId) return;
-      gesture.last = { clientX: event.clientX, clientY: event.clientY };
-      if (event[gesture.axis] !== gesture.start) gesture.moved = true;
+      if (gesture?.phase === 'pressed' && gesture.press.pointerId === event.pointerId && event[gesture.axis] !== gesture.start) gesture.moved = true;
     };
     const down = (event: PointerEvent) => {
       const sash = event.target instanceof Element ? event.target.closest('.dv-sash') : null;
@@ -746,7 +742,7 @@ export default function DockEngine({
       const splitview = branch?.splitview;
       if (!splitview) return;
       const gesture: SashGesture = {
-        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, last: { clientX: event.clientX, clientY: event.clientY }, before,
+        press: event, phase: 'pressed', needsNativeShutdown: true, axis, path, start: event[axis], index, moved: false, before,
         // Dockview 8.11 emits this on the branch after removing its native document listeners.
         nativeEndSubscription: splitview.onDidSashEnd(() => { gesture.needsNativeShutdown = false; }),
       };
@@ -766,7 +762,7 @@ export default function DockEngine({
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
     };
-  }, [api, check, commitResize, containerRef, cancelNativeSash, endDrag, followBox, freeze]);
+  }, [api, check, commitResize, containerRef, cancelNativeSash, endDrag, freeze]);
 
   // A tab drag of this layout opens the row strip (#2508); `dropOver` is the strip's accept highlight.
   const [dropOver, setDropOver] = useState(false);
@@ -880,11 +876,7 @@ export default function DockEngine({
     // Same arrangement and the same geometry rules, a new box or panel titles: neither replaces the layout, so the drag goes on and this runs
     // again once it ended. Anything else that decides the geometry falls through, cancels the drag and is applied now.
     if (dragging.current && previous && key === previous.key && previous.limits === limits && !answer) {
-      const gesture = dragging.current;
       deferred.current = true;
-      followBox(api);
-      // Dockview's shell answers the same box change in the next animation frame, which it asked for before this one.
-      requestAnimationFrame(() => { if (dragging.current === gesture && gesture.phase === 'pressed') followBox(api); });
       return;
     }
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
@@ -915,7 +907,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, limits, width, height, layoutScope, epoch, released, applyLayout, followBox, resizeLayout, selectSettlingBody]);
+  }, [api, key, meta, limits, width, height, layoutScope, epoch, released, applyLayout, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
@@ -1013,10 +1005,9 @@ export default function DockEngine({
 
   // Row mode: the engine's own grid (the first `.dv-grid-view` inside the wrapper; a layout nested in a panel comes after it) is marked, so `dock.css`
   // switches off the sashes of this grid only and a nested layout keeps its pointer sashes.
-  const rowsWrapper = useRef<HTMLDivElement>(null);
   const rowMode = rows !== undefined;
   useEffect(() => {
-    const grid = rowMode && api ? rowsWrapper.current?.querySelector('.dv-grid-view') : null;
+    const grid = rowMode && api ? engineBox.current?.querySelector('.dv-grid-view') : null;
     if (!grid) return;
     grid.setAttribute('data-dock-rows-grid', '');
     return () => { grid.removeAttribute('data-dock-rows-grid'); };
@@ -1175,7 +1166,7 @@ export default function DockEngine({
   }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable]);
 
   return <EngineContext.Provider value={context}><DockChartHeadProvider>
-    <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
+    <div ref={engineBox} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
       <DockviewReact components={COMPONENTS} tabComponents={TAB_COMPONENTS} defaultTabComponent={DockTab} rightHeaderActionsComponent={GroupActions} leftHeaderActionsComponent={GroupTabsEnd}
         onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
         disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
