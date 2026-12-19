@@ -97,10 +97,12 @@ function ResolvedRunQueryPanel({ kind, target, filter, verdict, date, equipmentS
   // Use the existing equipment channel without reporting availability on behalf of its publishing instance.
   const equipmentOutput = equipmentSelectionInstanceId === undefined ? undefined
     : { panelId: panelDeclarations.moduleMotions.id, key: MOTION_EQUIPMENT_KEY, instanceId: equipmentSelectionInstanceId };
+  // The caller's last line stays visible under a filter exclusion; the actions of the hidden chart must not.
+  const chartTarget = hidden && nextAnalysisTarget !== undefined ? null : nextAnalysisTarget;
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId} motionId={motionId} motions={moduleMotions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
-      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} nextAnalysisTarget={nextAnalysisTarget} />}</QueryView>
+      motionLink={motionLink} defaultOverlay={defaultOverlay} markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} nextAnalysisTarget={chartTarget} />}</QueryView>
   </div></>;
 }
 

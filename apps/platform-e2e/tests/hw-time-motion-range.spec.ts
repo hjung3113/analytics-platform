@@ -227,7 +227,6 @@ for (const [name, picked] of [
 }
 
 test('keeps a panel body inside the panel under the reason it ignores the selection', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(drillPath + '&motionEquipment=PHOTO0105&distributionLink=detached');
   for (const id of ['previous', 'current', 'motion-distribution']) {
     await tab(page, id).click();

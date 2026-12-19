@@ -13,6 +13,7 @@ import { fixtureHierarchy } from '../hierarchy.fixtures';
 import type { HwTimeModuleType } from '../../../endpoints';
 import { useHwTimeFilter } from '../../../shared/useHwTimeFilter';
 import { RunQueryPanel } from '../AdditionalPanels';
+import { FilterNoticeScope } from '../PanelNotice';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= vi.fn(); });
@@ -244,6 +245,22 @@ it('places the trend selection row after both charts at the panel bottom', async
   const verdict = within(panel).getByRole('region', { name: '일별 HTM 판정 건수' });
   expect(clear.tabIndex).toBe(0);
   expect(verdict.compareDocumentPosition(clear)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+it('keeps the reason but not the next actions on the last line while a filter hides the trend', async () => {
+  window.history.replaceState(null, '', `${trendUrl}&trendRange=09-23/09-25&module=TR1`);
+  function NoticedTrend() {
+    const filter = useHwTimeFilter(fixtureHierarchy);
+    return <FilterNoticeScope filter={filter}><RunQueryPanel kind="trend" target="PM1/Pump" filter={filter} selectionNotice={<p>reason</p>} /></FilterNoticeScope>;
+  }
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><NoticedTrend /></PlatformProvider></I18nProvider>);
+  await screen.findByTestId('hw-overview-trend');
+  const actions = () => screen.queryByRole('group', { name: '다음 분석' });
+  expect(screen.getByText('reason')).toBeTruthy();
+  expect(actions()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '필터에서 다시 표시' }));
+  expect(await screen.findByRole('group', { name: '다음 분석' })).toBeTruthy();
+  expect(screen.getByText('reason').parentElement?.contains(actions())).toBe(true);
 });
 
 it('ignores unchecked over Motion in Module time split table status column', async () => {
