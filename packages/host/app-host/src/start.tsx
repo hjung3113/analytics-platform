@@ -1,6 +1,7 @@
 import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
+import { startMenuDownload } from '@ap/kernel/host';
 import { GlobalContextBar, OpenInBoardAction } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
@@ -85,7 +86,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
 /** The start screen's code downloads while the session is still being asked for. Nothing that goes wrong here stops the start: the screen's own load reports it. */
 function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
   const pathname = location.read()?.split(/[?#]/)[0];
-  if (pathname) downloadAhead(() => registry.matchRoute(pathname)?.menu.preload?.());
+  if (pathname) downloadAhead(() => startMenuDownload(registry.matchRoute(pathname)?.menu));
 }
 
 /**

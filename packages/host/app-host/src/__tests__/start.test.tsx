@@ -199,6 +199,43 @@ describe('startAppHost start screen download', () => {
     expect(screen.getByTestId('link')).toBeInTheDocument();
   });
 
+  it.each(['still downloading', 'downloaded'])('a link back to the start screen does not repeat its download that is %s', async state => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+    const first = vi.fn(() => [state === 'downloaded' ? Promise.resolve() : new Promise(() => {})]);
+    const other = vi.fn(() => []);
+    function Leave() {
+      const { navigate } = usePlatform();
+      return <button type="button" onClick={() => { navigate('/other'); }}>leave</button>;
+    }
+    await start({ declarations: menus(first, other), children: () => <><Leave /><PlatformLink data-testid="back" href="/first">back</PlatformLink></> });
+    expect(first).toHaveBeenCalledOnce();
+    const leave = await screen.findByRole('button', { name: 'leave' });
+    act(() => { fireEvent.click(leave); });
+    await screen.findByText('menu other');
+    act(() => { fireEvent.pointerEnter(screen.getByTestId('back')); });
+    await act(() => new Promise(resolve => { setTimeout(resolve, 80); }));
+    expect(window.location.pathname).toBe('/mars/other');
+    expect(first).toHaveBeenCalledOnce();
+  });
+
+  it('shows the notice for code needed now when two menus share the early download that fails with the same error', async () => {
+    const error = new Error('Unable to preload CSS for /assets/shared.css');
+    let fail = () => {};
+    const stylesheet = new Promise<void>(resolve => { fail = resolve; });
+    const shared = stylesheet.then(() => failedImport(error));
+    const other = vi.fn(() => [shared]);
+    await start({ declarations: menus(() => [shared], other), children: () => <PlatformLink data-testid="link" href="/other">other</PlatformLink> });
+    const link = await screen.findByTestId('link');
+    act(() => { fireEvent.pointerEnter(link); });
+    await waitFor(() => expect(other).toHaveBeenCalledOnce());
+    const needed = stylesheet.then(() => failedImport(error));
+    needed.catch(() => {});
+    fail();
+    await turn();
+    await turn();
+    expect(notice()).not.toBeNull();
+  });
+
   it('opens the screen with no new-version notice when only the early downloads fail, one after the other', async () => {
     let later: Promise<unknown> | undefined;
     await start({ declarations: menus(() => {

@@ -18,6 +18,8 @@ function StaleChunkNotice({ onReload }: { onReload: () => void }) {
 let uninstall: (() => void) | null = null;
 let ahead = 0;
 const aheadFailures = new Set<{ error: unknown }>();
+/** Downloads already counted: menus can share one (a chart engine), and it still fails with one event. */
+const counted = new WeakSet<Promise<unknown>>();
 
 /**
  * Runs downloads made ahead of need. Their own failures show no notice: whatever needs the code loads it again and reports its own.
@@ -29,6 +31,8 @@ export function downloadAhead(start: () => readonly Promise<unknown>[] | undefin
   let downloads: readonly Promise<unknown>[];
   try { downloads = start() ?? []; } catch { return; }
   for (const download of downloads) {
+    if (counted.has(download)) continue;
+    counted.add(download);
     ahead += 1;
     void download.then(
       () => { ahead -= 1; },

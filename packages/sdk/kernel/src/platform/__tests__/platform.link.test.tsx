@@ -816,8 +816,14 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
   function mountLink(props: ComponentProps<typeof PlatformLink>, permissions: Session['user']['permissions'] = ANALYST, withHost = true) {
     const f = fixtureAhead();
     window.history.replaceState(null, '', '/mars/source');
-    const view = render(<I18nProvider><PlatformProvider downloadAhead={withHost ? f.host : undefined} adapter={fixture(permissions)} registry={f.reg}><PlatformLink data-testid="link" {...props} /></PlatformProvider></I18nProvider>);
-    return { ...f, view, link: screen.getByTestId('link') };
+    const ui = (next: ComponentProps<typeof PlatformLink>, adapter: ReturnType<typeof fixture>, host: Ahead | undefined) => <I18nProvider><PlatformProvider downloadAhead={host} adapter={adapter} registry={f.reg}><PlatformLink data-testid="link" {...next} /></PlatformProvider></I18nProvider>;
+    const adapter = fixture(permissions);
+    const host = withHost ? f.host : undefined;
+    const view = render(ui(props, adapter, host));
+    /** Renders the same link again with what changed. */
+    const change = (next: { props?: ComponentProps<typeof PlatformLink>; permissions?: Session['user']['permissions']; noHost?: boolean }) =>
+      view.rerender(ui(next.props ?? props, next.permissions ? fixture(next.permissions) : adapter, next.noHost ? undefined : host));
+    return { ...f, view, change, link: screen.getByTestId('link') };
   }
   const rest = (link: HTMLElement) => act(() => { fireEvent.pointerEnter(link); });
   const leave = (link: HTMLElement) => act(() => { fireEvent.pointerLeave(link); });
@@ -853,6 +859,38 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
     expect(host).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['its address', { props: { href: '/mars/plain' } }],
+    ['it being disabled', { props: { href: '/mars/analysis', 'aria-disabled': true } }],
+    ['the permission', { permissions: VIEWER }],
+    ['the Host runner', { noHost: true }],
+  ])('a change of %s during the wait starts nothing for the old link', (_name, next) => {
+    const { download, change, link } = mountLink({ href: '/mars/analysis' });
+    rest(link);
+    act(() => { vi.advanceTimersByTime(25); });
+    change(next);
+    expect(screen.getByTestId('link')).toBe(link);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(download.analysis).not.toHaveBeenCalled();
+  });
+
+  it('a new address during the wait downloads the menu the link points at now', () => {
+    const { download, change, link } = mountLink({ href: '/mars/plain' });
+    rest(link);
+    act(() => { vi.advanceTimersByTime(25); });
+    change({ props: { href: '/mars/analysis' } });
+    act(() => { vi.advanceTimersByTime(25); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+  });
+
+  it('download={false} is an ordinary link', () => {
+    const { download, link } = mountLink({ href: '/mars/analysis', download: false });
+    expect(link.hasAttribute('download')).toBe(false);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+  });
+
   it('focus starts one download', () => {
     const { download, link } = mountLink({ href: '/mars/analysis' });
     act(() => { fireEvent.focus(link); });
@@ -864,6 +902,7 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
     ['a disabled link', { href: '/mars/analysis', 'aria-disabled': true }, ANALYST],
     ['a link with aria-disabled="true"', { href: '/mars/analysis', 'aria-disabled': 'true' }, ANALYST],
     ['a download link', { href: '/mars/analysis', download: 'report.csv' }, ANALYST],
+    ['a download link without a file name', { href: '/mars/analysis', download: true }, ANALYST],
     ['an address that matches no menu', { href: '/mars/nowhere' }, ANALYST],
     ['a menu the person cannot open', { href: '/mars/analysis' }, VIEWER],
     ['the menu already open', { href: '/mars/source' }, ANALYST],
@@ -923,6 +962,30 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
       expect(download.analysis).toHaveBeenCalledTimes(2);
       expect(unhandled).not.toHaveBeenCalled();
     } finally { process.off('unhandledRejection', unhandled); }
+  });
+
+  it('a failed file is tried again while another file of the same menu is still downloading', async () => {
+    const { download, link } = mountLink({ href: '/mars/analysis' });
+    download.analysis.mockImplementationOnce(() => [Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/analysis.js')), never()]);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    await settle();
+    leave(link);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('a Host runner that starts nothing leaves the menu for a later rest', () => {
+    const { download, host, link } = mountLink({ href: '/mars/analysis' });
+    host.mockImplementationOnce(() => {});
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).not.toHaveBeenCalled();
+    leave(link);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledOnce();
   });
 
   it('the caller handlers still run', () => {

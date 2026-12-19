@@ -7,7 +7,7 @@ import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, IsolatedReadContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
-import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, preloadMenu, type Timeout } from './link-preload';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 
 function useMerged(): HostPlatform | null {
@@ -119,10 +119,13 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
   const { navigate, location, pathname } = platform;
   const compare = useLinkEquipmentSelectionChange(platform);
   const noticeId = useId();
-  const enabled = rest['aria-disabled'] !== true && rest['aria-disabled'] !== 'true' && rest.download === undefined;
+  const enabled = rest['aria-disabled'] !== true && rest['aria-disabled'] !== 'true' && (rest.download === undefined || rest.download === false);
   // #4380: a rest (pointer or focus) starts the linked menu's code download after a short wait; leaving, blurring or unmounting cancels the wait.
   const downloadAhead = useContext(AppContext)?.internal.downloadAhead;
   const restTimer = useRef<Timeout | null>(null);
+  // The wait ends on the link, permission and Host as they are then, not as they were when it began.
+  const latest = useRef({ enabled, href, platform, downloadAhead });
+  useLayoutEffect(() => { latest.current = { enabled, href, platform, downloadAhead }; });
   const endRest = useCallback(() => { clearTimeout(restTimer.current ?? undefined); restTimer.current = null; }, []);
   useEffect(() => endRest, [endRest]);
   const startRest = () => {
@@ -131,8 +134,9 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
     restTimer.current = setTimeout(() => {
       restTimer.current = null;
       // A rest that is not a link to another menu, or that the person asked the browser to spare, downloads nothing.
+      const { enabled, href, platform, downloadAhead } = latest.current;
       const target = enabled && !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? linkPreloadTarget(href, platform) : null;
-      if (target) preloadMenu(target, downloadAhead);
+      if (target) downloadAhead?.(() => startMenuDownload(target));
     }, LINK_PRELOAD_DELAY_MS);
   };
   const change = useMemo(() => enabled ? compare(href) : null, [href, compare, enabled]);
