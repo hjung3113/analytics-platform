@@ -13,7 +13,7 @@ import type { HostAssembly, StartAppHostOptions } from './types';
 const STARTUP_PENDING_DELAY_MS = 1000;
 
 /** The shell's own chunks that nearly every screen draws: `@ap/shell` puts the function that starts them on `RouteOutlet` under this key (`frame/startDownloads.ts`), outside the SDK API. */
-const SHELL_START_DOWNLOADS = Symbol.for('@ap/shell/start-downloads');
+const SHELL_START_DOWNLOADS = Symbol.for('platform:shell-start-downloads');
 type ShellStart = { [SHELL_START_DOWNLOADS]?: () => readonly Promise<unknown>[] };
 
 /**

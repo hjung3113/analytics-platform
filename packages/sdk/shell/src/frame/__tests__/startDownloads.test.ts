@@ -7,7 +7,7 @@ vi.mock('../../routing/ModuleScreen', () => { loaded.frame(); return { ModuleScr
 vi.mock('../../context/LazyGlobalContextBar', () => ({ GlobalContextBar: () => null, loadContextBar: () => { loaded.bar(); return Promise.resolve('bar'); } }));
 
 it('downloads nothing by being imported; the Host\'s call starts the page frame and the condition bar, one promise each', async () => {
-  const start = Reflect.get(RouteOutlet, Symbol.for('@ap/shell/start-downloads')) as () => readonly Promise<unknown>[];
+  const start = Reflect.get(RouteOutlet, Symbol.for('platform:shell-start-downloads')) as () => readonly Promise<unknown>[];
   await new Promise(resolve => { setTimeout(resolve, 0); });
   expect(loaded.frame).not.toHaveBeenCalled();
   expect(loaded.bar).not.toHaveBeenCalled();

@@ -13,7 +13,7 @@ import { AXES, QUERY_HISTORY, testAssembly, testDeclarations, testMenu } from '.
 const shell = vi.hoisted(() => ({ start: undefined as undefined | (() => readonly Promise<unknown>[]), own: undefined as unknown }));
 vi.mock('@ap/shell', async original => {
   const actual = await original<typeof import('@ap/shell')>();
-  const key = Symbol.for('@ap/shell/start-downloads');
+  const key = Symbol.for('platform:shell-start-downloads');
   shell.own = Reflect.get(actual.RouteOutlet, key);
   const Outlet = () => <actual.RouteOutlet />;
   Object.defineProperty(Outlet, key, { value: () => shell.start?.() ?? [] });
