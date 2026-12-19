@@ -12,9 +12,10 @@ import { isChunkLoadFailure } from '@ap/kernel/host';
  * A mount keeps the component it started with (in state), so a load that finishes later does not swap its element type and remount it.
  */
 export function lazyChunk<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+  type Load = Promise<{ default: ComponentType<P> }>;
   let loaded: ComponentType<P> | null = null;
-  let pending: Promise<{ default: ComponentType<P> }> | null = null;
-  let early: typeof pending = null;
+  let pending: Load | null = null;
+  let early: Load | null = null;
   const start = () => pending ??= load().then(
     module => { loaded = module.default; return module; },
     (error: unknown) => { pending = null; throw error; },

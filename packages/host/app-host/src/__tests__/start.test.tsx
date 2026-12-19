@@ -213,6 +213,28 @@ describe('startAppHost start screen download', () => {
     expect(await screen.findByRole('button', { name: '새로 고침' })).toBeInTheDocument();
   });
 
+  it.each([['before', true], ['after', false]])('shows the notice when code needed now fails %s the early download, with the same error from a shared stylesheet', async (_when, first) => {
+    const error = new Error('Unable to preload CSS for /assets/shared.css');
+    let fail = () => {};
+    const stylesheet = new Promise<void>(resolve => { fail = resolve; });
+    const waiting = () => stylesheet.then(() => failedImport(error));
+    const needed: Promise<unknown>[] = [];
+    if (first) needed.push(waiting());
+    await start({ declarations: menus(() => [waiting()]) });
+    if (!first) needed.push(waiting());
+    for (const load of needed) load.catch(() => {});
+    fail();
+    await turn();
+    expect(notice()).not.toBeNull();
+  });
+
+  it('stays quiet when two early downloads fail with the same error', async () => {
+    const error = new Error('Unable to preload CSS for /assets/shared.css');
+    await start({ declarations: menus(() => [failedImport(error), failedImport(error)]) });
+    await turn();
+    expect(notice()).toBeNull();
+  });
+
   it('drops a notice still being decided when the host is taken down', async () => {
     await start({ declarations: menus(() => [new Promise(() => {})]) });
     await failedImport(chunkError('shell')).catch(() => {});

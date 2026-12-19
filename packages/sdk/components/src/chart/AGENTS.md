@@ -7,6 +7,7 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 ## Charts
 - Keep no module-global annotation store (06 §16).
 - Do not re-create the renderer from an effect dependency.
+- A first draw that waited its turn checks `dockPanelRevealDeferred` when it runs, because the panel may have been hidden and shown again meanwhile; the dock's fit then draws it at the committed size. The fit draws a chart that is not waiting at once.
 - Memoize the overlay array (a new array redraws the overlay layer once).
 - Empty ECharts series first: same-id series merge even under `replaceMerge`, leaving stale keys. Any other replace-merge component whose retained id shifts slot or drops a key path—plus `dataZoom` on reset and `tooltip` on destination change—is emptied in the same `fresh` payload before the main `setOption` (#3644). The merge order keeps the inside-dataZoom pan controller and an in-progress Brush alive during mid-drag redraws (including `rowPitch` charts declaring `dataZoom: []`, #3669).
 

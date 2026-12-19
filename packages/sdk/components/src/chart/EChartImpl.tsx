@@ -19,7 +19,6 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
-import { installChartEngineText } from './chartEngineText';
 import { queueFirstDraw } from './firstDrawQueue';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -707,13 +706,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
   const cancelFirstDraw = useRef<(() => void) | undefined>(undefined);
-  /** Every draw outside a render goes through here. In a workspace, where several charts mount at once, a first draw waits its turn and then draws what is committed by that time. */
+  /** Draws asked for by an effect or a resize go through here. In a workspace, where several charts mount at once, a first draw waits its turn and then draws what is committed by that time. */
   const drawInTurn = useCallback((flush: boolean) => {
     if (!latest.current.visible) return;
     if (ready.current || !el.current?.closest('[data-dock-panel]')) { latest.current.draw({ flush }); return; }
     if (cancelFirstDraw.current) return;
     cancelFirstDraw.current = queueFirstDraw(() => {
       cancelFirstDraw.current = undefined;
+      // A panel that shows again has its old size until the dock's fit, which then draws this chart.
+      if (dockPanelRevealDeferred(el.current)) return;
       // This runs outside React, so a failure goes back through a render to reach the panel's error boundary.
       try { latest.current.draw({ flush }); } catch (cause) { setDrawFailure({ cause }); }
     });
@@ -725,7 +726,6 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!node || !stage) return;
     let instance: ECharts;
     try {
-      installChartEngineText();
       instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
@@ -787,7 +787,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       finish() {
         fittingDock.current = false;
         if (resizeFrame !== null) { cancelAnimationFrame(resizeFrame); resizeFrame = null; }
-        drawInTurn(true);
+        // A chart still waiting keeps its turn and draws at this size. Any other, such as a tab opened now, draws with the fit.
+        if (!cancelFirstDraw.current) latest.current.draw({ flush: true });
       },
     });
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {

@@ -2,7 +2,7 @@
 
 Decided ([ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)). `@ap/components`의 `HierarchyNav`는 메뉴가 준 `HierarchySource`를 지연 로딩·가상화하는 동적 사이드바 조각이다. `menuId`, `label`, `source`, 선택 `mode`(기본 `drill`), `currentNodeId`, `levelIcon`, `pageSize`, `state`, `onNavigate`, `emptySearchAction`을 받는다. `useHierarchyNavState(menuId)`가 만든 `HierarchyNavState`를 셸이 보유해 펼친 구역과 접힌 팝오버가 같은 페이지·조상·검색·확장 상태를 읽는다. 키는 메뉴 ID + Provider의 화면 세션 세대 + 적용 Scope이며 이 신원이 바뀐 렌더에서 이전 노드를 숨긴다. 저장소·URL에 이 탐색 상태를 쓰지 않는다. 페이지 규칙은 페이지 조건 트리와 같다: 한 커서 체인에서 노드 id는 유일하고(사이드바는 페이지 사이 중복 id를 걸러 내고, 값을 모으는 페이지 조건 트리는 오류로 본다), 요청한 `limit`을 넘는 응답·반복되거나 순환하는 커서·바뀐 `totalCount`·마지막 페이지가 총개수와 다른 목록은 «끝»이 아니라 `error`다.
 
-권한이 있고 열려 있는 사이드바 계층은 [Kernel의 갱신 신호](../kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)와 선언된 조회 세대를 구독한다. 닫거나 권한을 잃으면 구독을 해제하고 진행 중인 조회를 중단한다. 다시 열면 현재 신원과 조건으로 조회한다. 셸은 `useHierarchyNavState`의 선택 인자 `canRead`로 오프라인 조회를 기다렸다가 연결 복구 때 한 번 보낸다. `HierarchyNav`를 직접 마운트하면 기본 동작에 따라 연결 상태와 관계없이 Source를 호출한다.
+권한이 있고 열려 있는 사이드바 계층은 [Kernel의 갱신 신호](../kernel/05-04-dynamic-sidebar-hierarchy.md)와 선언된 조회 세대를 구독한다. 닫거나 권한을 잃으면 구독을 해제하고 진행 중인 조회를 중단한다. 다시 열면 현재 신원과 조건으로 조회한다. 셸은 `useHierarchyNavState`의 선택 인자 `canRead`로 오프라인 조회를 기다렸다가 연결 복구 때 한 번 보낸다. `HierarchyNav`를 직접 마운트하면 기본 동작에 따라 연결 상태와 관계없이 Source를 호출한다.
 
 탭 복귀는 마지막으로 수락한 계층 응답이 끝난 뒤 30초가 지나면 한 번 갱신한다. 빈 결과와 조회 실패도 완료 시점부터 센다. 진행 중인 조회가 있으면 거기에 합친다. 관련 쓰기·화면의 명시적 다시 읽기·연결 복구는 응답 나이와 관계없이 갱신한다. 이 갱신들은 새 응답이 올 때까지 표시가 허용된 이름과 목록 위치를 유지한다. 소유 화면의 조회 거부는 즉시 이전 이름을 가리고 다시 읽는다. 이미 이름을 가린 재확인에는 같은 계층의 화면 거부를 합친다. 이후 갱신도 가린 이름을 되살리지 않는다. 교체되는 조회는 취소하고 늦은 응답을 버린다.
 

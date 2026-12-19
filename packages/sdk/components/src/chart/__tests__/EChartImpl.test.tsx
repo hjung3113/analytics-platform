@@ -3,6 +3,7 @@ import { Component, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
 import { init } from 'echarts/core';
+import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import EChartImpl from '../EChartImpl';
 
@@ -178,6 +179,39 @@ describe('EChartImpl first draw', () => {
       rerender(view(true, false));
       act(() => { vi.runAllTimers(); });
       expect(onReady).toHaveBeenCalledOnce();
+    });
+
+    it('draws a chart hidden and shown again while it waits only at the size the dock commits', () => {
+      const onReady = vi.fn();
+      const view = (visible: boolean) => <>
+        <div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" /></div>
+        <div data-dock-panel="q"><WorkspacePanelVisibleContext value={visible}><EChartImpl option={option} ariaLabel="two" onReady={onReady} /></WorkspacePanelVisibleContext></div>
+      </>;
+      const { rerender, container } = render(view(true));
+      const panel = container.querySelector('[data-dock-panel="q"]')!;
+      rerender(view(false));
+      deferDockPanelReveal(panel, true);
+      rerender(view(true));
+      act(() => { vi.runAllTimers(); });
+      expect(state.setOption).toHaveBeenCalledOnce();
+      expect(onReady).not.toHaveBeenCalled();
+
+      vi.spyOn(screen.getByRole('img', { name: 'two' }), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 120));
+      deferDockPanelReveal(panel, false);
+      act(() => { commitDockPanelGeometry([panel]); });
+      expect(state.setOption).toHaveBeenCalledTimes(2);
+      expect(state.surface).toHaveBeenCalledWith({ width: 500, height: 120 });
+      expect(onReady).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the turn of waiting charts when the dock fits their panel', () => {
+      const { container } = render(<div data-dock-panel="p"><EChartImpl option={option} ariaLabel="one" />{two}</div>);
+      act(() => { commitDockPanelGeometry([container.querySelector('[data-dock-panel]')!]); });
+      expect(state.setOption).toHaveBeenCalledOnce();
+      act(() => { vi.advanceTimersToNextTimer(); });
+      expect(state.setOption).toHaveBeenCalledTimes(2);
+      act(() => { vi.runAllTimers(); });
+      expect(state.setOption).toHaveBeenCalledTimes(3);
     });
   });
 });
