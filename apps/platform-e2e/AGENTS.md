@@ -76,10 +76,10 @@ CI's platform-app browser checks use the mock assembly. Run changed real-server 
    export E2E_PORT=4290 E2E_REAL_BACKEND_PORT=3011
    ```
 
-3. Build and run against the real production build.
+3. Build and run against the real production build. Drop the env file's `NODE_ENV=development` for the build.
 
    ```sh
-   pnpm --filter @ap/platform-web run build:real-prod
+   env -u NODE_ENV pnpm --filter @ap/platform-web run build:real-prod
    pnpm --filter @ap/platform-e2e run e2e:real
    ```
 
