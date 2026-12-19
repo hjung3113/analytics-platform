@@ -1,22 +1,13 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase. Layout: **single-context**.
-
-## Before exploring, read these
-
-- **`GLOSSARY.md`** at the repo root — domain glossary.
-- **`docs/INDEX.md`** — role- and task-based reading paths into the design contracts. Platform/frontend work starts at `docs/contract/platform-ui-contract.md`.
-- **`docs/adr/`** — architectural decisions touching the area.
-- The relevant per-directory **`AGENTS.md`** — technical-layer rules (`apps/platform-web`, `packages/*`, `menus`, `tooling`, `docs`).
-
-If any of these files don't exist, proceed silently.
-
-## Precedence
-
-Root `AGENTS.md` → `docs/contract/platform-ui-contract.md` → per-folder `AGENTS.md`. A Decided item in `docs/overview/roadmap-and-open-questions.md` or an ADR beats older prose; fix stale docs in the same change. Feature domains use the same root glossary and platform authority; read [feature implementation](feature-implementation.md) and the relevant technical-layer guide.
+One glossary and one ADR set serve the whole repository. Use glossary terms in issue titles, proposals and tests. A missing concept is a gap to record, not a synonym to invent. Reading paths are in [docs/INDEX.md](../INDEX.md); which document wins is in [feature implementation](feature-implementation.md#source-of-truth) for feature domains and [platform-ui-contract.md](../contract/platform-ui-contract.md) for the platform. FO ADRs keep their own prefix and [index](../integration/feature-history.md).
 
 ## Changing the glossary
 
-A change that picks a canonical term, renames one, or demotes a term to `_Avoid_` is a decision, not an edit. Before merging it, get one independent review (verify each cited `file:line`, flag collisions and missed synonyms; this is a `review-doc` terms run, and its owner list goes into one `ready-for-human` issue), then send the owner a list of "term · what is mixed now → what we will do", and merge only the confirmed items. Definitions that only record an existing decision (an ADR, `docs/overview/roadmap-and-open-questions.md`) need no extra confirmation. Code copy that must follow the glossary goes to an issue when other open PRs touch those files.
+Picking a canonical term, renaming one, or demoting one to `_Avoid_` is a decision. Before merging it:
 
-Use glossary vocabulary in issue titles, refactor proposals and tests. A missing concept is a gap to record, not a synonym to invent. Surface contradictions with an architectural decision explicitly; FO ADRs use their separate prefix and [history index](../integration/feature-history.md).
+1. Get one independent `review-doc` terms run that verifies each cited `file:line` and flags collisions and missed synonyms. Its owner list goes into one `ready-for-human` issue.
+2. Send the owner a list of "term · what is mixed now → what we will do".
+3. Merge only the confirmed items. Code copy that must follow goes to an issue when open PRs touch those files.
+
+A definition that only records an existing decision (an ADR, `docs/overview/roadmap-and-open-questions.md`) needs no extra confirmation.

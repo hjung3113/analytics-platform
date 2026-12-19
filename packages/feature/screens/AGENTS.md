@@ -11,6 +11,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 - `packages/feature/screens/docs/component-inventory.md` — check before a new shared component.
 - `packages/feature/screens/docs/routes-and-layout.md` — URL state, list/detail behavior, responsive navigation.
 - `packages/feature/screens/docs/tokens.md` — raw token seed only.
+- `packages/feature/screens/docs/traps.md` — before writing a test, or when one cannot find an element, passes without its fix, or never settles; also dialog, chip and button traps.
 - `packages/feature/screens/src/features/*/AGENTS.md` — route ownership before adding screens.
 
 ## Entry and host rules
@@ -51,9 +52,6 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - The shipped UI is the reference for existing screens (`docs/agents/feature-implementation.md` → UI Authority, FO ADR-0060). New surfaces follow current platform contracts and the owner-confirmed prototype per the root `AGENTS.md`; historical standalone captures are reference only.
 - Undecided behavior or visual questions: check `packages/feature/screens/docs/specs/`, `docs/product/features/` and the ADRs; if all are silent, ask — never fill the gap with framework defaults or personal taste. Record the resolution in the PR body.
-
-## Visual verification
-
 
 ## Invariants
 

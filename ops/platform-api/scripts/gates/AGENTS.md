@@ -24,7 +24,7 @@ Frontend and migration gates. Root `AGENTS.md` owns verification sizing; feature
 - `packages/feature/screens/components.json` points the linter at `packages/feature/screens/src/styles.css`; without it, theme utilities such as `h-toolbar` read as unknown classes. They are not shadcn CLI configs.
 - Messages suggest a variant, scale value, or token; they are hints, not an equivalence oracle (the theme's self-referencing aliases can make the "nearest" size wrong). Check the component API, the computed value, and line-height before applying one.
 
-- Treat a failure as a real history problem. Migration traps: `.claude/rules/feature-db-migrations.md` at the platform root; the journal-registration rule: `apps/platform-api/AGENTS.md`.
+- Treat a failure as a real history problem. Migration traps: `apps/platform-api/docs/09-migration-traps.md`; the journal-registration rule: `apps/platform-api/AGENTS.md`.
 
 ## Other per-path allowlists
 
