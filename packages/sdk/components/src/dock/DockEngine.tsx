@@ -357,7 +357,7 @@ export default function DockEngine({
   const [rects, setRects] = useState<Record<string, DockRect>>({});
   const [focusedPanel, setFocusedPanel] = useState<string | null>(null);
   const applying = useRef(false);
-  const applied = useRef<{ key: string; meta: string; width: number; height: number } | null>(null);
+  const applied = useRef<{ key: string; meta: string; limits: string; width: number; height: number } | null>(null);
   const pending = useRef<DockEdit | null>(null);
   const pendingPointerDrop = useRef(false);
   const dragging = useRef<SashGesture | null>(null);
@@ -417,14 +417,18 @@ export default function DockEngine({
     const ids = new Set(panelOrder(root));
     return JSON.stringify([declarations.filter(([id]) => ids.has(id)), minPanelSize]);
   }, [root, moveEnabled, declarations, minPanelSize]);
+  // What decides the geometry: a change here cancels a running sash drag. A title change (`meta` without `limits`) does not.
+  const limits = useMemo(() => JSON.stringify([
+    panels.map(panel => [panel.id, panel.minWidth, panel.minHeight]), minPanelSize, floatingKey, rowKey,
+  ]), [panels, minPanelSize, floatingKey, rowKey]);
   const meta = useMemo(() => JSON.stringify([
     declarations, minPanelSize, floatingKey, rowKey,
   ]), [declarations, minPanelSize, floatingKey, rowKey]);
   // The effects below run on what changed (key, meta, epoch), not on every new object identity; they read the rest from here.
   const rowsTotal = rows ? rows.heights.reduce((sum, height) => sum + height, 0) : undefined;
   const rowsBox = rows && rowsTotal !== undefined ? (maximizedPanelId && rows.maximizedHeight !== undefined ? rows.maximizedHeight : rowsTotal + Math.max(0, rows.heights.length - 1) * THEME.gap) : undefined;
-  const live = useRef({ interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, box: { width: 0, height: 0 } });
-  useLayoutEffect(() => { live.current = { interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, box: { width, height } }; });
+  const live = useRef({ interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits, box: { width: 0, height: 0 } });
+  useLayoutEffect(() => { live.current = { interactive, onEdit, root, drawing, addressLayout, panels, panelMinimums, minPanelSize, floating, rows, key, meta, limits, box: { width, height } }; });
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const width = dimensions?.width ?? 0;
   const height = rowsBox ?? dimensions?.height ?? 0;
@@ -542,6 +546,11 @@ export default function DockEngine({
     dragging.current?.nativeEndSubscription.dispose();
     dragging.current = null;
     thaw();
+    // The one exit of every sash drag: what waited for it (a box or title change, #4429) is applied now, whatever ended the drag.
+    if (deferred.current) {
+      deferred.current = false;
+      setReleased(value => value + 1);
+    }
   }, [thaw]);
   const report = useCallback((edit: DockEdit) => {
     // Native layout and activation notifications can describe the same gesture in one commit.
@@ -608,10 +617,6 @@ export default function DockEngine({
     thaw();
     if (dragging.current !== gesture) return;
     endDrag();
-    if (deferred.current) {
-      deferred.current = false;
-      setReleased(value => value + 1);
-    }
     scheduleMeasure();
     if (!gesture.moved || !live.current.interactive || target.hasMaximizedGroup()) return;
     const { root: stored, addressLayout: currentLayout, minPanelSize: minimum } = live.current;
@@ -758,7 +763,7 @@ export default function DockEngine({
   const [tabDrag, setTabDrag] = useState(false);
   /** Draws the current integer layout at the engine's measured size and brings focus back to the tab it had. */
   const applyLayout = useCallback((target: DockviewApi, box: { width: number; height: number }) => {
-    const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta } = live.current;
+    const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta, limits: appliedLimits } = live.current;
     const focusedBefore = containerRef.current?.contains(document.activeElement) ? document.activeElement : null;
     // A group's ⋯ (or merged chart «더보기») is rebuilt with its header: focus goes to that group's tab, and on to the new menu only while a
     // caller claims it (#3140, `menuAfterRebuild`).
@@ -793,7 +798,7 @@ export default function DockEngine({
     } finally {
       applying.current = false;
     }
-    applied.current = { key: appliedKey, meta: appliedMeta, ...box };
+    applied.current = { key: appliedKey, meta: appliedMeta, limits: appliedLimits, ...box };
     if (focusedBefore instanceof HTMLElement && !focusedBefore.isConnected) {
       // The same panel's tab if it is still there (the tab is rebuilt when its title changes), else the first active tab.
       const tabs = Array.from(containerRef.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
@@ -808,7 +813,7 @@ export default function DockEngine({
   }, [containerRef, scheduleMeasure, cancelNativeSash, endDrag]);
 
   const resizeLayout = useCallback((target: DockviewApi, box: { width: number; height: number }, restore = false) => {
-    const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta, floating: currentFloating } = live.current;
+    const { drawing: wanted, panels: wantedPanels, minPanelSize: minimum, key: appliedKey, meta: appliedMeta, limits: appliedLimits, floating: currentFloating } = live.current;
     applying.current = true;
     try {
       if (dragging.current) {
@@ -827,7 +832,7 @@ export default function DockEngine({
     } finally {
       applying.current = false;
     }
-    applied.current = { key: appliedKey, meta: appliedMeta, ...box };
+    applied.current = { key: appliedKey, meta: appliedMeta, limits: appliedLimits, ...box };
     scheduleMeasure();
   }, [cancelNativeSash, endDrag, scheduleMeasure]);
 
@@ -862,8 +867,9 @@ export default function DockEngine({
       else applyLayout(api, { width, height });
       return;
     }
-    // Same arrangement, new box or metadata: neither replaces the layout, so the drag goes on and this runs again once it ended.
-    if (dragging.current && previous && key === previous.key && !answer) {
+    // Same arrangement and the same geometry rules, a new box or panel titles: neither replaces the layout, so the drag goes on and this runs
+    // again once it ended. Anything else that decides the geometry falls through, cancels the drag and is applied now.
+    if (dragging.current && previous && key === previous.key && previous.limits === limits && !answer) {
       deferred.current = true;
       return;
     }
@@ -886,7 +892,7 @@ export default function DockEngine({
       if (JSON.stringify(measured) === key) {
         // A sash already changed the live tracks. Fit the stored shares in place, including any rounding or keyboard delta.
         if (sizing) resizeLayout(api, { width, height });
-        else applied.current = { key, meta, width, height };
+        else applied.current = { key, meta, limits, width, height };
         return;
       }
     }
@@ -895,7 +901,7 @@ export default function DockEngine({
       return;
     }
     if (geometryChanged || previous.key !== key || answer) applyLayout(api, { width, height });
-  }, [api, key, meta, width, height, layoutScope, epoch, released, applyLayout, resizeLayout, selectSettlingBody]);
+  }, [api, key, meta, limits, width, height, layoutScope, epoch, released, applyLayout, resizeLayout, selectSettlingBody]);
 
   // Maximize is the engine's group maximize and is never stored, so it is re-asserted after every reconcile. The engine hides the other groups
   // with the px size they had, and gives that size back on restore whatever the container became meanwhile: a resize in between leaves the
