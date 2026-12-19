@@ -64,6 +64,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { type VocDetailEnvelope, internalCommentRequestSchema } from '@ap/feature-shared';
 import { InternalCommentComposer } from '../InternalCommentComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -106,14 +107,6 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('<InternalCommentComposer>', () => {
@@ -123,7 +116,7 @@ describe('<InternalCommentComposer>', () => {
   });
 
   it('AC-A1e submits a body that passes the canonical internal-comment schema', async () => {
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     // Simulate typing content with a mention node.
     const docWithMention: import('@ap/ui').TipTapDoc = {
@@ -158,7 +151,7 @@ describe('<InternalCommentComposer>', () => {
   });
 
   it('deduplicates duplicate mention nodes in the submitted mentions array', () => {
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     // Simulate doc with two mentions of the same actor.
     const docWithDuplicateMentions: import('@ap/ui').TipTapDoc = {
@@ -193,7 +186,7 @@ describe('<InternalCommentComposer>', () => {
   });
 
   it('Preview button is DOM-disabled (not hidden) per D-5.4', () => {
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const previewBtn = screen.getByRole('button', { name: /미리보기/ });
     expect(previewBtn).toBeInTheDocument();
@@ -210,7 +203,7 @@ describe('<InternalCommentComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: '   ' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('internal-comment-composer')).toBeInTheDocument();
@@ -230,7 +223,7 @@ describe('<InternalCommentComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: 'note' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('internal-comment-composer')).toBeInTheDocument();
@@ -238,7 +231,7 @@ describe('<InternalCommentComposer>', () => {
   });
 
   it('toasts the mapped Korean message when an internal comment fails', () => {
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     act(() => {
       mockMutationOnError(

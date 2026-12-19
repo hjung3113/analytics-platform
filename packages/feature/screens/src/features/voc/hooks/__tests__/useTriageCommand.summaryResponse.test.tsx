@@ -14,6 +14,7 @@ import {
 import { COMPENSATE_FAILURE_TOAST } from '../../lib/triage-error-policy';
 import type { TriageInput } from '../../lib/triage-types';
 import { useTriageCommand } from '../useTriageCommand';
+import { jsonResponse } from '../../../../test/json-response';
 
 beforeAll(registerNoticeHost);
 
@@ -84,13 +85,6 @@ const INPUT: TriageInput = {
 function SummaryCacheObserver() {
   useVocDetail(VOC_ID);
   return null;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 describe('useTriageCommand with a summary response (#1187)', () => {

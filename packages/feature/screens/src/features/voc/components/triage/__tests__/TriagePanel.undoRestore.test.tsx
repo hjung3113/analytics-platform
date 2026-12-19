@@ -9,7 +9,6 @@
 // Fix expectation: the undo path must invoke onOptimisticRestore(vocId).
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -30,6 +29,7 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const MOCK_VOC: VocListItem = {
   id: 'voc-rev1-p1-1',
@@ -50,15 +50,6 @@ const MOCK_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
 
 function clickSeverity() {
   const chips = screen.getAllByRole('button', { name: /낮음|중간|높음|심각/ });
@@ -99,7 +90,7 @@ describe('TriagePanel — undo while in-flight (REV-1 #1)', () => {
 
     const onOptimisticRemove = vi.fn();
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     const { baseElement } = render(
       <Wrapper>

@@ -9,10 +9,8 @@
 // VOC defaults. Until the user clicks the action, in-flight edits stay intact
 // — the form does NOT auto-reset on updated_at change.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
@@ -72,6 +70,7 @@ vi.mock('sonner', async (importOriginal) => {
 
 import { useVocEditDescriptionMutation } from '../../../hooks/useVocEditDescriptionMutation';
 import { EditDescriptionModal } from '../EditDescriptionModal';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixture ─────────────────────────────────────────────────────────────────
 
@@ -90,14 +89,6 @@ const VOC_V2 = {
   title: 'v2 title (refetched)',
   updated_at: '2026-05-01T00:01:00Z',
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 const DEFAULT_MUTATION = {
   mutate: vi.fn(),
@@ -142,7 +133,7 @@ describe('<EditDescriptionModal> stale_write reload action (REV-2 #8)', () => {
       return <EditDescriptionModal voc={voc} open={true} onClose={vi.fn()} />;
     }
 
-    const { rerender } = render(<Host voc={VOC_V1} />, { wrapper: makeWrapper() });
+    const { rerender } = render(<Host voc={VOC_V1} />, { wrapper: makeQueryWrapper() });
 
     // User starts typing AFTER the 409 toast fired — clears and types a new value.
     const titleInput = screen.getByRole('textbox', { name: /제목/ });
@@ -175,7 +166,7 @@ describe('<EditDescriptionModal> stale_write reload action (REV-2 #8)', () => {
       return <EditDescriptionModal voc={voc} open={true} onClose={vi.fn()} />;
     }
 
-    const { rerender } = render(<Host voc={VOC_V1} />, { wrapper: makeWrapper() });
+    const { rerender } = render(<Host voc={VOC_V1} />, { wrapper: makeQueryWrapper() });
 
     // Submit triggers mutate → captures onError.
     await user.click(screen.getByRole('button', { name: '수정 저장' }));

@@ -7,6 +7,7 @@ import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import type { HostSearch } from '../../../../lib/host/search';
 import { AnalyticsAreasAdminPage } from '../AnalyticsAreasScreen.js';
+import { jsonResponse } from '../../../../test/json-response';
 
 const SYSTEM_ID = '11111111-1111-4111-8111-111111111111';
 const AREA_ONE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -46,13 +47,6 @@ const AREA_TWO = {
   slug: 'area-two',
   name: 'Area Two',
 };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function installFetch({
   requests,

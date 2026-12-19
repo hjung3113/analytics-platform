@@ -21,6 +21,7 @@ import { buildServer } from '../../../server.js';
 import { createAuditService } from '../../core/audit/index.js';
 import { createPlatformSystemsSync } from '../platform-systems-sync.js';
 import { platformManagedSystemId } from '../read-projections.js';
+import { loginAs } from '../../../test-support/auth.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -37,22 +38,6 @@ function recordingLog() {
     error: (msg, meta) => lines.push({ level: 'error', msg, ...(meta ? { meta } : {}) }),
   };
   return { log, lines };
-}
-
-async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/auth/mock-login',
-    headers: { 'user-agent': 'integration-test' },
-    payload: { external_id: externalId },
-  });
-  const header = res.headers['set-cookie'];
-  const arr = Array.isArray(header) ? header : header ? [header] : [];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  throw new Error(`mock-login failed: ${res.statusCode}`);
 }
 
 describe.skipIf(!runIntegration)('platform systems startup sync', () => {

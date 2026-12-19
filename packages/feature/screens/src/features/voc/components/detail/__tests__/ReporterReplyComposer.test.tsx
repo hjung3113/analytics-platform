@@ -54,6 +54,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -107,14 +108,6 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('<ReporterReplyComposer>', () => {
@@ -125,7 +118,7 @@ describe('<ReporterReplyComposer>', () => {
   it('signals public after a successful Reporter Reply', () => {
     const onPosted = vi.fn();
     render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} onPosted={onPosted} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     expect(onPosted).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('textbox'));
@@ -135,7 +128,7 @@ describe('<ReporterReplyComposer>', () => {
   });
 
   it('uses 신고자 as the fallback identity in the reply preview', async () => {
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: makeWrapper() });
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: makeQueryWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
 
@@ -190,10 +183,10 @@ describe('<ReporterReplyComposer>', () => {
     // This presentational composer is unguarded. Only the VOC's Reporter is offered the Reply
     // tab (useComposerVisibility: actor.id === voc.reporter_id, any role), so an Admin on
     // someone else's VOC never reaches it in the app.
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: makeWrapper() });
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_REPORTER} />, { wrapper: makeQueryWrapper() });
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
 
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     expect(screen.getAllByTestId('reporter-reply-composer')).toHaveLength(2);
   });
 
@@ -207,7 +200,7 @@ describe('<ReporterReplyComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: '   ' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();
@@ -227,7 +220,7 @@ describe('<ReporterReplyComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: 'reply' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('reporter-reply-composer')).toBeInTheDocument();

@@ -60,6 +60,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { type VocDetailEnvelope, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 async function chooseReporterStatus(label: string): Promise<void> {
   fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
@@ -152,14 +153,6 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 function present<T>(value: T | null | undefined): T {
@@ -176,7 +169,7 @@ describe('<PublicUpdateComposer>', () => {
   it('signals public only after a successful Public Update', () => {
     const onPosted = vi.fn();
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} onPosted={onPosted} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
@@ -188,7 +181,7 @@ describe('<PublicUpdateComposer>', () => {
   });
 
   it('renders ReporterStatusChangeBlock for body+status path (status change)', () => {
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     // ReporterStatusChangeBlock should always be visible in the public composer.
     expect(screen.getByTestId('reporter-status-change-block')).toBeInTheDocument();
   });
@@ -201,7 +194,7 @@ describe('<PublicUpdateComposer>', () => {
     } as unknown as VocDetailEnvelope;
 
     render(<PublicUpdateComposer voc={vocNoTransitions} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     expect(screen.getByTestId('reporter-status-change-block')).toBeInTheDocument();
   });
@@ -215,7 +208,7 @@ describe('<PublicUpdateComposer>', () => {
       },
     } as unknown as VocDetailEnvelope;
 
-    render(<PublicUpdateComposer voc={vocGated} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={vocGated} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     // The Publish button must be disabled when gate blocks the staged next status.
     const publishBtn = screen.getByRole('button', { name: /답변 공개/ });
@@ -232,7 +225,7 @@ describe('<PublicUpdateComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: '   ' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('public-update-composer')).toBeInTheDocument();
@@ -252,7 +245,7 @@ describe('<PublicUpdateComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: 'update' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('public-update-composer')).toBeInTheDocument();
@@ -381,7 +374,7 @@ describe('<PublicUpdateComposer>', () => {
   async function renderThenMoveVoc() {
     const { rerender } = render(
       <PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} draftDoc={STALE_DRAFT} />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await chooseReporterStatus('검토 중');
     rerender(<PublicUpdateComposer voc={MOVED_VOC} me={ME_ADMIN} draftDoc={STALE_DRAFT} />);

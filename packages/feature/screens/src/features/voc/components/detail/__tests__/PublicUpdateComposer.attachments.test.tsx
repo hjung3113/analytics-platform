@@ -5,7 +5,6 @@
 //   - failed upload not included
 //   - Send disabled while uploading
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
@@ -53,6 +52,7 @@ import { ApiError } from '../../../../../lib/api/types';
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { type VocDetailEnvelope, publicUpdateRequestSchema } from '@ap/feature-shared';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const REPORTER_ID = '00000000-0000-0000-0000-000000000001';
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
@@ -135,14 +135,6 @@ function pickFile(file: File): void {
   fireEvent.change(input, { target: { files: [file] } });
 }
 
-function wrap() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
   beforeEach(() => {
     vi.mocked(useVocPublicUpdateMutation).mockReturnValue(
@@ -161,7 +153,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       mutate: mutateMock,
     } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     // Fill draft (so submit not blocked by empty)
     const user = userEvent.setup();
@@ -208,7 +200,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       mutate: mutateMock,
     } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId('rich-editor-public-update'));
@@ -246,7 +238,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       } as unknown as ReturnType<typeof useVocPublicUpdateMutation>;
     });
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('rich-editor-public-update'));
@@ -313,7 +305,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       } as unknown as ReturnType<typeof useVocPublicUpdateMutation>;
     });
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('rich-editor-public-update'));
@@ -392,7 +384,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       } as unknown as ReturnType<typeof useVocPublicUpdateMutation>;
     });
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('rich-editor-public-update'));
@@ -440,7 +432,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
       }),
     );
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId('rich-editor-public-update'));

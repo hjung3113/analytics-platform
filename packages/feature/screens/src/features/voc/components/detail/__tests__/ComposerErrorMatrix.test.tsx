@@ -13,7 +13,6 @@
 // PLAN-21 §3.7.b: inline Callout copy sourced from backend detail.reason (not errorMapper)
 
 import { ApiError } from '../../../../../lib/api';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +84,7 @@ import { toast } from 'sonner';
 import { InternalCommentComposer } from '../InternalCommentComposer';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -126,14 +126,6 @@ const ME_ADMIN: MeResponse = {
   },
   workspace_id: 'ws-1111',
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 function makeInvalidTransitionError(): ApiError {
   return new ApiError(422, {
@@ -187,7 +179,7 @@ describe('Composer error matrix (C5.5)', () => {
     } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
 
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // Red inline Callout should be present with reason text from detail.reason
@@ -212,7 +204,7 @@ describe('Composer error matrix (C5.5)', () => {
     } as unknown as ReturnType<typeof useVocReporterReplyMutation>);
 
     render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     const callout = await screen.findByTestId('composer-error-callout');
@@ -239,7 +231,7 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocPublicUpdateMutation>,
     );
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
@@ -267,7 +259,7 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocReporterReplyMutation>,
     );
 
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: /답변 보내기/ }));
 
@@ -295,7 +287,7 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocInternalCommentMutation>,
     );
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: /내부 코멘트 추가/ }));
 
@@ -319,7 +311,7 @@ describe('Composer error matrix (C5.5)', () => {
     } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
 
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // First click the editor to make it non-empty (so submit isn't blocked by isEmpty)

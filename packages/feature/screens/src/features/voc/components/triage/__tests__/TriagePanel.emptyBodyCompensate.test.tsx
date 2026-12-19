@@ -12,7 +12,6 @@
 // Throwing on `undefined` (the old breakage) is not acceptable either.
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -32,6 +31,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const ORIGINAL_UPDATED_AT = '2026-05-01T00:00:00.000Z';
 const REFETCHED_UPDATED_AT = '2026-05-02T12:00:00.000Z';
@@ -55,22 +56,6 @@ const MOCK_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function emptyResponse(): Response {
   return new Response('', { status: 200 });
@@ -151,7 +136,7 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
 
     const onOptimisticRestore = vi.fn();
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel

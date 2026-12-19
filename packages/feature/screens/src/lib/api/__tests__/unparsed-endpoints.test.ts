@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { stripComments } from '../../../test/strip-comments';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // src/lib/api/__tests__
 const API_DIR = path.resolve(HERE, '..'); // src/lib/api
@@ -30,47 +31,6 @@ const ALLOWLIST_PATH = path.join(API_DIR, 'api-unparsed-allowlist.txt');
 // wrappers all contain the token, so aliasing cannot hide a new unparsed
 // endpoint. Comments are stripped first; `apiRequest` does not match.
 const UNPARSED_CALL = /\bapiClient\b/g;
-
-/**
- * Removes // and block comments with a scanner that understands string and
- * template literals (copied from
- * features/integration/__tests__/no-cross-feature-imports.test.ts). Strings
- * are preserved verbatim, so call-lookalikes inside strings still count —
- * the scanner is comment-aware, not string-blind.
- */
-function stripComments(src: string): string {
-  let out = '';
-  let i = 0;
-  while (i < src.length) {
-    const ch = src[i] as string;
-    const next = src[i + 1];
-    if (ch === '/' && next === '/') {
-      while (i < src.length && src[i] !== '\n') i += 1;
-    } else if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
-      i += 2;
-    } else if (ch === "'" || ch === '"' || ch === '`') {
-      const quote = ch;
-      out += ch;
-      i += 1;
-      while (i < src.length && src[i] !== quote) {
-        if (src[i] === '\\') {
-          out += src[i] as string;
-          i += 1;
-        }
-        out += src[i] ?? '';
-        i += 1;
-      }
-      out += quote;
-      i += 1;
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return out;
-}
 
 function countUnparsedCalls(source: string): number {
   const stripped = stripComments(source);

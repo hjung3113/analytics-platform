@@ -18,6 +18,7 @@ import {
   type PublicUpdateVars,
   useVocPublicUpdateMutation,
 } from '../useVocPublicUpdateMutation';
+import { jsonResponse } from '../../../../test/json-response';
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -33,13 +34,6 @@ function makeWrapper() {
     Wrapper: ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client: qc }, children),
   };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 const VOC_ID = '00000000-0000-0000-0000-000000000001';

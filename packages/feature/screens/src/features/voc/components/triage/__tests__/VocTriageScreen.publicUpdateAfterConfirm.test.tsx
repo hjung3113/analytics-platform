@@ -81,6 +81,7 @@ beforeAll(registerNoticeHost);
 
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../../lib/copy/voc';
 import { VocTriageScreen } from '../VocTriageScreen';
+import { jsonResponse } from '../../../../../test/json-response';
 
 const VOC_ID = '10000000-0000-4000-8000-000000000001';
 const MS_ID = '10000000-0000-4000-8000-000000000099';
@@ -143,13 +144,6 @@ function makeDetail(
     permission_decisions: {},
     attachments: [],
   };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 let undoRenderer: ((id: string | number) => ReactNode) | null = null;

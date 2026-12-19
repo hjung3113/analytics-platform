@@ -6,7 +6,6 @@
 //   3. [REV-1 #7] switching tabs preserves draft state (drafts survive tab switches)
 //   4. [REV-1 #6] onDirtyChange callback is called when a composer becomes dirty
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +40,7 @@ import { useComposerVisibility } from '../../../hooks/useComposerVisibility';
 import { useMeBridge } from '../../../../../lib/api/me';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ComposerSection } from '../ComposerSection';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const REPORTER_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -105,14 +105,6 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useMeBridge>);
 });
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 describe('<ComposerSection>', () => {
   it('renders the composer section when at least one tab is visible', () => {
     vi.mocked(useComposerVisibility).mockReturnValue({
@@ -120,13 +112,13 @@ describe('<ComposerSection>', () => {
       showReply: true,
       showInternal: false,
     });
-    render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeWrapper() });
+    render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeQueryWrapper() });
     expect(screen.getByTestId('composer-section')).toBeInTheDocument();
   });
 
   it('renders nothing when no tabs are visible', () => {
     vi.mocked(useComposerVisibility).mockReturnValue(null);
-    const { container } = render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeWrapper() });
+    const { container } = render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeQueryWrapper() });
     expect(container.firstChild).toBeNull();
   });
 
@@ -137,7 +129,7 @@ describe('<ComposerSection>', () => {
       showInternal: canTriage,
     }));
     const { rerender } = render(<ComposerSection voc={VOC} me={ME} canTriage={true} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     const internalTab = screen.getByRole('tab', { name: '내부 코멘트' });
@@ -161,7 +153,7 @@ describe('<ComposerSection>', () => {
       showReply: true,
       showInternal: true,
     });
-    render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeWrapper() });
+    render(<ComposerSection voc={VOC} me={ME} />, { wrapper: makeQueryWrapper() });
 
     // Switch to internal tab (ComposerTabs renders buttons with role="tab")
     const internalTab = screen.getByRole('tab', { name: /내부 코멘트/i });
@@ -182,7 +174,7 @@ describe('<ComposerSection>', () => {
     });
     const onDirtyChange = vi.fn();
     render(<ComposerSection voc={VOC} me={ME} onDirtyChange={onDirtyChange} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // Click the rich editor (inside the composer body) to trigger dirty tracking.

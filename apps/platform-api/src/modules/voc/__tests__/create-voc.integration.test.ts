@@ -21,6 +21,9 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { denyCapability, grantCapability, revokeCapabilityGrant } from '../../../test-support/permissions-fixtures.js';
+import { loginAs } from '../../../test-support/auth.js';
+import { createMs } from './_seed-helpers.js';
+import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -28,44 +31,6 @@ const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 
 // ── helpers ──────────────────────────────────────────────────────────────
-function extractSessionCookie(setCookie: string | string[] | undefined): string | null {
-  if (!setCookie) return null;
-  const arr = Array.isArray(setCookie) ? setCookie : [setCookie];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
-
-async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/auth/mock-login',
-    headers: { 'user-agent': 'integration-test' },
-    payload: { external_id: externalId },
-  });
-  const cookie = extractSessionCookie(res.headers['set-cookie']);
-  if (!cookie) throw new Error(`mock-login failed: ${res.statusCode} ${res.body}`);
-  return cookie;
-}
-
-async function createMs(
-  app: FastifyInstance,
-  cookie: string,
-  slug: string,
-  name: string,
-): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/managed-systems',
-    headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' },
-    payload: { slug, name },
-  });
-  if (res.statusCode !== 201) throw new Error(`createMs failed: ${res.statusCode} ${res.body}`);
-  return res.json().id;
-}
-
 async function createAa(
   app: FastifyInstance,
   cookie: string,
@@ -79,18 +44,6 @@ async function createAa(
   });
   if (res.statusCode !== 201) throw new Error(`createAa failed: ${res.statusCode} ${res.body}`);
   return res.json().id;
-}
-
-function paragraphDoc(text: string) {
-  return {
-    type: 'doc' as const,
-    content: [
-      {
-        type: 'paragraph',
-        content: [{ type: 'text', text }],
-      },
-    ],
-  };
 }
 
 function delay(ms: number): Promise<void> {

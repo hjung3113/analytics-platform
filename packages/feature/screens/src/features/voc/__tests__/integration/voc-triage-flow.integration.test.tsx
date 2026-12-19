@@ -21,7 +21,7 @@ import {
   undoNoticeRenderer,
 } from '../../../../test/notice-host';
 import { type VocListItem, patchVocRequestSchema } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,8 @@ beforeEach(() => {
 beforeAll(registerNoticeHost);
 
 import { VocTriageScreen } from '../../components/triage/VocTriageScreen';
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // #941: session progress is supplied by the route, not owned by the screen.
 function RouteCounterScreen(props: React.ComponentProps<typeof VocTriageScreen>) {
@@ -156,22 +158,6 @@ const MOCK_VOCS: VocListItem[] = [
     attachment_count: 0,
   },
 ];
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 const capturedToastRoots = new WeakMap<HTMLElement, { unmount: () => void }>();
 
@@ -367,7 +353,7 @@ describe('분류 flow — integration (C6.3)', () => {
           updated_at: '2026-05-02T00:00:00.000Z',
         }),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -427,7 +413,7 @@ describe('분류 flow — integration (C6.3)', () => {
   ] as const)(
     '940: disables postpone for %s / %s with a reason',
     (triageState, postponedAt, reason) => {
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       render(
         <Wrapper>
           <VocTriageScreen
@@ -463,7 +449,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -512,7 +498,7 @@ describe('분류 flow — integration (C6.3)', () => {
           })
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -593,7 +579,7 @@ describe('분류 flow — integration (C6.3)', () => {
         }
         return Promise.resolve(jsonResponse({ items: [], actors: [] }));
       }) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const queue = useQuery({
           queryKey: ['vocs', 'triage', '946'],
@@ -660,7 +646,7 @@ describe('분류 flow — integration (C6.3)', () => {
         rejectForward = reject;
       });
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen({ items }: { items: VocListItem[] }) {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -723,7 +709,7 @@ describe('분류 flow — integration (C6.3)', () => {
         ? new Promise<Response>((resolve) => requests.push(resolve))
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -772,7 +758,7 @@ describe('분류 flow — integration (C6.3)', () => {
           })
         : Promise.reject(new Error('refresh unavailable')),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen({ items }: { items: VocListItem[] }) {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -811,7 +797,7 @@ describe('분류 flow — integration (C6.3)', () => {
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
     const onSelectVoc = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -853,7 +839,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       render(
         <VocTriageScreen
           items={MOCK_VOCS}
@@ -890,7 +876,7 @@ describe('분류 flow — integration (C6.3)', () => {
         ? jsonResponse({ updated_at: '2026-05-02T00:00:00.000Z' })
         : jsonResponse({ code: 'conflict.stale_write' }, 409);
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const view = render(
       <RouteCounterScreen
         items={MOCK_VOCS}
@@ -937,7 +923,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen({ items }: { items: VocListItem[] }) {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -998,7 +984,7 @@ describe('분류 flow — integration (C6.3)', () => {
         ? jsonResponse({ updated_at: '2026-05-02T00:00:00.000Z' })
         : jsonResponse({ items: [] }),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const postponed = MOCK_VOCS.map((voc) =>
       voc.id === FIRST_VOC_ID ? { ...voc, review_postponed_at: '2026-05-02T00:00:00.000Z' } : voc,
     );
@@ -1053,7 +1039,7 @@ describe('분류 flow — integration (C6.3)', () => {
       const items = MOCK_VOCS.map((voc) =>
         voc.id === FIRST_VOC_ID ? { ...voc, review_postponed_at: serverTimestamp } : voc,
       );
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       const { baseElement } = render(
         <Wrapper>
           <VocTriageScreen
@@ -1112,7 +1098,7 @@ describe('분류 flow — integration (C6.3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     const { baseElement } = render(
       <Wrapper>
@@ -1200,7 +1186,7 @@ describe('분류 flow — integration (C6.3)', () => {
     // Import TriagePanel directly to test at component level (avoids VocTriageScreen auto-advance)
     const { TriagePanel } = await import('../../components/triage/TriagePanel');
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -1239,7 +1225,7 @@ describe('분류 flow — integration (C6.3)', () => {
 
     const { TriagePanel } = await import('../../components/triage/TriagePanel');
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -1281,7 +1267,7 @@ describe('분류 flow — integration (C6.3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <VocTriageScreen
@@ -1320,7 +1306,7 @@ describe('분류 flow — integration (C6.3)', () => {
     async ({ others }) => {
       const patches = installCommittedPatchFetch();
       const items = [UNDO_TARGET, ...others];
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       const { baseElement, unmount } = render(
         <Wrapper>
           <VocTriageScreen

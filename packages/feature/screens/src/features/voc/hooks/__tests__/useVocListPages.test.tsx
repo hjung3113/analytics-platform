@@ -1,23 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { useVocListPages } from '../useVocListPages';
-
-function makeWrapper() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 const ITEM = {
   id: 'voc-1',
@@ -54,7 +40,7 @@ describe('useVocListPages', () => {
     }) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocListPages({ view: 'inbox' }), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.pages[0]?.items[0]?.id).toBe('voc-1');
@@ -75,7 +61,7 @@ describe('useVocListPages', () => {
     }) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocListPages({ view: 'my' }), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current.hasNextPage).toBe(true));
     await result.current.fetchNextPage();
@@ -99,7 +85,7 @@ describe('useVocListPages', () => {
           filters: { 'filter.severity': ['high', 'critical'] },
           sort: 'created_at:desc',
         }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(capturedUrl).toContain('managed_system_id=ms-123');
@@ -117,7 +103,7 @@ describe('useVocListPages', () => {
 
     const { result, rerender } = renderHook(
       (params: Parameters<typeof useVocListPages>[0]) => useVocListPages(params),
-      { wrapper: makeWrapper(), initialProps: { view: 'inbox', q: '결제 지연' } },
+      { wrapper: makeQueryWrapper(), initialProps: { view: 'inbox', q: '결제 지연' } },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const lastUrl = urls.at(-1);
@@ -139,7 +125,7 @@ describe('useVocListPages', () => {
 
     const { result } = renderHook(
       () => useVocListPages({ view: 'inbox', filters: { 'filter.reporterStatus': ['reviewing'] } }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(capturedUrl).toContain('filter.reporter_facing_status=reviewing');
@@ -152,7 +138,7 @@ describe('useVocListPages', () => {
     }) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocListPages({ view: 'inbox' }), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     // retry: 1 means up to 2 attempts; allow extra time.
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });

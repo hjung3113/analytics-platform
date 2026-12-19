@@ -1,24 +1,10 @@
 import { ApiPathError } from '../../../../lib/api/path';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { ReactNode } from 'react';
 
 import { useVocConversation } from '../useVocConversation';
-
-function makeWrapper() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 const ENTRY = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -35,7 +21,7 @@ describe('useVocConversation', () => {
   test('path values are validated', async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock;
-    const { result } = renderHook(() => useVocConversation({ vocId: 'invalid-id' }), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useVocConversation({ vocId: 'invalid-id' }), { wrapper: makeQueryWrapper() });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toBeInstanceOf(ApiPathError);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -56,7 +42,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.pages[0]?.items).toHaveLength(1);
@@ -72,7 +58,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001', kind: 'internal_comment' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(capturedUrl).toContain('kind=internal_comment');
@@ -85,7 +71,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     // hasNextPage should be false when has_more=false
@@ -99,7 +85,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.hasNextPage).toBe(true);
@@ -117,7 +103,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.hasNextPage).toBe(true));
     await act(async () => {
@@ -147,7 +133,7 @@ describe('useVocConversation', () => {
 
     const { result } = renderHook(
       () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await waitFor(() => expect(result.current.hasNextPage).toBe(true));
     expect(result.current.isError).toBe(false);

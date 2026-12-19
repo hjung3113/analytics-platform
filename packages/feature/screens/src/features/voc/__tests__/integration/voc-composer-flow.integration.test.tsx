@@ -16,7 +16,6 @@ import type { MeResponse } from '../../../../lib/api/auth';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── sonner mock ──────────────────────────────────────────────────────────────
@@ -71,6 +70,8 @@ vi.mock('@ap/ui', async (importOriginal) => {
 import { uploadAttachment } from '../../../../lib/api/attachments';
 import { toast } from 'sonner';
 import { ComposerSection } from '../../components/detail/ComposerSection';
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -193,22 +194,6 @@ const ATTACHMENT = {
   created_at: '2026-05-01T00:00:00.000Z',
 } as Awaited<ReturnType<typeof uploadAttachment>>;
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 function fillPublicUpdate(value: string): void {
   fireEvent.change(screen.getByTestId('rich-editor-public-update'), { target: { value } });
 }
@@ -255,7 +240,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   // ── Test 1: Admin sees all 3 tabs ─────────────────────────────────────────
   it('admin who is the reporter sees all three composer tabs (Public update, Reporter reply, Internal note)', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -270,7 +255,7 @@ describe('Composer flow — integration (C6.3)', () => {
   });
 
   it('admin on another reporter VOC has no Reporter reply tab', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -285,7 +270,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   // ── Test 2: Reporter sees only Reply tab ───────────────────────────────────
   it('reporter on their own untriaged VOC sees only Reporter reply tab', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -301,7 +286,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   // ── Test 3: Switching tabs renders the correct composer body ────────────────
   it('switching tabs renders the corresponding composer body (rich editor surface)', async () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -338,7 +323,7 @@ describe('Composer flow — integration (C6.3)', () => {
       return jsonResponse(publicUpdateEnvelope('pub-update-001', VOC_AFTER_PUBLIC_UPDATE), 201);
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -380,7 +365,7 @@ describe('Composer flow — integration (C6.3)', () => {
   // ── Test 5: DirtyConfirmation shows when close requested with dirty draft ───
   it('shows DirtyConfirmation when close is requested with a dirty draft', async () => {
     const onCloseRequest = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -450,7 +435,7 @@ describe('Composer flow — integration (C6.3)', () => {
       return jsonResponse(publicUpdateEnvelope('pub-update-preview-001'), 201);
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />
@@ -489,7 +474,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   it('continues editing from preview without mutating', async () => {
     const posts = recordPosts();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />
@@ -514,7 +499,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   it('disables preview publish for an empty public update without mutating', async () => {
     const posts = recordPosts();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />
@@ -533,7 +518,7 @@ describe('Composer flow — integration (C6.3)', () => {
 
   it('disables preview publish when the reporter-status gate blocks it', async () => {
     const posts = recordPosts();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_GATE_BLOCKED} me={ME_ADMIN} />
@@ -558,7 +543,7 @@ describe('Composer flow — integration (C6.3)', () => {
       }),
     );
     const posts = recordPosts();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />
@@ -600,7 +585,7 @@ describe('Composer flow — integration (C6.3)', () => {
         resolvePost = resolve;
       });
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />
@@ -634,7 +619,7 @@ describe('Composer flow — integration (C6.3)', () => {
       if (init?.method === 'POST') capturedBody = JSON.parse(init.body as string);
       return jsonResponse(publicUpdateEnvelope('pub-update-footer-001'), 201);
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <ComposerSection voc={VOC_ADMIN_VIEW} me={ME_ADMIN} />

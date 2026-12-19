@@ -8,10 +8,8 @@
 //
 // C6.2 of slice3 #21.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
@@ -54,6 +52,7 @@ vi.mock('../../../hooks/useVocEditDescriptionMutation', () => ({
 
 import { useVocEditDescriptionMutation } from '../../../hooks/useVocEditDescriptionMutation';
 import { EditDescriptionModal } from '../EditDescriptionModal';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixture ─────────────────────────────────────────────────────────────────
 
@@ -66,14 +65,6 @@ const VOC = {
     content: [{ type: 'paragraph', content: [{ type: 'text', text: '기존 내용' }] }],
   },
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 const DEFAULT_MUTATION = {
   mutate: vi.fn(),
@@ -111,7 +102,7 @@ describe('<EditDescriptionModal>', () => {
   // Test 1: Modal prefills title + description from voc props
   it('prefills title and description from voc on open', async () => {
     render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // FieldLabel renders a <label for="edit-title"> with extra children (* and tip icon).
@@ -126,7 +117,7 @@ describe('<EditDescriptionModal>', () => {
   // Test 2 (C6): AttachmentDropzone is rendered in active upload mode.
   it('renders AttachmentDropzone (active upload mode after C6)', async () => {
     render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     expect(screen.getByTestId('edit-attachment-dropzone')).toBeInTheDocument();
@@ -139,7 +130,7 @@ describe('<EditDescriptionModal>', () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(<EditDescriptionModal voc={VOC} open={true} onClose={onClose} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // Dirty the title field using userEvent (fires realistic keyboard events that
@@ -236,7 +227,7 @@ describe('<EditDescriptionModal>', () => {
     } as unknown as ReturnType<typeof useVocEditDescriptionMutation>);
 
     render(<EditDescriptionModal voc={VOC} open={true} onClose={vi.fn()} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // The useEffect should fire on mount and call form.setError.
