@@ -863,7 +863,7 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     await evidence(page, testInfo, 'viewer-home-global');
   });
 
-  test('mock 홈 첫 줄은 내 담당·최근 방문이고 빈 최근 방문도 빈 안내로 남으며 즐겨찾기·시스템 목록은 아래에 있다 (#1998)', async ({ page }) => {
+  test('mock 홈에서 내 담당 아래에 즐겨찾기를, 오른쪽에 최근 방문을 표시한다 (#4380)', async ({ page }) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
     await expect(page.getByRole('heading', { name: '플랫폼 홈' })).toBeVisible();
@@ -885,12 +885,13 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     const systems = await page.getByRole('region', { name: '업무 시스템' }).boundingBox();
     const assigned = await page.getByRole('region', { name: '내 담당 개선 아이템' }).boundingBox();
     const recent = await page.getByRole('heading', { name: '최근 방문' }).locator('xpath=ancestor::section[1]').boundingBox();
-    const favorites = await page.getByRole('heading', { name: '즐겨찾기' }).boundingBox();
+    const favorites = await page.getByRole('heading', { name: '즐겨찾기' }).locator('xpath=ancestor::section[1]').boundingBox();
     expect(Math.abs(assigned!.y - recent!.y)).toBeLessThan(2);
     expect(assigned!.x + assigned!.width).toBeLessThanOrEqual(recent!.x);
     expect(assigned!.y + assigned!.height).toBeLessThanOrEqual(favorites!.y);
-    expect(recent!.y + recent!.height).toBeLessThanOrEqual(favorites!.y);
-    expect(favorites!.y).toBeLessThan(systems!.y);
+    expect(Math.abs(assigned!.x - favorites!.x)).toBeLessThan(2);
+    expect(favorites!.x + favorites!.width).toBeLessThanOrEqual(recent!.x);
+    expect(Math.max(favorites!.y + favorites!.height, recent!.y + recent!.height)).toBeLessThanOrEqual(systems!.y);
   });
 
   test('홈의 도구 진입은 설비 Top View라는 이름의 목록 링크다 (#1998)', async ({ page }) => {
@@ -900,7 +901,7 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     const tools = systems.getByRole('link', { name: /^설비 Top View / });
     await expect(tools).toBeVisible();
     await expect(tools).toHaveAttribute('href', /^\/tools\/eqv-topview(?:\?|$)/);
-    await expect(systems.locator('svg')).toHaveCount(0);
+    await expect(tools.locator(':scope > svg[aria-hidden="true"]')).toHaveCount(1);
     await expect(tools.locator('..')).toHaveJSProperty('tagName', 'LI');
   });
 

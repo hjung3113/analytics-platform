@@ -219,8 +219,8 @@ describe('platform home launcher', () => {
     const systems = screen.getByRole('region', { name: '업무 시스템' });
     const list = within(systems).getByRole('list');
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(list.querySelector('svg')).toBeNull();
-    expect(systems.querySelector('[class*="grid-cols"]')).toBeNull();
+    expect(list.querySelectorAll('svg')).toHaveLength(2);
+    expect(list.classList.contains('@3xl:grid-cols-2')).toBe(true);
     const mars = within(list).getByRole('link', { name: 'MARS 생산성 분석 설비·기간별 생산성 · 사이클타임' });
     expect(mars.querySelector('.truncate')?.textContent).toBe('설비·기간별 생산성 · 사이클타임');
     expect(within(mars).getByText('생산성 분석').classList.contains('sr-only')).toBe(false);
@@ -417,8 +417,8 @@ describe('platform home launcher', () => {
     if (lang === 'en') persisted.setItem('platform:lang', 'en');
     mount(['platform:view']);
     await screen.findByRole('heading', { name: pageHeading });
-    expect(screen.getByRole('heading', { name: favoritesHeading }).closest('section')?.textContent).toContain(favoritesCopy);
-    expect(screen.getByRole('heading', { name: recentHeading }).closest('section')?.textContent).toContain(recentCopy);
+    expect(within(screen.getByRole('heading', { name: favoritesHeading })).getByTitle(favoritesCopy)).toBeTruthy();
+    expect(within(screen.getByRole('heading', { name: recentHeading })).getByTitle(recentCopy)).toBeTruthy();
   });
 
   it.each([
