@@ -387,8 +387,14 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     committedGen.current = gen;
   }, [gen]);
   useLayoutEffect(() => { writeAttempts.retainGeneration(gen); }, [writeAttempts, gen]);
-  const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
-    && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
+  // Insertion effects survive layout replay and hiding. Screen action bindings hand off before the screen's mutation work.
+  const [generationAuthority] = useState(() => ({ current: null as null | string }));
+  useInsertionEffect(() => {
+    generationAuthority.current = gen;
+    return () => { generationAuthority.current = null; };
+  }, [generationAuthority, gen]);
+  const isCurrentGeneration = useCallback(() => generationAuthority.current === gen && revisions.get() === revision
+    && adapter.session() === session, [generationAuthority, revisions, revision, gen, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;
     // The counter advances at the notice itself. During a swap commit the state guard also rejects adds from old layout cleanups.

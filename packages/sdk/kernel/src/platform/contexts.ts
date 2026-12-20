@@ -73,14 +73,8 @@ export type AppValue = { pub: AppState; internal: AppInternal };
 
 export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
-export const MainBoundContext = createContext<MainBound | null>(null);
-export const ScreenContext = createContext<ScreenState | null>(null);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
-export const SavedViewTraversalContext = createContext<SavedViewTraversal | null>(null);
-// A pane gets its own context object: React re-renders every ScreenContext reader under the main provider when the main
-// screen changes, even below a nested provider of the same context, so a shared object would wake all panes (C3).
-export const PaneScreenContext = createContext<ScreenState | null>(null);
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
 /**
  * Inside a lent panel: the source output keys it may write, each to one receiver key (#2763). `receiver` is assembled from the

@@ -1,18 +1,17 @@
 import { mergePlatform } from './mergePlatform';
 import { PlatformSubscriptionSource } from './subscriptions';
-import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
 import { addressStateId, isAddressStateHref, menuPermissions, isShareSnapshotHref, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
-import { MainBoundContext, SavedViewTraversalContext, ScreenContext, type AppValue, type MainBound, type ScreenSource } from './contexts';
+import { type AppValue, type MainBound, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
-import { ShareArrivalContext } from './useShareArrival';
 import type { Recent } from './types';
-import { MyMenuPickContext, useMyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
-import { ScreenSavedViews } from '../saved-view/useSavedViews';
+import { useMyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
+import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
@@ -209,11 +208,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // A cold short address is a share screen until the live open replaces it with its logical address.
   const traversal = pendingAddress === null && arrival.traversal?.owner === traversalOwner ? arrival.traversal : null;
   const snapshot = useMemo(() => mergePlatform(app.pub, mainBound, screen), [app.pub, mainBound, screen]);
-  return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}><PlatformSubscriptionSource mode="main" snapshot={snapshot} screen={screen}>
-    <ShareArrivalContext.Provider value={shareArrival}>
-      <SavedViewTraversalContext.Provider value={traversal}>
-        <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews entry={entry} entryKey={entryKey} materialize={materializeDefault}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
-      </SavedViewTraversalContext.Provider>
-    </ShareArrivalContext.Provider>
-  </PlatformSubscriptionSource></ScreenContext.Provider></MainBoundContext.Provider>;
+  const leave = useSyncExternalStore(guard.subscribe, guard.getSnapshot);
+  const savedViewEntry = useMemo(() => ({ entry, entryKey, materialize: materializeDefault }), [entry, entryKey, materializeDefault]);
+  const isCurrentArrival = useCallback(() => mainAddress.get().arrival === arrival && guard.getSnapshot() === leave,
+    [mainAddress, arrival, guard, leave]);
+  const main = useMemo(() => ({ traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry }),
+    [traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry]);
+  return <PlatformSubscriptionSource mode="main" snapshot={snapshot} screen={screen} main={main}>
+    <MainScreenSavedViews>{children}</MainScreenSavedViews>
+  </PlatformSubscriptionSource>;
 });

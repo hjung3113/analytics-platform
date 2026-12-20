@@ -5,15 +5,14 @@ import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, IsolatedReadContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
-import { useHostPlatformFields, useHostPlatformSelector, useHostPlatformSelectorOptional, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
+import { useHostPlatformFields, useHostPlatformSelector, useHostPlatformSelectorOptional, useMainMetadata, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
 function useMerged(enabled = true): HostPlatform | null {
-  const lent = enabled ? use(LentPanelPlatformContext) : null;
-  return useWholePlatform(enabled, lent);
+  return useWholePlatform(enabled, enabled ? use(LentPanelPlatformContext) : null);
 }
 
 /** The rendering generation and lent-panel status for the write-attempt hook. */
@@ -53,9 +52,9 @@ const EMPTY_RECENT_LINKS: readonly { menu: MenuEntry; href: string; at: number }
  * A pane or a lent-panel source receives the same empty list across renders.
  */
 export function useRecentLinks(): readonly { menu: MenuEntry; href: string; at: number }[] {
-  const embedded = use(PaneScreenContext) !== null || use(LentPanelPlatformContext) !== null;
+  const embedded = usePanePresent() || use(LentPanelPlatformContext) !== null;
   const visits = embedded ? null : use(RecentContext);
-  const recentHref = embedded ? undefined : use(MainBoundContext)?.recentHref;
+  const recentHref = useHostPlatformSelectorOptional(platform => embedded ? undefined : platform.recentHref);
   const registry = embedded ? undefined : use(AppContext)?.pub.registry;
   return useMemo(() => {
     if (embedded) return EMPTY_RECENT_LINKS;
@@ -208,7 +207,7 @@ export function useSelectionPortCache(): PortCache {
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
-  const unloadOnly = useContext(PaneScreenContext) !== null;
+  const unloadOnly = usePanePresent();
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<UnsavedGuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);
@@ -233,6 +232,6 @@ export function useLeaveRequest(): LeaveRequest | null {
   const guard = useContext(AppContext)?.internal.guard;
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!guard) throw new Error('useLeaveRequest outside PlatformProvider');
-  const request = useSyncExternalStore(guard.subscribe, guard.getRequest);
+  const request = useMainMetadata(main => main?.leave.request) ?? null;
   return lent ? null : request;
 }

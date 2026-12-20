@@ -1,12 +1,13 @@
-import { createContext, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useMainMetadata, useScreenMetadata } from '../platform/subscriptions';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
 import { useSavedViewPlatform } from '../platform/mergePlatform';
-import { AppContext, LentPanelPlatformContext, PaneScreenContext, SavedViewTraversalContext, ScreenContext } from '../platform/contexts';
+import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
 import { pathFor } from '../registry/registry';
-import { MyMenuPickContext, type MyMenuPick } from './my-menus';
+import { type MyMenuPick } from './my-menus';
 import { captureApplied, viewState, type ViewState } from './capture';
 import { comparableApplied, excludedByScope, contextKeysOf, heldSetsDropped, overwritePatch, panelsInScope, restoreSavedView, savedInOtherScope, savedStateOf, siteBoundDropped, unsupportedOf, type RestoreFailure, type Unsupported } from './restore';
 import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome } from './useSavedViewPanels';
@@ -187,11 +188,19 @@ export function ScreenContentLoading() {
   return null;
 }
 
-export function ScreenSavedViews({ entry, entryKey, materialize, children }: { entry: EntryRunner; entryKey: EntryKey | null; materialize: (href: string) => boolean; children: ReactNode }) {
+export type ScreenSavedViewEntry = { entry: EntryRunner; entryKey: EntryKey | null; materialize: (href: string) => boolean };
+
+export function MainScreenSavedViews({ children }: { children: ReactNode }) {
+  const savedViewEntry = useMainMetadata(main => main?.savedViewEntry);
+  if (!savedViewEntry) throw new Error('Screen Saved Views require a main screen');
+  return <ScreenSavedViews {...savedViewEntry}>{children}</ScreenSavedViews>;
+}
+
+export function ScreenSavedViews({ entry, entryKey, materialize, children }: ScreenSavedViewEntry & { children: ReactNode }) {
   const host = useSavedViewPlatform();
   const ownsViews = host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true && host.route.menu.features.savedView && host.savedViewStore !== undefined
     && host.canOpen(host.route.menu.id);
-  const pick = useContext(MyMenuPickContext)?.pick;
+  const pick = useMainMetadata(main => main?.myMenus.pick) ?? undefined;
   const [controls, setControls] = useState(0);
   const requestLists = useCallback(() => {
     setControls(count => count + 1);
@@ -214,7 +223,7 @@ export function useSavedViews(): SavedViews {
   const owner = useContext(ScreenSavedViewsContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
   const owned = host.screenMode === 'main' && !lent ? owner : null;
-  const pick = useContext(MyMenuPickContext)?.pick;
+  const pick = useMainMetadata(main => main?.myMenus.pick) ?? undefined;
   const requestLists = owned?.requestLists;
   useLayoutEffect(() => requestLists?.(), [requestLists]);
   const paneWithoutPicker = host.screenMode === 'pane' && host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true;
@@ -232,9 +241,7 @@ function useSavedViewController(
   const screenOwned = policy?.defaultSource === 'screen';
   const { t } = useI18n();
   const app = useContext(AppContext);
-  const pane = useContext(PaneScreenContext);
-  const screen = pane ?? (policy === null ? null : use(ScreenContext));
-  const explicitEntry = screen?.explicitSavedViewEntry;
+  const explicitEntry = useScreenMetadata(screen => policy !== null && screen?.explicitSavedViewEntry === true);
   const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
@@ -391,11 +398,8 @@ function useSavedViewController(
   });
   const judgementState = useRef<SelectionState>({ entry: null, scope: currentScope, traversal: { kind: 'none' } });
   const confirmationRequest = selectionPhase.kind === 'held' && selectionPhase.stage === 'confirmation' ? selectionPhase.request : null;
-  const readRequestActive = useCallback(
-    () => confirmationRequest !== null && guard?.isRequestActive(confirmationRequest) === true,
-    [guard, confirmationRequest],
-  );
-  const requestActive = useSyncExternalStore(guard && confirmationRequest ? guard.subscribe : NOOP_SUBSCRIBE, readRequestActive);
+  const released = useMainMetadata(main => confirmationRequest !== null && main?.leave.released(confirmationRequest)) === true;
+  const isCurrentArrival = useMainMetadata(main => selectionPhase.kind === 'held' ? main?.isCurrentArrival : null);
   const alive = useRef(true);
   useLayoutEffect(() => {
     alive.current = true;
@@ -411,12 +415,13 @@ function useSavedViewController(
   }, [deliverSelection]);
 
   useEffect(() => {
-    if (selectionPhase.kind !== 'held') return;
+    // Guard replay can report its write before the matching address and leave state have reached this reader.
+    if (selectionPhase.kind !== 'held' || isCurrentArrival?.() === false) return;
     selectionRunner.send({
-      type: 'selection-observed', releasedRequest: requestActive ? null : confirmationRequest,
+      type: 'selection-observed', releasedRequest: released ? confirmationRequest : null,
       arrival: { generation: gen, intent: intent.current, address: host.pathname + buildQuery(host.global, host.page, host.extras), revision: null },
     });
-  }, [selectionRunner, selectionPhase, confirmationRequest, requestActive, gen, host.pathname, host.global, host.page, host.extras]);
+  }, [selectionRunner, selectionPhase, confirmationRequest, released, isCurrentArrival, gen, host.pathname, host.global, host.page, host.extras]);
 
   const currentRevision = app?.internal.currentRevision;
   const apply = useCallback(async (id: string, source: 'selected' | 'default', fromSidebar?: MyMenuPick): Promise<SelectOutcome> => {
@@ -539,7 +544,7 @@ function useSavedViewController(
   }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
-  const traversal = policy !== null && pane === null ? use(SavedViewTraversalContext) : null;
+  const traversal = useMainMetadata(main => policy !== null && host.screenMode === 'main' ? main?.traversal : null);
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';

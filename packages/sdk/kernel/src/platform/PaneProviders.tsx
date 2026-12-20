@@ -1,5 +1,5 @@
 import { mergePlatform } from './mergePlatform';
-import { PlatformSubscriptionSource } from './subscriptions';
+import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
 import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
@@ -7,7 +7,7 @@ import { createPageNavigation, type PageFocus } from '../context/pageNavigation'
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
-import { AppContext, MainBoundContext, PaneScreenContext, type CommitOptions, type ScreenSource } from './contexts';
+import { AppContext, type CommitOptions, type ScreenSource } from './contexts';
 import { useScreenState } from './useScreenState';
 
 /** One analysis-board pane's screen (ADR-0049). `query` is `buildQuery(global, page, extras)` of that pane, with its leading `?` (or empty). */
@@ -62,7 +62,7 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   children: ReactNode;
 }) {
   const app = useContext(AppContext);
-  const main = useContext(MainBoundContext);
+  const main = useMainBound();
   const stores = useContext(PaneStoresContext)?.get(paneId);
   if (!app || !main) throw new Error('PaneScreenProvider outside PlatformProvider');
   const { registry, canOpen } = app.pub;
@@ -71,17 +71,17 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   const owner = useMemo(() => ({ paneId, adapter, session, revision }), [paneId, adapter, session, revision]);
   const address = useRef<{ owner: typeof owner; renderedUrl: string; url: string } | null>(null);
   // Reset on a new controlled address before any descendant layout writer can run.
-  useInsertionEffect(() => {
+  const commitAddress = useCallback(() => {
     address.current = { owner, renderedUrl: url, url };
-    return () => { address.current = null; };
   }, [owner, url]);
+  useInsertionEffect(() => () => { address.current = null; }, []);
   const readAddress = useCallback(() => {
     const current = address.current;
     return current?.owner === owner ? current : null;
   }, [owner]);
   const [navigation] = useState(() => createPageNavigation(url, undefined, registry.canonicalHref));
   const latest = useRef({ onChange, onLeave });
-  useLayoutEffect(() => { latest.current = { onChange, onLeave }; });
+  useInsertionEffect(() => { latest.current = { onChange, onLeave }; }, [onChange, onLeave]);
   // A same-pane proposal uses the rendered menu and params, including in a descendant's first layout effect.
   const menuId = screen.menuId;
   const paramsKey = JSON.stringify(Object.entries(screen.params));
@@ -146,7 +146,5 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) state.screen.reportError(error);
   });
   const snapshot = useMemo(() => mergePlatform(app.pub, main, state.screen), [app.pub, main, state.screen]);
-  return <PaneScreenContext.Provider value={state.screen}>
-    <PlatformSubscriptionSource mode="pane" snapshot={snapshot} screen={state.screen}>{children}</PlatformSubscriptionSource>
-  </PaneScreenContext.Provider>;
+  return <PlatformSubscriptionSource mode="pane" snapshot={snapshot} screen={state.screen} onCommit={commitAddress}>{children}</PlatformSubscriptionSource>;
 }

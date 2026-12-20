@@ -1,12 +1,26 @@
 import { createContext, use, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sameGlobal } from '@ap/contracts';
 import { sameItems, shallowEqual, useStable } from '../stable';
-import type { ScreenState } from './contexts';
+import type { MainBound, SavedViewTraversal, ScreenState } from './contexts';
+import type { MyMenuPick, OpenMyMenu } from '../saved-view/my-menus';
+import type { ScreenSavedViewEntry } from '../saved-view/useSavedViews';
+import type { ShareArrivalSource } from './useShareArrival';
 import type { HostPlatform, MenuPlatform } from './types';
+import type { LeaveSnapshot } from './navigationGuard';
 
 type Store = ReturnType<typeof createStore>;
 
-type Snapshot = { whole: HostPlatform; selected: HostPlatform; screen: ScreenState | null };
+type MainMetadata = {
+  traversal: SavedViewTraversal | null;
+  leave: LeaveSnapshot;
+  isCurrentArrival: () => boolean;
+  shareArrival: ShareArrivalSource | null;
+  savedViewEntry: ScreenSavedViewEntry;
+  myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
+};
+type Snapshot = { input: HostPlatform; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; onCommit?: () => void };
+type CommittedScreen = { current: Snapshot | null };
+type Source = { store: Store; committed: CommittedScreen };
 
 function createStore(initial: Snapshot) {
   let snapshot = initial;
@@ -25,64 +39,85 @@ function createStore(initial: Snapshot) {
   };
 }
 
-const MainStore = createContext<Store | null>(null);
-const PaneStore = createContext<Store | null>(null);
-const LentStore = createContext<Store | null>(null);
+const MainStore = createContext<Source | null>(null);
+const PaneStore = createContext<Source | null>(null);
+const LentStore = createContext<Source | null>(null);
 
 function createScreenActions() {
   let current: HostPlatform | null = null;
+  function admitted() {
+    return current?.isCurrentGeneration() ? current : null;
+  }
   function writable() {
-    const screen = current;
-    if (!screen?.isCurrentGeneration()) return null;
-    if (screen.route && !screen.canOpen(screen.route.menu.id)) return null;
-    return screen;
+    const screen = admitted();
+    return screen && (!screen.route || screen.canOpen(screen.route.menu.id)) ? screen : null;
   }
   const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'switchSpace'> = {
-    navigate: (...args) => current?.isCurrentGeneration() ? current.navigate(...args) : false,
+    navigate: (...args) => admitted()?.navigate(...args) ?? false,
     setPage: (...args) => { writable()?.setPage(...args); },
     setGlobal: (...args) => { writable()?.setGlobal(...args); },
-    resetContext: () => { current?.isCurrentGeneration() && current.resetContext(); },
+    resetContext: () => { writable()?.resetContext(); },
     setDetailExpanded: (...args) => { writable()?.setDetailExpanded(...args); },
-    switchSpace: (...args) => { if (current?.isCurrentGeneration()) current.switchSpace(...args); },
+    switchSpace: (...args) => { admitted()?.switchSpace(...args); },
   };
   return { actions, bind: (next: HostPlatform | null) => { current = next; } };
 }
 
-export function PlatformSubscriptionSource({ mode, snapshot, screen = null, children }: {
+type ScreenActions = ReturnType<typeof createScreenActions>;
+
+function CommitScreen({ source, actions }: { source: Source; actions: ScreenActions }) {
+  const { store, committed } = source;
+  const value = useSyncExternalStore(store.subscribe, store.get);
+  useInsertionEffect(() => {
+    committed.current = value;
+    actions.bind(value.input);
+    return () => {
+      committed.current = null;
+      actions.bind(null);
+    };
+  }, [committed, value, actions]);
+  useInsertionEffect(() => { value.onCommit?.(); }, [value.onCommit]);
+  return null;
+}
+
+export function PlatformSubscriptionSource({ mode, snapshot, screen = null, main = null, immediate = false, onCommit, children }: {
   mode: 'main' | 'pane' | 'lent';
   snapshot: HostPlatform;
   screen?: ScreenState | null;
+  main?: MainMetadata | null;
+  immediate?: boolean;
+  onCommit?: () => void;
   children: ReactNode;
 }) {
   const { adapter, session, revision, registry, route, pathname, platformScreen, contractError, metricInit, scopeGeneration, scope, paneId } = snapshot;
-  // Retire functions on screen and session replacement, including a pane reusing the same React position.
-  const owner = useStable({ adapter, session, revision, registry, route, pathname, paneId }, shallowEqual);
-  const [actionOwner, setActionOwner] = useState(() => ({ owner, binding: createScreenActions() }));
-  if (actionOwner.owner !== owner) setActionOwner({ owner, binding: createScreenActions() });
-  const actions = actionOwner.binding;
-  useInsertionEffect(() => {
-    actions.bind(snapshot);
-    return () => actions.bind(null);
-  }, [actions, snapshot]);
-  const { can, canOpen, isCurrentGeneration } = snapshot;
-  const permission = useMemo<Pick<HostPlatform, 'can' | 'canOpen'>>(() => ({
-    can: name => isCurrentGeneration() && can(name),
-    canOpen: menuId => isCurrentGeneration() && canOpen(menuId),
-  }), [can, canOpen, isCurrentGeneration]);
+  const owner = useStable({ adapter, session, revision, registry, route, pathname, paneId, scopeId: scope.scopeId }, shallowEqual);
+  const [binding, setBinding] = useState(() => ({ owner, actions: createScreenActions() }));
+  if (binding.owner !== owner) setBinding({ owner, actions: createScreenActions() });
+  const { actions } = binding;
+  const [committed] = useState<CommittedScreen>(() => ({ current: null }));
   const global = useStable(snapshot.global, sameGlobal);
-  const value = useMemo(() => ({ whole: snapshot, selected: { ...snapshot, global, ...actions.actions, ...permission }, screen }), [snapshot, global, actions, permission, screen]);
-  // Admission changes start with the current snapshot in render. A descendant must never
-  // see an earlier authorization or Scope while mounting on a different screen.
-  // A runtime chart can remove its declared key in the address commit. Its graph must
-  // publish before the screen's layout effect decides which stale chart keys to clear.
+  const value = useMemo<Snapshot>(() => ({
+    input: snapshot,
+    platform: { ...snapshot, global, ...actions.actions },
+    screen: screen && { ...screen, setPage: actions.actions.setPage },
+    main, onCommit,
+  }), [snapshot, global, actions, screen, main, onCommit]);
+
+  // Replace the render source for admissions, controlled addresses and projections. They arrive from a different
+  // owner, or have layout work (such as chart registration) that must see this render's address right away.
   const chartAddress = screen?.analysisSelectionAvailability.graph()?.chartChannels?.size ? snapshot.appliedUrl : null;
-  const boundary = useStable({ actions, platformScreen, contractError, metricInit, scopeGeneration, scope, chartAddress }, shallowEqual);
-  const [source, setSource] = useState(() => ({ boundary, store: createStore(value) }));
-  if (source.boundary !== boundary) setSource({ boundary, store: createStore(value) });
-  const store = source.store;
-  useLayoutEffect(() => { store.publish(value); }, [store, value]);
+  const direct = mode === 'lent' || immediate ? value : null;
+  const boundary = useStable({ actions, platformScreen, contractError, metricInit, scopeGeneration, scope, chartAddress, direct }, shallowEqual);
+  const [state, setState] = useState(() => ({ boundary, source: { committed, store: createStore(value) } }));
+  if (state.boundary !== boundary) setState({ boundary, source: { committed, store: createStore(value) } });
+  const { source } = state;
+  useLayoutEffect(() => { source.store.publish(value); }, [source, value]);
   const Context = mode === 'lent' ? LentStore : mode === 'pane' ? PaneStore : MainStore;
-  return <Context.Provider value={store}>{children}</Context.Provider>;
+  return <Context.Provider value={source}>
+    {/* Hand off the committed snapshot and writer before any mutations, including layout cleanup, in the screen body. */}
+    <CommitScreen source={source} actions={actions} />
+    <>{children}</>
+  </Context.Provider>;
 }
 
 export function ReceivingPlatformSubscriptions({ children }: { children: ReactNode }) {
@@ -92,20 +127,27 @@ export function ReceivingPlatformSubscriptions({ children }: { children: ReactNo
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
 
-function useStore(enabled = true, receiving = false) {
-  return enabled ? (receiving ? null : use(LentStore)) ?? use(PaneStore) ?? use(MainStore) : null;
+function useSource(receiving = false) {
+  return (receiving ? null : use(LentStore)) ?? use(PaneStore) ?? use(MainStore);
+}
+
+export function usePanePresent() {
+  return use(PaneStore) !== null;
 }
 
 export function useWholePlatform(enabled: boolean, fallbackLent: HostPlatform | null) {
   const lent = enabled ? use(LentStore) : null;
-  const screen = useStore(enabled && !fallbackLent && !lent);
-  const store = lent ?? screen;
+  const source = lent ?? (enabled && !fallbackLent ? useSource(true) : null);
+  const store = source?.store;
   const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.get ?? noSnapshot);
-  return snapshot?.whole ?? fallbackLent;
+  return snapshot?.platform ?? fallbackLent;
 }
 
 function useSelected<T>(selector: (snapshot: Snapshot) => T, equal: (a: T, b: T) => boolean, receiving = false): { value: T } | null {
-  const store = useStore(true, receiving);
+  return useStoreSelection(useSource(receiving)?.store, selector, equal);
+}
+
+function useStoreSelection<T>(store: Store | undefined, selector: (snapshot: Snapshot) => T, equal: (a: T, b: T) => boolean): { value: T } | null {
   const [committed] = useState<{ selection: { value: T } | null }>(() => ({ selection: null }));
   const get = useMemo(() => {
     if (!store) return noSnapshot;
@@ -133,19 +175,31 @@ export function usePlatformSelector<T>(selector: (snapshot: MenuPlatform) => T, 
 
 /** Host counterpart to usePlatformSelector. */
 export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T {
-  const selection = useSelected(snapshot => selector(snapshot.selected), equal);
+  const selection = useSelected(snapshot => selector(snapshot.platform), equal);
   if (!selection) throw new Error('usePlatformSelector outside PlatformProvider');
   return selection.value;
 }
 
 /** Select from the platform when the component can also be used outside the platform. */
 export function useHostPlatformSelectorOptional<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T | null {
-  return useSelected(snapshot => selector(snapshot.selected), equal)?.value ?? null;
+  return useSelected(snapshot => selector(snapshot.platform), equal)?.value ?? null;
 }
 
 /** Kernel-only metadata owned by the receiving screen, including when a panel is lent. */
 export function useScreenMetadata<T>(selector: (screen: ScreenState | null) => T): T | null {
   return useSelected(snapshot => selector(snapshot.screen), Object.is, true)?.value ?? null;
+}
+
+export function useMainMetadata<T>(selector: (main: MainMetadata | null) => T): T | null {
+  return useSelected(snapshot => selector(snapshot.main), Object.is, true)?.value ?? null;
+}
+
+export function useMainBound(): MainBound | null {
+  const source = use(MainStore)?.store;
+  return useStoreSelection(source, snapshot => {
+    const { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref } = snapshot.platform;
+    return { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref };
+  }, shallowEqual)?.value ?? null;
 }
 
 /** Subscribe to the listed host fields, comparing each field by identity. */
@@ -169,7 +223,10 @@ export function usePageParams(key: string): readonly string[] {
 
 /** Event-time snapshot access for links and host controls. */
 export function useReadHostPlatform(): () => HostPlatform {
-  const store = useStore();
-  if (!store) throw new Error('useReadHostPlatform outside PlatformProvider');
-  return useMemo(() => () => store.get().selected, [store]);
+  const committed = useSource()?.committed;
+  if (!committed) throw new Error('useReadHostPlatform outside PlatformProvider');
+  return useMemo(() => () => {
+    if (!committed.current) throw new Error('Platform screen is no longer mounted');
+    return committed.current.platform;
+  }, [committed]);
 }
