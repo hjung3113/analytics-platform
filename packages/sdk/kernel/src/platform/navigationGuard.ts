@@ -55,7 +55,7 @@ const valuesOf = (url: string, key: string): string[] => {
 };
 const sameValues = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
-export type LeaveSnapshot = { request: LeaveRequest | null; released: (view: LeaveRequest) => boolean };
+export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean };
 
 /**
  * The Kernel-internal registry of unsaved-edit guards and the one pending leave request. Headless: the shell draws the dialog.
@@ -70,11 +70,11 @@ export function createNavigationGuard() {
   const traversals = new Set<() => void>();
   const releases = new WeakMap<LeaveRequest, number>();
   let revision = 0;
-  let snapshot: LeaveSnapshot = { request: null, released: () => false };
+  let snapshot: LeaveReleaseSnapshot = { released: () => false };
   const release = (view: LeaveRequest) => { releases.set(view, revision + 1); };
   const notify = () => {
     const at = ++revision;
-    snapshot = { request: request?.view ?? null, released: view => (releases.get(view) ?? Infinity) <= at };
+    snapshot = { released: view => (releases.get(view) ?? Infinity) <= at };
     for (const l of [...listeners]) l();
   };
 

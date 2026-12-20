@@ -6,13 +6,13 @@ import type { MyMenuPick, OpenMyMenu } from '../saved-view/my-menus';
 import type { ScreenSavedViewEntry } from '../saved-view/useSavedViews';
 import type { ShareArrivalSource } from './useShareArrival';
 import type { HostPlatform, MenuPlatform } from './types';
-import type { LeaveSnapshot } from './navigationGuard';
+import type { LeaveReleaseSnapshot } from './navigationGuard';
 
 type Store = ReturnType<typeof createStore>;
 
 type MainMetadata = {
   traversal: SavedViewTraversal | null;
-  leave: LeaveSnapshot;
+  leave: LeaveReleaseSnapshot;
   isCurrentArrival: () => boolean;
   shareArrival: ShareArrivalSource | null;
   savedViewEntry: ScreenSavedViewEntry;
@@ -103,8 +103,8 @@ export function PlatformSubscriptionSource({ mode, snapshot, screen = null, main
     main, onCommit,
   }), [snapshot, global, actions, screen, main, onCommit]);
 
-  // Replace the render source for admissions, controlled addresses and projections. They arrive from a different
-  // owner, or have layout work (such as chart registration) that must see this render's address right away.
+  // Admissions and projections get a fresh source. Changes to chart registration
+  // also need the new address immediately for layout work that clears stale keys.
   const chartAddress = screen?.analysisSelectionAvailability.graph()?.chartChannels?.size ? snapshot.appliedUrl : null;
   const direct = mode === 'lent' || immediate ? value : null;
   const boundary = useStable({ actions, platformScreen, contractError, metricInit, scopeGeneration, scope, chartAddress, direct }, shallowEqual);

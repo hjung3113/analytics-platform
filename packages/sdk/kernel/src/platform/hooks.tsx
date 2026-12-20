@@ -9,7 +9,7 @@ import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayConte
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
-import { useHostPlatformSelector, useHostPlatformSelectorOptional, useMainScreenMetadata, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
+import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
 function useMerged(): HostPlatform | null {
   return useWholePlatform(use(LentPanelPlatformContext));
@@ -221,6 +221,6 @@ export function useLeaveRequest(): LeaveRequest | null {
   const guard = useContext(AppContext)?.internal.guard;
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!guard) throw new Error('useLeaveRequest outside PlatformProvider');
-  const request = useMainScreenMetadata(main => main?.leave.request) ?? null;
+  const request = useSyncExternalStore(guard.subscribe, guard.getRequest);
   return lent ? null : request;
 }
