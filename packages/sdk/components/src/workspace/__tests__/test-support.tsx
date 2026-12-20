@@ -12,6 +12,7 @@ import { usePanelAddDrag } from '../PanelAddDrag';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
 import { readWorkspacePreference, scopedWorkspaceStorage, workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { resetWorkspaceStoresForTests } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 
 const label = (text: string) => ({ ko: text, en: text });
@@ -89,6 +90,7 @@ export async function mountScopes(strict: boolean, entries: [string, WorkspaceSt
   const mounted = render(view(first));
   const dispose = () => {
     cleanup();
+    resetWorkspaceStoresForTests();
     observer.restore();
     vi.restoreAllMocks();
     vi.useRealTimers();

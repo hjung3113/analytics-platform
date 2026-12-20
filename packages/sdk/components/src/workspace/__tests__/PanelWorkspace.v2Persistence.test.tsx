@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { column, group, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { readWorkspacePreference, scopedWorkspaceStorage, workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { resetWorkspaceStoresForTests } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 
 const label = (text: string) => ({ ko: text, en: text });
@@ -47,6 +48,7 @@ function memory(entries: [string, string][] = []) {
 
 afterEach(() => {
   cleanup();
+  resetWorkspaceStoresForTests();
   vi.restoreAllMocks();
   localStorage.removeItem(oldPlatformKey);
   localStorage.removeItem(`${oldPlatformKey}:scopes`);

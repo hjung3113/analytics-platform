@@ -44,7 +44,7 @@ it('keeps each scope’s remembered shared row height through non-height command
       const heights = new Map([['a', first], ['b', second]]);
       let ctx: Ctx = { spec, viewport: null };
       let scope = 'a';
-      let { opened } = openScope(scope, ctx, () => preference(first), null);
+      let opened = openScope(ctx, preference(first));
       ctx = { ...ctx, viewport: viewport(visible) };
       let state = settleViewport(opened.state, opened, ctx);
       expect(state.sharedRows?.details?.height).toBe(first);
@@ -59,7 +59,7 @@ it('keeps each scope’s remembered shared row height through non-height command
             break;
           case 'scope':
             scope = step.scope;
-            ({ opened } = openScope(scope, ctx, () => preference(heights.get(scope)!), null));
+            opened = openScope(ctx, preference(heights.get(scope)!));
             state = settleViewport(opened.state, opened, ctx);
             break;
           case 'viewport':
@@ -77,7 +77,7 @@ it('remembers the height set by a shared-row resize', () => {
     fc.integer({ min: 300, max: 700 }), fc.integer({ min: 701, max: 1600 }),
     (before, after) => {
       const ctx = { spec, viewport: viewport(1600) };
-      const { opened } = openScope('a', ctx, () => preference(before), null);
+      const opened = openScope(ctx, preference(before));
       const resized = applyCommand(opened.state, { type: 'resizeRow', index: 1, px: after }, ctx);
       expect(resized.sharedRows?.details?.height).toBe(after);
     },

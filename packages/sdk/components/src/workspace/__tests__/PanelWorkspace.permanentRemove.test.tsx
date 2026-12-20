@@ -8,6 +8,7 @@ import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harn
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { useWorkspacePanelRemove } from '../panelContext';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
+import { resetWorkspaceStoresForTests } from '../state/store';
 import type { Command, WorkspaceState } from '../state/types';
 
 const observer = installResizeObserver();
@@ -22,8 +23,8 @@ const preference = (): WorkspaceState | null => {
   return saved === null ? null : JSON.parse(saved) as WorkspaceState;
 };
 
-beforeEach(() => { storage = memoryStorage(); });
-afterEach(() => { cleanup(); });
+beforeEach(() => { storage = memoryStorage(); resetWorkspaceStoresForTests(); });
+afterEach(() => { cleanup(); resetWorkspaceStoresForTests(); });
 
 const label = (text: string) => ({ ko: text, en: text });
 const group = (panels: string[]): PanelWorkspaceLayout => ({ type: 'group', panels });
@@ -140,6 +141,7 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
     expect(preference()).toBeNull();
     untouched.unmount();
+    resetWorkspaceStoresForTests();
 
     seed(['trend', 'chart', 'previous', 'distribution', 'detail'], [
       { type: 'split', panelId: 'previous', target: { panelId: 'trend', position: 'left' } },

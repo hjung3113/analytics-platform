@@ -6,7 +6,7 @@ import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
 import { automaticRows, layoutForDisplay, type RowCaps } from '../rows';
-import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, settleOpeningRows, type ScopeOpening } from '../scope';
+import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 const only = (process.env.A3548_LAWS ?? '').split(',').filter(Boolean);
@@ -92,7 +92,7 @@ function settle(s: Session, d: Decl, vis: number | null): Session {
   return { state: next.state, caps: next.caps, opened: next.opened, settled: true };
 }
 function read(input: unknown, d: Decl, vis: number | null): Session {
-  const { opened } = openScope('a', ctxOf(d, vis), () => input === undefined ? null : structuredClone(input), null);
+  const opened = openScope(ctxOf(d, vis), input === undefined ? null : structuredClone(input));
   return { state: opened.state, caps: null, opened, settled: false };
 }
 const openSession = (input: unknown, d: Decl, vis: number | null) => settle(read(input, d, vis), d, vis);
@@ -541,8 +541,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
       return;
     }
     if (current.k === 'reopen') {
-      const projected = owedPreference({ session: { scope: current.scoped ? 'a' : undefined, opened: run.s.opened, departure: null },
-        state: run.s.state, declaredIds: catalog(run.d), writable: true, edit: { consumed: false } })!;
+      const projected = current.scoped ? filterScopedPreferredSeen(run.s.state, catalog(run.d)) : run.s.state;
       const bytes = JSON.parse(JSON.stringify(projected));
       checkOpening(bytes, run.d, current.vis ?? current.v2, current.v2, label);
       run.vis = current.vis;

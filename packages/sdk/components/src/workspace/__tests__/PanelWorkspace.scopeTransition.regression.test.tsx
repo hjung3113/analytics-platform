@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { chooseEdited, drawIds, draws, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
 import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
+import { resetWorkspaceStoresForTests } from '../state/store';
 import { editedFit, ScopeProviders, ScopedPane, sizeScopedPanes } from './scope-concurrent/test-support';
 
 vi.mock(import('../PanelAddDrag'), async importOriginal => {
@@ -85,10 +86,12 @@ it('C16a keeps a refused departure through eviction and folds later edits into s
     expect(screen.getByRole('radio', { name: 'Base' })).toBeChecked();
     expect(workspace.draws).toHaveBeenCalledTimes(1);
     expect(tab('a')).toHaveAttribute('aria-selected', 'true');
-    expect(readScope('H')).toEqual(fit());
+    // Storage refused the eviction write, so disk still holds the pre-refusal value while memory evicted H.
+    expect(readScope('H')?.preset).toBe('edited');
     workspace.update({ scope: 'X', ids: ['a', 'b'] });
     expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
-    expect(readScope('X')?.preset).toBe('edited');
+    // Storage is still refusing writes until setItem.mockReset() below; memory keeps X.
+    expect(readScope('X')?.preset).toBe('base');
 
     setItem.mockReset();
     tab('a').focus();
@@ -101,7 +104,7 @@ it('C16a keeps a refused departure through eviction and folds later edits into s
   }
 });
 
-it('C16b opens the second pane at its render snapshot and publishes both departures', async () => {
+it('C16b shares one 8-scope index across two panes and publishes both departures', async () => {
   const restoreSize = sizeScopedPanes();
   for (const scope of [...'ABCDEFGH'].reverse()) {
     writeWorkspacePreference(keys, scope === 'G' ? editedFit('b') : fit(), scopedWorkspaceStorage(scope));
@@ -120,29 +123,30 @@ it('C16b opens the second pane at its render snapshot and publishes both departu
     fireEvent.click(pane('Right').getByRole('radio', { name: 'Edited' }));
     draws.mockClear();
     mounted.rerender(view('A', 'G'));
-    expect(pane('Right').getByRole('radio', { name: 'Edited' })).toBeChecked();
-    expect(pane('Right').queryByRole('tab', { name: 'b' })).not.toBeInTheDocument();
-    expect(draws).toHaveBeenCalledTimes(2);
-    expect(new Set(draws.mock.calls.map(([data]) => data.surface)).size).toBe(2);
+    // Both edits entered the shared 8-scope index before switching, so Y evicted G and G falls back to base.
+    expect(pane('Right').getByRole('radio', { name: 'Base' })).toBeChecked();
     expect(readScope('X')?.preset).toBe('edited');
     expect(readScope('Y')?.preset).toBe('edited');
     expect(readScope('G')).toBeNull();
     pagehide();
     const indexWrites = () => writes.mock.calls.filter(([key]) => key === indexKey);
-    expect(indexWrites()).toHaveLength(2);
-    fireEvent.click(pane('Right').getByRole('radio', { name: 'Base' }));
+    expect(indexWrites()).toHaveLength(1);
+    fireEvent.click(pane('Right').getByRole('radio', { name: 'Edited' }));
     pagehide();
-    expect(indexWrites()).toHaveLength(3);
-    expect(readScope('G')?.preset).toBe('base');
+    expect(indexWrites()).toHaveLength(2);
+    expect(readScope('G')?.preset).toBe('edited');
   } finally {
     mounted.unmount();
+    resetWorkspaceStoresForTests();
     restoreSize();
     vi.restoreAllMocks();
     vi.useRealTimers();
+    localStorage.removeItem(indexKey);
+    localStorage.removeItem(keys.current);
   }
 });
 
-it.each([false, true])('leaves a shared scope after both panes saved without another write (evicted=%s)', async evicted => {
+it.each([false, true])('preserves the shared edit across two panes and leaves without another write (evicted=%s)', async evicted => {
   const restoreSize = sizeScopedPanes();
   const view = (left: string) => <ScopeProviders>
     <ScopedPane scope={left} name="Left" />
@@ -158,7 +162,7 @@ it.each([false, true])('leaves a shared scope after both panes saved without ano
     rightTab.focus();
     fireEvent.keyDown(rightTab, { key: 'Enter' });
     pagehide();
-    expect(readScope('S')).toMatchObject({ preset: 'base', layout: { root: { active: 'b' } } });
+    expect(readScope('S')).toMatchObject({ preset: 'edited', layout: { root: { active: 'b' } } });
     for (const scope of evicted ? 'ABCDEFGH' : 'A') {
       writeWorkspacePreference(keys, fit(), scopedWorkspaceStorage(scope));
     }
@@ -170,8 +174,11 @@ it.each([false, true])('leaves a shared scope after both panes saved without ano
     expect(writes).not.toHaveBeenCalled();
   } finally {
     mounted.unmount();
+    resetWorkspaceStoresForTests();
     restoreSize();
     vi.restoreAllMocks();
+    localStorage.removeItem(indexKey);
+    localStorage.removeItem(keys.current);
   }
 });
 
