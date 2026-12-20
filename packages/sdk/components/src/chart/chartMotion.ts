@@ -96,3 +96,22 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
 export function refreshReducedPaint(instance: ECharts) {
   if (!instance.isDisposed?.() && prefersReducedMotion()) instance.getZr?.()?.refresh?.();
 }
+
+/**
+ * Asks for the drawn text to be painted again where it stands, for a font that arrived after it was drawn. No option, layout, Brush or
+ * zoom changes. The caller flushes: an export or a hover refresh before the next frame would drop the request and leave the old glyphs.
+ */
+export function redrawText(instance: ECharts) {
+  for (const mark of instance.getZr?.()?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
+}
+
+/** Paints that text now, without render events. A paint that was already waiting keeps its own frame, where the engine applies its state first. */
+export function repaintText(instance: ECharts) {
+  const zr = instance.getZr?.();
+  // zrender 6.1 has no public way to ask what is waiting, and painting now clears both requests.
+  const { _needsRefresh: paint, _needsRefreshHover: hover } = (zr ?? {}) as unknown as { _needsRefresh?: boolean; _needsRefreshHover?: boolean };
+  redrawText(instance);
+  zr?.refreshImmediately?.(true);
+  if (paint) zr?.refresh?.();
+  if (hover) zr?.refreshHover?.();
+}
