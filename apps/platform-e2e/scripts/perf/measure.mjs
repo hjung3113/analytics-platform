@@ -339,8 +339,10 @@ async function runAction(site, action, { round, repeat, trace }) {
     const profile = await session.stopProfile();
     // The page is idle here: the clock offset between CDP and the page is read when nothing delays either side.
     await session.calibrate();
+    // The probe marks the frame that shows a change; the user sees it once that frame is painted.
+    const paintedAt = frame => { if (frame === null) return null; const index = quiet.frames.indexOf(frame); return index < 0 ? frame : quiet.paints[index] ?? frame; };
     // The final state cannot predate the observable: it is the last painted change, but not before the observable was seen.
-    const end = action.kind === 'continuous' ? snapshot.closed : Math.max(quiet.lastChange ?? 0, snapshot.done ?? 0);
+    const end = action.kind === 'continuous' ? snapshot.closed : Math.max(paintedAt(quiet.lastChange) ?? 0, paintedAt(snapshot.done) ?? 0);
     // The frame that carried the input starts before the input: a browser dispatches input, then runs that frame's rAF
     // callbacks, under the frame's own start time. Work done in the input handler shows as the gap from that frame to the next.
     const { t0 } = snapshot;
@@ -354,7 +356,7 @@ async function runAction(site, action, { round, repeat, trace }) {
     const script = splitScript(profile, session, snapshot.t0, end, site.reactRegion);
     const wait = mockWait(snapshot.timers, snapshot.t0, end, script.busy);
     Object.assign(record, { status: 'ok',
-      t0: round1(t0), input: snapshot.inputType, first: snapshot.first === null ? null : round1(Math.max(0, snapshot.first - t0)), seen: snapshot.done === null ? null : round1(Math.max(0, snapshot.done - t0)),
+      t0: round1(t0), input: snapshot.inputType, first: snapshot.first === null || action.kind === 'window' ? null : round1(paintedAt(snapshot.first) - t0), seen: snapshot.done === null ? null : round1(paintedAt(snapshot.done) - t0),
       done: round1(end - snapshot.t0), changes: snapshot.changes, longest: round1(gaps.longest), frameMedian: round1(gaps.median), frameP95: round1(gaps.p95), frames: gaps.n,
       cpu: script.cpuMs, react: script.react, chartEngine: script.chartEngine, otherScript: script.other,
       mockWait: wait.ms, mockTimerMs: wait.timerMs, mockTimers: wait.delays, otherTimers: wait.otherTimers, doneNet: round1(end - snapshot.t0 - wait.ms),
