@@ -21,7 +21,7 @@ import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
 import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
 import { ScreenOutlet } from '../routing/RouteOutlet';
-import { OpenApprovalReview, type ApprovalReview } from '../saved-view/approvalReview';
+import { OpenApprovalReview, originCurrent, type ApprovalReview } from '../saved-view/approvalReview';
 import type { ToastBottom } from '../board/windowLayout';
 
 const TOAST_TONE_TEXT: Record<Toast['tone'], Text> = {
@@ -58,18 +58,19 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen }), 'shallow');
+  const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
-  const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
+  const [active, setActive] = useState<{ review: ApprovalReview; approved: boolean } | null>(null);
   const openReview = useCallback((review: ApprovalReview) => {
-    const { appliedUrl, isCurrentGeneration: current } = readPlatform();
-    if (review.origin.generation() && review.origin.generation === current && review.origin.entry === appliedUrl) {
-      setActive({ review, entry: review.origin.entry, generation: review.origin.generation, approved: false });
+    if (originCurrent(review.origin, readPlatform())) {
+      setActive({ review, approved: false });
+      return true;
     }
+    return false;
   }, [readPlatform]);
-  const review = useHostPlatformSelector(platform => active && active.entry === platform.appliedUrl
-    && active.generation === platform.isCurrentGeneration && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);
+  const review = useHostPlatformSelector(platform => active && originCurrent(active.review.origin, platform)
+    && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);
   if (active && !review) setActive(null);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = active?.approved ? review?.approved : review?.proposal;
