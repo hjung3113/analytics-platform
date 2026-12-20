@@ -68,6 +68,10 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   });
   let min = bins[0]?.start ?? 0; let max = bins.at(-1)?.end ?? 1;
   for (const value of referenceValues(references, 'x', { bandExtent: 'optional' })) { min = Math.min(min, value); max = Math.max(max, value); }
+  if (min < (bins[0]?.start ?? 0) || max > (bins.at(-1)?.end ?? 1)) {
+    const span = { min, max }; const xEnds = axisEnds(extent => extent.min, extent => extent.max);
+    min = xEnds.min(span); max = xEnds.max(span);
+  }
   const yReferences = referenceValues(references, 'y', { bandExtent: 'required' });
   const bands = referenceBandData(theme, references);
   const fixedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
@@ -75,7 +79,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const yMin = Math.min(0, ...yReferences);
-  const ends = axisEnds(() => yMin, extent => Math.max(extent.max, ...yReferences));
+  const ends = axisEnds(() => yMin, extent => fixedMax ?? Math.max(extent.max, ...yReferences));
   const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;
@@ -97,7 +101,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
-            ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
+            ...(yReferences.length ? { max: ends.max } : fixedMax !== undefined ? { max: fixedMax } : {}),
       ...(continuity ? { animation: false } : {}),
       minInterval: 1, name: countLabel,
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.

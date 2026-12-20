@@ -39,6 +39,8 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
     [0, 1234.2, 0, 1235],
     [0, 123456, 0, 123456],
     [1000.123, 1000.987, 1000.123, 1000.987],
+    // A narrow range far from zero: the end never moves inwards.
+    [10000000000.006, 10000000002.004, 10000000000, 10000000002.01],
   ])('moves %d and %d outwards to a short number', (low, high, min, max) => {
     const ends = axisEnds(extent => extent.min, extent => extent.max);
     expect([ends.min({ min: low, max: high }), ends.max({ min: low, max: high })]).toEqual([min, max]);
@@ -81,6 +83,24 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
     const drawn = texts(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 4 }], referenceMarks: [band('y', NOISY)] }, 'ko').option([]));
     expect(drawn).toContain('4.34');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
+  });
+
+  it('draws short labels in a histogram whose x band or shared maximum fixes an end', () => {
+    const histogram = (extra: object) => texts(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 4 }], ...extra }, 'ko').option([]));
+    expect(histogram({ referenceMarks: [band('x', 4.737499999999999)] }).filter(text => LONG.test(text))).toEqual([]);
+    expect(histogram({ yMax: 4.1, referenceMarks: [band('y', NOISY)] }).filter(text => LONG.test(text))).toEqual([]);
+  });
+
+  it('keeps one count scale in histograms that share a maximum', () => {
+    const ends = (count: number) => {
+      const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 900, height: 700 });
+      chart.setOption(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', yMax: 100, bins: [{ start: 0, end: 1, count }], referenceMarks: [{ type: 'band', axis: 'y', from: -0.14159, to: 0.5, label: 'range' }] }, 'ko').option([]));
+      // @ts-expect-error getModel is how the drawn scale can be read; it is not in the public types.
+      const extent = chart.getModel().getComponent('yAxis').axis.scale.getExtent();
+      chart.dispose();
+      return extent;
+    };
+    expect(ends(1)).toEqual(ends(99));
   });
 
   it('draws short labels in Top N bars with a computed reference band', () => {

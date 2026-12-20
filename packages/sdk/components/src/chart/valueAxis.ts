@@ -25,9 +25,7 @@ export function axisEnds(low: (extent: Extent) => number, high: (extent: Extent)
   const end = (value: number, decimals: number | undefined, side: 1 | -1) => {
     if (decimals === undefined) return value;
     const nearest = Number(value.toFixed(decimals));
-    // A value that only carries binary noise stays on its own step.
-    if (Math.abs(nearest - value) <= Math.abs(value) * 1e-12) return nearest;
-    return (nearest - value) * side > 0 ? nearest : Number((nearest + side * 10 ** -decimals).toFixed(decimals));
+    return (nearest - value) * side >= 0 ? nearest : Number((nearest + side * 10 ** -decimals).toFixed(decimals));
   };
   return {
     min: extent => end(low(extent), digits(extent), -1),
