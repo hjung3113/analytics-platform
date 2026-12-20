@@ -10,13 +10,34 @@ const probe = await vi.hoisted(async () => {
 
 // Keep the real mock assembly and all its slots, with the host's existing teardown.
 let retire: (() => void) | undefined;
+let holdAuditPage: { started: () => void; releaseWait: Promise<void>; settled: () => void } | undefined;
 vi.mock('#platform-assembly', async importOriginal => {
   const assembly = await importOriginal<typeof import('../mock-assembly')>();
   return {
     ...assembly,
     createAssembly: Object.assign((args: Parameters<typeof assembly.createAssembly>[0]) => {
       retire = args.retireApp;
-      return assembly.createAssembly(args);
+      const built = assembly.createAssembly(args);
+      const origAudit = built.adapter.auditTrail.bind(built.adapter);
+      return {
+        ...built,
+        adapter: {
+          ...built.adapter,
+          auditTrail: async (query: Parameters<typeof origAudit>[0], signal?: Parameters<typeof origAudit>[1]) => {
+            const held = holdAuditPage;
+            if (!held) return origAudit(query, signal);
+            holdAuditPage = undefined;
+            held.started();
+            try {
+              const response = await origAudit(query, signal);
+              await held.releaseWait;
+              return response;
+            } finally {
+              held.settled();
+            }
+          },
+        },
+      };
     }, assembly.createAssembly),
   };
 });
@@ -24,6 +45,7 @@ vi.mock('#platform-assembly', async importOriginal => {
 const originalRole = getRole();
 let restoreGeometry: (() => void) | undefined;
 afterEach(() => {
+  holdAuditPage = undefined;
   act(() => retire?.());
   restoreGeometry?.();
   vi.unstubAllGlobals();
@@ -58,12 +80,12 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
   Object.defineProperty(mainElement, 'scrollTo', { value: vi.fn() });
   const main = () => within(mainElement);
   const observations: Record<string, { updates: string[]; mounts: string[] }> = {};
-  async function measure(id: string, button: HTMLElement, done: () => Promise<unknown>) {
+  async function measure(id: string, button: HTMLElement, done: () => Promise<unknown>, { waitSettled = true } = {}) {
     await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
     probe.arm();
     fireEvent.click(button);
     await done();
-    await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
+    if (waitSettled) await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
     const commits = probe.read();
     expect(commits.some(commit => commit.updates > 0), id).toBe(true);
     console.info(id, JSON.stringify(commits));
@@ -77,8 +99,24 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
     () => screen.findByRole('button', { name: '상세 닫기' }));
   await enter('/operations/admin-audit?v=1');
   const auditAddress = window.location.href;
-  await measure('table.page.next', await main().findByRole('button', { name: '다음' }),
-    () => waitFor(() => expect(window.location.href).not.toBe(auditAddress)));
+  const nextPage = await main().findByRole('button', { name: '다음' });
+  let markStarted!: () => void;
+  let releaseAudit!: () => void;
+  let markSettled!: () => void;
+  const auditStarted = new Promise<void>(r => { markStarted = r; });
+  const auditRelease = new Promise<void>(r => { releaseAudit = r; });
+  const auditSettled = new Promise<void>(r => { markSettled = r; });
+  holdAuditPage = { started: markStarted, releaseWait: auditRelease, settled: markSettled };
+  await measure('table.page.next', nextPage, async () => {
+    await waitFor(() => expect(window.location.href).not.toBe(auditAddress));
+    await auditStarted;
+    await act(async () => {
+      releaseAudit();
+      await auditSettled;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }, { waitSettled: false });
   await enter('/mars/cycle-time' + query);
   await main().findByRole('heading', { level: 1, name: '사이클타임 상세' });
   const expand = screen.queryByRole('button', { name: '조회 조건 펼치기' });
