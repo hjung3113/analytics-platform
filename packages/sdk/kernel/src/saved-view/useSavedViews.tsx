@@ -241,7 +241,7 @@ function useSavedViewController(
   const screenOwned = policy?.defaultSource === 'screen';
   const { t } = useI18n();
   const app = useContext(AppContext);
-  const explicitEntry = useScreenMetadata(screen => policy !== null && screen?.explicitSavedViewEntry === true);
+  const explicitEntry = useScreenMetadata(screen => policy !== null && screen?.explicitSavedViewEntry === true) === true;
   const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
@@ -544,7 +544,7 @@ function useSavedViewController(
   }, [entry, entryKey, entrySnapshot, enabled, gen, registry, menu, apply, readLists, readDefault, loaded, tick]);
 
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
-  const traversal = useMainMetadata(main => policy !== null && host.screenMode === 'main' ? main?.traversal : null);
+  const traversal = useMainMetadata(main => policy !== null && host.screenMode === 'main' ? main?.traversal : null) ?? null;
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
