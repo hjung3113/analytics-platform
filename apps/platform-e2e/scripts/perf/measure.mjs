@@ -232,7 +232,7 @@ function network(page, from, to) {
       const start = entry.startTime, end = entry.responseEnd;
       if (end < from || start > to || !end) continue;
       requests += 1;
-      bytes += entry.transferSize || entry.encodedBodySize || 0;
+      bytes += entry.transferSize; // 0 for a file that came from the browser's cache
       spans.push([Math.max(entry.requestStart || start, from), Math.min(end, to)]);
     }
     return { bytes, requests, activeMs: 0, spans };
