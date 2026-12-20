@@ -88,6 +88,13 @@ export type DockEngineProbe = { api: undefined | DockEngineApi; beforeRender?: (
 /** Observe the renderer commit and drive the provisional width of an active sash. */
 export function probeDockEngine(): DockEngineProbe {
   const probe: DockEngineProbe = { api: undefined };
+  const drives = new WeakMap<HTMLElement, (panelId: string, width: number) => void>();
+  vi.doMock('./dock/sashProbe', () => ({
+    attachSashProbe(root: HTMLElement, setWidth: (panelId: string, width: number) => void) {
+      drives.set(root, setWidth);
+      return () => { drives.delete(root); };
+    },
+  }));
   vi.doMock('./dock/DockSurface', async importOriginal => {
     const actual = await importOriginal<{ DockSurface: typeof DockSurface }>();
     const roots = new Set<ComponentProps<typeof DockSurface>['root']>();
@@ -100,10 +107,11 @@ export function probeDockEngine(): DockEngineProbe {
           const root = available.find(element => element.hasAttribute('data-dock-resizing'))
             ?? available.find(element => !available.some(ancestor => ancestor !== element && ancestor.contains(element)));
           if (!root) return [];
-          return [...root.querySelectorAll('[data-dock-panel]')]
+          return [...root.querySelectorAll<HTMLElement>('[data-dock-panel]')]
             .filter(panel => panel.closest('[data-dock-layout]') === root)
-            .map(() => ({ api: { setSize: ({ width }: { width: number }) => {
-              root.dispatchEvent(new CustomEvent('dock-test-panel-size', { detail: width }));
+            .map(panel => ({ api: { setSize: ({ width }: { width: number }) => {
+              const id = panel.dataset.dockPanel;
+              if (id !== undefined) drives.get(root)?.(id, width);
             } } }));
         } };
         return () => { roots.delete(props.root); };

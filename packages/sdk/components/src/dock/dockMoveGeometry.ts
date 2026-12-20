@@ -6,7 +6,7 @@ export type MoveEdit = Extract<DockEdit, { kind: 'drop' }>;
 export type Point = { x: number; y: number };
 export type MoveBox = Point & { width: number; height: number };
 export type TabBox = { id: string; box: MoveBox };
-export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[]; locked: boolean };
+export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[] };
 export type MoveGeometry = { bounds: MoveBox; groups: GroupBox[]; floating: MoveBox[] };
 
 export const DOCK_MOVE_TAB = '[role="tab"][data-tab-panel-id]';
@@ -77,7 +77,7 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const outer = overTab ? undefined : sideAt(point, geometry.bounds, { width: edge, height: edge });
   const ids = recipient?.tabs.map(tab => tab.id) ?? [];
   const anchor = ids.find(panel => panel !== id);
-  if (!outer && (!recipient || recipient.locked)) return null;
+  if (!outer && !recipient) return null;
 
   const contentY = recipient ? recipient.header.y + recipient.header.height : 0;
   const content = recipient && { ...recipient.box, y: contentY, height: recipient.box.y + recipient.box.height - contentY };

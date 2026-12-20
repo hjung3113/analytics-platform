@@ -7,7 +7,7 @@ import { PanelBoundary } from './PanelBoundary';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { isProgrammaticFocus } from './programmaticFocus';
-import { commitDockPanelGeometry, deferDockPanelReveal } from './panelGeometry';
+import { commitDockPanelGeometry, deferDockPanelReveal, RESIZE_END } from './panelGeometry';
 
 const PEEK_TOP = 48;
 const PEEK_HEIGHT = 440;
@@ -40,32 +40,60 @@ export const PanelHost = memo(function PanelHost({
     const before = previous.current;
     previous.current = { shown, geometry };
     if (!element || !shown || typeof ResizeObserver === 'undefined') return;
-    let last: { width: number; height: number } | undefined;
+    const root = element.closest('[data-dock-layout]');
+    const slot = element.closest('.dv-content-container');
+    const observed = new Map<Element, { width: number; height: number }>();
+    const whileHeld = new Map<Element, { width: number; height: number }>();
+    let pending = false;
     let frame: number | undefined;
     const schedule = () => {
-      if (frame !== undefined) return;
+      pending = true;
+      if (frame !== undefined || root?.hasAttribute('data-dock-resizing')) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        if (element.closest('[data-dock-layout]')?.hasAttribute('data-dock-resizing')) return;
+        if (root?.hasAttribute('data-dock-resizing')) return;
+        pending = false;
         deferDockPanelReveal(element, false);
         commitDockPanelGeometry([element]);
       });
     };
+    const finishResize = () => {
+      if (pending) schedule();
+      if (!whileHeld.size) return;
+      // ResizeObserver reports the temporary frame size even while the body is
+      // frozen. Releasing back to its original size needs no chart fit.
+      requestAnimationFrame(() => {
+        for (const [target, before] of whileHeld) {
+          const rect = target.getBoundingClientRect();
+          if (Math.abs(rect.width - before.width) >= 1 || Math.abs(rect.height - before.height) >= 1) schedule();
+        }
+        whileHeld.clear();
+      });
+    };
+    root?.addEventListener(RESIZE_END, finishResize);
     if (before && (!before.shown || before.geometry !== geometry)) {
       if (!before.shown) deferDockPanelReveal(element, true);
       schedule();
     }
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry || element.closest('[data-dock-layout]')?.hasAttribute('data-dock-resizing')) return;
-      const { width, height } = entry.contentRect;
-      if (last?.width === width && last.height === height) return;
-      const first = last === undefined;
-      last = { width, height };
-      if (!first) schedule();
+    const observer = new ResizeObserver(entries => {
+      for (const { target, contentRect: { width, height } } of entries) {
+        const last = observed.get(target);
+        if (last?.width === width && last.height === height) continue;
+        if (root?.hasAttribute('data-dock-resizing')) {
+          if (last) whileHeld.set(target, last);
+          continue;
+        }
+        whileHeld.delete(target);
+        observed.set(target, { width, height });
+        if (last) schedule();
+      }
     });
     observer.observe(element);
+    if (slot) observer.observe(slot);
     return () => {
       observer.disconnect();
+      root?.removeEventListener(RESIZE_END, finishResize);
+      whileHeld.clear();
       deferDockPanelReveal(element, false);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
@@ -85,11 +113,12 @@ export const PanelHost = memo(function PanelHost({
       if (available > 0) frame.style.height = `${Math.min(PEEK_HEIGHT, available, Math.max(peekHeightFloor, Math.ceil(natural) + HEADER_HEIGHT))}px`;
     };
     const observer = new ResizeObserver(fit);
+    fit();
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => { observer.disconnect(); };
   }, [fitPeek, peekHeightFloor]);
-  return <div ref={host} id={`${instanceId}-panel-${id}`} data-dock-panel={id} data-dock-visible={visible} data-workspace-primary={panel?.primary ? '' : undefined} data-analysis-source-highlighted={visible && sourceHighlighted ? '' : undefined} inert={!visible} tabIndex={-1} className="h-full min-h-0 min-w-0 scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
+  return <div ref={host} id={`${instanceId}-panel-${id}`} role="tabpanel" aria-labelledby={`${instanceId}-tab-${id}`} aria-hidden={!visible ? true : undefined} data-dock-panel={id} data-dock-visible={visible} data-workspace-primary={panel?.primary ? '' : undefined} data-analysis-source-highlighted={visible && sourceHighlighted ? '' : undefined} inert={!visible} tabIndex={-1} className="h-full min-h-0 min-w-0 scrollbar-panel overflow-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
     onPointerOver={trackEngagement ? event => {
       if (event.target instanceof Node && event.currentTarget.contains(event.target)) setHovered(true);
     } : undefined}

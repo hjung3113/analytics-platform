@@ -1,5 +1,7 @@
 import { flushSync } from 'react-dom';
 
+export const RESIZE_END = 'dock-resize-end';
+
 type Fit = {
   fill?: () => void;
   hold?: () => void;

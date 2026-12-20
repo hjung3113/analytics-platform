@@ -27,7 +27,7 @@ const tabOf = (target: EventTarget | null, root: Element | null) => {
 };
 /** The header slots of a group, in DOM (= Tab) order: after the tabs, then the right side. */
 const ignoreActivation = () => {};
-const SLOT = '[data-dock-group-tabs-end], [data-dock-group-actions]';
+const SLOT = '[data-dock-tab-overflow], [data-dock-group-tabs-end], [data-dock-group-actions]';
 const NAVIGATION_KEYS = new Set(['Enter', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 function previewTabIndex(key: string | undefined, index: number, length: number): number {
   switch (key) {
@@ -188,6 +188,7 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   onEdit: (edit: DockEdit) => void;
   onTabActivate?: (id: string) => void;
   layoutScope?: string;
+  gestureScope?: object;
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
@@ -356,7 +357,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         const id = tab.dataset.tabPanelId ?? '';
         const group = tab.closest('.dv-groupview');
         const panel = Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).find(item => item.dataset.dockPanel === id && item.dataset.dockVisible === 'true' && item.closest('[data-dock-layout]') === root) ?? null;
-        const slots = Array.from(group?.querySelectorAll<HTMLElement>(SLOT) ?? []);
+        const header = group?.querySelector(':scope > .dv-tabs-and-actions-container');
+        const slots = Array.from(header?.querySelectorAll<HTMLElement>(SLOT) ?? []);
         return { tab, panel, group, slots, order: reading.get(id) ?? 0 };
       })
       .sort((a, b) => a.order - b.order);
@@ -481,6 +483,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
+  const deferredActivation = useRef<number | undefined>(undefined);
+  const cancelActivation = useCallback(() => {
+    if (deferredActivation.current !== undefined) cancelAnimationFrame(deferredActivation.current);
+    deferredActivation.current = undefined;
+  }, []);
+  useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -499,6 +507,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
+      cancelActivation();
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
@@ -515,7 +524,15 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         });
         activated = true;
       });
-      if (!activated) activate(id);
+      if (!activated) {
+        cancelActivation();
+        if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
+          deferredActivation.current = requestAnimationFrame(() => {
+            deferredActivation.current = undefined;
+            if (tab.isConnected) activate(id);
+          });
+        } else activate(id);
+      }
       if (claimed) {
         if (mouse) {
           const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
@@ -532,7 +549,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} />
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} gestureScope={props.gestureScope} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

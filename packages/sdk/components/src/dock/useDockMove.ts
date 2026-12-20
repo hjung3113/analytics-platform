@@ -63,7 +63,6 @@ function surfacesOf(root: HTMLElement): Surface[] {
         const id = tab.dataset.tabPanelId;
         return id === undefined ? [] : [{ id, box: boxOf(tab) }];
       }),
-      locked: false,
     }];
   });
 }
@@ -158,7 +157,12 @@ function displaced({ offset, crop, opacity }: Pose) {
 
 function samePreview(a: Preview | null, b: Preview | null) {
   if (!a || !b) return a === b;
-  return a.key === b.key && JSON.stringify(a.places) === JSON.stringify(b.places);
+  return a.key === b.key && a.places.length === b.places.length && a.places.every(({ group, box }, index) => {
+    const other = b.places[index];
+    return other !== undefined && group.active === other.group.active
+      && group.panels.length === other.group.panels.length && group.panels.every((id, at) => id === other.group.panels[at])
+      && box.x === other.box.x && box.y === other.box.y && box.width === other.box.width && box.height === other.box.height;
+  });
 }
 
 function sameTabGeometry(surface: Surface) {
@@ -499,6 +503,7 @@ export function useDockMove(options: Options) {
       source: tab,
       isSourceAvailable: available,
       sourceAttributes: ['class'],
+      shield: root,
       previewMode: 'imperative',
       onStart() {
         animated = !prefersReducedMotion() && typeof tab.animate === 'function';
@@ -515,7 +520,7 @@ export function useDockMove(options: Options) {
         previous?.finish(animated);
         groups = surfacesOf(root);
         const nextSource = groups.find(group => group.tabs.some(tab => tab.id === id));
-        if (!nextSource || nextSource.locked) return;
+        if (!nextSource) return;
         source = nextSource;
         geometry = { bounds: boxOf(grid), groups, floating: owned(root, '[data-dock-floating]').map(boxOf) };
         origin = boxOf(root);
@@ -542,6 +547,10 @@ export function useDockMove(options: Options) {
       },
       geometry() {
         const changed = () => cancel();
+        const scrolled = (event: Event) => {
+          // Revealing a focused tab can scroll its own strip without moving the dock.
+          if (!(event.target instanceof Node) || !root.contains(event.target)) changed();
+        };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           if (clearHeld.current !== clear) return;
           const size = boxOf(root);
@@ -549,8 +558,8 @@ export function useDockMove(options: Options) {
         });
         observer?.observe(root);
         win.addEventListener('resize', changed);
-        win.addEventListener('scroll', changed, true);
-        return { stop() { observer?.disconnect(); win.removeEventListener('resize', changed); win.removeEventListener('scroll', changed, true); } };
+        win.addEventListener('scroll', scrolled, true);
+        return { stop() { observer?.disconnect(); win.removeEventListener('resize', changed); win.removeEventListener('scroll', scrolled, true); } };
       },
       previewAt(point: DragPoint) {
         if (clearHeld.current !== clear) return null;

@@ -1,9 +1,9 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
-import { DockSeparators, type DockRect } from './DockSeparators';
+import { DockSeparators } from './DockSeparators';
 import { DockSurface } from './DockSurface';
 import { PanelHost } from './PanelHost';
 import { RetainedPanel } from './RetainedPanel';
@@ -11,8 +11,7 @@ import { DOCK_SURFACE_CLASS } from './dockPresentation';
 import { DOCK_MOVE_POSITIONS, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import type { DockDrop, DockEdit, DockLayoutProps, DockRows, DockFloating } from './dockTypes';
 import type { Layout } from './engine/tree';
-import { drawEngineLayout } from './engineModel';
-import { DOCK_GAP, drawDock, type DrawnSeparator } from './layoutGeometry';
+import { DOCK_GAP, dockGeometry, drawDock, measureDock, separatorKey, type DrawnNode, type DrawnSeparator } from './layoutGeometry';
 import type { DockNode } from './schema';
 import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
@@ -23,6 +22,7 @@ import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
   layoutScope?: string;
+  gestureScope?: object;
   /** What the engine shows: `layout`, or the one-group stack of the narrow display. */
   display: DockNode;
   drawing: Layout;
@@ -61,8 +61,9 @@ export default function DockEngine(props: DockEngineProps) {
   const [focusedGroup, setFocusedGroup] = useState<string>();
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
-  const { groups, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId),
-    [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId]);
+  const geometry = useMemo(() => dockGeometry(drawing, panelMap, minPanelSize), [drawing, panelMap, minPanelSize]);
+  const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry),
+    [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -74,17 +75,19 @@ export default function DockEngine(props: DockEngineProps) {
   const editRef = useRef(onEdit);
   useLayoutEffect(() => { editRef.current = onEdit; }, [onEdit]);
   const edit = useCallback((value: DockEdit) => { editRef.current(value); }, []);
+  const activate = useCallback((id: string) => edit({ kind: 'activate', panelId: id, user: true }), [edit]);
   const register = useCallback((key: string, slot: HTMLElement | null) => {
     if (slot) slots.current.set(key, slot);
     else slots.current.delete(key);
   }, []);
 
-  const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable });
-  useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, panelMap, minPanelSize, edit);
-  const sashGeneration = JSON.stringify([drawing, minPanelSize, panels.map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]), floating?.panels]);
+  const sashGeneration = useMemo(() => JSON.stringify([drawing, minPanelSize, panels.map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]), floating?.panels]),
+    [drawing, minPanelSize, panels, floating?.panels]);
+  useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
+  const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable, generation: sashGeneration });
   const pressSash = useDockSash({
-    root: containerRef, surface, size, drawing, addressLayout, panels, minimum: minPanelSize,
-    scope: layoutScope, generation: sashGeneration, enabled: movable, onEdit: edit,
+    root: containerRef, surface, size, geometry, addressLayout,
+    scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, enabled: movable, onEdit: edit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope }),
@@ -99,7 +102,7 @@ export default function DockEngine(props: DockEngineProps) {
       const next = pointerMove.project(drop);
       if (!next) return null;
       const box = size.current ?? surface.current?.getBoundingClientRect();
-      return box ? drawEngineLayout(next, panels, minPanelSize, box, DOCK_GAP).groups : null;
+      return box ? measureDock(dockGeometry(next, panelMap, minPanelSize), box).groups : null;
     }),
     title, label, captionText: pointerMove ? DOCK_MOVE_POSITIONS.map(side => label(side, '')).join(' ') : undefined,
     judge: canDropAt, onDrop: edit,
@@ -115,10 +118,33 @@ export default function DockEngine(props: DockEngineProps) {
     });
     return () => { pressPointerMove.current = null; };
   }, [pressPointerMove, press, containerRef]);
+  const renderGroup = (entry: (typeof groups)[number]) => <DockGroup key={entry.key} entry={entry} title={title} source={source} a11y={tabA11y}
+        focused={focusedGroup === entry.key} movable={movable} floatMovable={!props.readOnly} pointerMove={pointerMove !== undefined}
+        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined}
+        chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
+        activate={activate}
+        register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId}
+        renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} />;
+  const renderTree = (handles: ReadonlyMap<string, ReactNode>) => {
+    const renderNode = (entry: DrawnNode): ReactNode => {
+      if ('group' in entry) return renderGroup(entry);
+      return <div key={entry.key} data-dock-split data-dock-expanded={maximizedPanelId === null ? undefined : ''}
+        style={{
+          '--dock-group-left': entry.box.left, '--dock-group-top': entry.box.top,
+          '--dock-group-width': entry.box.width, '--dock-group-height': entry.box.height,
+          // eslint-disable-next-line shadcn/no-inline-styles -- the split owns these generated CSS custom properties.
+          ...entry.lengths,
+        } as CSSProperties}>
+        {entry.separators.map(({ path, index }) => handles.get(separatorKey(path, index)))}
+        {entry.children.map(renderNode)}
+      </div>;
+    };
+    return roots.map(renderNode);
+  };
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
       className={`${DOCK_SURFACE_CLASS} ${rows ? 'h-(--dock-rows-box)' : 'h-full'} w-full`}
-      style={height === undefined ? undefined : { '--dock-rows-height': `${total}px`, '--dock-rows-box': `${height}px` } as CSSProperties}
+      style={{ '--dock-rows-height': total === undefined ? undefined : `${total}px`, '--dock-rows-box': height === undefined ? undefined : `${height}px` } as CSSProperties}
       {...native.events}
       onFocus={event => {
         const target = event.target;
@@ -128,18 +154,14 @@ export default function DockEngine(props: DockEngineProps) {
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedGroup(undefined);
       }}>
-      {groups.map(entry => <DockGroup key={entry.key} entry={entry} title={title} source={source} a11y={tabA11y}
-        focused={focusedGroup === entry.key} movable={movable} floatMovable={!props.readOnly} pointerMove={pointerMove !== undefined}
-        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined}
-        chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
-        register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId}
-        renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} />)}
+      <MeasuredSeparators surface={surface} size={size} props={props} onSash={pressSash} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
+      {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {panels.map(panel => {
         const owner = owners.get(panel.id);
         if (owner === undefined) return null;
         return <RetainedPanel key={panel.id} slot={() => slots.current.get(owner.key)}>
           <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)} mergeChartHead={mergeChartHead}
-            geometry={JSON.stringify(owner.box)}
+            geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
             fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} />
         </RetainedPanel>;
       })}
@@ -147,23 +169,24 @@ export default function DockEngine(props: DockEngineProps) {
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below className="sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed border-border-strong bg-surface-card text-sm text-text-muted">{rows.dropBelowLabel}</div>}
     {pointerMove && <p role="status" className="sr-only">{status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
-    <MeasuredSeparators surface={surface} size={size} props={props} onSash={pressSash} enabled={movable} separators={separators} />
   </DockChartHeadProvider></DockSurface>;
 }
 
 /** The visual groups use CSS lengths. The observer supplies pixel values for
  * separator limits and gesture projection without re-rendering those groups. */
-function MeasuredSeparators({ surface, size, props, onSash, enabled, separators }: {
+function MeasuredSeparators({ surface, size, props, onSash, enabled, separators, geometry, render }: {
   surface: RefObject<HTMLElement | null>;
   size: RefObject<{ width: number; height: number } | null>;
   props: DockEngineProps;
   onSash: ReturnType<typeof useDockSash>;
   enabled: boolean;
   separators: readonly DrawnSeparator[];
+  geometry: ReturnType<typeof dockGeometry>;
+  render: (separators: ReadonlyMap<string, ReactNode>) => ReactNode;
 }) {
-  const { layout, drawing, addressLayout, panels, minPanelSize, instanceId, separatorLabel, onEdit, rows, containerRef, layoutScope } = props;
+  const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, onEdit, rows, containerRef, layoutScope } = props;
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
-  useLayoutEffect(() => {
+  useEffect(() => {
     const element = surface.current;
     if (!element) return;
     const observer = new ResizeObserver(entries => {
@@ -173,18 +196,12 @@ function MeasuredSeparators({ surface, size, props, onSash, enabled, separators 
       size.current = { width, height };
       if (enabled) setDimensions(before => before?.width === width && before.height === height ? before : { width, height });
     });
-    observer.observe(element);
+    observer.observe(props.rows ? element : containerRef.current ?? element);
     return () => observer.disconnect();
-  }, [surface, size, enabled]);
-  const rects = useMemo(() => {
-    const result: Record<string, DockRect> = {};
-    if (dimensions) for (const { box, group } of drawEngineLayout(drawing, panels, minPanelSize, dimensions, DOCK_GAP).groups) {
-      for (const id of group.panels) result[id] = { left: box.x, top: box.y, width: box.width, height: box.height };
-    }
-    return result;
-  }, [dimensions, drawing, panels, minPanelSize]);
+  }, [surface, size, enabled, containerRef, props.rows]);
+  const splits = useMemo(() => dimensions && enabled ? measureDock(geometry, dimensions).splits : [], [dimensions, enabled, geometry]);
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
-  return enabled && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize}
+  return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
     panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
-    containerRef={containerRef} layoutScope={layoutScope} onSash={onSash} separators={separators} />;
+    containerRef={containerRef} layoutScope={layoutScope} onSash={onSash} separators={separators} render={render} enabled={enabled} />;
 }

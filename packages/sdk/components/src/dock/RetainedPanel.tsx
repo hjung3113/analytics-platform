@@ -2,6 +2,15 @@ import { memo, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { programmaticFocus } from './programmaticFocus';
 
+const pendingFocus = new WeakMap<HTMLElement, HTMLElement>();
+
+export function rememberRetainedFocus(group: HTMLElement) {
+  const element = group.ownerDocument.activeElement;
+  if (!(element instanceof HTMLElement) || !group.contains(element)) return;
+  const portal = element.closest<HTMLElement>('.dv-render-overlay');
+  if (portal && group.contains(portal)) pendingFocus.set(portal, element);
+}
+
 /**
  * A panel owns its portal container for its lifetime. The group's content slot
  * only owns its position. Attaching before the body commits makes the first
@@ -24,15 +33,19 @@ function Attach({ node, slot }: { node: HTMLElement; slot: () => HTMLElement | u
   useLayoutEffect(() => {
     const target = slot();
     if (target === node.parentElement) return;
+    const doc = node.ownerDocument;
+    const active = doc.activeElement;
+    if (active instanceof HTMLElement && node.contains(active)) pendingFocus.set(node, active);
     if (!target) { node.remove(); return; }
     const parent = target as HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void };
     if (node.isConnected && parent.moveBefore) {
       parent.moveBefore(node, null);
-      return;
+    } else target.append(node);
+    const focus = pendingFocus.get(node);
+    pendingFocus.delete(node);
+    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && doc.activeElement === doc.body) {
+      programmaticFocus(() => focus.focus({ preventScroll: true }));
     }
-    const focus = node.contains(document.activeElement) ? document.activeElement : null;
-    target.append(node);
-    if (focus instanceof HTMLElement) programmaticFocus(() => focus.focus({ preventScroll: true }));
   });
   return null;
 }

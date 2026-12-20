@@ -1,10 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { menuAfterRebuild } from './focusTab';
 import { programmaticFocus } from './programmaticFocus';
+import { rememberRetainedFocus } from './RetainedPanel';
 
 export function useDockGroupFocus(root: RefObject<HTMLElement | null>) {
   const handoff = useRef<{ element: HTMLElement; id?: string; menu: boolean } | null>(null);
   const beforeRemove = useCallback((group: HTMLElement) => {
+    rememberRetainedFocus(group);
     const element = group.ownerDocument.activeElement;
     if (!(element instanceof HTMLElement) || !group.contains(element) || element.closest('[data-dock-layout]') !== root.current) return;
     const menu = element.matches('[data-dock-group-menu]');

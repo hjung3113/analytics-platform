@@ -1,5 +1,7 @@
 /* The renderer's layout and theme share the platform's surface and focus tokens. */
 .ap-dock { position: relative; isolation: isolate; }
+.ap-dock [data-dock-split] { position: absolute; }
+.ap-dock [data-dock-expanded] { display: contents; }
 .ap-dock .dv-groupview {
   position: absolute;
   display: flex;
@@ -9,22 +11,18 @@
   background: var(--color-surface-card);
 }
 .ap-dock .dv-groupview[hidden] { display: none; }
-.ap-dock .dv-groupview[data-dock-floating] {
-  z-index: 10;
+.ap-dock [data-dock-floats] {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+}
+.ap-dock .dv-groupview[data-dock-floating] { pointer-events: auto; }
+.ap-dock :is(.dv-groupview, [data-dock-split]) {
   left: var(--dock-group-left);
   top: var(--dock-group-top);
   width: var(--dock-group-width);
   height: var(--dock-group-height);
-}
-.ap-dock .dv-groupview:not([data-dock-floating]) {
-  --dock-sash-left: initial;
-  --dock-sash-top: initial;
-  --dock-sash-width: initial;
-  --dock-sash-height: initial;
-  left: var(--dock-sash-left, var(--dock-group-left));
-  top: var(--dock-sash-top, var(--dock-group-top));
-  width: var(--dock-sash-width, var(--dock-group-width));
-  height: var(--dock-sash-height, var(--dock-group-height));
 }
 .ap-dock .dv-tabs-and-actions-container {
   box-sizing: border-box;
@@ -95,25 +93,33 @@
   align-items: center;
   padding: 0 0.5rem;
 }
-/* The engine wraps the host's tab content in a block of the strip's height: centre that content too, or it sits at the top of the strip. */
-.ap-dock .dv-tab > .dv-react-part {
-  display: flex;
-  align-items: center;
-  height: 100%;
-  min-width: 0;
-}
-
 /* One 40px strip per group (docs/16 §4.1): the tab list, the free space, then the host's slot for the active tab. Tabs give way before the slot does.
    The 1px line under it is inside the 40px (border-box), so the strip and the body stay apart on a group that is not selected. */
 .ap-dock .dv-scrollable { flex: 0 1 auto; min-width: 0; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:not(:has([data-dock-group-tabs-end])) .dv-scrollable { flex: 1 1 0; }
+@scope ([data-dock-pointer-move]) to ([data-dock-layout]) {
+  /* The single movable title already picks up the entire panel. Give it the free strip width. */
+  .ap-dock [data-dock-group]:not([data-dock-floating]) > .dv-single-tab.dv-full-width-single-tab:not(:has([data-dock-group-tabs-end])) > .dv-void-container {
+    flex-grow: 0;
+  }
+}
 /* A group whose host draws something right after the last tab (`renderGroupTabsEnd`) keeps it against that tab with one tab too: the free space is the void
    container's, not the tab list's (the engine's single-tab rules grow the list and push the slot to the strip's far end). */
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-scrollable { flex: 0 1 auto; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-tabs-container { flex-grow: 0; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-void-container { flex: 1 1 0; min-width: 0; }
 .ap-dock .dv-tabs-container { overflow: hidden; overscroll-behavior: auto; } /* A strip with no room to scroll chains the wheel outward (#700). */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
 .ap-dock .dv-tab { flex-shrink: 1; min-width: 0; }
+.ap-dock .dv-tabs-container:has(> .dv-tab:nth-child(3)) > .dv-tab {
+  min-inline-size: min(4rem, 100%);
+  max-inline-size: 100%;
+}
 .ap-dock .dv-right-actions-container { flex: 0 0 auto; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab .dv-tabs-container .dv-tab { flex-grow: 0; }
 
@@ -168,8 +174,7 @@
 [data-dock-frozen] { overflow: hidden; }
 
 /* Center merge and edge split previews share the dock overlay shapes. */
-.ap-dock .dv-drop-target-selection.dv-drop-target-center,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-center {
+.ap-dock .dv-drop-target-selection.dv-drop-target-center {
   border: 2px solid var(--color-accent-primary);
   border-radius: 6px;
   background-color: var(--color-accent-primary-soft);
@@ -177,22 +182,14 @@
 .ap-dock .dv-drop-target-selection.dv-drop-target-left,
 .ap-dock .dv-drop-target-selection.dv-drop-target-right,
 .ap-dock .dv-drop-target-selection.dv-drop-target-top,
-.ap-dock .dv-drop-target-selection.dv-drop-target-bottom,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-left,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-right,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-top,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-bottom {
+.ap-dock .dv-drop-target-selection.dv-drop-target-bottom {
   border: 2px solid transparent;
   background-color: var(--color-accent-primary-soft);
 }
-.ap-dock .dv-drop-target-selection.dv-drop-target-right,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-right { border-left: 3px solid var(--color-accent-primary); }
-.ap-dock .dv-drop-target-selection.dv-drop-target-left,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-left { border-right: 3px solid var(--color-accent-primary); }
-.ap-dock .dv-drop-target-selection.dv-drop-target-bottom,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-bottom { border-top: 3px solid var(--color-accent-primary); }
-.ap-dock .dv-drop-target-selection.dv-drop-target-top,
-.ap-dock .dv-drop-target-anchor.dv-drop-target-top { border-bottom: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-right { border-left: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-left { border-right: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-bottom { border-top: 3px solid var(--color-accent-primary); }
+.ap-dock .dv-drop-target-selection.dv-drop-target-top { border-bottom: 3px solid var(--color-accent-primary); }
 
 /* The row stays mounted to retain pointer capture during a panel-add drag. */
 [data-radix-popper-content-wrapper]:has(> [data-panel-add-dragging]) { opacity: 0; pointer-events: none; }
@@ -345,7 +342,7 @@
 }
 
 /* A boundary that can be dragged shows a short bar at rest, accent under the pointer and the focus colour while held. */
-[data-dock-layout] > [data-dock-separator]::after {
+:is([data-dock-split], [data-panel-workspace-renderer]) > [data-dock-separator]::after {
   content: '';
   position: absolute;
   inset: 50% auto auto 50%;
@@ -356,14 +353,14 @@
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
-[data-dock-layout] > [data-dock-separator][aria-orientation="horizontal"]::after {
+:is([data-dock-split], [data-panel-workspace-renderer]) > [data-dock-separator][aria-orientation="horizontal"]::after {
   width: 28px;
   height: 4px;
 }
-[data-dock-layout] > [data-dock-separator]:hover::after {
+:is([data-dock-split], [data-panel-workspace-renderer]) > [data-dock-separator]:hover::after {
   background: var(--color-accent-primary);
 }
-[data-dock-layout] > [data-dock-separator]:active::after {
+:is([data-dock-split], [data-panel-workspace-renderer]) > [data-dock-separator]:active::after {
   background: var(--color-focus-ring);
 }
 
@@ -448,3 +445,8 @@
 [data-dock-float-resize="nw"], [data-dock-float-resize="se"] { cursor: nwse-resize; }
 
 .ap-dock :is(.dv-tab, .dv-void-container)[draggable="true"] { touch-action: none; }
+
+@scope ([data-dock-shield]) to ([data-dock-layout]) {
+  :scope { user-select: none; }
+  iframe { pointer-events: none; }
+}

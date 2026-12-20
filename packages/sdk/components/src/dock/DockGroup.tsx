@@ -1,12 +1,14 @@
-import { GripVertical } from 'lucide-react';
+import { ChevronDown, GripVertical } from 'lucide-react';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
+import { useMessages } from '@ap/kernel';
+import { COMPONENTS_MESSAGES } from '../messages';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, useDockChartSlot } from './DockChartHead';
 import type { DockEngineProps } from './DockEngine';
 import { watchGripFit } from './gripFit';
 import type { DrawnGroup } from './layoutGeometry';
-
-export const RESIZE_END = 'dock-resize-end';
+import { RESIZE_END } from './panelGeometry';
 
 /* eslint-disable shadcn/no-unknown-classes -- the dock stylesheet defines these compatibility classes used by menu styles. */
 const groupClass = {
@@ -32,16 +34,19 @@ type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'
   chartPanel?: string;
   register: (key: string, slot: HTMLElement | null) => void;
   beforeRemove: (group: HTMLElement) => void;
+  activate: (id: string) => void;
   startDrag: (event: DragEvent, entry: DrawnGroup, panelId?: string, origin?: HTMLElement) => void;
   startPointer: (event: PointerEvent, entry: DrawnGroup, panelId?: string, origin?: HTMLElement) => void;
 };
 
-export function DockGroup({
-  entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, chartPanel, register, beforeRemove, startDrag, startPointer,
+export const DockGroup = memo(function DockGroup({
+  entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, chartPanel, register, beforeRemove, activate, startDrag, startPointer,
   instanceId, renderTab, renderGroupActions, renderGroupTabsEnd,
 }: GroupProps) {
   const frame = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const overflow = useTabOverflow(tabs, entry.group.active, entry.group.panels.length);
   const { group, float, key } = entry;
   const slot = useCallback((node: HTMLElement | null) => register(key, node), [register, key]);
   const tabMove = movable && !float;
@@ -63,7 +68,7 @@ export function DockGroup({
     className={`dv-groupview${focused ? ' dv-active-group' : ''}`} style={box}>
     <div ref={strip} className={`dv-tabs-and-actions-container${group.panels.length === 1 ? ' dv-single-tab dv-full-width-single-tab' : ''}`}>
       <div className={groupClass.scroll}>
-        <div className={groupClass.tabs} role="tablist"
+        <div ref={tabs} className={groupClass.tabs} role="tablist"
           onDragStart={nativeTabMove ? event => {
             const tab = (event.target as Element).closest<HTMLElement>('[data-tab-panel-id]');
             if (tab?.dataset.tabPanelId) startDrag(event, entry, tab.dataset.tabPanelId, tab);
@@ -77,6 +82,7 @@ export function DockGroup({
             description={a11y?.(id)?.description} keyShortcuts={a11y?.(id)?.keyShortcuts} renderTab={renderTab} />)}
         </div>
       </div>
+      {overflow && <TabOverflow group={group} title={title} activate={activate} tabs={tabs} />}
       <GroupTabsEnd group={group} chartPanel={chartPanel} renderGroupTabsEnd={renderGroupTabsEnd} />
       <div className={groupClass.handle} draggable={movable && !peek} onDragStart={movable && !peek ? event => {
         if (float && !event.shiftKey) event.preventDefault();
@@ -92,7 +98,94 @@ export function DockGroup({
     </div>
     {float && floatMovable && !peek && ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(edge =>
       <div key={edge} data-dock-float-resize={edge} />)}
-    <div ref={slot} className={groupClass.content} role="tabpanel" aria-labelledby={`${instanceId}-tab-${group.active}`} />
+    <div ref={slot} className={groupClass.content} />
+  </div>;
+});
+
+function revealTab(list: HTMLElement, tab: HTMLElement) {
+  const left = tab.offsetLeft;
+  const right = left + tab.offsetWidth;
+  if (left < list.scrollLeft) list.scrollLeft = left;
+  else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+}
+
+function useTabOverflow(list: React.RefObject<HTMLDivElement | null>, active: string, count: number) {
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const element = list.current;
+    if (!element || count < 2) return;
+    const root = element.closest('[data-dock-layout]');
+    const board = root?.parentElement?.hasAttribute('data-board-dock');
+    const wheel = (event: WheelEvent) => {
+      const delta = event.deltaX || event.deltaY;
+      const max = element.scrollWidth - element.clientWidth;
+      const current = element.scrollLeft;
+      if (!delta || max <= 0 || (delta < 0 ? current <= 0 : current >= max)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientWidth : 1;
+      element.scrollLeft = Math.min(max, Math.max(0, current + delta * unit));
+    };
+    const reveal = () => {
+      const tab = element.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (tab) revealTab(element, tab);
+    };
+    const focus = (event: FocusEvent) => {
+      const tab = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="tab"]') : null;
+      if (tab?.parentElement === element) revealTab(element, tab);
+    };
+    const measure = () => {
+      if (root?.hasAttribute('data-dock-resizing')) return;
+      const last = element.lastElementChild;
+      if (!board && last instanceof HTMLElement) setOverflow(last.offsetLeft + last.offsetWidth > element.clientWidth + 1);
+      reveal();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const tab of element.children) observer.observe(tab);
+    element.addEventListener('wheel', wheel, { passive: false });
+    element.addEventListener('focusin', focus);
+    root?.addEventListener(RESIZE_END, measure);
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('focusin', focus);
+      root?.removeEventListener(RESIZE_END, measure);
+    };
+  }, [list, count]);
+  useEffect(() => {
+    const element = list.current;
+    const tab = element?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (element && tab && count > 1) revealTab(element, tab);
+  }, [list, count, active]);
+  return count > 1 && overflow;
+}
+
+function TabOverflow({ group, title, activate, tabs }: {
+  group: Group;
+  title: (id: string) => string;
+  activate: (id: string) => void;
+  tabs: React.RefObject<HTMLDivElement | null>;
+}) {
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const selected = useRef<string | undefined>(undefined);
+  const label = m('dockMoreTabs');
+  return <div data-dock-tab-overflow className="flex shrink-0 items-center">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={label} title={label}><ChevronDown aria-hidden /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent onCloseAutoFocus={event => {
+        const id = selected.current;
+        selected.current = undefined;
+        const tab = [...tabs.current?.children ?? []].find(element => (element as HTMLElement).dataset.tabPanelId === id);
+        if (!(tab instanceof HTMLElement)) return;
+        event.preventDefault();
+        tab.focus({ preventScroll: true });
+      }}>
+        {group.panels.map(id => <DropdownMenuItem key={id} onSelect={() => { selected.current = id; activate(id); }}>{title(id)}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
   </div>;
 }
 
