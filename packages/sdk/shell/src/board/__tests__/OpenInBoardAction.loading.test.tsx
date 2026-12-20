@@ -6,6 +6,8 @@ import { reloadApp } from '../../frame/reload';
 
 vi.mock('../../frame/reload', () => ({ reloadApp: vi.fn() }));
 
+let releaseImport: (() => void) | undefined;
+
 async function setup({ loadPart, guard = false }: {
   loadPart?: () => Promise<{ default: () => null }>;
   guard?: boolean;
@@ -16,6 +18,7 @@ async function setup({ loadPart, guard = false }: {
   const gate = new Promise<void>((resolve, reject) => {
     finish = error => { if (error) reject(error); else resolve(); };
   });
+  releaseImport = finish;
   let renderError: Error | undefined;
   vi.doMock('../OpenInBoardDialog', async importOriginal => {
     attempt();
@@ -74,12 +77,24 @@ async function setup({ loadPart, guard = false }: {
   };
   return {
     more, openMenu, attempt,
-    finish: (error?: Error) => act(async () => finish(error)),
+    finish: async (error?: Error) => {
+      await waitFor(() => expect(attempt).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        finish(error);
+        await vi.dynamicImportSettled();
+      });
+    },
     setRenderError: (error?: Error) => { renderError = error; },
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // A dismissal or failing assertion may leave an import in flight. Drain it before replacing the mock.
+  await act(async () => {
+    releaseImport?.();
+    await vi.dynamicImportSettled();
+  });
+  releaseImport = undefined;
   cleanup();
   vi.doUnmock('../OpenInBoardDialog');
   vi.unstubAllGlobals();
@@ -121,11 +136,24 @@ it('shares one import and one dialog surface across a double activation and the 
   });
   const [pending] = screen.getAllByRole('dialog', { name });
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  within(pending).getByRole('button', { name: '취소' }).focus();
   await finish();
   const radio = await within(pending).findByRole('radio', { name: '새 시트' });
   expect(radio).toBeChecked();
+  expect(radio).toHaveFocus();
   expect(screen.getByRole('dialog', { name })).toBe(pending);
   expect(attempt).toHaveBeenCalledTimes(1);
+});
+
+it('keeps focus on the close button when the destination choices arrive', async () => {
+  const { openMenu, finish } = await setup();
+  fireEvent.click(openMenu());
+  const dialog = screen.getByRole('dialog', { name });
+  const close = within(dialog).getByRole('button', { name: '닫기' });
+  close.focus();
+  await finish();
+  expect(await within(dialog).findByRole('radio', { name: '새 시트' })).toBeVisible();
+  expect(close).toHaveFocus();
 });
 
 it('keeps a cached import failure in the dialog with working reload and dismissal', async () => {

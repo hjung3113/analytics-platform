@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { buildQuery, emptyGlobal } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
 import { BOARD_PATH, type HostPlatform, type PaneScreen } from '@ap/kernel/host';
@@ -35,6 +35,17 @@ type Props = {
 
 export default function OpenInBoardDialog({ platform, getCurrentPlatform, onClose, onLeavePending }: Props) {
   const { user, navigate, registry, appliedUrl, isCurrentGeneration } = platform;
+  const destinations = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const group = destinations.current;
+    const dialog = group?.closest('[role="dialog"]');
+    if (!group || !dialog) return;
+    const { activeElement, body } = group.ownerDocument;
+    // Handoff after the loading controls disappear. Leave focus on any control that survived the handoff.
+    if (activeElement === dialog || activeElement === body) {
+      group.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled)')?.focus({ preventScroll: true });
+    }
+  }, []);
   const { lang, tx } = useI18n();
   const text = boardText(lang);
   const menuName = (menuId: string) => { const menu = registry.menus.find(m => m.id === menuId); return menu ? tx(menu.label) : menuId; };
@@ -139,7 +150,7 @@ export default function OpenInBoardDialog({ platform, getCurrentPlatform, onClos
   const pick = (value: string) => { setDestination(value as Destination); setSheetId(''); setPaneIndex(null); setProblem(null); };
 
   return <>
-    <RadioGroup aria-label={text.destination} value={destination} onValueChange={pick}>
+    <RadioGroup ref={destinations} aria-label={text.destination} value={destination} onValueChange={pick}>
       <div className="flex items-center gap-2">
         <RadioGroupItem id="board-dest-new" value="new" disabled={full} aria-describedby={full ? 'board-dest-new-off' : undefined} />
         <Label htmlFor="board-dest-new">{text.destNew}</Label>
