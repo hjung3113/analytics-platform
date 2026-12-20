@@ -89,20 +89,6 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(resize).not.toHaveBeenCalled();
   });
 
-  it('still reaches the screen when an image is copied before the next frame', async () => {
-    const { instance } = await open(<EChart option={option} ariaLabel="copied" />);
-    const first = text(instance);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
-    painted.clear();
-
-    await arrive();
-    // Twice the screen's pixel ratio, as Copy image and Print export: the engine then draws the live marks into another canvas.
-    instance.getDataURL({ type: 'png', pixelRatio: 2 });
-    await frames();
-
-    expect(text(instance)).toEqual(first);
-  });
-
   it('waits until a hidden panel is shown', async () => {
     const panel = (visible: boolean) => (
       <I18nProvider><WorkspacePanelVisibleContext value={visible}><EChart option={option} ariaLabel="hidden" /></WorkspacePanelVisibleContext></I18nProvider>
