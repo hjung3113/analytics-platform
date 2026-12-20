@@ -1,10 +1,10 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { createScreenModule, isImplementedMenu, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, type HostPlatform } from '@ap/kernel/host';
+import { createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
-import { menuPermissions, type Permission } from '@ap/contracts';
+import type { Permission } from '@ap/contracts';
 import { HomeLink, useHomeHref } from '../frame/HomeLink';
 import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPartFromModule, ScreenPartBody } from '../frame/screenPart';
@@ -70,12 +70,14 @@ const ScreenOutletBody = memo(function ScreenOutletBody() {
   if (route.viaAlias) return null;
   if (contractError) return <ContractErrorView />;
   // Space entry is checked before the menu permission (06 §9.1/§2): the route still matches, but the page never mounts and nothing redirects.
-  if (currentSpace !== null && currentSpace.permission !== undefined && !can(currentSpace.permission)) {
-    return <KernelMessage heading={tx(currentSpace.label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
-      body={<>{tx(currentSpace.label)}. {t('askAccessOwner')}</>} />;
+  const access = menuAccess(currentSpace, route.menu, can);
+  if (access.deniedSpace) {
+    const { label } = access.deniedSpace;
+    return <KernelMessage heading={tx(label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
+      body={<>{tx(label)}. {t('askAccessOwner')}</>} />;
   }
   // A requirement this server never gives (ADR-0069) decides the wall before the metric pair is judged: clearing the pair would only reveal a menu that cannot open.
-  const missingAll = menuPermissions(route.menu).filter(permission => !can(permission));
+  const missingAll = access.missing;
   const grantable = session.grantablePermissions;
   if (grantable !== undefined && missingAll.some(permission => !grantable.includes(permission))) return <KernelStatePage title={tx(route.menu.label)}>
     <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
@@ -127,13 +129,13 @@ const AdmittedScreen = memo(function AdmittedScreen({ instanceKey, entry, params
   params: Record<string, string>;
   waitsForBar: boolean;
 }) {
-  const reportError = useHostPlatformSelector(platform => platform.reportError);
+  const { reportError, adapter, session } = useHostPlatformSelector(({ reportError, adapter, session }) => ({ reportError, adapter, session }), 'shallow');
   const wrapBody = useCallback((body: ReactNode) => <ScreenBodyBoundary body={body} instanceKey={instanceKey} />, [instanceKey]);
   const Page = entry.component;
   const module = screenModuleFor(entry);
   const screen = entry.moduleScreen
     ? <ModuleScreen key={instanceKey} entry={entry} params={params} />
-    : module ? <ManagedScreen key={instanceKey} module={module} params={params} waitsForBar={waitsForBar} />
+    : module ? <ManagedScreen key={instanceKey} module={module} params={params} waitsForBar={waitsForBar} mayStart={() => session === adapter.session()} />
     : Page && <Page key={instanceKey} params={params} />;
   return <RouteErrorBoundary onError={error => {
     module?.clearFailure();
@@ -148,12 +150,13 @@ function ScreenBodyBoundary({ body, instanceKey }: { body: ReactNode; instanceKe
   return <RouteErrorBoundary body onError={reportError} resetKey={instanceKey + url}>{body}</RouteErrorBoundary>;
 }
 
-function ManagedScreen({ module, params, waitsForBar }: {
+function ManagedScreen({ module, params, waitsForBar, mayStart }: {
   module: NonNullable<ReturnType<typeof screenModuleFor>>;
   params: Record<string, string>;
   waitsForBar: boolean;
+  mayStart: () => boolean;
 }) {
-  const snapshot = useScreenModule(module);
+  const snapshot = useScreenModule(module, mayStart);
   const bar = useScreenModule(waitsForBar ? contextBarModule : undefined);
   if (snapshot.status === 'failed') throw snapshot.error;
   if (snapshot.status !== 'ready' || (waitsForBar && (bar.status === 'idle' || bar.status === 'loading'))) {

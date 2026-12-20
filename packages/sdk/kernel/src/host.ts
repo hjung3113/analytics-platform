@@ -40,6 +40,6 @@ export { useScreenSessionGeneration, useWriteAttemptContext } from './platform/h
 export { useLinkEquipmentSelectionNotice } from './platform/hooks';
 export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice';
 export type { WriteAttemptStore } from './platform/write-attempts';
-export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule, type ScreenModule } from './platform/screen-module';
-
+export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule } from './platform/screen-module';
+export { menuAccess } from './registry/menu-access';
 export { useHostPlatformSelector, useHostPlatformSelectorOptional, useReadHostPlatform } from './platform/subscriptions';

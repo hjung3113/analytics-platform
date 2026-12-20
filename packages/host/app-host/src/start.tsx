@@ -1,8 +1,7 @@
 import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
-import { preloadScreenFile, screenModuleFor, startMenuPreload } from '@ap/kernel/host';
-import { menuPermissions } from '@ap/contracts';
+import { menuAccess, preloadScreenFile, screenModuleFor, startMenuPreload } from '@ap/kernel/host';
 import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
@@ -78,7 +77,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     const assembly = outcome;
     options.onAssembly?.(assembly, registry);
     if (retired) return;
-    loadAuthorizedStartScreen(registry, assembly, location);
+    await loadAuthorizedStartScreen(registry, assembly, () => retired, location);
     render(
       <StrictMode>
         <StartupBoundary onStartupError={options.onStartupError}>
@@ -100,16 +99,23 @@ function preloadStartScreen(registry: Registry, location: PlatformLocation = cre
 }
 
 /** Kick the first import before scheduling React, but leave the outlet in charge of every render gate. */
-function loadAuthorizedStartScreen(registry: Registry, assembly: HostAssembly, location = createBrowserLocation()): void {
-  const menu = startMenu(registry, location);
+async function loadAuthorizedStartScreen(registry: Registry, { adapter }: HostAssembly, retired: () => boolean, location = createBrowserLocation()): Promise<void> {
+  const address = location.read();
+  const route = address && registry.matchRoute(address.split(/[?#]/)[0] ?? '');
+  if (!route || route.viaAlias) return;
+  const { menu } = route;
   const module = screenModuleFor(menu);
-  if (!menu || !module) return;
-  const { permissions } = assembly.adapter.session().user;
-  const spacePermission = registry.spaceOf(menu)?.permission;
-  if (spacePermission !== undefined && !permissions.includes(spacePermission)) return;
-  if (!menuPermissions(menu).every(permission => permissions.includes(permission))) return;
-  module.load();
+  if (!module) return;
+
+  const session = adapter.session();
+  // Let pending session notifications and retirement run before claiming the import.
+  // A skipped start leaves the declaration idle for the outlet to demand later.
+  await Promise.resolve();
+  const allowed = () => !retired() && address === location.read() && session === adapter.session()
+    && menuAccess(registry.spaceOf(menu), menu, permission => session.user.permissions.includes(permission)).missing?.length === 0;
+  if (!allowed()) return;
   downloadAhead(() => startMenuPreload(menu));
+  if (allowed()) void module.load();
 }
 
 function startMenu(registry: Registry, location: PlatformLocation) {

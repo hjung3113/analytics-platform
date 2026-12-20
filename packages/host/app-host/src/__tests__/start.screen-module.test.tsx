@@ -1,8 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { lazy, useLayoutEffect, useRef } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { PlatformLink, screenModule, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { useArrivalFocus } from '@ap/kernel/host';
+import { screenModuleFor, useArrivalFocus } from '@ap/kernel/host';
 import { StartupPending } from '../startup-pending';
 import { menuPermission, type MenuPermission } from '@ap/contracts';
 import { testAdapter, testSession } from '@ap/kernel/testing';
@@ -251,4 +251,112 @@ it('reuses a screen imported by a resting link without committing a placeholder 
   expect(screen.getByRole('heading', { name: 'Warmed destination' })).toBeInTheDocument();
   expect(app.container.querySelector('main [aria-busy="true"]')).toBeNull();
   expect(load).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('fetches the page and declared engines before session settlement (allowed: %s)', async allowed => {
+  const order: string[] = [];
+  const loadPage = vi.fn(async () => {
+    order.push('evaluate page');
+    return { default: () => <h1>Protected fixture</h1> };
+  });
+  const preload = Object.assign(vi.fn(() => {
+    order.push('evaluate engines');
+    return [];
+  }), { [Symbol.for('platform:fetch-screen-assets')]: () => { order.push('fetch engines'); } });
+  const component = screenModule(loadPage, () => { order.push('fetch page'); });
+  const app = fixture(component);
+  onTestFinished(() => act(app.retire));
+  window.history.replaceState(null, '', '/preview/mars/first?v=1');
+  const started = app.start({
+    basePath: '/preview/',
+    declarations: testDeclarations({ menus: [testMenu('first', { component, permission: menuPermission('equipment:view'), preload })] }),
+  });
+  expect(order).toEqual(['fetch page', 'fetch engines']);
+  const session = testSession(allowed ? ['platform:view', 'equipment:view'] : ['platform:view']);
+  order.push('session settles');
+  await act(async () => { app.assembly.resolve(testAssembly({ adapter: testAdapter({ session: () => session }) })); await started; });
+  if (allowed) {
+    expect(order.slice(3)).toEqual(['evaluate engines', 'evaluate page']);
+    expect(screen.getByRole('heading', { name: 'Protected fixture' })).toBeInTheDocument();
+  } else {
+    expect(order).toHaveLength(3);
+    expect(screen.getByText('이 메뉴에 대한 권한이 없습니다')).toBeInTheDocument();
+  }
+});
+
+it.each(['retirement', 'grant change', 'session replacement', 'address change'] as const)(
+  'releases the startup attempt when %s precedes evaluation',
+  async change => {
+    const load = vi.fn(async () => ({ default: () => <h1>Protected fixture</h1> }));
+    const component = screenModule(load);
+    const menu = testMenu('first', { component, permission: menuPermission('equipment:view') });
+    const module = screenModuleFor(menu);
+    const states: string[] = [];
+    const unsubscribe = module!.subscribe(() => { states.push(module!.status().status); });
+    onTestFinished(unsubscribe);
+    const app = fixture(component);
+    onTestFinished(() => act(app.retire));
+    let session = testSession(['platform:view', 'equipment:view']);
+    const adapter = testAdapter({ session: () => session });
+    const started = app.start({
+      declarations: testDeclarations({ menus: [menu] }),
+      onAssembly() {
+        queueMicrotask(() => {
+          if (change === 'retirement') app.retire();
+          if (change === 'grant change') session = testSession(['platform:view']);
+          if (change === 'session replacement') session = { ...session };
+          if (change === 'address change') window.history.replaceState(null, '', '/mars/first?v=1&fixture=other');
+          // Capture the time before a newly authorized outlet can demand this declaration.
+          queueMicrotask(() => { states.push('checkpoint:' + module!.status().status); });
+        });
+      },
+    });
+    await act(async () => {
+      app.assembly.resolve(testAssembly({ adapter }));
+      await started;
+    });
+    expect(states).toContain('checkpoint:idle');
+    if (change === 'retirement' || change === 'grant change') {
+      expect(module!.status().status).toBe('idle');
+      expect(load).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(['page', 'engine'] as const)('isolates a throwing %s hint from startup and the other hint', async failing => {
+  const pageHint = vi.fn(() => { if (failing === 'page') throw new Error('Fixture page hint'); });
+  const engineHint = vi.fn(() => { if (failing === 'engine') throw new Error('Fixture engine hint'); });
+  const load = vi.fn(async () => ({ default: () => <h1>Fixture page with hints</h1> }));
+  const component = screenModule(load, pageHint);
+  const preload = Object.assign(() => [], { [Symbol.for('platform:fetch-screen-assets')]: engineHint });
+  const app = fixture(component);
+  onTestFinished(() => act(app.retire));
+  const started = app.start({ declarations: testDeclarations({ menus: [testMenu('first', { component, preload })] }) });
+  expect(pageHint).toHaveBeenCalledOnce();
+  expect(engineHint).toHaveBeenCalledOnce();
+  expect(load).not.toHaveBeenCalled();
+  await act(async () => { app.assembly.resolve(testAssembly()); await started; });
+  expect(screen.getByRole('heading', { name: 'Fixture page with hints' })).toBeInTheDocument();
+  expect(load).toHaveBeenCalledOnce();
+});
+
+it('retries a rejecting link import while the authorized outlet is waiting for it', async () => {
+  let reject!: (reason: Error) => void;
+  const speculative = new Promise<never>((_resolve, fail) => { reject = fail; });
+  const load = vi.fn(async () => ({ default: () => <h1>Fixture retry destination</h1> })).mockReturnValueOnce(speculative);
+  const app = fixture(screenModule(async () => ({ default: () => <h1>Fixture retry origin</h1> })), undefined, [
+    testMenu('second', { primary: false, component: screenModule(load) }),
+  ]);
+  onTestFinished(() => act(app.retire));
+  const started = app.start({ children: () => <Navigation /> });
+  await act(async () => { app.assembly.resolve(testAssembly()); await started; });
+  const link = within(screen.getByRole('navigation', { name: 'Fixture navigation' })).getByRole('link', { name: 'go B' });
+  fireEvent.pointerEnter(link);
+  await waitFor(() => expect(load).toHaveBeenCalledOnce());
+  fireEvent.click(link);
+  expect(app.container.querySelector('main [aria-busy="true"]')).toBeInTheDocument();
+
+  await act(async () => { reject(new Error('Fixture link import failed')); });
+  expect(screen.getByRole('heading', { name: 'Fixture retry destination' })).toBeInTheDocument();
+  expect(load).toHaveBeenCalledTimes(2);
 });

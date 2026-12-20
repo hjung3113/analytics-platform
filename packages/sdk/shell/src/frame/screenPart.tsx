@@ -1,7 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
-import { createScreenModule, useScreenModule, type ScreenModule } from '@ap/kernel/host';
-import { ShellBoundary } from './ShellBoundary';
+import { createScreenModule, useScreenModule } from '@ap/kernel/host';
+
+import { ScreenPartImportError, ShellBoundary } from './ShellBoundary';
 import { ScreenLoading } from './ScreenLoading';
+
+type ScreenModule<T> = ReturnType<typeof createScreenModule<T>>;
 
 export function ScreenPartBody<T>({ module, pending, children }: {
   module: ScreenModule<T>;
@@ -9,7 +12,7 @@ export function ScreenPartBody<T>({ module, pending, children }: {
   children: (value: T) => ReactNode;
 }) {
   const snapshot = useScreenModule(module);
-  if (snapshot.status === 'failed') throw snapshot.error;
+  if (snapshot.status === 'failed') throw new ScreenPartImportError(snapshot.error);
   return snapshot.status === 'ready' ? children(snapshot.value) : pending;
 }
 
