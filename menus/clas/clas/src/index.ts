@@ -2,10 +2,9 @@
  * @ap/menu-clas — CLAS group manifests (docs/06 §5, §9). CLAS is a productivity-analysis system like MARS
  * with its own menus (GLOSSARY), so it reuses `analytics:view` instead of a new permission (#590).
  */
-import { lazy } from 'react';
 import { Timer } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId, type SavedViewSupport } from '@ap/contracts';
-import type { PlatformMenuEntry } from '@ap/kernel';
+import { screenModule, type PlatformMenuEntry } from '@ap/kernel';
 import { PERMISSION } from './permission';
 import { operationTimePanel } from './panels';
 
@@ -30,6 +29,6 @@ export const manifests: PlatformMenuEntry[] = [
     panels: [operationTimePanel],
     analysisSelectionInbound: [{ key: 'days', dimension: 'date', shape: 'range', label: { ko: '날짜', en: 'Date' } }],
     features: { ...NO_FEATURES, board: true }, pageKeys: ['eqp', 'returnTo', 'days'], contextResetKeys: ['eqp', 'days'], subjectPageKeys: { equipment: 'eqp' },
-    component: lazy(() => import('./pages/OperationTime')),
+    component: screenModule(() => import('./pages/OperationTime')),
   },
 ];

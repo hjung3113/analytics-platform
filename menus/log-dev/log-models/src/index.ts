@@ -5,7 +5,7 @@
 import { lazy } from 'react';
 import { Cpu, LayoutDashboard, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
 import { endpointNamed } from './endpoints';
 import { LIFECYCLE_LABELS as lifecycleMessages } from './manifestLabels';
@@ -22,7 +22,7 @@ export const manifests: MenuEntry[] = [
     path: '/log/start-board', icon: LayoutDashboard, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
     linkTargets: { optional: ['log-my-queue', 'log-models', 'log-knowledge-catalog', 'log-model-project'] },
-    component: lazy(() => import('./pages/StartBoardPage')),
+    component: screenModule(() => import('./pages/StartBoardPage')),
   },
   {
     id: 'log-models', group: groupId('logModels'), label: lifecycleMessages.models, keywords: { en: ['Model stages'] },
@@ -31,19 +31,19 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['register', 'q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
     linkTargets: { optional: ['log-knowledge-catalog'] },
     navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, refreshOn: [endpointNamed('hierarchy').id], EmptySearchAction, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
-    component: lazy(() => import('./pages/LifecyclePage')),
+    component: screenModule(() => import('./pages/LifecyclePage')),
   },
   {
     id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '개발 건 상세', en: 'Development project detail' },
     description: { ko: '모델 개발 단계·차수·변경 이력', en: 'Model development stages, rounds and change history' }, path: '/log/models/:projectId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'stage', 'round', 'returnTo'],
-    component: lazy(() => import('./pages/LifecyclePage')),
+    component: screenModule(() => import('./pages/LifecyclePage')),
   },
   {
     id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '차수 상세', en: 'Round detail' },
     description: { ko: '샘플·검증 결과와 사람의 Gate 결정', en: 'Samples, validation results and human Gate decisions' }, path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'returnTo'],
-    component: lazy(() => import('./pages/LegacyRoundEntry')),
+    component: screenModule(() => import('./pages/LegacyRoundEntry')),
   },
   {
     id: 'log-validation-requests', group: groupId('logModels'), label: lifecycleMessages.requests, keywords: { ko: ['검증 실행 요청'] },
@@ -51,6 +51,6 @@ export const manifests: MenuEntry[] = [
     path: '/log/validation-requests', icon: ListChecks, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'state', 'page', 'priority', 'modelId', 'requestedFrom', 'requestedTo'],
     linkTargets: { optional: ['log-models'] },
-    component: lazy(() => import('./pages/LifecyclePage')),
+    component: screenModule(() => import('./pages/LifecyclePage')),
   },
 ];

@@ -1,9 +1,8 @@
 /** @ap/menu-hw-time — hwTime group manifests. One linked-panel HW Time screen; the four menus it replaced are retired in the app assembly (`retiredMenus`, #2330). */
-import { lazy } from 'react';
 import { LayoutDashboard } from 'lucide-react';
 import { contextCapabilities, groupId, menuPermission, NO_FEATURES, type SavedViewSupport } from '@ap/contracts';
 import { preloadWorkspaceEngines } from '@ap/components';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { HW_TIME_CHART_FIELDS } from './chartFields';
 import { panelDeclarations, TREND_RANGE_OUTPUT } from './panels';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, MOTION_EQUIPMENT_KEY } from './endpoints';
@@ -25,7 +24,6 @@ const SAVED_VIEW_SUPPORT: SavedViewSupport = {
 const GROUP = groupId('hwTime');
 const PERMISSION = menuPermission('analytics:view');
 
-const loadScreen = () => import('./HwTimePage');
 
 export const manifests: MenuEntry[] = [
   {
@@ -47,7 +45,7 @@ export const manifests: MenuEntry[] = [
     drill: HW_TIME_DRILL,
     panels: Object.values(panelDeclarations),
     chartFields: HW_TIME_CHART_FIELDS,
-    component: lazy(loadScreen),
-    preload: () => [loadScreen(), ...preloadWorkspaceEngines()],
+    component: screenModule(() => import('./HwTimePage')),
+    preload: preloadWorkspaceEngines,
   },
 ];

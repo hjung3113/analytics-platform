@@ -1,5 +1,5 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
-import type { PageProps } from '@ap/kernel';
+import type { ComponentType, LazyExoticComponent } from 'react';
+import { screenModule, type PageProps } from '@ap/kernel';
 import type { HomeLauncherGroup, HomeLauncherOptions, HomeLauncherSpaceNames } from './launcher-groups';
 
 export type { HomeLauncherGroup, HomeLauncherOptions, HomeLauncherSpaceNames } from './launcher-groups';
@@ -17,8 +17,7 @@ export function createHomeComponent(groups: readonly HomeLauncherGroup[], option
   const capturedNames: HomeLauncherSpaceNames = Object.fromEntries(
     Object.entries(options?.spaceNames ?? {}).map(([id, text]) => [id, text ? { ...text } : text]),
   );
-  return lazy(async () => {
-    const { default: OperationsHome } = await import('./pages/OperationsHome');
-    return { default: (props: PageProps) => <OperationsHome {...props} launcherGroups={captured} spaceNames={capturedNames} /> };
-  });
+  return screenModule(() => import('./pages/OperationsHome').then(({ default: OperationsHome }) => ({
+    default: (props: PageProps) => <OperationsHome {...props} launcherGroups={captured} spaceNames={capturedNames} />,
+  })));
 }

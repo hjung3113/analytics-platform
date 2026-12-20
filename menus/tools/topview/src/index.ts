@@ -1,8 +1,7 @@
 /** @ap/menu-topview — the Top View viewer group: Top View and synchronized playback (EV ADR-0012). Manifest only: the screens are lazy, so `@eqv/*` stays out of this import graph. */
-import { lazy } from 'react';
 import { Map as MapIcon, Radar } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { PlatformMenuEntry } from '@ap/kernel';
+import { screenModule, type PlatformMenuEntry } from '@ap/kernel';
 import { EQV_MAX_WINDOW_HOURS } from './limits.js';
 import { VIEW_PERMISSION } from './endpoints.js';
 import { FOCUS_MENU_LABEL } from './labels.js';
@@ -35,7 +34,7 @@ export const manifests: PlatformMenuEntry[] = [
     // The board is drawn for the applied time window (topview-context / topview-events are time-projected).
     context: contextCapabilities({ time: 'apply' }), defaultPeriodHours: EQV_MAX_WINDOW_HOURS,
     pageType: 'overview', features: NO_FEATURES, pageKeys: ['equipment'], linkTargets: { optional: ['eqv-studio'] },
-    component: lazy(() => import('./screens/TopViewScreen.js').then(m => ({ default: m.TopViewScreen }))),
+    component: screenModule(() => import('./screens/TopViewScreen.js').then(m => ({ default: m.TopViewScreen }))),
   },
   {
     id: 'eqv:focus', group: GROUP, parent: 'eqv:topview',
@@ -48,6 +47,6 @@ export const manifests: PlatformMenuEntry[] = [
     pageType: 'analysis', query: { mode: 'live' }, features: NO_FEATURES,
     // `equipment` and the entry pair survive navigation; rangeFrom/rangeTo hold the applied span and cursor the shared instant.
     pageKeys: ['equipment', 'entityType', 'anchor', 'rangeFrom', 'rangeTo', 'cursor'],
-    component: lazy(() => import('./screens/FocusScreen.js').then(m => ({ default: m.FocusScreen }))),
+    component: screenModule(() => import('./screens/FocusScreen.js').then(m => ({ default: m.FocusScreen }))),
   },
 ];
