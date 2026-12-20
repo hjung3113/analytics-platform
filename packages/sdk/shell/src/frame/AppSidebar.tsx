@@ -4,7 +4,7 @@ import { ChevronLeft, Clock3, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
 import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentLinks } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatformFields, useHostPlatformSelector } from '@ap/kernel/host';
+import { isImplementedMenu, useHostPlatformSelector } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';
@@ -21,7 +21,7 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
 }
 
 const AppSidebarBody = memo(function AppSidebarBody({ onToggle }: { onToggle: () => void }) {
-  const { visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen } = useHostPlatformFields('visibleMenus', 'route', 'favorites', 'registry', 'sidebarSpace', 'slots', 'canOpen');
+  const { visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen } = useHostPlatformSelector(({ visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen }) => ({ visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen }), 'shallow');
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const systems = useSystemSections();
@@ -116,14 +116,14 @@ function CountsBoundary({ spaceId, menu, children }: { spaceId: SpaceId | null; 
   return <ShellBoundary fallback={<NoCounts>{children}</NoCounts>}><CountsHostSlot spaceId={spaceId} menu={menu}>{children}</CountsHostSlot></ShellBoundary>;
 }
 function CountsHostSlot({ spaceId, menu, children }: { spaceId: SpaceId | null; menu: MenuEntry | null; children: CountsRender }) {
-  const { slots } = useHostPlatformFields('slots');
+  const slots = useHostPlatformSelector(platform => platform.slots);
   const Host: ComponentType<{ children: CountsRender }> = (spaceId === null ? null : slots.navCounts?.For(spaceId, menu)) ?? NoCounts;
   return <Host>{children}</Host>;
 }
 
 /** The space's own nav section (`spaceNavSection`): the `For` selector and the body both run under the caller's boundary. */
 function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEntry | null }) {
-  const { slots } = useHostPlatformFields('slots');
+  const slots = useHostPlatformSelector(platform => platform.slots);
   const { tx } = useI18n();
   const section = slots.spaceNavSection?.For(spaceId, menu) ?? null;
   if (section === null) return null;
@@ -135,7 +135,7 @@ function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEn
 
 /** The recent-visit list, a leaf of its own: a visit wakes only this list, never the menu tree around it (#824). */
 function SidebarRecent() {
-  const { visibleMenus } = useHostPlatformFields('visibleMenus');
+  const visibleMenus = useHostPlatformSelector(platform => platform.visibleMenus);
   const recent = useRecentLinks();
   const { t } = useI18n();
   const recentItems = recent.filter(({ menu }) => visibleMenus.some(visible => visible.id === menu.id)).slice(0, 5);
@@ -164,7 +164,7 @@ export const SIDEBAR_ID = 'platform-sidebar';
 // A space may supply its own list-scope control (06 §8 `scopeControl`): it stays at the top of the space's sidebar. Every other space keeps
 // the analytics Scope selector, which is the title-row chip (`PageScopeChip`, #2727), not a sidebar row.
 function SidebarScope() {
-  const { slots, sidebarSpace, route, canOpen } = useHostPlatformFields('slots', 'sidebarSpace', 'route', 'canOpen');
+  const { slots, sidebarSpace, route, canOpen } = useHostPlatformSelector(({ slots, sidebarSpace, route, canOpen }) => ({ slots, sidebarSpace, route, canOpen }), 'shallow');
   const denied = route !== null && !canOpen(route.menu.id);
   if (sidebarSpace === null || denied || !slots.scopeControl) return null;
   return <ShellBoundary key={`scope:${sidebarSpace.id}`}><ScopeControlSlot spaceId={sidebarSpace.id} menu={route?.menu ?? null}>{Control => Control && <Control />}</ScopeControlSlot></ShellBoundary>;
@@ -172,7 +172,7 @@ function SidebarScope() {
 
 /** Leaf of its own so the `scopeControl.For` selector runs under the caller's boundary. The sidebar is never collapsed while it is drawn. */
 function ScopeControlSlot({ spaceId, menu, children }: { spaceId: SpaceId; menu: MenuEntry | null; children: (control: ComponentType | null) => ReactNode }) {
-  const { slots } = useHostPlatformFields('slots');
+  const slots = useHostPlatformSelector(platform => platform.slots);
   return children(slots.scopeControl?.For(spaceId, menu) ?? null);
 }
 
@@ -181,7 +181,7 @@ function ScopeControlSlot({ spaceId, menu, children }: { spaceId: SpaceId; menu:
  * (no space) have none; nor has a space with `scopePresentation: 'hidden'` or one whose own `scopeControl` sits in its sidebar (#1251).
  */
 export function PageScopeChip() {
-  const { slots, sidebarSpace, route, registry, canOpen } = useHostPlatformFields('slots', 'sidebarSpace', 'route', 'registry', 'canOpen');
+  const { slots, sidebarSpace, route, registry, canOpen } = useHostPlatformSelector(({ slots, sidebarSpace, route, registry, canOpen }) => ({ slots, sidebarSpace, route, registry, canOpen }), 'shallow');
   if (route === null || registry.spaceOf(route.menu) === null || sidebarSpace === null || sidebarSpace.scopePresentation === 'hidden') return null;
   const chip = <div data-page-scope-chip className="flex min-w-0"><ScopeSelector /></div>;
   if (!canOpen(route.menu.id) || !slots.scopeControl) return chip;
@@ -189,7 +189,7 @@ export function PageScopeChip() {
 }
 
 function FeatureBlock() {
-  const { slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo } = useHostPlatformFields('slots', 'route', 'currentSpace', 'sidebarSpace', 'accessibleSpaces', 'can', 'resolveLink', 'linkTo');
+  const { slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo } = useHostPlatformSelector(({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo }) => ({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo }), 'shallow');
   const { tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const slot = slots.features;

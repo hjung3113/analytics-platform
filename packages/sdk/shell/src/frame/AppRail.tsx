@@ -1,7 +1,7 @@
 import { memo, useContext } from 'react';
 import { CircleHelp, House, LayoutGrid, Languages, LogOut, MessageSquarePlus, Search } from 'lucide-react';
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatformFields, useReadHostPlatform } from '@ap/kernel/host';
+import { isImplementedMenu, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MotionPreferenceMenu } from './MotionPreference';
 import { SystemSwitcher } from './SystemSwitcher';
@@ -28,7 +28,7 @@ export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
 }
 
 const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSidebar }) {
-  const { navigate, registry, visibleMenus, currentSpace } = useHostPlatformFields('navigate', 'registry', 'visibleMenus', 'currentSpace');
+  const { navigate, registry, visibleMenus, currentSpace } = useHostPlatformSelector(({ navigate, registry, visibleMenus, currentSpace }) => ({ navigate, registry, visibleMenus, currentSpace }), 'shallow');
   const readPlatform = useReadHostPlatform();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -91,7 +91,7 @@ const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSideb
 
 const RailTools = memo(function RailTools() {
   const voc = useContext(VocDrawerContext);
-  const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformFields('slots', 'user', 'setPaletteOpen', 'canOpen', 'registry');
+  const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen, registry }) => ({ slots, user, setPaletteOpen, canOpen, registry }), 'shallow');
   const { t, tx, lang, setLang } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).

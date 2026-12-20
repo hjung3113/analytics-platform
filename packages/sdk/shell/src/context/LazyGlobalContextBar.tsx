@@ -1,5 +1,5 @@
 import { lazy, useState, type ComponentProps, type ReactNode } from 'react';
-import { createScreenModule, useHostPlatformFields } from '@ap/kernel/host';
+import { createScreenModule, useHostPlatformSelector } from '@ap/kernel/host';
 import type { MenuEntry } from '@ap/kernel';
 import { contextBarVisible } from './contextBarVisible';
 import { ShellBoundary } from '../frame/ShellBoundary';
@@ -31,7 +31,7 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
   /** Board only: drawn where the bar would collapse to nothing, so the row keeps its height. */
   whenEmpty?: ReactNode;
 } = {}) {
-  const { route } = useHostPlatformFields('route');
+  const route = useHostPlatformSelector(platform => platform.route);
   if (!route || !menuUsesContextBar(route.menu)) return <>{whenEmpty}</>;
   return <ShellBoundary><VisibleBar label={label} whenEmpty={whenEmpty} /></ShellBoundary>;
 }

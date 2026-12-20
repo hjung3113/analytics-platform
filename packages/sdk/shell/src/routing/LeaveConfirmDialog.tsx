@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatformFields, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
+import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
@@ -20,7 +20,7 @@ export function LeaveConfirmDialog() {
 
 function PendingLeave({ request }: { request: LeaveRequest }) {
   const { tx } = useI18n();
-  const { setPaletteOpen, route } = useHostPlatformFields('setPaletteOpen', 'route');
+  const { setPaletteOpen, route } = useHostPlatformSelector(({ setPaletteOpen, route }) => ({ setPaletteOpen, route }), 'shallow');
   const { paletteSession, paletteOpen } = useOverlayState();
   const safe = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);

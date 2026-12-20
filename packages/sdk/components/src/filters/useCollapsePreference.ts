@@ -1,6 +1,6 @@
+import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { writeLocalStorage } from '@ap/ui';
-import { usePlatformOptional } from '@ap/kernel';
 import { browserPreferenceKey, decodeCollapse, migrateCollapseSections, readBrowserPreference } from '../preferences/browserPreference';
 
 export type CollapsePreference = {
@@ -47,7 +47,7 @@ function updateSectionSet(previous: CollapseState, key: string, id: string, { co
 }
 
 export function useCollapsePreference(storageKey: string, summaryText: string, { defaultCollapsed = false, expandOnMount = false, sections, persist = true }: CollapsePreferenceOptions = {}): CollapsePreference {
-  const userId = usePlatformOptional('session')?.session.user.id;
+  const userId = useHostPlatformSelectorOptional(platform => platform.session.user.id) ?? undefined;
   const [, kind = '', ...rest] = storageKey.split(':');
   const key = browserPreferenceKey(kind, userId, rest.join(':'));
   const load = () => {

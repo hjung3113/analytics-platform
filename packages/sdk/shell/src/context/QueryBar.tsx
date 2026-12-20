@@ -6,7 +6,7 @@ import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformFields, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, type HostPlatform } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
@@ -70,7 +70,7 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
-  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformFields('route', 'global', 'scope', 'screenMode', 'equipmentAxes', 'session', 'queryPolicy', 'metricInit', 'queryHistoryStore');
+  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }), 'shallow');
   const isApplying = useHostPlatformSelector(isQueryApplying);
   const readPlatform = useReadHostPlatform();
   const shareArrival = useHostPlatformSelector(platform => platform.arrivalNotice?.kind === 'share');

@@ -2,7 +2,7 @@ import { Check, ChevronDown, LayoutGrid } from 'lucide-react';
 import { useEffect, useId, useRef, type MouseEvent } from 'react';
 import { badgeCountText } from '@ap/components';
 import { PlatformLink, useI18n } from '@ap/kernel';
-import { useHostPlatformFields, useOverlayState } from '@ap/kernel/host';
+import { useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
 import { usePlatformMenu } from './platformMenu';
 import { MenuUnread } from './unread';
 import { undeclaredOnlySpaces, UndeclaredBoundary } from './undeclared';
@@ -31,7 +31,7 @@ const CARD = 'flex w-full items-start gap-2 rounded-md border px-3 py-2.5 text-l
  * from `onCloseAutoFocus`, after the focus trap is gone, so the Kernel arrival focus (ADR-0032) lands on the new title.
  */
 export function SystemSwitcher() {
-  const { currentSpace: routeSpace, visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, navigate, pathname, route, slots, setSwitcherOpen } = useHostPlatformFields('currentSpace', 'visibleMenus', 'accessibleSpaces', 'spaceEntry', 'switchSpace', 'registry', 'linkTo', 'navigate', 'pathname', 'route', 'slots', 'setSwitcherOpen');
+  const { currentSpace: routeSpace, visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, navigate, pathname, route, slots, setSwitcherOpen } = useHostPlatformSelector(({ currentSpace, visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, navigate, pathname, route, slots, setSwitcherOpen }) => ({ currentSpace, visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, navigate, pathname, route, slots, setSwitcherOpen }), 'shallow');
   const { switcherOpen: open, switcherSession } = useOverlayState();
   const { t, tx } = useI18n();
   const titleId = useId();

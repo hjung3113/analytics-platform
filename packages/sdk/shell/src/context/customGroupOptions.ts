@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { CustomGroupTarget, SavedViewListItem } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, useMessages } from '@ap/kernel';
-import { useCustomGroupList, useHostPlatformFields } from '@ap/kernel/host';
+import { useCustomGroupList, useHostPlatformSelector } from '@ap/kernel/host';
 import { SHELL_MESSAGES } from '../messages';
 
 export type GroupOption = { id: string; label: string; target?: CustomGroupTarget; reason?: string; reasonWord?: string };
@@ -26,7 +26,7 @@ const GROUP_REASON_WORD = {
  * session or Scope counts as loading until the new list arrives.
  */
 export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondition }: { scopeId: string | null; selectedGroupIds: readonly string[]; canEditCondition: boolean }): CustomGroupOptions {
-  const { savedViewStore } = useHostPlatformFields('savedViewStore');
+  const savedViewStore = useHostPlatformSelector(platform => platform.savedViewStore);
   const m = useMessages(SHELL_MESSAGES);
   const current = useCustomGroupList(scopeId, canEditCondition);
   const { remember } = current;

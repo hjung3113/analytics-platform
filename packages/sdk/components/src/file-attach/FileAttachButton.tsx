@@ -1,6 +1,6 @@
 import { compareNaturalText, formatNumber, isRecord, LOG_ARCHIVE_REFUSALS, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatformFields, useScreenIdentity } from '@ap/kernel/host';
+import { useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
 import { CircleAlert, File, Loader2, Paperclip, RotateCw, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
@@ -200,7 +200,7 @@ function batchFileLimit(limit: number | undefined): number {
 }
 
 export function FileAttachButton(props: FileAttachButtonProps) {
-  const { adapter, isCurrentGeneration } = useHostPlatformFields('adapter', 'isCurrentGeneration');
+  const { adapter, isCurrentGeneration } = useHostPlatformSelector(({ adapter, isCurrentGeneration }) => ({ adapter, isCurrentGeneration }), 'shallow');
   const screen = useScreenIdentity();
   const [stagedClaims] = useState(() => new WeakMap<object, StagedClaim>());
   const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending, props.dropZone && 'includeSelection' in props.dropZone && props.dropZone.includeSelection === true]);

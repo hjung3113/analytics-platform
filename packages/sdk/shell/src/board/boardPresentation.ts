@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { BOARD_PATH, useHostPlatformFields, useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
+import { BOARD_PATH, useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
 import { useHomeHref } from '../frame/HomeLink';
 
 /**
@@ -115,7 +115,7 @@ function admitsReturn(href: string | null, registry: HostPlatform['registry'], c
  * every ordinary path that can be opened again is remembered as the place a minimize goes back to. Returns whether the board is mounted.
  */
 export function useBoardPresentationSync(): { mounted: boolean; maximized: boolean; floating: boolean } {
-  const { user, platformScreen, registry, canOpen } = useHostPlatformFields('user', 'platformScreen', 'registry', 'canOpen');
+  const { user, platformScreen, registry, canOpen } = useHostPlatformSelector(({ user, platformScreen, registry, canOpen }) => ({ user, platformScreen, registry, canOpen }), 'shallow');
   const url = useHostPlatformSelector(platform => withoutDetailKey(platform.url));
   const appliedUrl = useHostPlatformSelector(platform => withoutDetailKey(platform.appliedUrl));
   const state = useSyncExternalStore(subscribe, () => {
@@ -156,7 +156,7 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
 
 /** The board's presentation and its transitions. Every address change is a `replace`, so the history holds one entry however often the board comes and goes. */
 export function useBoardPresentation() {
-  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatformFields('user', 'platformScreen', 'navigate', 'registry', 'canOpen');
+  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatformSelector(({ user, platformScreen, navigate, registry, canOpen }) => ({ user, platformScreen, navigate, registry, canOpen }), 'shallow');
   const state = useSyncExternalStore(subscribe, () => read(user.id, true));
   const home = useHomeHref();
   const maximized = state.live && platformScreen === 'board';

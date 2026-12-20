@@ -1,5 +1,5 @@
 import { sameGlobal } from '@ap/contracts';
-import { useHostPlatformFields, useHostPlatformSelector } from '../platform/subscriptions';
+import { useHostPlatformSelector } from '../platform/subscriptions';
 import { CUSTOM_GROUP_AXIS, missingRequiredContext, narrowCondition, type Condition, type ConditionPreset, type ContextKey, type GlobalContext, type Pair } from '@ap/contracts';
 import type { MenuEntry } from '../registry/registry';
 
@@ -56,7 +56,7 @@ export type ConditionPresetView = {
 
 /** Read-only view of the current screen's Condition presets for the shell; null when the menu declares none. Works per pane (each screen has its own page). */
 export function useConditionPreset(): ConditionPresetView | null {
-  const { route, page, global, queryDraft, equipmentAxes } = useHostPlatformFields('route', 'page', 'global', 'queryDraft', 'equipmentAxes');
+  const { route, page, global, queryDraft, equipmentAxes } = useHostPlatformSelector(({ route, page, global, queryDraft, equipmentAxes }) => ({ route, page, global, queryDraft, equipmentAxes }), 'shallow');
   const menu = route?.menu;
   const holder = menu?.conditionPreset;
   const active = activeConditionPreset(menu, queryDraft.draft.page, queryDraft.draft.global.condition);

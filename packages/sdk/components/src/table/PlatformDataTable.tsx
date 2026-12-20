@@ -9,7 +9,7 @@ import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useEndpointWatchSnapshot, useHostPlatformFields } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatformSelector } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -364,7 +364,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const hasLead = canMerge && !descriptionByCount;
   const pageControlsOnRight = !!p.compact && titleShown;
   const hasLeftPageControls = !!p.pageControls && !pageControlsOnRight;
-  const { route, toast, screenMode } = useHostPlatformFields('route', 'toast', 'screenMode');
+  const { route, toast, screenMode } = useHostPlatformSelector(({ route, toast, screenMode }) => ({ route, toast, screenMode }), 'shallow');
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
   const chainWheel = inPanel || screenMode === 'pane';
   // Registry declares export capability (§5); the table never offers Export on a menu that did not declare it.

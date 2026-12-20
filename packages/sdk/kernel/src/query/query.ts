@@ -1,4 +1,4 @@
-import { useHostPlatformFields, useHostPlatformSelector } from '../platform/subscriptions';
+import { useHostPlatformSelector } from '../platform/subscriptions';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType } from 'react';
 import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { jsonHash } from '../json-hash';
@@ -71,7 +71,7 @@ export type PlatformQueryOptions = {
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
-  const { global, route } = useHostPlatformFields('global', 'route');
+  const { global, route } = useHostPlatformSelector(({ global, route }) => ({ global, route }), 'shallow');
   const instance = useId();
   const requestRoute = screenReadRoute(route);
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
@@ -81,7 +81,7 @@ export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiRes
 /** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
 export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
   const { chartId, scopeId, axisKind, from, to } = ref;
-  const { adapter, route } = useHostPlatformFields('adapter', 'route');
+  const { adapter, route } = useHostPlatformSelector(({ adapter, route }) => ({ adapter, route }), 'shallow');
   const { client, gen } = useQueryEngine();
   const instance = useId();
   const requestRoute = screenReadRoute(route);
@@ -356,7 +356,7 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
 function useMenuRequestInputs() {
-  const fields = useHostPlatformFields('adapter', 'global', 'route', 'scope', 'session', 'queryPolicy', 'savedViewStore');
+  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore }), 'shallow');
   const presetKey = fields.route?.menu.conditionPreset?.key;
   const preset = useHostPlatformSelector(platform => presetKey === undefined ? null : platform.pageParam(presetKey));
   return useMemo(() => ({

@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
 import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
-import { createScreenModule, isImplementedMenu, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformFields, useHostPlatformSelector, useShareArrival } from '@ap/kernel/host';
+import { createScreenModule, isImplementedMenu, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformSelector, useShareArrival, type HostPlatform } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import { menuPermissions, type Permission } from '@ap/contracts';
@@ -60,7 +60,7 @@ export function ScreenOutlet(): React.JSX.Element | null {
 }
 
 const ScreenOutletBody = memo(function ScreenOutletBody() {
-  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode } = useHostPlatformFields('route', 'platformScreen', 'contractError', 'can', 'session', 'metricInit', 'currentSpace', 'slots', 'screenMode');
+  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode } = useHostPlatformSelector(({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode }) => ({ route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode }), 'shallow');
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -107,7 +107,7 @@ function UnmatchedAddress() {
   return <KernelMessage heading={t('notFoundTitle')} icon={<FileQuestion className="size-4" aria-hidden />} title={t('notFound')} body={<span className="t-mono">{url}</span>} extra={<OpenPaletteButton />} />;
 }
 
-type MetricBlock = Extract<ReturnType<typeof useHostPlatformFields<'metricInit'>>['metricInit'], { phase: 'blocked' }>;
+type MetricBlock = Extract<HostPlatform['metricInit'], { phase: 'blocked' }>;
 
 function BlockedMetric({ reason }: { reason: MetricBlock['reason'] }) {
   const { global: { metricId: id }, setGlobal } = useHostPlatform();
@@ -144,7 +144,7 @@ const AdmittedScreen = memo(function AdmittedScreen({ instanceKey, entry, params
 });
 
 function ScreenBodyBoundary({ body, instanceKey }: { body: ReactNode; instanceKey: string }) {
-  const { url, reportError } = useHostPlatformFields('url', 'reportError');
+  const { url, reportError } = useHostPlatformSelector(({ url, reportError }) => ({ url, reportError }), 'shallow');
   return <RouteErrorBoundary body onError={reportError} resetKey={instanceKey + url}>{body}</RouteErrorBoundary>;
 }
 
@@ -165,7 +165,7 @@ function ManagedScreen({ module, params, waitsForBar }: {
 
 function ShareArrivalScreen() {
   const arrival = useShareArrival();
-  const { navigate } = useHostPlatformFields('navigate');
+  const navigate = useHostPlatformSelector(platform => platform.navigate);
   const fallbackHref = arrival.kind === 'unavailable' ? arrival.fallbackHref : undefined;
   const home = useHomeHref();
   const { t } = useI18n();
@@ -190,7 +190,7 @@ function ShareArrivalScreen() {
 
 /** No menu chrome or Scope/query slots: these screens can have no route or no permission to mount menu content. */
 function KernelStatePage({ title, children }: { title: string; children: React.ReactNode }) {
-  const { screenMode } = useHostPlatformFields('screenMode');
+  const screenMode = useHostPlatformSelector(platform => platform.screenMode);
   const heading = useRef<HTMLHeadingElement>(null);
   // Explicit arrival only, including delayed dialog release; the board owns a pane's heading and automatic arrival focus (ADR-0049).
   useArrivalFocus(() => heading.current?.focus({ preventScroll: true }), { enabled: screenMode !== 'pane' });
@@ -209,7 +209,7 @@ function KernelMessage({ heading, icon, title, body, tone, extra }: { heading?: 
 /** `메뉴 검색 (⌘K)`: the way out of an address nothing answers to; it opens the same palette the rail and the shortcut open. */
 function OpenPaletteButton() {
   const { t } = useI18n();
-  const { setPaletteOpen } = useHostPlatformFields('setPaletteOpen');
+  const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   return <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}>{t('paletteName')} ({shortcutLabel('K')})</Button>;
 }
 
@@ -222,7 +222,7 @@ function MenuUnavailable() {
 }
 
 function MenuPermissionBlocked({ permission, heading }: { permission: Permission; heading: string }) {
-  const { slots } = useHostPlatformFields('slots');
+  const slots = useHostPlatformSelector(platform => platform.slots);
   const Pending = slots.accessRequest?.Pending;
   const fallback = <MenuPermissionCard heading={heading} state={{ pending: null, statusHref: null }} />;
   if (!Pending) return fallback;
@@ -265,7 +265,7 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
 }
 
 function ContractErrorView() {
-  const { contractError, resetContext, url } = useHostPlatformFields('contractError', 'resetContext', 'url');
+  const { contractError, resetContext, url } = useHostPlatformSelector(({ contractError, resetContext, url }) => ({ contractError, resetContext, url }), 'shallow');
   const { t, lang } = useI18n();
   if (contractError === null) throw new Error('ContractErrorView is shown only while a contract error is set');
   return <KernelStatePage title={t('contractError')}><StateMessage tone="danger" icon={<Link2Off className="size-4" aria-hidden />} title={t('contractError')}

@@ -9,10 +9,10 @@ import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayConte
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
-import { useHostPlatformFields, useHostPlatformSelector, useHostPlatformSelectorOptional, useMainMetadata, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
+import { useHostPlatformSelector, useHostPlatformSelectorOptional, useMainScreenMetadata, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
-function useMerged(enabled = true): HostPlatform | null {
-  return useWholePlatform(enabled, enabled ? use(LentPanelPlatformContext) : null);
+function useMerged(): HostPlatform | null {
+  return useWholePlatform(use(LentPanelPlatformContext));
 }
 
 /** The rendering generation and lent-panel status for the write-attempt hook. */
@@ -86,10 +86,8 @@ export function usePlatform(): MenuPlatform {
 }
 
 /** Provider value, or null where there is no provider. Always a hook call — never try/catch. */
-export function usePlatformOptional(): MenuPlatform | null;
-export function usePlatformOptional<K extends keyof MenuPlatform>(field: K): Pick<MenuPlatform, K> | null;
-export function usePlatformOptional(field?: keyof MenuPlatform) {
-  return useOptionalField(field);
+export function usePlatformOptional(): MenuPlatform | null {
+  return useMerged();
 }
 
 /** The full platform value for the shell, the platform components and the app (`@ap/kernel/host`, ADR-0076). Menus use `usePlatform()`. */
@@ -100,17 +98,8 @@ export function useHostPlatform(): HostPlatform {
 }
 
 /** `useHostPlatform()`, or null where there is no provider. Always a hook call — never try/catch. */
-export function useHostPlatformOptional(): HostPlatform | null;
-export function useHostPlatformOptional<K extends keyof HostPlatform>(field: K): Pick<HostPlatform, K> | null;
-export function useHostPlatformOptional(field?: keyof HostPlatform) {
-  return useOptionalField(field);
-}
-
-function useOptionalField(field: keyof HostPlatform | undefined) {
-  const whole = useMerged(field === undefined);
-  const selected = useHostPlatformSelectorOptional(snapshot => field === undefined ? null : { [field]: snapshot[field] },
-    (a, b) => field === undefined || a === b || (a !== null && b !== null && Object.is(a[field], b[field])));
-  return field === undefined ? whole : selected;
+export function useHostPlatformOptional(): HostPlatform | null {
+  return useMerged();
 }
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
@@ -169,7 +158,7 @@ function useLinkEquipmentSelectionChange({ global: { selection }, registry, canO
 
 /** Host actions that navigate through the same Kernel address boundary as PlatformLink. */
 export function useLinkEquipmentSelectionNotice() {
-  const compare = useLinkEquipmentSelectionChange(useHostPlatformFields('global', 'registry', 'canOpen', 'scope'));
+  const compare = useLinkEquipmentSelectionChange(useHostPlatformSelector(({ global, registry, canOpen, scope }) => ({ global, registry, canOpen, scope }), 'shallow'));
   const { t } = useI18n();
   return (href: string) => {
     const change = compare(href);
@@ -232,6 +221,6 @@ export function useLeaveRequest(): LeaveRequest | null {
   const guard = useContext(AppContext)?.internal.guard;
   const lent = useContext(LentPanelPlatformContext) !== null;
   if (!guard) throw new Error('useLeaveRequest outside PlatformProvider');
-  const request = useMainMetadata(main => main?.leave.request) ?? null;
+  const request = useMainScreenMetadata(main => main?.leave.request) ?? null;
   return lent ? null : request;
 }

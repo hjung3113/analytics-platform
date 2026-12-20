@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, MapPin, RotateCw, ShieldAlert } from 'lucide-react';
 import { useI18n, useMessages, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
 import { useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
-import { useHostPlatformFields } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
@@ -19,7 +19,7 @@ function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
  */
 export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) {
   const bar = layout === 'bar';
-  const { global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector } = useHostPlatformFields('global', 'setGlobal', 'scope', 'retryScope', 'session', 'url', 'navigate', 'scopeSelector');
+  const { global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector } = useHostPlatformSelector(({ global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector }) => ({ global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector }), 'shallow');
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const accessRequest = useScopeAccessRequest();

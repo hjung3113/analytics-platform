@@ -1,7 +1,7 @@
 import { useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
 import { incompleteMetricPair, parseQuery, type MenuView } from '@ap/contracts';
 import { AppContext, type UsageNavTrail } from '../platform/contexts';
-import { useMainMetadata } from '../platform/subscriptions';
+import { useMainScreenMetadata } from '../platform/subscriptions';
 import { useHostPlatform } from '../platform/hooks';
 import { compareEquipmentSelection } from '../platform/equipment-selection-notice';
 import { classifyMetricInit } from '../registry/metric-init';
@@ -181,8 +181,8 @@ export function useMyMenus(): {
   selectionRequest?: Pick<MyMenuPick, 'take' | 'focusOrigin' | 'focusOriginAfterDialog'>;
 } {
   const changes = useContext(AppContext)?.internal.savedViewChanges;
-  const navigation = useMainMetadata(main => main?.myMenus.open);
-  const selection = useMainMetadata(main => main?.myMenus.pick);
+  const navigation = useMainScreenMetadata(main => main?.myMenus.open);
+  const selection = useMainScreenMetadata(main => main?.myMenus.pick);
   const revision = useSyncExternalStore(changes?.subscribe ?? noSubscribe, changes?.snapshot ?? zero, zero);
   return { revision, open: navigation ?? undefined, selectionRequest: selection?.kind === 'current' ? selection : undefined };
 }

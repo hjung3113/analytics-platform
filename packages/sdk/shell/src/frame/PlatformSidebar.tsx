@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
-import { useHostPlatformFields } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { NavItem, SIDEBAR_ID } from './AppSidebar';
 import { usePlatformMenu } from './platformMenu';
 import { SidebarHierarchy, SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
@@ -13,7 +13,7 @@ import { MenuUnread } from './unread';
  * and `[` key as the business sidebar (#2727); no Scope selector, favorites, recent or feature block.
  */
 export const PlatformSidebar = memo(function PlatformSidebar({ onToggle }: { onToggle: () => void }) {
-  const { canOpen } = useHostPlatformFields('canOpen');
+  const canOpen = useHostPlatformSelector(platform => platform.canOpen);
   const { t, tx } = useI18n();
   const { sections, labelOf } = usePlatformMenu();
   const hasHierarchy = sections.some(({ items }) => items.some(menu => menu.navTree && canOpen(menu.id)));

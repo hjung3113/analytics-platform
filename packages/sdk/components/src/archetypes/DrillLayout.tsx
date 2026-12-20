@@ -1,7 +1,7 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
-import { useHostPlatformFields, useHostPlatformSelector } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -241,7 +241,7 @@ export function DrillLayout(props: DrillLayoutProps) {
 
 /** Shared origin, display trail and navigation behavior for return controls (06 §22). Internal to this package. */
 export function useReturnNavigation({ announceReverted = true }: { announceReverted?: boolean } = {}): { origin: ReturnOrigin; displayTrail: string; onNavigate: () => void } {
-  const { pageNavigation, toast } = useHostPlatformFields('pageNavigation', 'toast');
+  const { pageNavigation, toast } = useHostPlatformSelector(({ pageNavigation, toast }) => ({ pageNavigation, toast }), 'shallow');
   const { tx, t } = useI18n();
   const origin = useHostPlatformSelector(platform => platform.returnOrigin(), (a, b) => JSON.stringify(a) === JSON.stringify(b));
   const showTrail = !origin.accepted || origin.recorded;

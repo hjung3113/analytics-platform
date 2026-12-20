@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SavedViewListItem } from '@ap/contracts';
 import { useQueryEngine } from '../platform/platform';
-import { useHostPlatformFields } from '../platform/subscriptions';
+import { useHostPlatformSelector } from '../platform/subscriptions';
 import { customGroupItemId } from './expand-custom-groups';
 import { customGroupListQueryKey, customGroupListQueryOptions, type GroupListResult } from './custom-group-list-cache';
 
@@ -15,7 +15,7 @@ const EMPTY_ITEMS: readonly SavedViewListItem[] = [];
 
 /** Host observer of the same saved-group request awaited by menu expansion. */
 export function useCustomGroupList(scopeId: string | null, enabled: boolean): CustomGroupList {
-  const { savedViewStore: store, session, scope } = useHostPlatformFields('savedViewStore', 'session', 'scope');
+  const { savedViewStore: store, session, scope } = useHostPlatformSelector(({ savedViewStore, session, scope }) => ({ savedViewStore, session, scope }), 'shallow');
   const { client, gen } = useQueryEngine();
   const userId = session.user.id;
   const requested = enabled && !!store && !!scopeId;

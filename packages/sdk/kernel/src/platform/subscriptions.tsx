@@ -135,9 +135,9 @@ export function usePanePresent() {
   return use(PaneStore) !== null;
 }
 
-export function useWholePlatform(enabled: boolean, fallbackLent: HostPlatform | null) {
-  const lent = enabled ? use(LentStore) : null;
-  const source = lent ?? (enabled && !fallbackLent ? useSource(true) : null);
+export function useWholePlatform(fallbackLent: HostPlatform | null) {
+  const lent = use(LentStore);
+  const source = lent ?? (fallbackLent ? null : useSource(true));
   const store = source?.store;
   const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.get ?? noSnapshot);
   return snapshot?.platform ?? fallbackLent;
@@ -173,16 +173,23 @@ export function usePlatformSelector<T>(selector: (snapshot: MenuPlatform) => T, 
   return useHostPlatformSelector(selector, equal);
 }
 
+function shallowSelection(a: unknown, b: unknown) {
+  return Object.is(a, b) || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && shallowEqual(a, b));
+}
+
 /** Host counterpart to usePlatformSelector. */
-export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T {
-  const selection = useSelected(snapshot => selector(snapshot.platform), equal);
+export function useHostPlatformSelector<T extends object>(selector: (snapshot: HostPlatform) => T, equal: 'shallow'): T;
+export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal?: (a: T, b: T) => boolean): T;
+export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal: ((a: T, b: T) => boolean) | 'shallow' = Object.is): T {
+  const selection = useSelected(snapshot => selector(snapshot.platform), equal === 'shallow' ? shallowSelection : equal);
   if (!selection) throw new Error('usePlatformSelector outside PlatformProvider');
   return selection.value;
 }
 
 /** Select from the platform when the component can also be used outside the platform. */
 export function useHostPlatformSelectorOptional<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T | null {
-  return useSelected(snapshot => selector(snapshot.platform), equal)?.value ?? null;
+  const selection = useSelected(snapshot => selector(snapshot.platform), equal);
+  return selection ? selection.value : null;
 }
 
 /** Kernel-only metadata owned by the receiving screen, including when a panel is lent. */
@@ -194,21 +201,16 @@ export function useMainMetadata<T>(selector: (main: MainMetadata | null) => T): 
   return useSelected(snapshot => selector(snapshot.main), Object.is, true)?.value ?? null;
 }
 
+export function useMainScreenMetadata<T>(selector: (main: MainMetadata | null) => T): T | null {
+  return useStoreSelection(use(MainStore)?.store, snapshot => selector(snapshot.main), Object.is)?.value ?? null;
+}
+
 export function useMainBound(): MainBound | null {
   const source = use(MainStore)?.store;
   return useStoreSelection(source, snapshot => {
     const { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref } = snapshot.platform;
     return { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref };
   }, shallowEqual)?.value ?? null;
-}
-
-/** Subscribe to the listed host fields, comparing each field by identity. */
-export function useHostPlatformFields<K extends keyof HostPlatform>(...keys: K[]): Pick<HostPlatform, K> {
-  return useHostPlatformSelector(snapshot => {
-    const fields = {} as Pick<HostPlatform, K>;
-    for (const key of keys) fields[key] = snapshot[key];
-    return fields;
-  }, shallowEqual);
 }
 
 /** Read the first value of a page key from the nearest screen. */

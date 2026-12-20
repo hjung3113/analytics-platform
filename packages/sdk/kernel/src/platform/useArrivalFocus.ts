@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { PageFocus } from '../context/pageNavigation';
-import { useHostPlatformFields } from './subscriptions';
+import { useHostPlatformSelector } from './subscriptions';
 
 export interface ArrivalFocusOptions {
   /** `false` takes no arrival (a hidden or windowed screen, a board pane whose board owns the focus). Default `true`. */
@@ -16,7 +16,7 @@ export interface ArrivalFocusOptions {
  * inherits it. `arrive` decides the target; the latest one runs.
  */
 export function useArrivalFocus(arrive: (request: PageFocus) => void, { enabled = true, rereadKey }: ArrivalFocusOptions = {}): void {
-  const { pageNavigation, pathname } = useHostPlatformFields('pageNavigation', 'pathname');
+  const { pageNavigation, pathname } = useHostPlatformSelector(({ pageNavigation, pathname }) => ({ pageNavigation, pathname }), 'shallow');
   // One owner per screen instance (the ref keeps the first symbol for the instance's whole life).
   const owner = useRef(Symbol('arrival focus')).current;
   const latest = useRef(arrive);

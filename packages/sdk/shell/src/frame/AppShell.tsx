@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformFields, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -44,7 +44,7 @@ function bindMainScrollReset(main: HTMLElement | null) {
 
 /** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
-  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformFields('detailExpanded', 'setDetailExpanded', 'platformScreen');
+  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformSelector(({ detailExpanded, setDetailExpanded, platformScreen }) => ({ detailExpanded, setDetailExpanded, platformScreen }), 'shallow');
   const inBoard = platformScreen === 'board';
   return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><DocumentTitle productName={productName} /><ShellLayout>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
@@ -58,7 +58,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen } = useHostPlatformFields('registry', 'sidebarSpace', 'platformScreen', 'slots', 'isCurrentGeneration', 'session', 'canOpen');
+  const { registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
   const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
@@ -287,7 +287,7 @@ function focusToastMain() {
 }
 
 const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
-  const { dismissToast, holdToast } = useHostPlatformFields('dismissToast', 'holdToast');
+  const { dismissToast, holdToast } = useHostPlatformSelector(({ dismissToast, holdToast }) => ({ dismissToast, holdToast }), 'shallow');
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const { id, action } = tst;

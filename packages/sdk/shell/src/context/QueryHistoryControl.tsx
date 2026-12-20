@@ -1,7 +1,7 @@
 import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { GlobalContext, Pair } from '@ap/contracts';
 import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { drillHistorySummary, useHostPlatformFields, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
+import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
 import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
 import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
@@ -14,7 +14,7 @@ function getRestoreButtons(list: HTMLDivElement | null) {
 }
 
 export function QueryHistoryControl() {
-  const { session, revision, paneId, pathname, global, queryHistoryStore } = useHostPlatformFields('session', 'revision', 'paneId', 'pathname', 'global', 'queryHistoryStore');
+  const { session, revision, paneId, pathname, global, queryHistoryStore } = useHostPlatformSelector(({ session, revision, paneId, pathname, global, queryHistoryStore }) => ({ session, revision, paneId, pathname, global, queryHistoryStore }), 'shallow');
   const [identity, setIdentity] = useState({ session, revision, queryHistoryStore, generation: 0 });
   if (identity.session !== session || identity.revision !== revision || identity.queryHistoryStore !== queryHistoryStore) setIdentity({ session, revision, queryHistoryStore, generation: identity.generation + 1 });
   return <HistorySession key={JSON.stringify([identity.generation, paneId, pathname, global.scopeId])} />;
@@ -24,7 +24,7 @@ function HistorySession() {
   const { dirty } = useQueryDraft();
   const { lang, t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { route, equipmentAxes, queryPolicy } = useHostPlatformFields('route', 'equipmentAxes', 'queryPolicy');
+  const { route, equipmentAxes, queryPolicy } = useHostPlatformSelector(({ route, equipmentAxes, queryPolicy }) => ({ route, equipmentAxes, queryPolicy }), 'shallow');
   const extension = useQueryBarExtension();
   // A history row names the page values that candidate restores: the declared drill steps when the menu opts in, then the menu's own items.
   const historySummary = (global: GlobalContext, page: readonly Pair[]) => {

@@ -17,7 +17,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useArrivalFocus, useHostPlatformFields, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
+import { useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -61,7 +61,7 @@ function HeaderOverflow({ actions }: { actions: ReactNode }) {
   const group = m('pageOtherActions');
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<((control: HeaderOverflowDialogControl) => ReactNode) | null>(null);
-  const { location } = useHostPlatformFields('location');
+  const location = useHostPlatformSelector(platform => platform.location);
   const openingPath = useRef<string | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -157,7 +157,7 @@ export type PlatformPageProps = {
 
 /** §8 Shell Slots. Pages never insert global UI outside these slots. */
 export function PlatformPage(props: PlatformPageProps) {
-  const { route } = useHostPlatformFields('route');
+  const route = useHostPlatformSelector(platform => platform.route);
   const declaration = route?.menu.pageConditions;
   return <NextAnalysisBridge>
     {declaration ? <DeclaredPageConditions declaration={declaration} options={props.pageConditionOptions} extension={props.queryBarExtension}>
@@ -177,7 +177,7 @@ function samePageMetadata<T>(a: T, b: T): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function requirePageRoute(route: ReturnType<typeof useHostPlatformFields<'route'>>['route']) {
+function requirePageRoute(route: ReturnType<typeof useHostPlatformSelector<'route'>>['route']) {
   if (!route) throw new TypeError('PlatformPage requires an active menu route');
   return route;
 }
@@ -191,7 +191,7 @@ function PageArrivalFocus({ onArrival }: { onArrival: Parameters<typeof useArriv
 function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
-  const { global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector } = useHostPlatformFields('global', 'equipmentAxes', 'route', 'favorites', 'toggleFavorite', 'scope', 'retryScope', 'setGlobal', 'lastScope', 'registry', 'slots', 'currentSpace', 'screenMode', 'arrivalNotice', 'canOpen', 'scopeSelector');
+  const { global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector } = useHostPlatformSelector(({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }) => ({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }), 'shallow');
   const detailFullscreen = useContext(DetailPanelFullscreenContext);
   const covered = detailFullscreen?.expanded === true;
   const [heldStatusHost, setHeldStatusHost] = useState<HTMLDivElement | null>(null);
@@ -668,7 +668,7 @@ function fitTitleFloor(heading: HTMLHeadingElement) {
 
 /** The screen standing in for a page whose Scope is not usable: one branch per `scope.status` (everything but `valid`; `forbidden` is the default branch and carries the request entry, place (c)). */
 function ScopeGate({ root, selectorAvailable }: { root: React.RefObject<HTMLDivElement | null>; selectorAvailable: boolean }) {
-  const { scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace } = useHostPlatformFields('scope', 'retryScope', 'setGlobal', 'lastScope', 'scopeSelector', 'registry', 'resolveLink', 'sidebarSpace');
+  const { scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace } = useHostPlatformSelector(({ scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace }) => ({ scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace }), 'shallow');
   const accessRequest = useScopeAccessRequest();
   const { t, lang } = useI18n();
   switch (scope.status) {

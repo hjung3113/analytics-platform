@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatNumber, type ApiResponse, type Trust } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
-import { useHostPlatformFields } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { displayFileName, downloadBlob, fileStamp, safeFileName } from './download';
 import { EXPORT_REFUSAL, exportRefusal, provisionalSuffix } from './tableMessages';
@@ -57,7 +57,7 @@ export type WorkbookExport = {
 export function useWorkbookExport(): WorkbookExport {
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const { route, toast } = useHostPlatformFields('route', 'toast');
+  const { route, toast } = useHostPlatformSelector(({ route, toast }) => ({ route, toast }), 'shallow');
   const canExport = !!route?.menu.features.export;
   const menuId = route?.menu.id;
   const [exporting, setExporting] = useState(false);
