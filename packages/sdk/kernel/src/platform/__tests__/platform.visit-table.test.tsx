@@ -13,7 +13,9 @@ import { createRegistry } from '../../registry/registry';
 import { SavedViewPreview } from '../../saved-view/SavedViewPreview';
 import { noContext, testAdapter, testMenu, testSavedView, testScreen, testSession, testSpace } from '../../testing';
 import { LentPanelOutputsContext, type LentPanelOutputs } from '../contexts';
+import { useLeaveRequest } from '../hooks';
 import { PaneScreenProvider, PlatformProvider, useHostPlatform, type HostPlatform, type PaneScreen } from '../platform';
+import { assertTableComplete, captureWorldSnapshot } from './visit-table';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BASE_FILE = resolve(__dirname, 'visit-table.base.json');
@@ -113,6 +115,21 @@ const registry = createRegistry({
       requiresScope: true, query: { mode: 'live' }, features: boardFeatures,
       context: { ...noContext, time: 'apply', roomNames: 'apply' },
       pageKeys: ['page'],
+    }),
+    testMenu({
+      id: 'items', group: gA, path: '/items', primary: false, permission: 'platform:view',
+      requiresScope: false, query: { mode: 'live' }, features: boardFeatures,
+      context: noContext,
+      pageKeys: ['q', 'filter'],
+      repeatedPageKeys: ['filter'],
+      hiddenPageKeys: ['filter'],
+    }),
+    testMenu({
+      id: 'detail', group: gA, path: '/detail', primary: false, permission: 'platform:view',
+      requiresScope: false, query: { mode: 'live' }, features: boardFeatures,
+      context: noContext,
+      pageKeys: ['returnTo'],
+      navHidden: true,
     }),
     testMenu({
       id: 'visit-lent-source', group: gA, path: '/visit-lent-source', primary: false, permission: 'platform:view',
@@ -1217,6 +1234,322 @@ describe.skipIf(RECORDING)('visit table — identity, nested pane, nested previe
     await act(async () => { await flushMicrotasks(); });
     expect(calls.length).toBe(countBefore);
     expect(ctx.getPane().scope.status).toBe('valid');
+  });
+});
+
+describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
+  it('checks the shared Thing × Boundary table is complete with no todo cells', () => {
+    assertTableComplete();
+  });
+
+  it('R3-1: drops a pane staged Scope proposal on a same-session revision notice', async () => {
+    let paneHost!: HostPlatform;
+    const sent: PaneScreen[] = [];
+    function PaneProbe() { paneHost = useHostPlatform(); return null; }
+    const owned = makeAdapter(sessionA);
+    const tree = () => (
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}>
+          <PaneScreenProvider paneId="pane-r3-1" screen={PANE_START} onChange={next => sent.push(next)} onLeave={() => {}}>
+            <PaneProbe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    window.history.replaceState(null, '', START);
+    render(tree());
+    await act(async () => { await flushMicrotasks(); });
+
+    // Parent ignores the proposal to scope-b.
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); });
+    expect(sent.at(-1)?.query).toContain('scopeId=scope-b');
+
+    // Same-session revision notice bumps generation without changing paneId, url, or visit continuity.
+    act(() => { owned.bump(sessionA); });
+    await act(async () => { await flushMicrotasks(); });
+
+    // Fresh writer must compose on accepted scope-a, not staged scope-b.
+    act(() => { paneHost.setPage({ page: '2' }); });
+    expect(sent.at(-1)?.query).toContain('scopeId=scope-a');
+    expect(sent.at(-1)?.query).toContain('page=2');
+  });
+
+  it('R3-1b: useControlledEntry drops a staged preview write base on generation change', async () => {
+    const { useControlledEntry } = await import('../visit');
+    type Entry = ReturnType<typeof useControlledEntry>;
+    const gen1 = () => true;
+    const gen2 = () => true;
+    let current!: Entry;
+    function PreviewEntryProbe({ gen }: { gen: () => boolean }) {
+      current = useControlledEntry(gen, registry, null, START);
+      return null;
+    }
+    const ui = render(<PreviewEntryProbe gen={gen1} />);
+    const first = current;
+    // Simulate SavedViewPreview staging a proposal before url updates.
+    first.url = START.replace('scopeId=scope-a', 'scopeId=scope-b');
+    expect(current.url).toContain('scopeId=scope-b');
+
+    // Generation change must mint a fresh entry whose write base resets to accepted START.
+    ui.rerender(<PreviewEntryProbe gen={gen2} />);
+    expect(current).not.toBe(first);
+    expect(current.instance).toBe(first.instance);
+    expect(current.visitKey).not.toBe(first.visitKey);
+    expect(current.accepted).toBe(START);
+    expect(current.url).toBe(START);
+  });
+
+  it('R3-3: visit.isCurrentAt answers accepted address, not pane proposal, and useReadAppliedUrl is removed', async () => {
+    let paneHost!: HostPlatform;
+    function PaneProbe() { paneHost = useHostPlatform(); return null; }
+    window.history.replaceState(null, '', START);
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={makeAdapter().adapter} registry={registry}>
+          <PaneScreenProvider paneId="pane-r3-3" screen={PANE_START} onChange={() => {}} onLeave={() => {}}>
+            <PaneProbe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    const accepted = paneHost.appliedUrl;
+    const proposal = accepted.replace('page=1', 'page=2');
+    act(() => { paneHost.setPage({ page: '2' }); });
+    const visit = paneHost.visit as { isCurrent: () => boolean; isCurrentAt?: (url: string) => boolean };
+    expect(typeof visit.isCurrentAt).toBe('function');
+    expect(visit.isCurrentAt!(accepted)).toBe(true);
+    expect(visit.isCurrentAt!(proposal)).toBe(false);
+
+    const hostEntry = await import('../../host');
+    expect('useReadAppliedUrl' in hostEntry).toBe(false);
+  });
+
+  it('R3-5: drops a refused-basis notice dispatched while hidden by Activity', async () => {
+    let host!: HostPlatform;
+    let drill!: ReturnType<typeof useDrill>;
+    function Probe() {
+      host = useHostPlatform();
+      drill = useDrill();
+      return null;
+    }
+    const owned = makeAdapter();
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider adapter={owned.adapter} registry={registry}><Probe /></PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree('visible'));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSetPage = host.setPage;
+
+    await act(async () => { ui.rerender(tree('hidden')); });
+    act(() => { retainedSetPage({ step: 'a', basis: 'raw' }); });
+    await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
+
+    expect(drill.rejectedBasis).toBeNull();
+  });
+
+  it('retryScope × hidden: drops retryScope dispatched while hidden by Activity with world snapshot unchanged', async () => {
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    const seenOnReveal: string[] = [];
+    let recording = false;
+    function Probe() {
+      host = useHostPlatform();
+      useLayoutEffect(() => {
+        if (recording) seenOnReveal.push(host.scope.status);
+      });
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider adapter={owned.adapter} registry={registry}><Probe /></PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree('visible'));
+    await act(async () => { await flushMicrotasks(); });
+    expect(host.scope.status).toBe('valid');
+    const retainedRetry = host.retryScope;
+
+    await act(async () => { ui.rerender(tree('hidden')); });
+    const beforeWorld = captureWorldSnapshot();
+    act(() => { retainedRetry(); });
+    recording = true;
+    await act(async () => { ui.rerender(tree('visible')); });
+    // First layout effect on reveal runs before validateScope's useEffect; a hidden retry would mask the verdict to 'validating'.
+    expect(seenOnReveal[0]).toBe('valid');
+    expect(captureWorldSnapshot()).toEqual(beforeWorld);
+  });
+
+  it('parked-filters × session-change: session-replacing adapter leaves parked return filters unchanged', async () => {
+    window.sessionStorage.clear();
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    function Probe() { host = useHostPlatform(); return null; }
+    const tree = (adapter: PlatformAdapter) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider>
+      </I18nProvider>
+    );
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    const ui = render(tree(owned.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['old'] }); });
+    const oldNavigate = host.navigate;
+
+    ui.rerender(tree(makeAdapter(sessionB).adapter));
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['new'] }); });
+    const detailUrl = host.linkTo('detail', { returnTo: true });
+    act(() => { expect(host.navigate(detailUrl)).toBe(true); });
+    const beforeWorld = captureWorldSnapshot();
+
+    let moved = true;
+    act(() => { moved = oldNavigate(detailUrl); });
+    expect(moved).toBe(false);
+    expect(captureWorldSnapshot()).toEqual(beforeWorld);
+
+    act(() => { host.navigate(host.returnTarget()); });
+    expect(host.pageParams('filter')).toEqual(['new']);
+    window.sessionStorage.clear();
+  });
+
+  it('isCurrentAt rejects departure, hidden, session change, and same-session revision notice', async () => {
+    let host!: HostPlatform;
+    function Probe() { host = useHostPlatform(); return null; }
+    const owned = makeAdapter(sessionA);
+    const tree = (adapter: PlatformAdapter, mode: 'visible' | 'hidden' = 'visible') => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree(owned.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    const v0 = host.visit;
+    const url0 = host.appliedUrl;
+    expect(v0.isCurrentAt(url0)).toBe(true);
+
+    await act(async () => { ui.rerender(tree(owned.adapter, 'hidden')); });
+    expect(v0.isCurrentAt(url0)).toBe(false);
+    await act(async () => { ui.rerender(tree(owned.adapter, 'visible')); await flushMicrotasks(); });
+    expect(v0.isCurrentAt(url0)).toBe(true);
+
+    act(() => { owned.bump(sessionA); });
+    expect(v0.isCurrentAt(url0)).toBe(false);
+    await act(async () => { await flushMicrotasks(); });
+    const v1 = host.visit;
+    expect(v1.isCurrentAt(url0)).toBe(true);
+
+    ui.rerender(tree(makeAdapter(sessionB).adapter));
+    expect(v1.isCurrentAt(url0)).toBe(false);
+    await act(async () => { await flushMicrotasks(); });
+    const v2 = host.visit;
+    expect(v2.isCurrentAt(url0)).toBe(true);
+
+    act(() => { host.navigate(MENU_B); });
+    expect(v2.isCurrentAt(url0)).toBe(false);
+  });
+
+  it('R3-6: retired main navigate leaves parked return filters byte-identical', async () => {
+    window.sessionStorage.clear();
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    function Probe() { host = useHostPlatform(); return null; }
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><Probe /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['old'] }); });
+    const oldNavigate = host.navigate;
+
+    // Retire generation with the same session object.
+    act(() => { owned.bump(sessionA); });
+    await act(async () => { await flushMicrotasks(); });
+
+    // Current writer parks ['new'] for /mars/items?v=1&q=x.
+    act(() => { host.setPage({ filter: ['new'] }); });
+    const detailUrl = host.linkTo('detail', { returnTo: true });
+    act(() => { expect(host.navigate(detailUrl)).toBe(true); });
+    const storageBefore = captureWorldSnapshot().sessionStorage;
+
+    // Refused call on the retired writer must not touch sessionStorage.
+    let moved = true;
+    act(() => { moved = oldNavigate(detailUrl); });
+    expect(moved).toBe(false);
+    expect(captureWorldSnapshot().sessionStorage).toBe(storageBefore);
+
+    // Following the real return link must restore ['new'], not ['old'].
+    act(() => { host.navigate(host.returnTarget()); });
+    expect(host.pageParams('filter')).toEqual(['new']);
+    window.sessionStorage.clear();
+  });
+
+  it('R3-6b: leave-guarded navigate parks return filters only when proceeded, not when cancelled', async () => {
+    window.sessionStorage.clear();
+    let host!: HostPlatform;
+    let leave!: ReturnType<typeof useLeaveRequest>;
+    function Probe() {
+      host = useHostPlatform();
+      leave = useLeaveRequest();
+      return null;
+    }
+    const owned = makeAdapter(sessionA);
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    const kernelIndex = await import('../../index');
+    function GuardHost({ isDirty }: { isDirty: boolean }) {
+      kernelIndex.useUnsavedGuard(isDirty);
+      return <Probe />;
+    }
+    const tree = (isDirty: boolean) => (
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost isDirty={isDirty} /></PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(false));
+    await act(async () => { await flushMicrotasks(); });
+
+    // First trip seeds the parked slot with ['old'].
+    act(() => { host.setPage({ filter: ['old'] }); });
+    const detailUrl = host.linkTo('detail', { returnTo: true });
+    act(() => { expect(host.navigate(detailUrl)).toBe(true); });
+    act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
+    expect(host.pageParams('filter')).toEqual(['old']);
+    const slotWithOld = captureWorldSnapshot().sessionStorage;
+
+    // Now set ['new'] and arm the unsaved-edit guard.
+    act(() => { host.setPage({ filter: ['new'] }); });
+    ui.rerender(tree(true));
+    await act(async () => { await flushMicrotasks(); });
+
+    // Held then cancelled: parked slot must remain byte-identical with ['old'].
+    act(() => { expect(host.navigate(detailUrl)).toBe(false); });
+    expect(leave).not.toBeNull();
+    act(() => { leave!.cancel(); });
+    expect(captureWorldSnapshot().sessionStorage).toBe(slotWithOld);
+
+    // Held then proceeded: parked slot must now carry ['new'].
+    act(() => { expect(host.navigate(detailUrl)).toBe(false); });
+    expect(leave).not.toBeNull();
+    act(() => { leave!.confirm(); });
+    expect(currentUrl()).toContain('/mars/detail');
+    ui.rerender(tree(false));
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
+    expect(host.pageParams('filter')).toEqual(['new']);
+    window.sessionStorage.clear();
   });
 });
 

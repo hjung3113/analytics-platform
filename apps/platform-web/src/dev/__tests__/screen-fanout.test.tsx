@@ -10,7 +10,7 @@ const probe = await vi.hoisted(async () => {
 
 // Keep the real mock assembly and all its slots, with the host's existing teardown.
 let retire: (() => void) | undefined;
-let holdAuditPage: { page: number; started: () => void; releaseWait: Promise<void>; settled: (info: { page: number; aborted: boolean; outcome: string; itemCount: number }) => void } | undefined;
+let holdAuditPage: { page: number; started: () => void; releaseWait: Promise<void>; settled: (info: { page: number; aborted: boolean; outcome: string; itemCount: number; firstRowId: string | null }) => void } | undefined;
 vi.mock('#platform-assembly', async importOriginal => {
   const assembly = await importOriginal<typeof import('../mock-assembly')>();
   return {
@@ -29,11 +29,17 @@ vi.mock('#platform-assembly', async importOriginal => {
               if (!held || query.page !== held.page) return origAudit(query, signal);
               holdAuditPage = undefined;
               held.started();
-              let info = { page: query.page ?? 0, aborted: signal?.aborted ?? false, outcome: 'thrown', itemCount: 0 };
+              let info = { page: query.page ?? 0, aborted: signal?.aborted ?? false, outcome: 'thrown', itemCount: 0, firstRowId: null as string | null };
               try {
                 const response = await origAudit(query, signal);
-                info = { page: query.page ?? 0, aborted: signal?.aborted ?? false, outcome: response.outcome, itemCount: response.data?.items.length ?? 0 };
                 await held.releaseWait;
+                info = {
+                  page: query.page ?? 0,
+                  aborted: signal?.aborted ?? false,
+                  outcome: response.outcome,
+                  itemCount: response.data?.items.length ?? 0,
+                  firstRowId: response.data?.items[0]?.id ?? null,
+                };
                 return response;
               } finally {
                 held.settled(info);
@@ -109,14 +115,15 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
   const page1Grid = main().getByRole('grid').textContent ?? '';
   let markStarted!: () => void;
   let releaseAudit!: () => void;
-  let markSettled!: (info: { page: number; aborted: boolean; outcome: string; itemCount: number }) => void;
+  let markSettled!: (info: { page: number; aborted: boolean; outcome: string; itemCount: number; firstRowId: string | null }) => void;
   const auditStarted = new Promise<void>(r => { markStarted = r; });
   const auditRelease = new Promise<void>(r => { releaseAudit = r; });
-  const auditSettled = new Promise<{ page: number; aborted: boolean; outcome: string; itemCount: number }>(r => { markSettled = r; });
+  const auditSettled = new Promise<{ page: number; aborted: boolean; outcome: string; itemCount: number; firstRowId: string | null }>(r => { markSettled = r; });
   holdAuditPage = { page: 2, started: markStarted, releaseWait: auditRelease, settled: markSettled };
   await measure('table.page.next', nextPage, async () => {
     await waitFor(() => expect(window.location.href).not.toBe(auditAddress));
     await auditStarted;
+    let firstRowId: string | null = null;
     await act(async () => {
       releaseAudit();
       const observed = await auditSettled;
@@ -124,10 +131,16 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
       expect(observed.aborted).toBe(false);
       expect(observed.outcome).toBe('ok');
       expect(observed.itemCount).toBeGreaterThan(0);
+      expect(observed.firstRowId).toBeTruthy();
+      firstRowId = observed.firstRowId;
       await Promise.resolve();
       await Promise.resolve();
     });
-    await waitFor(() => expect(main().getByRole('grid').textContent ?? '').not.toBe(page1Grid));
+    await waitFor(() => {
+      const grid = main().getByRole('grid');
+      expect(grid.textContent ?? '').not.toBe(page1Grid);
+      expect(grid.querySelector(`[data-row-id="${firstRowId}"]`)).not.toBeNull();
+    });
   }, { waitSettled: false });
   await enter('/mars/cycle-time' + query);
   await main().findByRole('heading', { level: 1, name: '사이클타임 상세' });
