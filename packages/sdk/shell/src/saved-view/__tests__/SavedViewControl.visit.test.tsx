@@ -227,7 +227,7 @@ describe('visit table — shell approval review', () => {
     } else if (row === 'list-read') {
       const origList = ctx.store.listApprovalRequests.bind(ctx.store);
       vi.spyOn(ctx.store, 'listApprovalRequests').mockImplementation(async args => {
-        if (armed && args.menuId === 'home') {
+        if (armed && args.menuId === baseSupport.menuId) {
           await gate.promise;
           try { return await origList(args); } finally { settled.resolve(); }
         }
