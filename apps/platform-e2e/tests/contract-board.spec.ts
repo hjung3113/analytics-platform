@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -2015,8 +2015,7 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   }
   async function chooseMode(page: Page, name: '화면 맞춤' | '아래로 쌓기') {
     await (await modeItem(page, name)).click();
-    // The closing menu gives focus back to its button. A key pressed before that lands on the button and opens the menu again.
-    await expect(modeMenu(page)).toBeFocused();
+    await layoutMenuClosed(page);
   }
   const mainScrolls = (page: Page) => page.locator('#platform-main').evaluate(element => element.scrollHeight > element.clientHeight + 1);
   const heightOf = async (locator: Locator) => (await locator.boundingBox())!.height;
