@@ -37,22 +37,39 @@ async function selectPoint(page: Page, row: string, panelId = 'current') {
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
   test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
-    await page.addInitScript(() => {
-      const heights: number[] = [];
-      Object.assign(window, { foldedBarHeights: heights });
-      const sample = () => {
-        const bar = document.querySelector('[data-query-bar]');
-        // The condition line replaces this bar when the workspace is ready; that change of form is not measured here.
-        if (bar && !bar.querySelector('[data-context-chip-lane]')) heights.push(bar.getBoundingClientRect().height);
-        requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
+    // The in-process mock has no hook that holds its replies. Hold the Scope check and the screen's reads in this test's served module,
+    // so the folded bar is measured in both Scope states however fast the screen loads.
+    await page.route('**/mock-server/src/server.ts*', async route => {
+      const response = await route.fetch();
+      let body = await response.text();
+      for (const [original, gate] of [['await sleep(defaultDelay(350), signal);', 'scope'], ['await sleep(queryDelay(o.latency, s), o.signal);', 'reads']]) {
+        expect(body.split(original)).toHaveLength(2);
+        body = body.replace(original, `${original} await window.heldReplies.${gate}.promise;`);
+      }
+      await route.fulfill({ response, body });
     });
+    await page.addInitScript(() => {
+      const gate = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
+      Object.assign(window, { heldReplies: { scope: gate(), reads: gate() } });
+    });
+    const release = (gate: 'scope' | 'reads') => page.evaluate(name =>
+      (window as unknown as { heldReplies: Record<string, { release(): void }> }).heldReplies[name].release(), gate);
+    const bar = queryBar(page);
+    const height = () => bar.evaluate(element => element.getBoundingClientRect().height);
+    const checking = bar.getByText('Scope 권한을 확인하고 있습니다.', { exact: true });
+
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
+    await expect(bar.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+    await expect(checking.first()).toBeAttached();
+    const during = await height();
+
+    await release('scope');
+    await expect(checking).toHaveCount(0);
+    await expect(workspace(page)).toHaveCount(0);
+    expect(await height()).toBe(during);
+
+    await release('reads');
     await expect(workspace(page)).toBeVisible();
-    const heights = await page.evaluate(() => (window as unknown as { foldedBarHeights: number[] }).foldedBarHeights);
-    expect(heights.length).toBeGreaterThan(0);
-    expect([...new Set(heights)]).toHaveLength(1);
   });
 
   test('HW Time 단계 패널: 맞춤으로 시작하고 첫 줄 패널 안이 넘치지 않는다', async ({ page }) => {
