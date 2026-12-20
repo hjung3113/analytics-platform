@@ -11,7 +11,9 @@ import { PanelWorkspace } from '../PanelWorkspace';
 import { writeRawBaseRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage } from '../state/storage';
 import * as storeModule from '../state/store';
+import { applyCommand } from '../state/commands';
 import { holdWorkspace, readWorkspaceRecord } from '../state/store';
+import type { Ctx, WorkspaceState } from '../state/types';
 import { allPanels, fit, presets } from './test-support';
 import { editedFit, sizeScopedPanes } from './scope-concurrent/test-support';
 import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
@@ -1719,4 +1721,420 @@ it('H10: last release flushes pending bytes and leaves zero pending timers', asy
     view.unmount();
     restoreSize();
   }
+});
+
+it('High 1: stale Delete followed by a tab activation in the same batch keeps the deleted panel absent', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'high-1-stale-delete-followup-activation';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const customSplit: WorkspaceState = {
+    version: 2,
+    preset: 'base',
+    layout: {
+      mode: 'fit',
+      root: {
+        type: 'branch',
+        dir: 'row',
+        sizes: [500_000, 500_000],
+        children: [
+          { type: 'group', panels: ['a', 'b'], active: 'a' },
+          { type: 'group', panels: ['c'], active: 'c' },
+        ],
+      },
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', customSplit]]);
+
+  let onAfterDelete: (() => void) | undefined;
+  function Harness() {
+    const [bIds, setBIds] = useState(['a', 'b', 'c']);
+    const panelsFor = (ids: string[], onRemove?: () => void) => allPanels
+      .filter(p => ids.includes(p.id))
+      .map(p => (p.id === 'c' && onRemove ? { ...p, onRemove } : p));
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <PanelWorkspace
+            panels={panelsFor(['a', 'b', 'c'])}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'A workspace', en: 'A workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsFor(bIds, () => {
+              // 3. Follow-up activation in Pane B before it reopens (same synchronous turn).
+              onAfterDelete?.();
+              setBIds(current => current.filter(id => id !== 'c'));
+            })}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+
+    const tabBA = paneA.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    const tabBB = paneB.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    onAfterDelete = () => {
+      expect(tabBB.isConnected).toBe(true);
+      tabBB.focus();
+      tabBB.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    };
+    await userEvent.click(within(paneB).getByRole('button', { name: 'c 동작' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: '삭제' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      // 1. Pane A activates B (makes Pane B stale).
+      tabBA.focus();
+      tabBA.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      // 2. Stale Pane B deletes C (and step 3 runs synchronously inside onRemove before reopen).
+      deleteItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    // Last release flushes the final saved bytes.
+    view.unmount();
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedRecord = JSON.parse(saved.find(([id]) => id === 'S')![1]) as {
+      layout: unknown;
+      panels?: Record<string, unknown>;
+    };
+    const serialized = JSON.stringify(savedRecord.layout);
+    expect(serialized).not.toContain('"c"');
+    expect(serialized).toContain('"active":"b"');
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('after stale Delete, a follow-up activation from the deleting body is ordinary and keeps the deleted panel absent', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'stale-delete-followup-ordinary-activation';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const customSplit: WorkspaceState = {
+    version: 2,
+    preset: 'base',
+    layout: {
+      mode: 'fit',
+      root: {
+        type: 'branch',
+        dir: 'row',
+        sizes: [500_000, 500_000],
+        children: [
+          { type: 'group', panels: ['a', 'b'], active: 'a' },
+          { type: 'group', panels: ['c'], active: 'c' },
+        ],
+      },
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', customSplit]]);
+
+  let onAfterDelete: (() => void) | undefined;
+  function Harness() {
+    const [bIds, setBIds] = useState(['a', 'b', 'c']);
+    const panelsFor = (ids: string[], onRemove?: () => void) => allPanels
+      .filter(p => ids.includes(p.id))
+      .map(p => (p.id === 'c' && onRemove ? { ...p, onRemove } : p));
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <PanelWorkspace
+            panels={panelsFor(['a', 'b', 'c'])}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'A workspace', en: 'A workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsFor(bIds, () => {
+              onAfterDelete?.();
+              setBIds(current => current.filter(id => id !== 'c'));
+            })}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+
+    const tabBA = paneA.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    const tabAB = paneB.querySelector<HTMLElement>('[data-tab-panel-id="a"]')!;
+    onAfterDelete = () => {
+      // Activate A in Pane B synchronously before reopen: must be accepted as ordinary on the adopted post-delete state.
+      tabAB.focus();
+      tabAB.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    };
+    await userEvent.click(within(paneB).getByRole('button', { name: 'c 동작' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: '삭제' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      tabBA.focus();
+      tabBA.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      deleteItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    view.unmount();
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedRecord = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { layout: unknown };
+    const serialized = JSON.stringify(savedRecord.layout);
+    expect(serialized).not.toContain('"c"');
+    expect(serialized).toContain('"active":"a"');
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('Medium 2 (narrower delete): stale Delete from a narrower pane keeps undeclared panel hidden intent', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'medium-2-narrower-pane-delete-keeps-d';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsABCD = [
+    ...allPanels,
+    { id: 'd', title: { ko: 'd', en: 'd' }, render: () => <input aria-label="d" /> },
+  ];
+  const initialRecord: WorkspaceState = {
+    version: 2,
+    preset: 'base',
+    layout: {
+      mode: 'fit',
+      root: {
+        type: 'branch',
+        dir: 'row',
+        sizes: [500_000, 500_000],
+        children: [
+          { type: 'group', panels: ['a', 'b'], active: 'a' },
+          { type: 'group', panels: ['c'], active: 'c' },
+        ],
+      },
+    },
+    panels: {
+      d: { place: { at: 'hidden' } },
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', initialRecord]]);
+
+  function Harness() {
+    const [bIds, setBIds] = useState(['a', 'b', 'c']);
+    const panelsFor = (ids: string[], onRemove?: () => void) => panelsABCD
+      .filter(p => ids.includes(p.id))
+      .map(p => (p.id === 'c' && onRemove ? { ...p, onRemove } : p));
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <PanelWorkspace
+            panels={panelsFor(['a', 'b', 'c', 'd'])}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'A workspace', en: 'A workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsFor(bIds, () => setBIds(current => current.filter(id => id !== 'c')))}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+
+    const tabBA = paneA.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    await userEvent.click(within(paneB).getByRole('button', { name: 'c 동작' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: '삭제' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      tabBA.focus();
+      fireEvent.keyDown(tabBA, { key: 'Enter' });
+      fireEvent.click(deleteItem);
+    });
+    act(() => vi.advanceTimersByTime(300));
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedRecord = JSON.parse(saved.find(([id]) => id === 'S')![1]) as {
+      layout: unknown;
+      panels?: Record<string, unknown>;
+    };
+    const serialized = JSON.stringify(savedRecord.layout);
+    expect(serialized).not.toContain('"c"');
+    expect(serialized).toContain('"active":"b"');
+    expect(savedRecord.panels?.d).toEqual({ place: { at: 'hidden' } });
+
+    // Reopening under Pane A's declaration must keep D hidden.
+    view.unmount();
+    vi.useRealTimers();
+    const reopened = render(
+      <Providers>
+        <section aria-label="Reopened-A">
+          <PanelWorkspace
+            panels={panelsABCD}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'Reopened A', en: 'Reopened A' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>,
+    );
+    try {
+      const region = screen.getByRole('region', { name: 'Reopened-A' });
+      await within(region).findByRole('tab', { name: 'a' });
+      expect(within(region).queryByRole('tab', { name: 'd' })).toBeNull();
+    } finally {
+      reopened.unmount();
+    }
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('pagehide drains multiple pending scopes in edit order', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'pagehide-edit-order';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  // Mount scope A before scope B.
+  const view = render(
+    <Providers>
+      <section aria-label="Scope-A">
+        <PanelWorkspace
+          panels={allPanels.slice(0, 2)}
+          presets={presets}
+          initialPreset="base"
+          initialMode="fit"
+          label={{ ko: 'Scope A', en: 'Scope A' }}
+          persistKey={persistKey}
+          persistenceScope="A"
+        />
+      </section>
+      <section aria-label="Scope-B">
+        <PanelWorkspace
+          panels={allPanels.slice(0, 2)}
+          presets={presets}
+          initialPreset="base"
+          initialMode="fit"
+          label={{ ko: 'Scope B', en: 'Scope B' }}
+          persistKey={persistKey}
+          persistenceScope="B"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const scopeA = screen.getByRole('region', { name: 'Scope-A' });
+    const scopeB = screen.getByRole('region', { name: 'Scope-B' });
+    await within(scopeB).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Edit B first, then A — index must put most recently edited (A) first.
+    act(() => { fireEvent.click(within(scopeB).getByRole('radio', { name: 'Edited' })); });
+    act(() => { fireEvent.click(within(scopeA).getByRole('radio', { name: 'Edited' })); });
+    act(() => { fireEvent(window, new Event('pagehide')); });
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    expect(saved.map(([id]) => id)).toEqual(['A', 'B']);
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('delete command keeps undeclared hidden intent, layout node, and placement memory', () => {
+  const ctx: Ctx = {
+    spec: {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      presets,
+      initialPreset: 'base',
+    },
+    viewport: null,
+  };
+  const state: WorkspaceState = {
+    version: 2,
+    preset: 'base',
+    layout: {
+      mode: 'fit',
+      root: {
+        type: 'branch',
+        dir: 'row',
+        sizes: [500_000, 500_000],
+        children: [
+          { type: 'group', panels: ['a', 'b', 'd'], active: 'a' },
+          { type: 'group', panels: ['c'], active: 'c' },
+        ],
+      },
+    },
+    panels: {
+      e: { place: { at: 'hidden' } },
+    },
+    memory: {
+      marked: ['c', 'e'],
+      receivers: { c: ['a'], e: ['a', 'c'] },
+      departures: [{
+        panelId: 'e',
+        outside: ['c'],
+        slot: { panels: ['e'], path: [], index: 1, remaining: { type: 'group', panels: ['a', 'b', 'd'], active: 'a' }, tab: { group: ['a', 'e'], at: 1 } },
+      }],
+    },
+  };
+  const next = applyCommand(state, { type: 'delete', panelId: 'c' }, ctx);
+  expect(JSON.stringify(next.layout)).not.toContain('"c"');
+  expect(JSON.stringify(next.layout)).toContain('"d"');
+  expect(next.panels).toEqual({ e: { place: { at: 'hidden' } } });
+  expect(next.memory?.marked).toEqual(['e']);
+  expect(next.memory?.receivers).toEqual({ e: ['a'] });
+  expect(next.memory?.departures).toHaveLength(1);
+  expect(next.memory?.departures?.[0]?.outside).toEqual([]);
 });

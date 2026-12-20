@@ -225,13 +225,41 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
   let nextOraId = 0;
   const pendingScopes = new Set<string | undefined>();
   const pendingStates = new Map<string | undefined, WorkspaceState>();
+  const pendingDeadlines = new Map<string | undefined, number>();
+  let now = 0;
   let oraDiskIdx = 0;
+  let oraTargetStorage: PanelWorkspaceStorage = oraDisks[0]!.storage;
+  let subTargetStorage: PanelWorkspaceStorage | null = null;
   let mustFlushAfterSwap = false;
+
+  const markPending = (scope: string | undefined, state: WorkspaceState) => {
+    // Re-insert so Map iteration order matches edit order (oldest first, newest last).
+    pendingScopes.delete(scope);
+    pendingScopes.add(scope);
+    pendingStates.delete(scope);
+    pendingStates.set(scope, state);
+    pendingDeadlines.set(scope, now + 300);
+  };
+  const clearPending = (scope: string | undefined) => {
+    pendingScopes.delete(scope);
+    pendingStates.delete(scope);
+    pendingDeadlines.delete(scope);
+  };
+  const clearAllPending = () => {
+    pendingScopes.clear();
+    pendingStates.clear();
+    pendingDeadlines.clear();
+  };
+  const switchOraTarget = (diskIdx: number) => {
+    oraDiskIdx = diskIdx;
+    // Use a fresh wrapper on every target identity change so the oracle's WeakMap never resurrects cleared refusals.
+    oraTargetStorage = oraDisks[diskIdx]!.freshWrapper();
+  };
 
   const scopeKeyOf = (scope: string | undefined) => scope ?? '__unscoped__';
   const subReadersOf = (scope: string | undefined) => [...subBodies.values()].filter(b => b.scope === scope);
   const oracleTargetFor = (scope: string | undefined) =>
-    scope === undefined ? oraDisks[oraDiskIdx]!.storage : scopedWorkspaceStorage(scope, oraDisks[oraDiskIdx]!.storage);
+    scope === undefined ? oraTargetStorage : scopedWorkspaceStorage(scope, oraTargetStorage);
 
   const renderTree = () => {
     const subjectEls = [...subBodies.entries()].sort(([a], [b]) => a - b).map(([id, b]) => (
@@ -252,7 +280,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
       <OracleBody
         key={`o-${ob.id}`}
         keys={keys}
-        storage={oraDisks[oraDiskIdx]!.storage}
+        storage={oraTargetStorage}
         scope={ob.scope}
         spec={SPEC}
         handleRef={ob.ref}
@@ -302,6 +330,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
     // Seed body 0 so single and readers start active.
     const initScope = world === 'platform' ? undefined : undefined;
     subBodies.set(0, { diskIdx: 0, scope: initScope, storage: subDisks[0]!.storage, expected: BASE });
+    subTargetStorage = subDisks[0]!.storage;
     ensureOracle(initScope);
     flushView();
     subBodies.get(0)!.expected = oraBodies.get(scopeKeyOf(initScope))!.latest;
@@ -316,8 +345,8 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
       // D7 bridge: after a standalone swap with a pending edit, flush next.
       if (mustFlushAfterSwap && step.kind !== 'advance' && step.kind !== 'pagehide' && step.kind !== 'unmount') {
         act(() => { vi.advanceTimersByTime(300); });
-        pendingScopes.clear();
-        pendingStates.clear();
+        now += 300;
+        clearAllPending();
         mustFlushAfterSwap = false;
         compare();
       }
@@ -329,28 +358,36 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
         if (pendingScopes.size >= 2) continue;
         const diskIdx = world === 'platform' ? 0 : step.diskIdx;
         const already = oraBodies.has(scopeKeyOf(scope));
-        const changedTarget = world === 'standalone' && oraDiskIdx !== diskIdx;
+        const subTarget = subDisks[diskIdx]!.storage;
+        const targetChanged = world === 'standalone' && subTargetStorage !== null && subTargetStorage !== subTarget;
         const oldPendingState = pendingStates.get(scope);
-        const after = changedTarget && oldPendingState ? { scope, state: oldPendingState } : null;
-        if (world === 'standalone') oraDiskIdx = diskIdx;
+        const after = targetChanged && oldPendingState ? { scope, state: oldPendingState } : null;
+        if (world === 'standalone') {
+          if (targetChanged || subTargetStorage === null) switchOraTarget(diskIdx);
+          subTargetStorage = subTarget;
+        }
         const expected = already
           ? restoreWorkspace(readWorkspacePreference(keys, oracleTargetFor(scope), after), CTX).state
           : BASE;
-        subBodies.set(bodyId, { diskIdx, scope, storage: subDisks[diskIdx]!.storage, expected });
+        subBodies.set(bodyId, { diskIdx, scope, storage: subTarget, expected });
         ensureOracle(scope);
         flushView();
         subBodies.get(bodyId)!.expected = already
           ? expected
           : oraBodies.get(scopeKeyOf(scope))!.latest;
-        if (changedTarget && pendingScopes.size > 0) mustFlushAfterSwap = true;
+        if (targetChanged && pendingScopes.size > 0) mustFlushAfterSwap = true;
       } else if (step.kind === 'unmount') {
         const b = subBodies.get(bodyId);
         if (!b) continue;
         const oldScope = b.scope;
         subBodies.delete(bodyId);
+        if (subBodies.size === 0) {
+          subTargetStorage = null;
+          // Subject deletes Entry and its refused writes when the last holder unmounts; give the oracle a fresh wrapper.
+          switchOraTarget(oraDiskIdx);
+        }
         if (subReadersOf(oldScope).length === 0) {
-          pendingScopes.delete(oldScope);
-          pendingStates.delete(oldScope);
+          clearPending(oldScope);
         }
         dropEmptyOracle(oldScope);
         flushView();
@@ -373,8 +410,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
             fireEvent.click(within(region).getByRole('radio', { name: radioName }));
             ob.ref.current?.edit({ type: 'preset', id: p });
           });
-          pendingScopes.add(b.scope);
-          pendingStates.set(b.scope, ob.latest);
+          markPending(b.scope, ob.latest);
           const reopened = restoreWorkspace(readWorkspacePreference(keys, oracleTargetFor(b.scope)), CTX).state;
           b.expected = ob.latest;
           for (const [otherId, other] of subBodies) {
@@ -409,14 +445,12 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
             }
             view.rerender(renderTree());
           });
-          pendingScopes.delete(oldScope);
-          pendingStates.delete(oldScope);
+          clearPending(oldScope);
           b.expected = oldOb.latest;
         } else {
           if (changed) {
             act(() => { oldOb.ref.current?.edit({ type: 'preset', id: step.preset }); });
-            pendingScopes.add(oldScope);
-            pendingStates.set(oldScope, oldOb.latest);
+            markPending(oldScope, oldOb.latest);
           }
           const freshExpected = already
             ? restoreWorkspace(readWorkspacePreference(keys, oracleTargetFor(nextScope)), CTX).state
@@ -428,8 +462,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
             view.rerender(renderTree());
           });
           if (willBeEmpty) {
-            pendingScopes.delete(oldScope);
-            pendingStates.delete(oldScope);
+            clearPending(oldScope);
           } else if (changed) {
             const reopened = restoreWorkspace(readWorkspacePreference(keys, oracleTargetFor(oldScope)), CTX).state;
             for (const other of subReadersOf(oldScope)) other.expected = reopened;
@@ -447,14 +480,16 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
         // Oracle: two acts (D3).
         if (changed) {
           act(() => { ob.ref.current?.edit({ type: 'preset', id: step.preset }); });
-          pendingScopes.add(oldScope);
-          pendingStates.set(oldScope, ob.latest);
+          markPending(oldScope, ob.latest);
         }
         subBodies.delete(bodyId);
+        if (subBodies.size === 0) {
+          subTargetStorage = null;
+          switchOraTarget(oraDiskIdx);
+        }
         const willBeEmpty = subReadersOf(oldScope).length === 0;
         if (willBeEmpty) {
-          pendingScopes.delete(oldScope);
-          pendingStates.delete(oldScope);
+          clearPending(oldScope);
           oraBodies.delete(scopeKeyOf(oldScope));
         }
         act(() => {
@@ -482,8 +517,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
           oldOb.scope = nextScope;
           oraBodies.set(scopeKeyOf(nextScope), oldOb);
           flushView();
-          pendingScopes.delete(oldScope);
-          pendingStates.delete(oldScope);
+          clearPending(oldScope);
           b.expected = oldOb.latest;
         } else {
           const freshExpected = already
@@ -493,8 +527,7 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
           if (willBeEmpty) oraBodies.delete(scopeKeyOf(oldScope));
           flushView();
           if (willBeEmpty) {
-            pendingScopes.delete(oldScope);
-            pendingStates.delete(oldScope);
+            clearPending(oldScope);
           }
           b.expected = already ? freshExpected : oraBodies.get(scopeKeyOf(nextScope))!.latest;
         }
@@ -507,8 +540,11 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
           b.diskIdx = step.diskIdx;
           b.storage = target;
         }
-        const changedTarget = changedAny && oraDiskIdx !== step.diskIdx;
-        if (changedAny) oraDiskIdx = step.diskIdx;
+        const changedTarget = changedAny && subTargetStorage !== target;
+        if (changedTarget) {
+          subTargetStorage = target;
+          switchOraTarget(step.diskIdx);
+        }
         flushView();
         if (changedTarget && pendingScopes.size > 0) mustFlushAfterSwap = true;
       } else if (step.kind === 'swapOne' && world === 'standalone') {
@@ -518,30 +554,49 @@ function runDifferential({ world, mode, steps }: { world: 'platform' | 'standalo
         const changedIdentity = b.storage !== nextStorage;
         b.diskIdx = step.diskIdx;
         b.storage = nextStorage;
-        const changedTarget = changedIdentity && oraDiskIdx !== step.diskIdx;
-        if (changedIdentity) oraDiskIdx = step.diskIdx;
+        const changedTarget = changedIdentity && subTargetStorage !== nextStorage;
+        if (changedTarget) {
+          subTargetStorage = nextStorage;
+          switchOraTarget(step.diskIdx);
+        }
         flushView();
         if (changedTarget && pendingScopes.size > 0) mustFlushAfterSwap = true;
       } else if (step.kind === 'swapFresh' && world === 'standalone') {
         const b = subBodies.get(bodyId);
         if (!b) continue;
-        b.storage = subDisks[b.diskIdx]!.freshWrapper();
-        const changedTarget = oraDiskIdx !== b.diskIdx;
-        oraDiskIdx = b.diskIdx;
+        const freshSub = subDisks[b.diskIdx]!.freshWrapper();
+        b.storage = freshSub;
+        subTargetStorage = freshSub;
+        switchOraTarget(b.diskIdx);
         flushView();
-        if (changedTarget && pendingScopes.size > 0) mustFlushAfterSwap = true;
+        if (pendingScopes.size > 0) mustFlushAfterSwap = true;
       } else if (step.kind === 'advance') {
         const ms = mustFlushAfterSwap && step.ms < 300 ? 300 : step.ms;
         act(() => { vi.advanceTimersByTime(ms); });
-        if (ms >= 300) {
-          pendingScopes.clear();
-          pendingStates.clear();
+        now += ms;
+        for (const [scope, deadline] of [...pendingDeadlines]) {
+          if (now >= deadline) clearPending(scope);
+        }
+        if (pendingScopes.size === 0 || ms >= 300) {
           mustFlushAfterSwap = false;
         }
       } else if (step.kind === 'pagehide') {
+        const scopedEditOrder = [...pendingStates.keys()].filter((s): s is string => s !== undefined);
+        if (scopedEditOrder.length >= 2) {
+          const oraMountOrder = [...oraBodies.values()]
+            .sort((a, b) => a.id - b.id)
+            .map(ob => ob.scope)
+            .filter((s): s is string => s !== undefined && pendingStates.has(s));
+          const sameOrder = scopedEditOrder.every((s, i) => s === oraMountOrder[i]);
+          if (!sameOrder) {
+            // Subject drains pending scopes in edit order (newest last -> front of index),
+            // while origin/main OracleBody fires pagehide listeners in mount order.
+            // Covered by directed test `pagehide drains multiple pending scopes in edit order`.
+            continue;
+          }
+        }
         act(() => { fireEvent(window, new Event('pagehide')); });
-        pendingScopes.clear();
-        pendingStates.clear();
+        clearAllPending();
         mustFlushAfterSwap = false;
       } else if (step.kind === 'otherTab') {
         const diskIdx = world === 'platform' ? 0 : step.diskIdx;
