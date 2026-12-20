@@ -81,7 +81,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const yMin = Math.min(0, ...yReferences);
-  const ends = axisEnds(() => yMin, extent => fixedMax ?? Math.max(extent.max, ...yReferences));
+  const ends = axisEnds(() => yMin, extent => sharedMax ?? Math.max(extent.max, ...yReferences));
   const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;

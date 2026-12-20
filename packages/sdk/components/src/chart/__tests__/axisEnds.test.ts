@@ -104,6 +104,8 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
     expect(ends(1, 100, -0.14159)).toEqual(ends(99, 100, -0.14159));
     // A band below the shared maximum leaves the top alone.
     expect([ends(4, NOISY)[1], ends(4, NOISY, 0)[1], ends(4, NOISY, -10)[1]]).toEqual([4.34, 4.34, 4.34]);
+    // The rounded top does not make the lower end coarser.
+    expect(ends(4, 99.91, -0.0001)).toEqual([-0.1, 100]);
   });
 
   it('draws short labels in Top N bars with a computed reference band', () => {
