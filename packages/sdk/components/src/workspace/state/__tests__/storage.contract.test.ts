@@ -1,43 +1,117 @@
-import { expect, it } from 'vitest';
-import { holdWorkspacePreference, readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, writeWorkspacePreference, workspaceStorageKeys } from '../storage';
-import type { WorkspaceState } from '../types';
+import { afterEach, expect, it, vi } from 'vitest';
+import { restoreWorkspace } from '../read';
+import { RECENT_SCOPE_LIMIT, serializePreference, standaloneWorkspaceKeys, WORKSPACE_WRITE_DELAY_MS, workspaceStorageKeys, type PanelWorkspaceStorage } from '../storage';
+import { createWorkspaceStore, parseStoreEntry, resetWorkspaceStoresForTests } from '../store';
+import type { Command, Ctx, WorkspaceState } from '../types';
+import { writeRawBaseRecord, writeRawScopeIndex } from './seedStorage';
 
-// Workspace storage key contract
-{
 const keys = standaloneWorkspaceKeys('impl12-layout');
+const baseCtx: Ctx = {
+  viewport: null,
+  spec: {
+    panelIds: ['a'],
+    primaryId: 'a',
+    initialMode: 'fit',
+    initialPreset: 'base',
+    presets: [
+      { id: 'base', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'current', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'promoted', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'new', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'old', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'other', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'stored', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'refused', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'main', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      { id: 'other tab', layout: { type: 'group', panels: ['a'], active: 'a' } },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `p${i}`,
+        layout: { type: 'group' as const, panels: ['a'], active: 'a' },
+      })),
+    ],
+  },
+};
+
 const state = (preset: string): WorkspaceState => ({
   version: 2, preset, layout: { mode: 'fit', root: { type: 'group', panels: ['a'], active: 'a' } },
 });
 
+function readState(store: ReturnType<typeof createWorkspaceStore>, scope: string | null): WorkspaceState {
+  const entry = store.read(scope);
+  if (entry.kind === 'slot') return entry.slot.state;
+  const opened = restoreWorkspace(parseStoreEntry(entry), baseCtx);
+  store.commit(scope, entry, {
+    state: opened.state,
+    edited: false,
+    hasStoredState: opened.hasStoredState,
+    openingState: opened.state,
+  });
+  return opened.state;
+}
+
+function edit(store: ReturnType<typeof createWorkspaceStore>, scope: string | null, ...commands: Command[]): WorkspaceState {
+  const before = readState(store, scope);
+  expect(store.dispatch(scope, commands, baseCtx, before)).toBe(true);
+  return readState(store, scope);
+}
+
+function memoryStorage(initial: [string, string][] = []) {
+  const values = new Map<string, string>(initial);
+  const storage: PanelWorkspaceStorage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+  };
+  return { values, storage };
+}
+
+afterEach(() => {
+  resetWorkspaceStoresForTests();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
 it('retains eight distinct recent scopes, promotes rewrites and skips malformed entries', () => {
-  const values = new Map<string, string>();
-  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) };
-  const scoped = (id: string) => scopedWorkspaceStorage(id, storage);
-  values.set(`${keys.current}:scopes`, JSON.stringify([['s0', JSON.stringify(state('current')), 'extra'], [3, 'bad'], ['s0', null], 42]));
-  expect(readWorkspacePreference(keys, scoped('s0'))).toBeNull();
-  writeWorkspacePreference(keys, state('base'), storage);
+  const { values, storage } = memoryStorage([
+    [`${keys.current}:scopes`, JSON.stringify([['s0', serializePreference(state('current')), 'extra'], [3, 'bad'], ['s0', null], 42])],
+  ]);
+  const store = createWorkspaceStore(keys, storage);
+  expect(parseStoreEntry(store.read('s0'))).toBeNull();
+
+  writeRawBaseRecord(storage, keys, state('base'));
+  // Fresh store reads the seeded base record after verifying malformed s0 was skipped.
+  const seeded = createWorkspaceStore(keys, storage);
   for (let index = 1; index <= 8; index++) {
-    writeWorkspacePreference(keys, state(`p${index}`), scoped(`s${index}`));
+    edit(seeded, `s${index}`, { type: 'preset', id: `p${index}` });
   }
-  writeWorkspacePreference(keys, state('promoted'), scoped('s1'));
-  writeWorkspacePreference(keys, state('new'), scoped('s9'));
-  expect(readWorkspacePreference(keys, scoped('s1'))).toEqual(state('promoted'));
-  expect(readWorkspacePreference(keys, scoped('s2'))).toEqual(state('base'));
-  expect(readWorkspacePreference(keys, scoped('s3'))).toEqual(state('p3'));
-  expect(readWorkspacePreference(keys, scoped('s9'))).toEqual(state('new'));
-  expect(readWorkspacePreference(keys, scoped('s0'))).toEqual(state('base'));
+  edit(seeded, 's1', { type: 'preset', id: 'promoted' });
+  edit(seeded, 's9', { type: 'preset', id: 'new' });
+  seeded.flush();
+
+  const savedIndex = JSON.parse(values.get(`${keys.current}:scopes`)!) as [string, string][];
+  expect(savedIndex).toHaveLength(RECENT_SCOPE_LIMIT);
+  expect(savedIndex.map(([id]) => id)).toEqual(['s9', 's1', 's8', 's7', 's6', 's5', 's4', 's3']);
+
+  expect(readState(seeded, 's1').preset).toBe('promoted');
+  expect(readState(seeded, 's2').preset).toBe('base');
+  expect(readState(seeded, 's3').preset).toBe('p3');
+  expect(readState(seeded, 's9').preset).toBe('new');
+  expect(readState(seeded, 's0').preset).toBe('base');
 });
 
 it('uses unscoped browser storage when scope data are corrupt or non-array', () => {
   try {
-    writeWorkspacePreference(keys, state('base'));
+    writeRawBaseRecord(localStorage, keys, state('base'));
     for (const index of ['{', '{}', '[[false,null]]']) {
       localStorage.setItem(`${keys.current}:scopes`, index);
-      expect(readWorkspacePreference(keys, scopedWorkspaceStorage('somewhere'))).toEqual(state('base'));
+      const store = createWorkspaceStore(keys, localStorage);
+      expect(parseStoreEntry(store.read('somewhere'))).toEqual(state('base'));
     }
-    writeWorkspacePreference(keys, state('current'), scopedWorkspaceStorage('somewhere'));
-    expect(readWorkspacePreference(keys, scopedWorkspaceStorage('somewhere'))).toEqual(state('current'));
-    expect(readWorkspacePreference(keys)).toEqual(state('base'));
+    const store = createWorkspaceStore(keys, localStorage);
+    edit(store, 'somewhere', { type: 'preset', id: 'current' });
+    store.flush();
+    expect(parseStoreEntry(createWorkspaceStore(keys, localStorage).read('somewhere'))).toEqual(state('current'));
+    expect(parseStoreEntry(createWorkspaceStore(keys, localStorage).read(null))).toEqual(state('base'));
   } finally {
     localStorage.removeItem(keys.current);
     localStorage.removeItem(`${keys.current}:scopes`);
@@ -45,106 +119,116 @@ it('uses unscoped browser storage when scope data are corrupt or non-array', () 
 });
 
 it('continues in memory when storage access is refused', () => {
-  const blocked = {
+  const blocked: PanelWorkspaceStorage = {
     getItem() { throw new Error('denied'); },
     setItem() { throw new Error('denied'); },
   };
-  expect(readWorkspacePreference(keys, blocked)).toBeNull();
-  expect(() => writeWorkspacePreference(keys, state('main'), blocked)).not.toThrow();
-  expect(() => writeWorkspacePreference(keys, state('main'), scopedWorkspaceStorage('s1', blocked))).not.toThrow();
+  const store = createWorkspaceStore(keys, blocked);
+  expect(parseStoreEntry(store.read(null))).toBeNull();
+  expect(() => {
+    edit(store, null, { type: 'preset', id: 'main' });
+    edit(store, 's1', { type: 'preset', id: 'promoted' });
+    store.flush();
+  }).not.toThrow();
+  expect(readState(store, null).preset).toBe('main');
+  expect(readState(store, 's1').preset).toBe('promoted');
 });
 
-it.each(['base', 'scoped'] as const)('holds a refused %s write until the last holder releases', kind => {
-  let value: string | null = null;
+// Replaces the legacy holder refcount test; residual 2 in arrangement.model.property.test.ts
+// covers base refused-write survival after unmount, while this also checks scoped isolation and retry.
+it.each(['base', 'scoped'] as const)('keeps a refused %s write shown, isolates other keys, and retries on pagehide', kind => {
+  const scope = kind === 'base' ? null : 'A';
   let refuses = false;
-  const storage = {
-    getItem: () => value,
-    setItem: (_key: string, next: string) => {
+  const data = new Map<string, string>();
+  const storage: PanelWorkspaceStorage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, next) => {
       if (refuses) throw new Error('quota');
-      value = next;
+      data.set(key, next);
     },
   };
-  const target = kind === 'base' ? storage : scopedWorkspaceStorage('A', storage);
-  const other = kind === 'base' ? { ...storage } : scopedWorkspaceStorage('A', { ...storage });
   const otherKey = standaloneWorkspaceKeys('other-layout');
-  writeWorkspacePreference(keys, state('stored'), target);
+  const store = createWorkspaceStore(keys, storage);
+  const otherStore = createWorkspaceStore(otherKey, storage);
+
+  edit(store, scope, { type: 'preset', id: 'stored' });
+  store.flush();
   refuses = true;
-  writeWorkspacePreference(keys, state('no holder'), target);
-  expect(readWorkspacePreference(keys, target)).toEqual(state('stored'));
+  edit(store, scope, { type: 'preset', id: 'refused' });
+  store.flush();
 
-  const first = holdWorkspacePreference(keys, storage);
-  const second = holdWorkspacePreference({ ...keys }, storage);
-  writeWorkspacePreference(keys, state('held'), target);
-  expect(readWorkspacePreference(keys, target)).toEqual(state('held'));
-  expect(readWorkspacePreference(keys, other)).toEqual(state('stored'));
-  expect(readWorkspacePreference(otherKey, target)).toEqual(state('stored'));
+  expect(readState(store, scope).preset).toBe('refused');
+  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read(scope))).toEqual(state('stored'));
+  expect(parseStoreEntry(otherStore.read(scope))).toBeNull();
 
-  first();
-  expect(readWorkspacePreference(keys, target)).toEqual(state('held'));
-  second();
-  expect(readWorkspacePreference(keys, target)).toEqual(state('stored'));
+  refuses = false;
+  window.dispatchEvent(new Event('pagehide'));
+  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read(scope))).toEqual(state('refused'));
 });
 
-it('retries an equal held base on the next write, then reads live storage again', () => {
-  const storage = {
-    getItem: () => value,
-    setItem: (key: string, next: string) => {
+it('retries an equal refused write on the next write, then reads live storage on next open', () => {
+  vi.useFakeTimers();
+  let refuses = true;
+  let writes = 0;
+  const data = new Map<string, string>();
+  const storage: PanelWorkspaceStorage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, next) => {
       expect(key).toBe(keys.current);
       if (refuses) throw new Error('quota');
-      value = next;
+      data.set(key, next);
       writes++;
     },
   };
-  let value: string | null = null;
-  let refuses = true;
-  let writes = 0;
-  const release = holdWorkspacePreference(keys, storage);
+  vi.stubGlobal('localStorage', storage);
+  const store = createWorkspaceStore(keys, storage);
+  const unsub = store.subscribe(null, vi.fn());
   try {
-    writeWorkspacePreference(keys, state('refused'), storage);
+    edit(store, null, { type: 'preset', id: 'refused' });
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writes).toBe(0);
+    expect(readState(store, null).preset).toBe('refused');
+
     refuses = false;
-    writeWorkspacePreference(keys, state('refused'), storage);
+    edit(store, null, { type: 'preset', id: 'base' }, { type: 'preset', id: 'refused' });
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
     expect(writes).toBe(1);
-    writeWorkspacePreference(keys, state('refused'), storage);
+
+    // Same edit once clean writes nothing further.
+    edit(store, null, { type: 'preset', id: 'base' }, { type: 'preset', id: 'refused' });
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
     expect(writes).toBe(1);
-    value = JSON.stringify(state('other tab'));
-    expect(readWorkspacePreference(keys, storage)).toEqual(state('other tab'));
   } finally {
-    release();
+    unsub();
   }
-});
-}
 
-
-// Scoped index validation
-{
-const state = (preset: string): WorkspaceState => ({
-  version: 2, preset, layout: { mode: 'fit', root: { type: 'group', panels: ['a'], active: 'a' } },
-});
-const memoryStore = (values: Map<string, string>) => ({
-  getItem: (key: string) => values.get(key) ?? null,
-  setItem: (key: string, value: string) => values.set(key, value),
+  const external = serializePreference(state('other tab'));
+  data.set(keys.current, external);
+  window.dispatchEvent(new StorageEvent('storage', { key: keys.current, newValue: external }));
+  expect(parseStoreEntry(store.read(null))).toEqual(state('other tab'));
 });
 
 it('writes a scope index containing only valid unique scopes after replacing a saved scope', () => {
-  const keys = workspaceStorageKeys('operator', 'analysis', 'two');
-  const key = `${keys.current}:scopes`;
-  const other = JSON.stringify(state('other'));
-  const values = new Map([[key, JSON.stringify([
-    [1, other], ['bad-value', 7], ['selected', JSON.stringify(state('old'))], ['another', other],
-  ])]]);
-  const storage = memoryStore(values);
-  writeWorkspacePreference(keys, state('new'), scopedWorkspaceStorage('selected', storage));
-  expect(JSON.parse(values.get(key)!)).toEqual([['selected', JSON.stringify(state('new'))], ['another', other]]);
+  const scopedKeys = workspaceStorageKeys('operator', 'analysis', 'two');
+  const key = `${scopedKeys.current}:scopes`;
+  const other = serializePreference(state('other'));
+  const { values, storage } = memoryStorage([
+    [key, JSON.stringify([[1, other], ['bad-value', 7], ['selected', serializePreference(state('old'))], ['another', other]])],
+  ]);
+  const store = createWorkspaceStore(scopedKeys, storage);
+  edit(store, 'selected', { type: 'preset', id: 'new' });
+  store.flush();
+  expect(JSON.parse(values.get(key)!)).toEqual([['selected', serializePreference(state('new'))], ['another', other]]);
 });
 
 it('keeps a fresh scope index clean when its previous value is unreadable or the wrong shape', () => {
-  const keys = workspaceStorageKeys('operator', 'analysis', 'three');
-  const key = `${keys.current}:scopes`;
+  const scopedKeys = workspaceStorageKeys('operator', 'analysis', 'three');
+  const key = `${scopedKeys.current}:scopes`;
   for (const malformed of ['{', '{}']) {
-    const values = new Map([[key, malformed]]);
-    const storage = memoryStore(values);
-    writeWorkspacePreference(keys, state('new'), scopedWorkspaceStorage('selected', storage));
-    expect(JSON.parse(values.get(key)!)).toEqual([['selected', JSON.stringify(state('new'))]]);
+    const { values, storage } = memoryStorage([[key, malformed]]);
+    const store = createWorkspaceStore(scopedKeys, storage);
+    edit(store, 'selected', { type: 'preset', id: 'new' });
+    store.flush();
+    expect(JSON.parse(values.get(key)!)).toEqual([['selected', serializePreference(state('new'))]]);
   }
 });
-}

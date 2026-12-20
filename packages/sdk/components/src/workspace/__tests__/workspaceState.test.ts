@@ -10,7 +10,8 @@ import { migrate } from '../state/migrate';
 import { presetRoot, readWorkspace } from '../state/read';
 import * as hostile from './hostileWorkspaceInputs';
 import { seedWorkspacePreference, workspacePreferenceRecord } from './workspacePreferenceSeed';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference, type PanelWorkspaceStorage } from '../state/storage';
+import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
+import { readRawRecord, writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { Command, Ctx, PanelWorkspaceLayout, WorkspacePreset, WorkspaceSpec, WorkspaceState } from '../state/types';
 import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 import { dockGroups, type DockNode } from '../../dock/schema';
@@ -93,10 +94,10 @@ function resizeFixture(previous: Fixture, next: Fixture, sharedRows: WorkspaceSp
   return next.rows?.reduce((state, px, index) => editFixture(state, { type: 'resizeRow', index, px }, spec, measurement), current) ?? current;
 }
 function fromStorage(key: string, spec: WorkspaceSpec, storage: PanelWorkspaceStorage) {
-  return readFixture(readWorkspacePreference(standaloneWorkspaceKeys(key), storage), spec);
+  return readFixture(readRawRecord(storage, standaloneWorkspaceKeys(key)), spec);
 }
 function toStorage(key: string, state: Fixture, storage: PanelWorkspaceStorage) {
-  writeWorkspacePreference(standaloneWorkspaceKeys(key), state.engine ?? migrate(state)!, storage);
+  writeRawBaseRecord(storage, standaloneWorkspaceKeys(key), state.engine ?? migrate(state)!);
 }
 
 const focusAfterHide = (before: Fixture, after: Fixture, id: string, primary: string) => {

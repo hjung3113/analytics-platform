@@ -11,7 +11,8 @@ import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { usePanelAddDrag } from '../PanelAddDrag';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { readWorkspacePreference, scopedWorkspaceStorage, workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { workspaceStorageKeys } from '../state/storage';
+import { readRawRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { resetWorkspaceStoresForTests } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 
@@ -39,7 +40,7 @@ export function fit(ids = ['a', 'b'], hidden?: string): WorkspaceState {
 
 export type Frame = { scope: string; ids: string[]; revealRequest?: PanelWorkspaceProps['revealRequest'] };
 export const first: Frame = { scope: 'A', ids: ['a', 'b'] };
-export const readScope = (scope: string) => readWorkspacePreference(keys, scopedWorkspaceStorage(scope)) as WorkspaceState | null;
+export const readScope = (scope: string) => readRawRecord(localStorage, keys, scope) as WorkspaceState | null;
 export const pagehide = () => fireEvent(window, new Event('pagehide'));
 export const chooseEdited = () => fireEvent.click(screen.getByRole('radio', { name: 'Edited' }));
 export const tab = (id: string) => screen.getByRole('tab', { name: id });
@@ -75,9 +76,7 @@ export async function mountScopes(strict: boolean, entries: [string, WorkspaceSt
   observer.resize(1200, 650);
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(650);
-  for (const [scope, state] of [...entries].reverse()) {
-    writeWorkspacePreference(keys, state, scopedWorkspaceStorage(scope));
-  }
+  writeRawScopeIndex(localStorage, keys, entries);
   const writes = vi.spyOn(Storage.prototype, 'setItem');
   const view = (frame: Frame) => {
     const workspace = <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>

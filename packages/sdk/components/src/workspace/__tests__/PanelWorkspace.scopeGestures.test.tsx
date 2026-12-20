@@ -9,8 +9,8 @@ import { PanelAddMenu } from '../PanelAdd';
 import { PanelWorkspace } from '../PanelWorkspace';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
 import { resetWorkspaceStoresForTests } from '../state/store';
+import { writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { ScopeProviders, sizeScopedPanes } from './scope-concurrent/test-support';
 import { allPanels, indexKey, keys, pagehide, readScope, tab } from './test-support';
 
@@ -53,7 +53,7 @@ async function mount(mode: 'fit' | 'stack') {
     initial = applyCommand(initial, { type: 'resizeRow', index: 0, px: 300 }, ctx);
     initial = applyCommand(initial, { type: 'resizeRow', index: 1, px: 300 }, ctx);
   }
-  for (const scope of ['A', 'B']) writeWorkspacePreference(keys, initial, scopedWorkspaceStorage(scope));
+  writeRawScopeIndex(localStorage, keys, [['A', initial], ['B', initial]]);
   const onAdd = vi.fn();
   function Workspace({ scope }: { scope: string }) {
     const [added, setAdded] = useState(false);

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { chooseEdited, drawIds, draws, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
-import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
 import { resetWorkspaceStoresForTests } from '../state/store';
+import { writeRawBaseRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { editedFit, ScopeProviders, ScopedPane, sizeScopedPanes } from './scope-concurrent/test-support';
 
 vi.mock(import('../PanelAddDrag'), async importOriginal => {
@@ -75,7 +75,7 @@ it('C16a keeps a refused departure through eviction and folds later edits into s
   const older = editedFit();
   const workspace = await mountScopes(false, [...'ABCDEFGH'].map(scope => [scope, older]));
   try {
-    writeWorkspacePreference(keys, fit());
+    writeRawBaseRecord(localStorage, keys, fit());
     workspace.update({ scope: 'X', ids: ['a', 'b'] });
     const nativeSetItem = Storage.prototype.setItem;
     const setItem = vi.mocked(nativeSetItem);
@@ -106,9 +106,7 @@ it('C16a keeps a refused departure through eviction and folds later edits into s
 
 it('C16b shares one 8-scope index across two panes and publishes both departures', async () => {
   const restoreSize = sizeScopedPanes();
-  for (const scope of [...'ABCDEFGH'].reverse()) {
-    writeWorkspacePreference(keys, scope === 'G' ? editedFit('b') : fit(), scopedWorkspaceStorage(scope));
-  }
+  writeRawScopeIndex(localStorage, keys, [...'ABCDEFGH'].map(scope => [scope, scope === 'G' ? editedFit('b') : fit()] as const));
   const view = (left: string, right: string) => <ScopeProviders>
     <ScopedPane scope={left} name="Left" />
     <ScopedPane scope={right} name="Right" />
@@ -163,9 +161,8 @@ it.each([false, true])('preserves the shared edit across two panes and leaves wi
     fireEvent.keyDown(rightTab, { key: 'Enter' });
     pagehide();
     expect(readScope('S')).toMatchObject({ preset: 'edited', layout: { root: { active: 'b' } } });
-    for (const scope of evicted ? 'ABCDEFGH' : 'A') {
-      writeWorkspacePreference(keys, fit(), scopedWorkspaceStorage(scope));
-    }
+    const evictedScopes = evicted ? 'ABCDEFGH' : 'A';
+    writeRawScopeIndex(localStorage, keys, [...evictedScopes].reverse().map(scope => [scope, fit()] as const));
     const before = localStorage.getItem(indexKey);
     const writes = vi.spyOn(Storage.prototype, 'setItem');
     writes.mockClear();

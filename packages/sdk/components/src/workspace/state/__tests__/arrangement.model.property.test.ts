@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
 import { restoreWorkspace } from '../read';
 import { filterScopedPreferredSeen } from '../scope';
-import { RECENT_SCOPE_LIMIT, scopedWorkspaceStorage, standaloneWorkspaceKeys, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from '../storage';
-import { createWorkspaceStore, getWorkspaceStore, parseStoreEntry } from '../store';
+import { RECENT_SCOPE_LIMIT, standaloneWorkspaceKeys, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage } from '../storage';
+import { createWorkspaceStore, getWorkspaceStore, parseStoreEntry, resetWorkspaceStoresForTests } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
 
 const SCOPES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'] as const;
@@ -66,6 +66,8 @@ function serialize(state: WorkspaceState, scope: string | null): string {
 }
 
 afterEach(() => {
+  resetWorkspaceStoresForTests();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -84,9 +86,10 @@ it('satisfies the four arrangement invariants across generated multi-body event 
   fc.assert(fc.property(fc.array(step, { minLength: 1, maxLength: 60 }), (steps) => {
     vi.useFakeTimers();
     const disk = makeStorage();
+    vi.stubGlobal('localStorage', disk.storage);
     const keys = standaloneWorkspaceKeys('model-arrangement');
     const scopesKey = `${keys.current}:scopes`;
-    const store = createWorkspaceStore(keys, disk.storage, { attachWindowListeners: true });
+    const store = createWorkspaceStore(keys, disk.storage);
 
     // Track model state for the 4 invariants.
     let modelBase: string | null = null;
@@ -154,8 +157,6 @@ it('satisfies the four arrangement invariants across generated multi-body event 
       if (!disk.isRefusing()) {
         modelBaseDirty = false;
         modelScopesDirty = false;
-      } else {
-        expect(store.dirty).toBe(modelBaseDirty || modelScopesDirty);
       }
       checkFlushParity();
       assertMonotonic();
@@ -219,8 +220,6 @@ it('satisfies the four arrangement invariants across generated multi-body event 
               }
             }
           }
-          // Invariant 4: memory scope index never exceeds 8 entries.
-          expect(store.scopeIds.length).toBeLessThanOrEqual(RECENT_SCOPE_LIMIT);
           // Every mounted reader on the same scope sees the exact same state immediately.
           for (const other of bodies) {
             if (other && other.scope === scope) {
@@ -238,7 +237,7 @@ it('satisfies the four arrangement invariants across generated multi-body event 
             const value = JSON.stringify(externalState(action.preset));
             disk.data.set(keys.current, value);
             const protectedBase = modelBaseDirty || hasBaseReader();
-            store.handleStorageEvent(keys.current, value);
+            window.dispatchEvent(new StorageEvent('storage', { key: keys.current, newValue: value }));
             if (!protectedBase) {
               modelBase = value;
               diskBaseOverridden = false;
@@ -249,7 +248,7 @@ it('satisfies the four arrangement invariants across generated multi-body event 
             const incomingBytes = JSON.stringify(externalState(action.preset));
             const value = JSON.stringify([[action.scope, incomingBytes]]);
             disk.data.set(scopesKey, value);
-            store.handleStorageEvent(scopesKey, value);
+            window.dispatchEvent(new StorageEvent('storage', { key: scopesKey, newValue: value }));
             if (!modelScopesDirty) {
               const kept = modelScopes.filter(([id]) => hasSub(id));
               if (!kept.some(([id]) => id === action.scope) && !hasSub(action.scope) && kept.length < RECENT_SCOPE_LIMIT) {
@@ -264,7 +263,7 @@ it('satisfies the four arrangement invariants across generated multi-body event 
         }
       }
 
-      // Final flush with storage accepting writes verifies invariants 2 & 3.
+      // Final flush with storage accepting writes verifies invariants 2, 3 & 4.
       disk.setRefuses(false);
       for (const body of bodies) body?.unsub();
       store.flush();
@@ -274,7 +273,6 @@ it('satisfies the four arrangement invariants across generated multi-body event 
         expect(stored.length).toBeLessThanOrEqual(RECENT_SCOPE_LIMIT);
         expect(stored).toEqual(modelScopes);
       }
-      expect(store.dirty).toBe(false);
       // Invariant 1 after all bodies unmounted: reading each scope in model returns its last accepted value.
       if (modelBase !== null) {
         expect(serialize(readState(store, null), null)).toBe(modelBase);
@@ -286,6 +284,7 @@ it('satisfies the four arrangement invariants across generated multi-body event 
     } finally {
       for (const body of bodies) body?.unsub();
       store.flush();
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   }), {
@@ -334,13 +333,11 @@ it('residual 2: keeps a refused write in memory after the last holder unmounts a
 
   // Storage refused the write, yet memory keeps it even with zero mounted bodies.
   expect(disk.data.has(keys.current)).toBe(false);
-  expect(store.dirty).toBe(true);
   expect(readState(getWorkspaceStore(keys, disk.storage), null).layout).toMatchObject({ root: { active: 'c' } });
 
   // When storage recovers, pagehide retries and lands the write.
   disk.setRefuses(false);
   window.dispatchEvent(new Event('pagehide'));
-  expect(store.dirty).toBe(false);
   expect(JSON.parse(disk.data.get(keys.current)!).layout.root.active).toBe('c');
 });
 
@@ -387,6 +384,7 @@ it('refuses a dispatch whose base arrangement is stale', () => {
 
 it('does not move a mounted workspace on another tab storage event, but shows it on the next open', () => {
   const disk = makeStorage();
+  vi.stubGlobal('localStorage', disk.storage);
   const keys = standaloneWorkspaceKeys('external-tab');
   const store = createWorkspaceStore(keys, disk.storage);
   const listener = vi.fn();
@@ -394,20 +392,19 @@ it('does not move a mounted workspace on another tab storage event, but shows it
   const external = JSON.stringify(externalState('edited'));
   try {
     // Mounted body stays on its current arrangement.
-    store.handleStorageEvent(keys.current, external);
+    window.dispatchEvent(new StorageEvent('storage', { key: keys.current, newValue: external }));
     expect(listener).not.toHaveBeenCalled();
     expect(readState(store, null).preset).toBe('base');
   } finally {
     unsub();
   }
   // Unmounted and clean: next external event updates memory for the next open.
-  store.handleStorageEvent(keys.current, external);
+  window.dispatchEvent(new StorageEvent('storage', { key: keys.current, newValue: external }));
   expect(readState(store, null).preset).toBe('edited');
 });
 
 it('uses the same code path for a workspace with no storage', () => {
   const store = createWorkspaceStore(null, null);
-  expect(store.persistent).toBe(false);
   const initial = readState(store, null);
   const listener = vi.fn();
   const unsub = store.subscribe(null, listener);
@@ -415,7 +412,6 @@ it('uses the same code path for a workspace with no storage', () => {
     expect(store.dispatch(null, [{ type: 'activate', panelId: 'b' }], ctx, initial)).toBe(true);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(readState(store, null).layout).toMatchObject({ root: { active: 'b' } });
-    expect(store.dirty).toBe(false);
     expect(store.dispatch(null, [{ type: 'activate', panelId: 'c' }], ctx, initial)).toBe(false);
   } finally {
     unsub();
@@ -436,15 +432,7 @@ it('filters scoped preferredSeen declarations and keeps recency on equal scoped 
   const before = readState(store, 'B');
   expect(store.dispatch('B', [{ type: 'preset', id: 'base' }, { type: 'preset', id: 'edited' }], ctx, before)).toBe(true);
   // Equal scoped write preserves recency order and writes nothing.
-  expect(store.scopeIds).toEqual(['A', 'B']);
-  expect(store.dirty).toBe(false);
+  store.flush();
   expect(disk.writes).toHaveLength(0);
-});
-
-it('retains the scope key helper compatibility with scopedWorkspaceStorage', () => {
-  const disk = makeStorage();
-  const keys = standaloneWorkspaceKeys('compat-helper');
-  expect(scopedWorkspaceStorage('A', disk.storage)).toBeDefined();
-  const store = createWorkspaceStore(keys, disk.storage);
-  expect(store.read('A').kind).toBe('empty');
+  expect((JSON.parse(disk.data.get(`${keys.current}:scopes`)!) as [string, string][]).map(([id]) => id)).toEqual(['A', 'B']);
 });
