@@ -542,7 +542,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
     {!board && expanded && <div ref={adoptEditor} className="contents" />}
-    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues ? `${inset} pb-2` : undefined} />}
+    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues && !quiet ? `${inset} pb-2` : undefined} />}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}

@@ -409,6 +409,9 @@ it('does not ask for a Scope, or push the page down, while the chosen Scope is b
   expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
   expect(box()).toHaveTextContent(/^Scope 권한을 확인하고 있습니다\.$/);
   expect(box()).toHaveClass('sr-only');
+  // Nothing around the hidden notice may keep the row's padding: it would still move the page when the check ends.
+  const spaced = () => box().parentElement!.closest('[class*="pb-"]');
+  expect(spaced()).toBeNull();
 
   // Opened, the bar explains why Apply cannot be pressed yet.
   fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
@@ -418,6 +421,9 @@ it('does not ask for a Scope, or push the page down, while the chosen Scope is b
   await act(async () => settle({ status: 'forbidden', grantedRooms: [] }));
   expect(box()).toHaveTextContent('Scope를 선택하고 권한 확인을 완료하세요.');
   expect(box()).not.toHaveClass('sr-only');
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+  expect(box()).not.toHaveClass('sr-only');
+  expect(spaced()).not.toBeNull();
 });
 it('disables period inputs, the target dialog and Apply while the first-entry lookup is held', async () => {
   const { lookup } = mountFirstEntry(true);
