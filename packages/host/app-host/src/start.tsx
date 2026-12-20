@@ -1,6 +1,6 @@
 import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
+import { createBasePathLocation, createBrowserLocation, I18nProvider, type MenuEntry, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { startMenuDownload } from '@ap/kernel/host';
 import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
 import { AppRoot } from './app-root';
@@ -14,7 +14,7 @@ const STARTUP_PENDING_DELAY_MS = 1000;
 
 /** The shell's own chunks that nearly every screen draws: `@ap/shell` puts the function that starts them on `RouteOutlet` under this key (`frame/startDownloads.ts`), outside the SDK API. */
 const SHELL_START_DOWNLOADS = Symbol.for('platform:shell-start-downloads');
-type ShellStart = { [SHELL_START_DOWNLOADS]?: () => readonly Promise<unknown>[] };
+type ShellStart = { [SHELL_START_DOWNLOADS]?: (menu?: MenuEntry) => readonly Promise<unknown>[] };
 
 /**
  * Builds the Registry from the injected declarations, asks `createAssembly` for the outcome and mounts it into `container`:
@@ -49,8 +49,9 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
         const registry = buildRegistry(options.declarations);
         const base = options.basePath;
         const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
-        preloadStartScreen(registry, location);
-        downloadAhead((RouteOutlet as ShellStart)[SHELL_START_DOWNLOADS] ?? (() => undefined));
+        const menu = matchStartMenu(registry, location);
+        downloadAhead(() => startMenuDownload(menu));
+        downloadAhead(() => (RouteOutlet as ShellStart)[SHELL_START_DOWNLOADS]?.(menu));
         return { registry, location, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
       } catch (error) {
         if (!retired) throw error;
@@ -88,10 +89,10 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
   }, options.onStartupError);
 }
 
-/** The start screen's code downloads while the session is still being asked for. Nothing that goes wrong here stops the start: the screen's own load reports it. */
-function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
+/** Reuse the first address match to start the screen and its shell downloads while the session is being asked for. */
+function matchStartMenu(registry: Registry, location: PlatformLocation = createBrowserLocation()): MenuEntry | undefined {
   const pathname = location.read()?.split(/[?#]/)[0];
-  if (pathname) downloadAhead(() => startMenuDownload(registry.matchRoute(pathname)?.menu));
+  return pathname ? registry.matchRoute(pathname)?.menu : undefined;
 }
 
 /**

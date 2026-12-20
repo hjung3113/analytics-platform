@@ -10,6 +10,7 @@ import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPart } from '../frame/screenPart';
 import { declareStartDownloads } from '../frame/startDownloads';
 import { loadContextBar } from '../context/LazyGlobalContextBar';
+import { contextBarVisible } from '../context/contextBarVisible';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -43,7 +44,14 @@ export function RouteOutlet() {
   </>;
 }
 
-declareStartDownloads(RouteOutlet, () => [loadPageFrame(), loadContextBar()]);
+declareStartDownloads(RouteOutlet, menu => {
+  // Board and other platform routes can open a screen with no menu match at the initial address.
+  if (!menu) return [loadPageFrame(), loadContextBar()];
+  const downloads: Promise<unknown>[] = [];
+  if (menu.moduleScreen || !isImplementedMenu(menu)) downloads.push(loadPageFrame());
+  if (menu.query?.mode === 'apply' || contextBarVisible(menu.context)) downloads.push(loadContextBar());
+  return downloads;
+});
 
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
