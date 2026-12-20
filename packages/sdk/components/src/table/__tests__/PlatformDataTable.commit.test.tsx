@@ -38,7 +38,7 @@ it('runs the declared cell renderer on a table render with equal rows and column
     return <button type="button" onClick={() => clicked(displayed)}>{row.id} {displayed}</button>;
   } }];
   const table = (ariaLabel: string) => <Host>
-    <PlatformDataTable title="Table" ariaLabel={ariaLabel} rows={rows} columns={declared} getRowId={getRowId} />
+    <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel={ariaLabel} rows={rows} columns={declared} getRowId={getRowId} />
   </Host>;
   const ui = render(table('old table'));
   await screen.findByRole('button', { name: 'first old label' });
@@ -50,7 +50,7 @@ it('runs the declared cell renderer on a table render with equal rows and column
 
 it('skips measuring the scroll fade on an address-independent accessible-name change', async () => {
   const table = (ariaLabel: string) => <Host>
-    <PlatformDataTable title="Table" ariaLabel={ariaLabel} rows={rows} columns={columns} getRowId={getRowId} />
+    <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel={ariaLabel} rows={rows} columns={columns} getRowId={getRowId} />
   </Host>;
   const ui = render(table('old table'));
   await screen.findByText('first');
@@ -65,7 +65,7 @@ it('marks the controlled row before the parent layout effect', async () => {
   const observed: (string | null | undefined)[] = [];
   function Table({ activeRowId }: { activeRowId: string }) {
     useLayoutEffect(() => { observed.push(document.querySelector('[data-row-id][aria-current]')?.getAttribute('data-row-id')); }, [activeRowId]);
-    return <PlatformDataTable title="Table" ariaLabel="Rows" rows={rows} columns={columns} getRowId={getRowId} activeRowId={activeRowId} />;
+    return <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel="Rows" rows={rows} columns={columns} getRowId={getRowId} activeRowId={activeRowId} />;
   }
   const ui = render(<Host><Table activeRowId="first" /></Host>);
   await screen.findByText('second');
