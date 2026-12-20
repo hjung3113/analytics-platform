@@ -6,6 +6,7 @@ import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
@@ -26,7 +27,8 @@ const tabOf = (target: EventTarget | null, root: Element | null) => {
   return tab && tab.closest('[data-dock-layout]') === root ? tab : null;
 };
 /** The header slots of a group, in DOM (= Tab) order: after the tabs, then the right side. */
-const SLOT = '[data-dock-group-tabs-end], [data-dock-group-actions]';
+const ignoreActivation = () => {};
+const SLOT = '[data-dock-tab-overflow], [data-dock-group-tabs-end], [data-dock-group-actions]';
 const NAVIGATION_KEYS = new Set(['Enter', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 function previewTabIndex(key: string | undefined, index: number, length: number): number {
   switch (key) {
@@ -174,19 +176,20 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean): boolean 
  */
 export function DockLayout(props: DockLayoutProps) {
   const board = useMemo(() => preparePercentDockLayout(props.layout), [props.layout]);
-  return <DockLayoutBase {...props} layout={board.layout} onEdit={edit => {
+  return <DockLayoutBase {...props} onTabActivate={props.onActivate ?? ignoreActivation} layout={board.layout} onEdit={edit => {
     if (edit.kind === 'activate' && edit.user) {
-      props.onActivate?.(edit.panelId);
       return;
     }
-    const next = board.apply(edit);
+    const next = board.apply(edit.kind === 'activate' ? { kind: 'activate', panelId: edit.panelId } : edit);
     if (next !== props.layout) props.onLayoutChange(next);
   }} />;
 }
 
 type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onActivate'> & {
   onEdit: (edit: DockEdit) => void;
+  onTabActivate?: (id: string) => void;
   layoutScope?: string;
+  gestureScope?: object;
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
@@ -271,7 +274,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const floating = props.floating;
   const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
 
-  const drawingRows = rowMode && !(maximized && rows.maximizedHeight !== undefined) ? rows : undefined;
+  const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
   const pointerMove = !narrow && !previewTabs && !maximized && !rows && props.pointerMove ? {
     scope: props.pointerMove.scope,
@@ -283,14 +286,24 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     press: pressMove,
   } : undefined;
 
+  const onTabActivate = props.onTabActivate;
   const editDock = useCallback((edit: DockEdit) => {
     if (edit.kind === 'activate' && edit.user) {
       if (previewTabs) return;
-      if (narrow) setChoice({ base: firstActive, id: edit.panelId });
+      onTabActivate?.(edit.panelId);
+      if (narrow) {
+        setChoice({ base: firstActive, id: edit.panelId });
+        if (onTabActivate) return;
+      }
     }
     onEdit(edit);
-  }, [previewTabs, narrow, firstActive, onEdit]);
-  const activate = (panelId: string) => editDock({ kind: 'activate', panelId, user: true });
+  }, [previewTabs, narrow, firstActive, onEdit, onTabActivate]);
+  const activate = useCallback((panelId: string) => {
+    editDock({ kind: 'activate', panelId, user: true });
+    if (onTabActivate && !narrow && !previewTabs && groupOf(display, panelId)?.active !== panelId) {
+      onEdit({ kind: 'activate', panelId });
+    }
+  }, [editDock, onTabActivate, narrow, previewTabs, display, onEdit]);
 
   const focusTab = useCallback((panelId: string) => {
     const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
@@ -345,7 +358,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         const id = tab.dataset.tabPanelId ?? '';
         const group = tab.closest('.dv-groupview');
         const panel = Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).find(item => item.dataset.dockPanel === id && item.dataset.dockVisible === 'true' && item.closest('[data-dock-layout]') === root) ?? null;
-        const slots = Array.from(group?.querySelectorAll<HTMLElement>(SLOT) ?? []);
+        const header = group?.querySelector(':scope > .dv-tabs-and-actions-container');
+        const slots = Array.from(header?.querySelectorAll<HTMLElement>(SLOT) ?? []);
         return { tab, panel, group, slots, order: reading.get(id) ?? 0 };
       })
       .sort((a, b) => a.order - b.order);
@@ -427,7 +441,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     return true;
   };
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
-    // The engine closes a focused tab on Delete/Backspace (dockview-core main.esm.mjs:9568); closing is a platform command, so the key stops here.
+    // Focused tabs route Delete and Backspace through the platform command.
     const tab = (event.key === 'Delete' || event.key === 'Backspace') ? tabOf(event.target, container.current) : null;
     if (tab) {
       event.preventDefault();
@@ -459,12 +473,23 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       return;
     }
     if (tab && NAVIGATION_KEYS.has(event.key)) {
-      // The engine has already moved focus; the tab that has it is the one the user chose.
-      const focused = tabOf(document.activeElement, container.current) ?? tab;
-      if (focused.dataset.tabPanelId) activate(focused.dataset.tabPanelId);
+      const tabs = Array.from(tab.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
+      const selected = tabs[previewTabIndex(event.key, tabs.indexOf(tab), tabs.length)];
+      const id = selected?.dataset.tabPanelId;
+      if (!id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activate(id);
+      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); });
     }
   };
 
+  const deferredActivation = useRef<number | undefined>(undefined);
+  const cancelActivation = useCallback(() => {
+    if (deferredActivation.current !== undefined) cancelAnimationFrame(deferredActivation.current);
+    deferredActivation.current = undefined;
+  }, []);
+  useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -483,12 +508,14 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
+      cancelActivation();
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
-      const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
+      const root = event.currentTarget;
+      const tab = tabOf(event.target, root);
       const id = tab?.dataset.tabPanelId;
-      if (!id) return;
+      if (!id || !canStartPointerPress(event, root)) return;
       const mouse = event.pointerType === 'mouse';
       let activated = false;
       const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
@@ -499,7 +526,15 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         });
         activated = true;
       });
-      if (!activated) activate(id);
+      if (!activated) {
+        cancelActivation();
+        if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
+          deferredActivation.current = requestAnimationFrame(() => {
+            deferredActivation.current = undefined;
+            if (tabOf(tab, root) && canStartPointerPress(event.nativeEvent, root)) activate(id);
+          });
+        } else activate(id);
+      }
       if (claimed) {
         if (mouse) {
           const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
@@ -508,16 +543,15 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
           programmaticFocus(() => content?.focus(mouseFocus));
         }
         event.preventDefault();
-        // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
-        // Stopping those presses here also keeps them from reaching document listeners.
+        // Keep claimed touch and pen presses from reaching document listeners.
         if (event.pointerType === 'touch' || event.pointerType === 'pen') event.stopPropagation();
       }
     }}>
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} />
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} gestureScope={props.gestureScope} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

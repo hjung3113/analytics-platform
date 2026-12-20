@@ -1,5 +1,7 @@
 import { flushSync } from 'react-dom';
 
+export const RESIZE_END = 'dock-resize-end';
+
 type Fit = {
   fill?: () => void;
   hold?: () => void;
@@ -7,8 +9,8 @@ type Fit = {
   finish?: () => void;
 };
 
-// Dockview renders retained panels in overlays. Use the nearest panel, not a bubbling event
-// or a workspace-wide listener: a nested dock has to commit its own overlays first.
+// A retained panel owns its geometry listeners. Nested docks report for their
+// own panels, independently of the workspace containing them.
 const fits = new WeakMap<Element, Set<Fit>>();
 const deferredReveals = new WeakSet<Element>();
 
@@ -31,7 +33,7 @@ export function observeDockPanelGeometry(node: HTMLElement, fit: Fit) {
   return () => { listeners.delete(fit); };
 }
 
-/** Called after Dockview's overlay writes, never during ResizeObserver delivery. */
+/** Called once the retained panel has its final size, outside ResizeObserver delivery. */
 export function commitDockPanelGeometry(panels: readonly Element[]) {
   const listeners = panels.flatMap(panel => [...(fits.get(panel) ?? [])].map(fit => ({ panel, fit })));
   const run = (phase: keyof Fit) => {

@@ -51,9 +51,12 @@ export const pageConditions = (page: Page) =>
 
 export const workspaceLayout = (page: Page) => page.getByRole('button', { name: '배치', exact: true });
 export const workspaceHeight = (page: Page) => page.getByRole('button', { name: '높이 방식', exact: true }).or(workspaceLayout(page));
+/** A closing menu gives focus back to its button. A key pressed before that lands on the button and opens the menu again. */
+export const layoutMenuClosed = (page: Page) => expect(workspaceHeight(page)).toBeFocused();
 export async function chooseWorkspacePreset(page: Page, name: string) {
   await workspaceLayout(page).click();
   await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await layoutMenuClosed(page);
 }
 
 export async function expectWorkspacePreset(page: Page, name: string) {
@@ -65,6 +68,7 @@ export async function expectWorkspacePreset(page: Page, name: string) {
 export async function resetWorkspaceLayout(page: Page) {
   await workspaceLayout(page).click();
   await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
+  await layoutMenuClosed(page);
 }
 
 export async function pinQueryEditor(page: Page) {

@@ -28,7 +28,7 @@ export function availableRowHeight({ containerHeight, stickyTop, viewportTopInCo
   return Math.max(ROW_AREA_FLOOR, Math.floor(containerHeight - stickyTop - aboveSticky - below));
 }
 
-type Fit = { cap: number; width: number };
+type Fit = { cap: number | null; width: number };
 
 /** Reads the geometry (layout effects and observer callbacks only) and normalizes element/window scrolling to one frame. */
 function measure(viewport: HTMLElement): Fit {
@@ -94,7 +94,7 @@ function measure(viewport: HTMLElement): Fit {
  * a window resize: the scroll container, the page content (banners above/below, siblings), the sticky header, the
  * table root and the viewport itself.
  */
-export function useTableFit(section: { current: HTMLElement | null }, viewportPresent = true): {
+export function useTableFit(section: { current: HTMLElement | null }, viewportPresent = true, autoFit = true): {
   viewportRef: (node: HTMLDivElement | null) => void; cap: number | null; width: number | null;
 } {
   const viewport = useRef<HTMLDivElement | null>(null);
@@ -108,14 +108,21 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
     // Drop duplicates here, since scheduling a no-op after another update can still run a commit.
     let observed: Fit | null = null;
     const update = () => {
-      const next = measure(node);
+      const next = autoFit ? measure(node) : { cap: null, width: node.clientWidth };
       const matches = (value: Fit | null) => value?.cap === next.cap && value.width === next.width;
       if (matches(observed)) return;
       observed = next;
       setFit(previous => matches(previous) ? previous : next);
     };
-    const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    if (!autoFit) {
+      // Fill and explicit height use CSS for the row budget. Only horizontal sizing needs the viewport.
+      observer?.observe(node);
+      window.addEventListener('resize', update);
+      update();
+      return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+    }
+    const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     let targets = new Set<Element>();
     const rebind = () => {
       const next = new Set<Element>([node, scrollContainerOf(node) ?? document.documentElement]);
@@ -140,6 +147,6 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
     mutations?.observe(boundary, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-table-auto-fit'] });
     window.addEventListener('resize', update);
     return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
-  }, [viewportPresent, section]);
-  return { viewportRef, cap: fit?.cap ?? null, width: fit?.width ?? null };
+  }, [viewportPresent, section, autoFit]);
+  return { viewportRef, cap: autoFit ? fit?.cap ?? null : null, width: fit?.width ?? null };
 }

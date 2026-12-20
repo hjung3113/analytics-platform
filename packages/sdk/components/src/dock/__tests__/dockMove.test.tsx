@@ -22,16 +22,16 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   root = document.body.appendChild(document.createElement('div'));
   root.dataset.dockLayout = '';
-  root.innerHTML = `<div class="ap-dock"><div class="dv-grid-view">${['a', 'b'].map(id => `
-    <div class="dv-groupview"><div class="dv-tabs-and-actions-container"><div role="tab" tabindex="0"
+  root.innerHTML = `<div class="ap-dock"><div data-panel-workspace-renderer>${['a', 'b'].map(id => `
+    <div data-dock-group><div class="dv-tabs-and-actions-container"><div role="tab" tabindex="0"
       aria-selected="true" data-tab-panel-id="${id}">${id}</div></div><div class="dv-content-container"></div></div>`).join('')}
     </div></div>`;
   function bounds(element: Element, x: number, y: number, width: number, height: number) {
     element.getBoundingClientRect = () => DOMRect.fromRect({ x, y, width, height });
   }
   bounds(root, 0, 0, 600, 400);
-  bounds(root.querySelector('.dv-grid-view')!, 0, 0, 600, 400);
-  root.querySelectorAll('.dv-groupview').forEach((frame, index) => {
+  bounds(root.querySelector('[data-panel-workspace-renderer]')!, 0, 0, 600, 400);
+  root.querySelectorAll('[data-dock-group]').forEach((frame, index) => {
     const left = index * 304;
     bounds(frame, left, 0, 296, 400);
     bounds(frame.querySelector('.dv-tabs-and-actions-container')!, left, 0, 296, 36);
@@ -181,7 +181,7 @@ describe('fit workspace pointer move', () => {
 
   it('hands off the held release pose before settle playback starts', () => {
     const { move, onDrop, result, source } = setup();
-    const frame = source.closest<HTMLElement>('.dv-groupview')!;
+    const frame = source.closest<HTMLElement>('[data-dock-group]')!;
     const animate = vi.mocked(HTMLElement.prototype.animate);
     move();
     act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));

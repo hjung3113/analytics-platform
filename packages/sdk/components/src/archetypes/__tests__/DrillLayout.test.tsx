@@ -9,6 +9,7 @@ import { DrillLayout, ReturnLink } from '../DrillLayout';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { defineEndpoint, groupId, menuPermissions, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
 import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
+import { drawnBounds } from '../../dock/__tests__/drawnBounds';
 import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
 import { QueryView } from '../../StateView';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../../workspace/PanelWorkspace';
@@ -685,7 +686,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
   const end = () => chip().closest<HTMLElement>('[data-drill-path-end]')!;
   const frame = () => document.querySelector<HTMLElement>('[data-workspace-frame]')!;
   const root = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
-  const floating = () => document.querySelector('[data-dock-floating="fold"]');
+  const floating = () => document.querySelector<HTMLElement>('[data-dock-floating="fold"]');
   const collapse = async () => {
     await userEvent.click(screen.getByRole('button', { name: '접는 패널 동작' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: '위로 접기' }));
@@ -811,13 +812,13 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     expect(host).not.toBeNull();
     expect(first).toHaveFocus();
     expect(second.closest('[data-workspace-edge-slot]')).toBeNull();
-    // jsdom has no layout. Give the two rows distinct chip positions relative to the dock.
+    // jsdom has no layout. Model the fallback chip moving when the preceding workspace goes away.
     const dockLeft = 20;
     const realRect = HTMLElement.prototype.getBoundingClientRect;
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute('data-dock-layout')) return new DOMRect(dockLeft, 0, 1200, 600);
       if (this.getAttribute('aria-label') === 'second 접기' && this.hasAttribute('data-workspace-edge-panel')) {
-        const left = this.closest('[data-workspace-edge-slot]') ? 500 : 100;
+        const left = host?.querySelector('[data-workspace-edge-panel]') ? 100 : 500;
         return new DOMRect(left, 0, 32, 32);
       }
       return realRect.call(this);
@@ -825,7 +826,7 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     try {
       if (peek === 'open') {
         await userEvent.click(second);
-        await waitFor(() => expect(floating()?.closest('.dv-resize-container')).toHaveStyle({ left: '80px' }));
+        await waitFor(() => expect(drawnBounds(floating()!, 1200, 600).x).toBe(80));
       } else {
         act(() => second.focus());
       }
@@ -835,7 +836,8 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
       if (peek === 'open') {
         const currentChip = screen.getByRole('button', { name: 'second 접기' });
         expect(currentChip).toHaveAttribute('aria-expanded', 'true');
-        expect(floating()?.closest('.dv-resize-container')).toHaveStyle({ left: `${currentChip.getBoundingClientRect().left - dockLeft}px` });
+        expect(currentChip.getBoundingClientRect().left - dockLeft).toBe(480);
+        expect(drawnBounds(floating()!, 1200, 600).x).toBe(currentChip.getBoundingClientRect().left - dockLeft);
       }
       expect(second).toHaveFocus();
       expect(fallback).toContainElement(second);

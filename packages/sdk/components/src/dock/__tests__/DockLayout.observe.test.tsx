@@ -2,7 +2,7 @@ import { cleanup, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { group, installResizeObserver, mountDock, row } from './harness';
 
-// #1173: the engine watches each group's own box. A real ResizeObserver reports a frame after `observe()`, so a group can leave before its first report.
+// #1173: the renderer watches each group's tab strip. A real ResizeObserver reports a frame after `observe()`, so a group can leave before its first report.
 const observer = installResizeObserver({ deferred: true });
 beforeAll(() => { observer.resize(900, 600); });
 afterAll(() => { observer.restore(); });
@@ -14,12 +14,14 @@ describe('DockLayout group observation', () => {
     await screen.findAllByRole('tab');
     const before = Array.from(document.querySelectorAll('.dv-groupview'));
     expect(before).toHaveLength(2);
-    observer.unobserved.length = 0;
+    const strips = before.map(group => group.querySelector('.dv-tabs-and-actions-container')!);
+    for (const strip of strips) expect(observer.observed(strip)).toBe(true);
 
     view.controls.setLayout(row([100], group(['a'])));
-    const gone = before.filter(element => !element.isConnected);
-    expect(gone.length).toBeGreaterThan(0);
+    const removedStrip = strips[1]!;
+    expect(removedStrip).not.toBeInTheDocument();
+    expect(observer.observed(removedStrip)).toBe(false);
     observer.deliver();
-    for (const element of gone) expect(observer.unobserved).toContain(element);
+    expect(observer.observed(removedStrip)).toBe(false);
   });
 });

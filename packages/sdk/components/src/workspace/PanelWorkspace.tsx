@@ -12,7 +12,7 @@ import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
-import { dockTheme } from '../dock/dockPresentation';
+import { DOCK_GAP } from '../dock/layoutGeometry';
 import { dockLayoutMenu } from '../dock/layoutMenu';
 import { clampFloatingPanel, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
@@ -51,7 +51,7 @@ function WorkspaceTabTitle({ title }: { title: string }) {
   const attachedTab = useRef<Element | null>(null);
   const hovered = useRef(false);
 
-  // Dockview owns keyboard focus and may reparent this label into a new tab after a move.
+  // The dock may reparent this label into a new tab after a move.
   useLayoutEffect(() => {
     const tab = label.current?.closest('[role="tab"]') ?? null;
     const focus = () => setOpen(tab?.matches(':focus-visible') ?? false);
@@ -376,7 +376,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const panelMinimums = new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }]));
   const rowMinimum = rowMinimumOf(panelMinimums);
   const declaredHeights = new Map(panels.flatMap(panel => (validPreferred(panel.preferredHeight) ? [[panel.id, panel.preferredHeight] as const] : [])));
-  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme.gap) : undefined;
+  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, DOCK_GAP) : undefined;
   const preserveStackRowHeight = new Set(panels.filter(panel => panel.preserveStackRowHeight).map(panel => panel.id));
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();
@@ -1090,13 +1090,28 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const hasTop = topItems.length > 0;
   const edgeSlot = useWorkspaceEdgeSlot(hasTop);
   const railPx = leftItems.length ? WORKSPACE_RAIL_PX : 0;
+  const peekBox = useCallback((id: string, trigger: HTMLElement, edge: PanelEdge | null) => {
+    const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
+    const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
+    const left = edge === 'left' ? 0 : Math.max(0, trigger.getBoundingClientRect().left - (dock?.left ?? 0));
+    return clampFloatingPanel({ panelId: id, x: left, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area);
+  }, []);
   const openPeek = (id: string, trigger: HTMLElement) => {
     if (activePeek?.panelId === id) { dismissPeek(); return; }
-    const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
-    const tab = trigger.getBoundingClientRect();
-    const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
-    setPeek(clampFloatingPanel({ panelId: id, x: (edgeOf(id) ?? 'top') === 'top' ? Math.max(0, tab.left - (dock?.left ?? 0)) : 0, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area));
+    setPeek(peekBox(id, trigger, edgeOf(id)));
   };
+  // A change of owner can move a top chip while its workspace and peek stay mounted.
+  const previousEdgeOwner = useRef(edgeSlot.owner);
+  const peekEdge = activePeek ? edgeOf(activePeek.panelId) : null;
+  useLayoutEffect(() => {
+    if (previousEdgeOwner.current === edgeSlot.owner) return;
+    previousEdgeOwner.current = edgeSlot.owner;
+    if (!activePeek || peekEdge !== 'top') return;
+    const trigger = edgeButtons.current.get(activePeek.panelId);
+    if (!trigger) return;
+    const { x } = peekBox(activePeek.panelId, trigger, peekEdge);
+    if (x !== activePeek.x) setPeek({ ...activePeek, x });
+  }, [activePeek, edgeSlot.owner, peekBox, peekEdge]);
 
   const destinations: AnalysisPanelDestinations | null = analysisPanelAddition ? {
     ...analysisPanelAddition,
@@ -1144,7 +1159,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><TooltipProvider><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-              layoutScope={persistenceScope}
+              layoutScope={persistenceScope} gestureScope={moveScope}
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}

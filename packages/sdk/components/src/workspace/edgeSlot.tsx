@@ -40,5 +40,5 @@ export function useWorkspaceEdgeSlot(hasTop: boolean) {
   const setHasChips = register ? slot?.setHasChips : undefined;
   useLayoutEffect(() => register?.(id), [register, id]);
   useLayoutEffect(() => { setHasChips?.(id, hasTop); }, [setHasChips, id, hasTop]);
-  return { host: slot?.owner === id ? slot.host : null, boundary };
+  return { host: slot?.owner === id ? slot.host : null, owner: slot?.owner, boundary };
 }

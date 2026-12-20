@@ -8,7 +8,7 @@ import { applyCommand } from '../state/commands';
 import { itemAt } from '../../itemAt';
 import { readWorkspace } from '../state/read';
 import type { Command, Ctx, WorkspaceState } from '../state/types';
-import { drawGroups, drawIds, first, fit, indexKey, mountScopes, pagehide, placeAdded, presets, readScope, tab, type Frame } from './test-support';
+import { drawIds, first, fit, indexKey, mountScopes, pagehide, placeAdded, presets, readScope, tab, type Frame } from './test-support';
 
 vi.mock(import('../PanelAddDrag'), async importOriginal => {
   const original = await importOriginal();
@@ -115,7 +115,7 @@ it.each([false, true])('keeps scope batches atomic (StrictMode=%s)', async (stri
           expect(drawPanels).toEqual(changedLayout ? [incoming.slice().sort()] : []);
           if (changedLayout) {
             const [data] = itemAt(workspace.draws.mock.calls, 0);
-            expect(drawGroups(data.grid.root)).toEqual(dockGroups(dockRoot(state.layout)).map(group => group.panels));
+            expect(data.groups).toEqual(dockGroups(dockRoot(state.layout)).map(group => group.panels));
           }
         }
         if (revealB) expect(tab('b')).toHaveAttribute('aria-selected', 'true');
