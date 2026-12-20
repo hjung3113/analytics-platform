@@ -233,12 +233,19 @@ it('fits the chart options to the room the host actions take, also when drawn la
   act(() => { show(true); });
   await drawHost(72);
   expect(options()).toHaveAttribute('data-panel-options', 'inline');
-  // A margin counts too, and a host wider than the room left in the row counts in full.
-  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginInlineEnd = '24px'; strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = '24px'; });
-  await drawHost(140);
+  // A margin counts: 600 − 110 = 490 would stay inline, 600 − (110 + 24) = 466 folds.
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = '24px'; });
+  await drawHost(110);
   expect(options()).toHaveAttribute('data-panel-options', 'folded');
-  // The toolbar slot's own width never moves the budget: its content cannot decide its own fit.
-  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot], [data-dock-group-actions]'), 0);
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = ''; });
+  await drawHost(110);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  // The row and the toolbar slot never move the budget. A host overflowing a 116px row that leaves the slot 0px
+  // still counts in full (600 − 134 = 466), where row minus slot would give 600 − 116 = 484.
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = '24px'; });
+  await drawHost(110);
+  observer.touch(target => target.matches('[data-dock-group-actions]'), 116);
+  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 0);
   expect(options()).toHaveAttribute('data-panel-options', 'folded');
   observer.touch(target => target.matches('[data-dock-chart-toolbar-slot], [data-dock-group-actions]'), 900);
   expect(options()).toHaveAttribute('data-panel-options', 'folded');
