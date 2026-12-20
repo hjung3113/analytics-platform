@@ -173,6 +173,18 @@ it('matches origin/main oracle bytes and DOM arrangement for real PanelWorkspace
         }
       };
 
+      let cleanedUp = false;
+      const cleanupAll = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        view.unmount();
+        for (const [id, ob] of [...oraBodies.entries()]) {
+          oraBodies.delete(id);
+          if (oraBodiesOn(ob.diskIdx).length === 0) flushOra(ob.diskIdx);
+          ob.release();
+        }
+      };
+
       try {
         for (const step of steps) {
           if (step.kind === 'mount') {
@@ -228,9 +240,10 @@ it('matches origin/main oracle bytes and DOM arrangement for real PanelWorkspace
             const mb = mountedBodies.get(step.body);
             if (!mb || mb.diskIdx === step.diskIdx) continue;
             const ob = oraBodies.get(step.body)!;
-            const oldPending = oraPending.get(ob.diskIdx);
+            const oldDisk = ob.diskIdx;
+            const oldPending = oraPending.get(oldDisk);
             const moving = ob.edit && !ob.edit.consumed && oldPending?.token === ob.edit;
-            if (moving) oraPending.delete(ob.diskIdx);
+            if (moving) oraPending.delete(oldDisk);
             ob.release();
             mb.diskIdx = step.diskIdx;
             ob.diskIdx = step.diskIdx;
@@ -239,6 +252,8 @@ it('matches origin/main oracle bytes and DOM arrangement for real PanelWorkspace
               const existing = oraPending.get(ob.diskIdx);
               if (existing) existing.token.consumed = true;
               oraPending.set(ob.diskIdx, { ...oldPending!, deadline: now + WORKSPACE_WRITE_DELAY_MS });
+            } else if (oraBodiesOn(oldDisk).length === 0) {
+              flushOra(oldDisk);
             }
             view.rerender(tree());
           } else if (step.kind === 'advance') {
@@ -267,9 +282,14 @@ it('matches origin/main oracle bytes and DOM arrangement for real PanelWorkspace
           }
           compare();
         }
+        cleanupAll();
+        for (let d = 0; d < 2; d++) {
+          expect([...subDisks[d]!.map.entries()].sort()).toEqual([...oraDisks[d]!.map.entries()].sort());
+          expect(subDisks[d]!.attempts).toBe(oraDisks[d]!.attempts);
+        }
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
-        view.unmount();
-        for (const ob of oraBodies.values()) ob.release();
+        cleanupAll();
       }
     }), { seed: 4443, numRuns: 20 });
   } finally {

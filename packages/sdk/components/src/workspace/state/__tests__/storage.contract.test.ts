@@ -127,6 +127,29 @@ it('retries an equal held base on the next write, then reads live storage again'
   }
 });
 
+it.each(['base', 'scoped'] as const)('does not retry refused %s bytes on a subsequent pagehide', kind => {
+  const scope = kind === 'base' ? null : 's1';
+  let attempts = 0;
+  const storage: PanelWorkspaceStorage = {
+    getItem: () => null,
+    setItem: () => {
+      attempts++;
+      throw new Error('quota');
+    },
+  };
+  const holder = holdWorkspace(keys, storage, () => {});
+  try {
+    holder.enter(scope, 0, true);
+    holder.commit({ state: state('refused'), caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(attempts).toBe(1);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(attempts).toBe(1);
+  } finally {
+    holder.release();
+  }
+});
+
 it('writes a scope index containing only valid unique scopes after replacing a saved scope', () => {
   const scopedKeys = workspaceStorageKeys('operator', 'analysis', 'two');
   const key = `${scopedKeys.current}:scopes`;

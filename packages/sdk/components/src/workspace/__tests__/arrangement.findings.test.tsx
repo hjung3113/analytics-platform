@@ -1,5 +1,5 @@
 import { Profiler, StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -36,12 +36,14 @@ function ScopedWorkspace({
   ids = ['a', 'b'],
   initialMode = 'fit',
   name = 'Pane',
+  removedPanels,
 }: {
   persistKey: string;
   scope?: string;
   ids?: string[];
   initialMode?: 'fit' | 'stack';
   name?: string;
+  removedPanels?: { ids: readonly string[]; seq: number };
 }) {
   return (
     <section aria-label={name}>
@@ -53,6 +55,7 @@ function ScopedWorkspace({
         label={{ ko: `${name} workspace`, en: `${name} workspace` }}
         persistKey={persistKey}
         persistenceScope={scope}
+        removedPanels={removedPanels}
       />
     </section>
   );
@@ -136,11 +139,12 @@ it('finding 3: reopening after a cross-tab write, clear, or eviction reads live 
   const restoreSize = sizeScopedPanes();
   const persistKey = 'finding-3-cross-tab-reopen';
   const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
   const view = render(<Providers><ScopedWorkspace persistKey={persistKey} /></Providers>);
   try {
     await screen.findByRole('tab', { name: 'a' });
     expect(checkedPreset('Base')).toBeChecked();
-    // Another tab updates base while A is mounted and unedited.
+    // 1. Another tab writes base while mounted and unedited.
     writeRawBaseRecord(localStorage, keys, editedFit());
     window.dispatchEvent(new StorageEvent('storage', {
       key: keys.current,
@@ -149,12 +153,41 @@ it('finding 3: reopening after a cross-tab write, clear, or eviction reads live 
     }));
     view.unmount();
 
-    const reopened = render(<Providers><ScopedWorkspace persistKey={persistKey} /></Providers>);
+    const afterWrite = render(<Providers><ScopedWorkspace persistKey={persistKey} /></Providers>);
     try {
       await screen.findByRole('tab', { name: 'a' });
       expect(checkedPreset('Edited')).toBeChecked();
     } finally {
-      reopened.unmount();
+      afterWrite.unmount();
+    }
+
+    // 2. Another tab clears storage before the next reopen.
+    localStorage.clear();
+    const afterClear = render(<Providers><ScopedWorkspace persistKey={persistKey} /></Providers>);
+    try {
+      await screen.findByRole('tab', { name: 'a' });
+      expect(checkedPreset('Base')).toBeChecked();
+    } finally {
+      afterClear.unmount();
+    }
+
+    // 3. Another tab evicts scope S via a full 8-scope index write.
+    writeRawScopeIndex(localStorage, keys, [['S', editedFit()]]);
+    const afterSeed = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" /></Providers>);
+    try {
+      await screen.findByRole('tab', { name: 'a' });
+      expect(checkedPreset('Edited')).toBeChecked();
+    } finally {
+      afterSeed.unmount();
+    }
+    const evicting = [...'ABCDEFGH'].map(id => [id, JSON.stringify(fit())] as const);
+    localStorage.setItem(indexKey, JSON.stringify(evicting));
+    const afterEvict = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" /></Providers>);
+    try {
+      await screen.findByRole('tab', { name: 'a' });
+      expect(checkedPreset('Base')).toBeChecked();
+    } finally {
+      afterEvict.unmount();
     }
   } finally {
     restoreSize();
@@ -286,8 +319,8 @@ it('finding 7: an evicted scope does not outlive its last mounted body', async (
   writeRawScopeIndex(localStorage, keys, [...'ABCDEFGH'].map(s => [s, s === 'H' ? editedFit() : baseRecord] as const));
   const view = render(
     <Providers>
-      <ScopedWorkspace persistKey={persistKey} scope="H" name="Holder" />
-      <ScopedWorkspace persistKey={persistKey} scope="I" name="Evictor" />
+      <ScopedWorkspace key="Holder" persistKey={persistKey} scope="H" name="Holder" />
+      <ScopedWorkspace key="Evictor" persistKey={persistKey} scope="I" name="Evictor" />
     </Providers>,
   );
   try {
@@ -301,13 +334,13 @@ it('finding 7: an evicted scope does not outlive its last mounted body', async (
     // Unmount H, then mount H again — it was evicted from disk so it must show Base.
     view.rerender(
       <Providers>
-        <ScopedWorkspace persistKey={persistKey} scope="I" name="Evictor" />
+        <ScopedWorkspace key="Evictor" persistKey={persistKey} scope="I" name="Evictor" />
       </Providers>,
     );
     view.rerender(
       <Providers>
-        <ScopedWorkspace persistKey={persistKey} scope="H" name="Holder" />
-        <ScopedWorkspace persistKey={persistKey} scope="I" name="Evictor" />
+        <ScopedWorkspace key="Holder" persistKey={persistKey} scope="H" name="Holder" />
+        <ScopedWorkspace key="Evictor" persistKey={persistKey} scope="I" name="Evictor" />
       </Providers>,
     );
     expect(checkedPreset('Base', screen.getByRole('region', { name: 'Holder' }))).toBeChecked();
@@ -317,24 +350,53 @@ it('finding 7: an evicted scope does not outlive its last mounted body', async (
   }
 });
 
-it('finding 8: remounting an edited workspace preserves stored preference and re-applies opening state', async () => {
+it('finding 8: remounting caps displayed stack row height without rewriting disk, and viewport settle updates pending bytes', async () => {
   const restoreSize = sizeScopedPanes();
   const persistKey = 'finding-8-remount-caps';
   const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
   const stackPresets = [
-    { id: 'base', label: { ko: 'Base', en: 'Base' }, layout: { type: 'group' as const, panels: ['a', 'b'] } },
-    { id: 'edited', label: { ko: 'Edited', en: 'Edited' }, layout: { type: 'group' as const, panels: ['b', 'a'] } },
+    {
+      id: 'base',
+      label: { ko: 'Base', en: 'Base' },
+      layout: {
+        type: 'branch' as const,
+        dir: 'column' as const,
+        sizes: [1, 1],
+        children: [
+          { type: 'group' as const, panels: ['a'] },
+          { type: 'group' as const, panels: ['b'] },
+        ],
+      },
+    },
+    {
+      id: 'edited',
+      label: { ko: 'Edited', en: 'Edited' },
+      layout: {
+        type: 'branch' as const,
+        dir: 'column' as const,
+        sizes: [1, 1],
+        children: [
+          { type: 'group' as const, panels: ['b'] },
+          { type: 'group' as const, panels: ['a'] },
+        ],
+      },
+    },
   ];
   const tallStack = {
     version: 2 as const,
     preset: 'base',
     layout: {
       mode: 'stack' as const,
-      rows: [{ node: { type: 'group' as const, panels: ['a', 'b'], active: 'a' }, height: 900 }],
+      rows: [
+        { node: { type: 'group' as const, panels: ['a'], active: 'a' }, px: 800 },
+        { node: { type: 'group' as const, panels: ['b'], active: 'b' }, px: 360 },
+      ],
     },
   };
+  const rowHeights = () => Array.from(document.querySelectorAll<HTMLElement>('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
   writeRawBaseRecord(localStorage, keys, tallStack);
-  const view = render(
+  vi.stubGlobal('innerHeight', 500);
+  const remount = render(
     <Providers>
       <PanelWorkspace
         panels={allPanels.slice(0, 2)}
@@ -348,29 +410,45 @@ it('finding 8: remounting an edited workspace preserves stored preference and re
   );
   try {
     await screen.findByRole('tab', { name: 'a' });
-    view.unmount();
-    // Reopen with a shorter visible area (500px < 900px) — stored record stays 900px, display height is capped.
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
-    const remount = render(
-      <Providers>
-        <PanelWorkspace
-          panels={allPanels.slice(0, 2)}
-          presets={stackPresets}
-          initialPreset="base"
-          initialMode="stack"
-          label={{ ko: 'Stack', en: 'Stack' }}
-          persistKey={persistKey}
-        />
-      </Providers>,
-    );
-    try {
-      await screen.findByRole('tab', { name: 'a' });
-      const saved = JSON.parse(localStorage.getItem(keys.current) ?? 'null');
-      expect(saved.layout.rows[0].height).toBe(900);
-    } finally {
-      remount.unmount();
+    await waitFor(() => { expect(rowHeights()).toEqual([500, 360]); });
+    const saved = JSON.parse(localStorage.getItem(keys.current) ?? 'null');
+    expect(saved.layout.rows[0].px).toBe(800);
+  } finally {
+    remount.unmount();
+    vi.unstubAllGlobals();
+  }
+
+  // Second half: an edit made before viewport settle is replaced on the pending timer by the settled rows.
+  const settleKey = 'finding-8-settle-pending';
+  const settleKeys = workspaceStorageKeys('u1', 'home', settleKey, registry);
+  vi.stubGlobal('innerHeight', 900);
+  const settling = render(
+    <Providers>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={stackPresets}
+        initialPreset="base"
+        initialMode="stack"
+        label={{ ko: 'Settle', en: 'Settle' }}
+        persistKey={settleKey}
+      />
+    </Providers>,
+  );
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    act(() => vi.advanceTimersByTime(300));
+    const saved = JSON.parse(localStorage.getItem(settleKeys.current) ?? 'null');
+    expect(saved.preset).toBe('edited');
+    expect(saved.layout.mode).toBe('stack');
+    expect(saved.layout.rows).toHaveLength(2);
+    for (const row of saved.layout.rows) {
+      expect(typeof row.px).toBe('number');
     }
   } finally {
+    settling.unmount();
+    vi.unstubAllGlobals();
     restoreSize();
   }
 });
@@ -419,6 +497,7 @@ it('finding 9: storage that recovers after an initial getItem throw is read on r
 
 it('finding 10: StrictMode mount and unmounted server render leave no writes, timers, or pagehide listeners', async () => {
   const restoreSize = sizeScopedPanes();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const storage = memoryStorage();
   const add = vi.spyOn(window, 'addEventListener');
   const remove = vi.spyOn(window, 'removeEventListener');
@@ -440,11 +519,11 @@ it('finding 10: StrictMode mount and unmounted server render leave no writes, ti
   // Abandoned render (never commits effects).
   renderToStaticMarkup(tree);
   expect(storage.setItem).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 
   const view = render(tree);
   try {
-    await screen.findByRole('tab', { name: 'a' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    expect(screen.getByRole('tab', { name: 'a' })).toBeInTheDocument();
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
@@ -452,6 +531,7 @@ it('finding 10: StrictMode mount and unmounted server render leave no writes, ti
     const added = add.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
     const removed = remove.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
     for (const fn of added) expect(removed).toContain(fn);
+    expect(vi.getTimerCount()).toBe(0);
     restoreSize();
   }
 });
@@ -483,6 +563,9 @@ it('finding 11: unedited open leaves no storage listeners behind after unmount a
     const storageRemoved = remove.mock.calls.filter(([t]) => t === 'storage').map(([, fn]) => fn);
     expect(storageAdded).toHaveLength(0);
     for (const fn of storageAdded) expect(storageRemoved).toContain(fn);
+    // Initial mount plus layout-effect measurements (narrow/edges/visible); zero persistence 'update' commits.
+    expect(commits.filter(phase => phase === 'update')).toHaveLength(0);
+    expect(commits).toEqual(['mount', 'nested-update', 'nested-update', 'nested-update']);
   } finally {
     view.unmount();
     const pagehideAdded = add.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
@@ -615,8 +698,8 @@ it('D5: leaving as editor while a sibling stays does not flush early; leaving as
   const indexKey = `${keys.current}:scopes`;
   const view = render(
     <Providers>
-      <ScopedWorkspace persistKey={persistKey} scope="S" name="Editor" />
-      <ScopedWorkspace persistKey={persistKey} scope="S" name="Sibling" />
+      <ScopedWorkspace key="Editor" persistKey={persistKey} scope="S" name="Editor" />
+      <ScopedWorkspace key="Sibling" persistKey={persistKey} scope="S" name="Sibling" />
     </Providers>,
   );
   try {
@@ -629,7 +712,7 @@ it('D5: leaving as editor while a sibling stays does not flush early; leaving as
     // Editor leaves while Sibling stays: no early write.
     view.rerender(
       <Providers>
-        <ScopedWorkspace persistKey={persistKey} scope="S" name="Sibling" />
+        <ScopedWorkspace key="Sibling" persistKey={persistKey} scope="S" name="Sibling" />
       </Providers>,
     );
     expect(setItem.mock.calls.filter(([k]) => k === indexKey)).toHaveLength(0);
@@ -639,6 +722,236 @@ it('D5: leaving as editor while a sibling stays does not flush early; leaving as
     const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
     expect(JSON.parse(saved[0]![1])).toMatchObject({ preset: 'edited' });
   } finally {
+    restoreSize();
+  }
+});
+
+// High 1, High 2, Medium 1 directed regression tests (FINAL2 review)
+it('High 1: an unattempted edit survives when storage access recovers in the same render as a scope switch', async () => {
+  const restoreSize = sizeScopedPanes();
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  const backing = originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value as Storage;
+  let blocked = true;
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      if (blocked) throw new Error('denied');
+      return backing;
+    },
+  });
+  const persistKey = 'high-1-recovery-scope-switch';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const view = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="A" /></Providers>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    expect(checkedPreset('Edited')).toBeChecked();
+    blocked = false;
+    view.rerender(<Providers><ScopedWorkspace persistKey={persistKey} scope="B" /></Providers>);
+    const saved = JSON.parse(backing.getItem(indexKey) ?? '[]') as [string, string][];
+    const entryA = saved.find(([id]) => id === 'A');
+    expect(entryA).toBeDefined();
+    expect(JSON.parse(entryA![1])).toMatchObject({ preset: 'edited' });
+    view.rerender(<Providers><ScopedWorkspace persistKey={persistKey} scope="A" /></Providers>);
+    expect(checkedPreset('Edited')).toBeChecked();
+  } finally {
+    view.unmount();
+    if (originalLocalStorage) Object.defineProperty(window, 'localStorage', originalLocalStorage);
+    backing.clear();
+    restoreSize();
+  }
+});
+
+it('High 1b: an unattempted unscoped edit carries across storage recovery into a scoped view', async () => {
+  const restoreSize = sizeScopedPanes();
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  const backing = originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value as Storage;
+  let blocked = true;
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      if (blocked) throw new Error('denied');
+      return backing;
+    },
+  });
+  const persistKey = 'high-1b-unscoped-recovery-switch';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const view = render(<Providers><ScopedWorkspace persistKey={persistKey} /></Providers>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    blocked = false;
+    view.rerender(<Providers><ScopedWorkspace persistKey={persistKey} scope="B" /></Providers>);
+    expect(checkedPreset('Edited')).toBeChecked();
+    expect(JSON.parse(backing.getItem(keys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
+  } finally {
+    view.unmount();
+    if (originalLocalStorage) Object.defineProperty(window, 'localStorage', originalLocalStorage);
+    backing.clear();
+    restoreSize();
+  }
+});
+
+it('High 2a: a follower swapping off an adapter as its last holder flushes the pending edit once to the old adapter and leaves no timer', async () => {
+  const restoreSize = sizeScopedPanes();
+  const oldStorage = memoryStorage();
+  const newStorage = memoryStorage();
+  const add = vi.spyOn(window, 'addEventListener');
+  const remove = vi.spyOn(window, 'removeEventListener');
+  const pane = (name: string, storage: PanelWorkspaceStorage) => (
+    <section key={name} aria-label={name}>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={presets}
+        initialPreset="base"
+        initialMode="fit"
+        label={{ ko: `${name} workspace`, en: `${name} workspace` }}
+        persistKey="high-2a-follower-swap"
+        persistence={{ key: 'high-2a-follower-swap', storage }}
+      />
+    </section>
+  );
+  const view = render(
+    <I18nProvider>
+      {pane('Editor', oldStorage)}
+      {pane('Follower', oldStorage)}
+    </I18nProvider>,
+  );
+  try {
+    const editor = screen.getByRole('region', { name: 'Editor' });
+    const follower = screen.getByRole('region', { name: 'Follower' });
+    await within(follower).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', editor);
+    expect(checkedPreset('Edited', follower)).toBeChecked();
+    // Editor leaves while Follower remains on oldStorage (D5: still owed, not written yet).
+    view.rerender(<I18nProvider>{pane('Follower', oldStorage)}</I18nProvider>);
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    const oldPagehideAdded = add.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
+    // Follower swaps from oldStorage to newStorage as last holder.
+    view.rerender(<I18nProvider>{pane('Follower', newStorage)}</I18nProvider>);
+    expect(oldStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(oldStorage.setItem.mock.calls[0]![1])).toMatchObject({ preset: 'edited' });
+    expect(newStorage.setItem).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    const removed = remove.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
+    for (const fn of oldPagehideAdded) expect(removed).toContain(fn);
+    act(() => vi.advanceTimersByTime(300));
+    expect(oldStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(newStorage.setItem).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('High 2b: a follower recovering from refused storage as the last holder flushes once to recovered storage and leaves no timer', async () => {
+  const restoreSize = sizeScopedPanes();
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  const backing = originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value as Storage;
+  let blocked = true;
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      if (blocked) throw new Error('denied');
+      return backing;
+    },
+  });
+  const persistKey = 'high-2b-follower-sentinel-recovery';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const view = render(
+    <Providers>
+      <ScopedWorkspace key="Editor" persistKey={persistKey} name="Editor" />
+      <ScopedWorkspace key="Follower" persistKey={persistKey} name="Follower" />
+    </Providers>,
+  );
+  try {
+    const editor = screen.getByRole('region', { name: 'Editor' });
+    const follower = screen.getByRole('region', { name: 'Follower' });
+    await within(follower).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    choosePreset('Edited', editor);
+    expect(checkedPreset('Edited', follower)).toBeChecked();
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="Follower" persistKey={persistKey} name="Follower" />
+      </Providers>,
+    );
+    expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(0);
+    blocked = false;
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="Follower" persistKey={persistKey} name="Follower" />
+      </Providers>,
+    );
+    expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(1);
+    expect(JSON.parse(backing.getItem(keys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
+    // Flush jsdom's 0ms StorageEvent broadcast timer; no 300ms workspace timer may remain.
+    act(() => vi.advanceTimersByTime(0));
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => vi.advanceTimersByTime(300));
+    expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(1);
+  } finally {
+    view.unmount();
+    if (originalLocalStorage) Object.defineProperty(window, 'localStorage', originalLocalStorage);
+    backing.clear();
+    restoreSize();
+  }
+});
+
+it('Medium 1: a sibling reopen in the same batch as a permanent removal purges the removed panel before marking seq seen', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'medium-1-sibling-reopen-remove';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const hiddenC = {
+    version: 2 as const,
+    preset: 'base',
+    layout: { mode: 'fit' as const, root: { type: 'group' as const, panels: ['a', 'b'], active: 'a' } },
+    panels: { c: { place: { at: 'hidden' as const } } },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', hiddenC]]);
+  const view = render(
+    <Providers>
+      <ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b', 'c']} name="A" />
+      <ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b', 'c']} name="B" />
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'A' });
+    await within(paneA).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      const tabB = within(paneA).getByRole('tab', { name: 'b' });
+      tabB.focus();
+      fireEvent.keyDown(tabB, { key: 'Enter' });
+      view.rerender(
+        <Providers>
+          <ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b', 'c']} name="A" />
+          <ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b']} name="B" removedPanels={{ ids: ['c'], seq: 1 }} />
+        </Providers>,
+      );
+    });
+    act(() => vi.advanceTimersByTime(300));
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedRecord = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { panels?: Record<string, unknown>; layout: { root: { active: string } } };
+    expect(savedRecord.layout.root.active).toBe('b');
+    expect(savedRecord.panels?.c).toBeUndefined();
+    // Re-declaring c later must not reopen it hidden.
+    view.unmount();
+    vi.useRealTimers();
+    const reopened = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b', 'c']} name="Reopened" /></Providers>);
+    try {
+      await waitFor(() => expect(within(screen.getByRole('region', { name: 'Reopened' })).getByRole('tab', { name: 'c' })).toBeInTheDocument());
+    } finally {
+      reopened.unmount();
+    }
+  } finally {
+    view.unmount();
     restoreSize();
   }
 });

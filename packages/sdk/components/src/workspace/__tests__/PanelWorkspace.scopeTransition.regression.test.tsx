@@ -122,7 +122,9 @@ it('C16b shares one 8-scope index across two panes and publishes both departures
     mounted.rerender(view('A', 'G'));
     // Both edits entered the shared 8-scope index before switching, so Y evicted G and G falls back to base.
     expect(pane('Right').getByRole('radio', { name: 'Base' })).toBeChecked();
-    expect(draws.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(pane('Right').getByRole('tab', { name: 'a' })).toHaveAttribute('aria-selected', 'true');
+    expect(draws).toHaveBeenCalledTimes(2);
+    expect(new Set(draws.mock.calls.map(([data]) => data.surface)).size).toBe(2);
     expect(readScope('X')?.preset).toBe('edited');
     expect(readScope('Y')?.preset).toBe('edited');
     expect(readScope('G')).toBeNull();

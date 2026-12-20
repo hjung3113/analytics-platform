@@ -164,7 +164,7 @@ it('flushes an unscoped departure and gives the incoming scope a fresh debounce'
     expect(localStorage.getItem(scopedKeys.current)).toBeNull();
 
     view.rerender(workspace('A'));
-    expect(readWorkspaceRecord(scopedKeys, localStorage, null).input).toMatchObject({ preset: 'edited' });
+    expect(JSON.parse(localStorage.getItem(scopedKeys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
     expect(localStorage.getItem(indexKey)).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Base' }));

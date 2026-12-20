@@ -82,6 +82,8 @@ type Step =
   | { kind: 'editAndUnmount'; body: number; preset: 'base' | 'edited' }
   | { kind: 'switch'; body: number; scopeIdx: number }
   | { kind: 'swap'; body: number; diskIdx: number }
+  | { kind: 'swapWithSwitch'; body: number; diskIdx: number; scopeIdx: number }
+  | { kind: 'followerSwap'; body: number; diskIdx: number }
   | { kind: 'advance'; ms: 1 | 299 | 300 | 301 }
   | { kind: 'pagehide' }
   | { kind: 'otherTab'; diskIdx: number; keyIdx: number; variant: 'base' | 'unrelated' | 'nine' | 'duplicate' | 'malformed' | 'removeBase' | 'removeScopes' }
@@ -98,6 +100,8 @@ const stepArb: fc.Arbitrary<Step> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ kind: fc.constant('editAndUnmount' as const), body: fc.integer({ min: 0, max: 2 }), preset: fc.constantFrom('base' as const, 'edited' as const) }) },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('switch' as const), body: fc.integer({ min: 0, max: 2 }), scopeIdx: fc.integer({ min: 0, max: SCOPES.length - 1 }) }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant('swap' as const), body: fc.integer({ min: 0, max: 2 }), diskIdx: fc.constantFrom(0, 1) }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant('swapWithSwitch' as const), body: fc.integer({ min: 0, max: 2 }), diskIdx: fc.constantFrom(0, 1), scopeIdx: fc.integer({ min: 0, max: SCOPES.length - 1 }) }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant('followerSwap' as const), body: fc.integer({ min: 0, max: 2 }), diskIdx: fc.constantFrom(0, 1) }) },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant('advance' as const), ms: fc.constantFrom(1 as const, 299 as const, 300 as const, 301 as const) }) },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant('pagehide' as const) }) },
   { weight: 2, arbitrary: fc.record({
@@ -206,13 +210,15 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
         return () => {};
       };
 
-      const oraRead = (diskIdx: number, keyIdx: number, scope: Scope) => {
+      const oraRead = (diskIdx: number, keyIdx: number, scope: Scope, extra?: { scope: Scope; state: WorkspaceState }) => {
         const map = pendingMap(diskIdx, keyIdx);
         const keys = KEYS[keyIdx]!;
         const disk = oraDisks[diskIdx]!;
         // Under D4 restriction, at most one scope is pending during any open.
         const first = map.entries().next();
-        const after = first.done ? null : { scope: first.value[0] === null ? undefined : first.value[0], state: first.value[1].state };
+        const after = extra
+          ? { scope: extra.scope === null ? undefined : extra.scope, state: extra.state }
+          : first.done ? null : { scope: first.value[0] === null ? undefined : first.value[0], state: first.value[1].state };
         return restoreWorkspace(readWorkspacePreference(keys, toOracleTarget(disk, scope), after), CTX).state;
       };
 
@@ -226,6 +232,24 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
         for (const [id, sb] of subBodies) {
           const ob = oraBodies.get(id)!;
           expect(sb.state).toEqual(ob.state);
+        }
+      };
+
+      let cleanedUp = false;
+      const cleanupAll = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        for (const sb of [...subBodies.values()]) {
+          sb.handle.leave();
+          sb.handle.release();
+        }
+        subBodies.clear();
+        for (const [id, ob] of [...oraBodies.entries()]) {
+          oraBodies.delete(id);
+          if (oraReaders(ob.diskIdx, ob.keyIdx, ob.scope).length === 0) {
+            flushOraScope(ob.diskIdx, ob.keyIdx, ob.scope);
+          }
+          ob.release();
         }
       };
 
@@ -367,11 +391,13 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
             if (!sb || sb.diskIdx === step.diskIdx) continue;
             const ob = oraBodies.get(step.body)!;
             const keys = KEYS[sb.keyIdx]!;
-            const oldPending = pendingMap(ob.diskIdx, ob.keyIdx).get(ob.scope);
+            const oldDisk = ob.diskIdx;
+            const oldScope = ob.scope;
+            const oldPending = pendingMap(oldDisk, ob.keyIdx).get(oldScope);
             const movingEdit = ob.edit && !ob.edit.consumed && oldPending?.token === ob.edit;
 
             sb.handle.withdraw();
-            sb.handle.release();
+            sb.handle.release(subDisks[step.diskIdx]!.storage);
             sb.diskIdx = step.diskIdx;
             sb.handle = holdWorkspace(keys, subDisks[sb.diskIdx]!.storage, () => { sb.stale = true; });
             sb.handle.enter(sb.scope, 0, true);
@@ -381,7 +407,7 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
             }
 
             if (movingEdit) {
-              pendingMap(ob.diskIdx, ob.keyIdx).delete(ob.scope);
+              pendingMap(oldDisk, ob.keyIdx).delete(oldScope);
               oldPending!.withdraw();
             }
             ob.release();
@@ -393,6 +419,76 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
               if (existing) existing.token.consumed = true;
               targetMap.delete(ob.scope);
               targetMap.set(ob.scope, { ...oldPending!, deadline: now + WORKSPACE_WRITE_DELAY_MS });
+            } else if (oraReaders(oldDisk, ob.keyIdx, oldScope).length === 0) {
+              flushOraScope(oldDisk, ob.keyIdx, oldScope);
+            }
+          } else if (step.kind === 'swapWithSwitch') {
+            const sb = subBodies.get(step.body);
+            if (!sb || sb.diskIdx === step.diskIdx) continue;
+            const nextScope = SCOPES[step.scopeIdx]!;
+            if (nextScope === sb.scope) continue;
+            if (countPending(step.diskIdx, sb.keyIdx) >= 2) continue;
+            const ob = oraBodies.get(step.body)!;
+            const keys = KEYS[sb.keyIdx]!;
+            const oldDisk = sb.diskIdx;
+            const oldScope = sb.scope;
+            const owedDeparture = sb.edit && !sb.edit.consumed
+              ? { scope: oldScope, state: sb.state, declaredIds: ['a', 'b'], edit: sb.edit, keys }
+              : undefined;
+            const rec = readWorkspaceRecord(keys, subDisks[step.diskIdx]!.storage, nextScope, owedDeparture);
+            sb.handle.withdraw();
+            sb.handle.release(subDisks[step.diskIdx]!.storage);
+            sb.diskIdx = step.diskIdx;
+            sb.scope = nextScope;
+            sb.state = restoreWorkspace(rec.input, CTX).state;
+            sb.edit = null;
+            sb.handle = holdWorkspace(keys, subDisks[sb.diskIdx]!.storage, () => { sb.stale = true; });
+            if (owedDeparture) sb.handle.flushDeparture(owedDeparture);
+            sb.handle.enter(nextScope, rec.at);
+            sb.handle.show({ state: sb.state, caps: null, edit: null });
+
+            const oldPending = pendingMap(oldDisk, ob.keyIdx).get(oldScope);
+            const movingEdit = ob.edit && !ob.edit.consumed && oldPending?.token === ob.edit;
+            const oraOpened = oraRead(step.diskIdx, ob.keyIdx, nextScope, movingEdit ? { scope: oldScope, state: oldPending!.state } : undefined);
+            if (movingEdit) {
+              pendingMap(oldDisk, ob.keyIdx).delete(oldScope);
+              oldPending!.withdraw();
+              oldPending!.token.consumed = true;
+            }
+            ob.release();
+            ob.diskIdx = step.diskIdx;
+            ob.scope = nextScope;
+            ob.state = oraOpened;
+            ob.edit = null;
+            ob.release = holdWorkspacePreference(keys, oraDisks[ob.diskIdx]!.storage);
+            if (movingEdit) {
+              writeWorkspacePreference(keys, oldPending!.state, toOracleTarget(oraDisks[ob.diskIdx]!, oldScope));
+            } else if (oraReaders(oldDisk, ob.keyIdx, oldScope).length === 0) {
+              flushOraScope(oldDisk, ob.keyIdx, oldScope);
+            }
+          } else if (step.kind === 'followerSwap') {
+            const sb = subBodies.get(step.body);
+            if (!sb || sb.diskIdx === step.diskIdx) continue;
+            // Only exercise when sb is a follower holding an unowned pending edit as the sole reader.
+            if (sb.edit && !sb.edit.consumed) continue;
+            const oldDisk = sb.diskIdx;
+            const oldScope = sb.scope;
+            const ob = oraBodies.get(step.body)!;
+            if (!pendingMap(oldDisk, ob.keyIdx).has(oldScope)) continue;
+            const keys = KEYS[sb.keyIdx]!;
+
+            sb.handle.withdraw();
+            sb.handle.release(subDisks[step.diskIdx]!.storage);
+            sb.diskIdx = step.diskIdx;
+            sb.handle = holdWorkspace(keys, subDisks[sb.diskIdx]!.storage, () => { sb.stale = true; });
+            sb.handle.enter(sb.scope, 0, true);
+            sb.handle.show({ state: sb.state, caps: null, edit: sb.edit });
+
+            ob.release();
+            ob.diskIdx = step.diskIdx;
+            ob.release = holdWorkspacePreference(keys, oraDisks[ob.diskIdx]!.storage);
+            if (oraReaders(oldDisk, ob.keyIdx, oldScope).length === 0) {
+              flushOraScope(oldDisk, ob.keyIdx, oldScope);
             }
           } else if (step.kind === 'advance') {
             const targetTime = now + step.ms;
@@ -444,12 +540,11 @@ it('matches origin/main oracle bytes, setItem counts, and shown states across ge
           }
           assertEqual();
         }
+        cleanupAll();
+        assertEqual();
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
-        for (const sb of subBodies.values()) {
-          sb.handle.leave();
-          sb.handle.release();
-        }
-        for (const ob of oraBodies.values()) ob.release();
+        cleanupAll();
       }
     }), { seed: 4443, numRuns: 500 });
   } finally {
