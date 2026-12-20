@@ -326,8 +326,6 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     measuredYield.current = headerYield;
     measureRef.current();
   }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title, description, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
-  const arrivalTargetRef = useRef(arrivalTarget);
-  useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
     programmaticHeadingFocus.current = target === heading.current;
     if (programmaticHeadingFocus.current) setHeadingTooltipOpen(false);
@@ -339,7 +337,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     // A pane takes no automatic arrival focus; its explicit drill/return requests still land inside the pane.
     if (inPane && request === 'page') return;
     const currentStep = request === 'drill' && root.current ? drillDestinationOf(root.current) : null;
-    const registered = request === 'drill' ? null : arrivalTargetRef.current?.();
+    const registered = request === 'drill' ? null : arrivalTarget?.();
     const target = currentStep ?? (registered?.isConnected ? registered : null) ?? heading.current;
     if (!target) { if (inPane) focusPageFallback(root.current); return; }
     focusPageDestination(target);
