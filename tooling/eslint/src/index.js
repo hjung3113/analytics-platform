@@ -600,7 +600,7 @@ export const components = [
     { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
     { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
     { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
-    { regex: '^\\./state/store$', allowImportNames: ['createWorkspaceStore', 'getWorkspaceStore', 'parseStoreEntry'], allowTypeImports: true, message: 'Use the workspace store.' },
+    { regex: '^\\./state/store$', allowImportNames: ['readWorkspaceRecord'], allowTypeImports: true, message: 'Use the workspace store.' },
     { regex: '^\\./state/types$', allowTypeImports: true, message: 'Workspace state types are type-only.' },
   ]),
   dockImportBoundary(['src/dock/engine/**/*.{ts,tsx}'], [

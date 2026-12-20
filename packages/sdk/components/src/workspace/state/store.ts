@@ -1,439 +1,385 @@
-import { applyWorkspaceCommands, filterScopedPreferredSeen } from './scope';
+import { applyWorkspaceCommands, owedPreference, type LocalEdit } from './scope';
 import {
-  browserStorage,
-  legacyScopeValue,
-  parseScopeIndex,
-  readRawBase,
-  readRawScopeIndexInfo,
+  currentBase,
+  currentIndex,
+  putScope,
   RECENT_SCOPE_LIMIT,
   serializePreference,
   WORKSPACE_WRITE_DELAY_MS,
   type PanelWorkspaceStorage,
+  type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
-import type { Layout } from '../../dock/engine/tree';
 import type { RowCaps } from './rows';
-import { restoreWorkspace } from './read';
 import type { Command, Ctx, WorkspaceState } from './types';
 
-export type WorkspaceSlot = Readonly<{
+export type Scope = string | null;
+
+export type LocalState = Readonly<{
   state: WorkspaceState;
-  edited: boolean;
-  hasStoredState: boolean;
-  openingState: WorkspaceState;
-  seen?: Layout;
+  caps: RowCaps | null;
+  edit: LocalEdit | null;
 }>;
 
-export type StoreEntry =
-  | Readonly<{ kind: 'empty' }>
-  | Readonly<{ kind: 'raw'; serialized: string | null }>
-  | Readonly<{ kind: 'slot'; slot: WorkspaceSlot; serialized: string | null }>;
+export type WorkspaceRecord = Readonly<{
+  input: unknown;
+  at: number;
+}>;
 
-export const EMPTY_STORE_ENTRY: StoreEntry = { kind: 'empty' };
-
-export type DispatchOptions = {
-  declaredIds?: readonly string[];
-  persist?: boolean;
-  persistMaximize?: boolean;
-  expected?: StoreEntry;
-  seed?: WorkspaceSlot;
-  caps?: RowCaps | null;
-  onCaps?: (caps: RowCaps | null) => void;
+export type HandleDispatchOptions = {
+  declaredIds: readonly string[];
+  mint: boolean;
+  writable: boolean;
+  keys: WorkspaceKeys | null;
 };
 
-export type CommitOptions = {
-  declaredIds?: readonly string[];
-  persist?: boolean;
-  persistMaximize?: boolean;
-};
-
-export interface WorkspaceStore {
-  read(scope: string | null): StoreEntry;
-  subscribe(scope: string | null, listener: () => void): () => void;
+export interface WorkspaceHandle {
+  enter(scope: Scope, at: number, skipStaleCheck?: boolean): boolean;
+  show(local: LocalState): void;
   dispatch(
-    scope: string | null,
     commands: readonly Command[],
     ctx: Ctx,
-    base: WorkspaceState,
-    options?: DispatchOptions,
-  ): boolean;
-  commit(scope: string | null, expected: StoreEntry, slot: WorkspaceSlot, options?: CommitOptions): boolean;
-  flush(): void;
+    base: LocalState,
+    options: HandleDispatchOptions,
+  ): LocalState | null;
+  commit(current: LocalState, declaredIds: readonly string[], keys: WorkspaceKeys): void;
+  withdraw(): void;
+  leave(): void;
+  release(): void;
 }
 
-export function parseStoreEntry(entry: StoreEntry): unknown {
-  if (entry.kind === 'empty') return null;
-  if (entry.kind === 'slot') return entry.slot.state;
-  if (entry.serialized === null) return null;
-  try {
-    return JSON.parse(entry.serialized) as unknown;
-  } catch {
-    return null;
+type Pending = {
+  token: LocalEdit;
+  state: WorkspaceState;
+  sourceState: WorkspaceState;
+  declaredIds: readonly string[];
+  keys: WorkspaceKeys;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+type HandleState = {
+  scope: Scope | typeof NOT_ENTERED;
+  at: number;
+  cursor: WorkspaceState | null;
+  localEdit: LocalEdit | null;
+  onSiblingEdit: () => void;
+};
+
+type Entry = RefusedWrites & {
+  holders: number;
+  pending: Map<Scope, Pending>;
+  editedAt: Map<Scope, number>;
+  readers: Map<Scope, Set<HandleState>>;
+  onPagehide: () => void;
+};
+
+const NOT_ENTERED = Symbol('not entered');
+
+const NO_STORAGE: PanelWorkspaceStorage = {
+  getItem: () => null,
+  setItem: () => { throw new Error('storage unavailable'); },
+};
+
+const registry = new WeakMap<PanelWorkspaceStorage, Map<string, Entry>>();
+let clock = 0;
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function addReader(entry: Entry, scope: Scope, reader: HandleState): void {
+  let set = entry.readers.get(scope);
+  if (!set) {
+    set = new Set();
+    entry.readers.set(scope, set);
+  }
+  set.add(reader);
+}
+
+function removeReader(entry: Entry, scope: Scope, reader: HandleState): boolean {
+  const set = entry.readers.get(scope);
+  if (!set) return false;
+  set.delete(reader);
+  if (set.size === 0) {
+    entry.readers.delete(scope);
+    return true;
+  }
+  return false;
+}
+
+function notifySiblings(entry: Entry, scope: Scope, author: HandleState): void {
+  const set = entry.readers.get(scope);
+  if (!set) return;
+  for (const reader of [...set]) {
+    if (reader !== author) reader.onSiblingEdit();
   }
 }
 
-function serializeForScope(
-  state: WorkspaceState,
-  scope: string | null,
+function flushPending(entry: Entry, scope: Scope, disk: PanelWorkspaceStorage): void {
+  const pending = entry.pending.get(scope);
+  if (!pending) return;
+  entry.pending.delete(scope);
+  clearTimeout(pending.timer);
+  pending.token.consumed = true;
+
+  const serialized = serializePreference(pending.state);
+  if (scope !== null) {
+    const key = `${pending.keys.current}:scopes`;
+    const index = currentIndex(disk, pending.keys, entry, true);
+    const next = putScope(index, scope, serialized);
+    if (next === index && entry.refusedScopes.size === 0) return;
+    try {
+      disk.setItem(key, JSON.stringify([...next]));
+      entry.refusedScopes.clear();
+    } catch {
+      if (next !== index) {
+        entry.refusedScopes.delete(scope);
+        entry.refusedScopes.set(scope, serialized);
+        if (entry.refusedScopes.size > RECENT_SCOPE_LIMIT) {
+          const oldest = entry.refusedScopes.keys().next();
+          if (!oldest.done) entry.refusedScopes.delete(oldest.value);
+        }
+      }
+    }
+  } else {
+    if (entry.refusedBase === undefined && currentBase(disk, pending.keys, entry) === serialized) return;
+    try {
+      disk.setItem(pending.keys.current, serialized);
+      delete entry.refusedBase;
+    } catch {
+      entry.refusedBase = serialized;
+    }
+  }
+}
+
+function schedulePending(
+  entry: Entry,
+  scope: Scope,
+  token: LocalEdit,
+  sourceState: WorkspaceState,
   declaredIds: readonly string[],
-  persistMaximize: boolean,
-): string {
-  const value = scope !== null ? filterScopedPreferredSeen(state, declaredIds) : state;
-  return serializePreference(value, persistMaximize);
+  keys: WorkspaceKeys,
+  disk: PanelWorkspaceStorage,
+): void {
+  const state = owedPreference(sourceState, scope, declaredIds);
+  const timer = setTimeout(() => {
+    flushPending(entry, scope, disk);
+  }, WORKSPACE_WRITE_DELAY_MS);
+  entry.pending.delete(scope);
+  entry.pending.set(scope, { token, state, sourceState, declaredIds, keys, timer });
 }
 
-function rawEntry(serialized: string | null): StoreEntry {
-  return serialized === null ? EMPTY_STORE_ENTRY : { kind: 'raw', serialized };
-}
-
-function withPromotedScope(
-  scopes: Map<string, StoreEntry>,
-  scope: string,
-  entry: StoreEntry,
-): { next: Map<string, StoreEntry>; evicted: [string, StoreEntry] | null } {
-  const next = new Map<string, StoreEntry>([[scope, entry]]);
-  let evicted: [string, StoreEntry] | null = null;
-  for (const [id, existing] of scopes) {
-    if (id === scope) continue;
-    if (next.size === RECENT_SCOPE_LIMIT) {
-      evicted = [id, existing];
-      break;
-    }
-    next.set(id, existing);
+function announce(
+  entry: Entry,
+  scope: Scope,
+  token: LocalEdit,
+  sourceState: WorkspaceState,
+  declaredIds: readonly string[],
+  keys: WorkspaceKeys,
+  disk: PanelWorkspaceStorage,
+  author: HandleState,
+): void {
+  const previous = entry.pending.get(scope);
+  if (previous) {
+    previous.token.consumed = true;
+    clearTimeout(previous.timer);
   }
-  return { next, evicted };
+  schedulePending(entry, scope, token, sourceState, declaredIds, keys, disk);
+  const stamp = ++clock;
+  entry.editedAt.set(scope, stamp);
+  author.at = stamp;
+  notifySiblings(entry, scope, author);
 }
 
-export function createWorkspaceStore(
+/** Pure read of live storage with owed bytes (refused puts and pending edits) laid over it. */
+export function readWorkspaceRecord(
   keys: WorkspaceKeys | null,
-  storage: PanelWorkspaceStorage | null,
-): WorkspaceStore {
-  const persistent = keys !== null && storage !== null;
-  const attachWindow = typeof window !== 'undefined';
-  const listeners = new Map<string | null, Set<() => void>>();
-  let baseLoaded = !persistent;
-  let scopesLoaded = !persistent;
-  let scopesFromLegacy = false;
-  let baseEntry: StoreEntry = EMPTY_STORE_ENTRY;
-  let scopes = new Map<string, StoreEntry>();
-  const transient = new Map<string, StoreEntry>();
-  let baseDirty = false;
-  let scopesDirty = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let pagehideAttached = false;
-  let storageAttached = false;
-
-  const ensureBaseLoaded = () => {
-    if (baseLoaded) return;
-    baseLoaded = true;
-    if (!keys || !storage) return;
-    baseEntry = rawEntry(readRawBase(storage, keys));
-  };
-
-  const ensureScopesLoaded = () => {
-    if (scopesLoaded) return;
-    scopesLoaded = true;
-    if (!keys || !storage) return;
-    const { index, fromLegacy } = readRawScopeIndexInfo(storage, keys, false);
-    scopesFromLegacy = fromLegacy;
-    scopes = new Map();
-    for (const [id, serialized] of index) {
-      scopes.set(id, { kind: 'raw', serialized });
-    }
-  };
-
-  const hasListeners = (scope: string | null) => (listeners.get(scope)?.size ?? 0) > 0;
-
-  const hasBaseReaders = () => {
-    if (hasListeners(null)) return true;
-    for (const [scope, set] of listeners) {
-      if (scope !== null && set.size > 0 && !scopes.has(scope) && !transient.has(scope)) return true;
-    }
-    return false;
-  };
-
-  const notifyScope = (scope: string | null) => {
-    const targets = new Set<() => void>();
-    const direct = listeners.get(scope);
-    if (direct) for (const listener of direct) targets.add(listener);
-    if (scope === null) {
-      for (const [other, set] of listeners) {
-        if (other !== null && !scopes.has(other) && !transient.has(other)) {
-          for (const listener of set) targets.add(listener);
-        }
-      }
-    }
-    for (const listener of targets) listener();
-  };
-
-  const onPagehide = () => {
-    flush();
-  };
-
-  const syncPagehideListener = () => {
-    if (!persistent || !attachWindow) return;
-    const needed = baseDirty || scopesDirty;
-    if (needed && !pagehideAttached) {
-      window.addEventListener('pagehide', onPagehide);
-      pagehideAttached = true;
-    } else if (!needed && pagehideAttached) {
-      window.removeEventListener('pagehide', onPagehide);
-      pagehideAttached = false;
-    }
-  };
-
-  const schedulePersist = () => {
-    if (!persistent) return;
-    syncPagehideListener();
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
-      flush();
-    }, WORKSPACE_WRITE_DELAY_MS);
-  };
-
-  const flush = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (!persistent || !keys || !storage) return;
-    if (baseDirty) {
-      const serialized = baseEntry.kind === 'slot' ? baseEntry.serialized
-        : baseEntry.kind === 'raw' ? baseEntry.serialized : null;
-      if (serialized === null) {
-        baseDirty = false;
-      } else {
-        try {
-          storage.setItem(keys.current, serialized);
-          baseDirty = false;
-        } catch {
-          // Refused write stays dirty in memory until the next dispatch or pagehide.
-        }
-      }
-    }
-    if (scopesDirty) {
-      const entries: [string, string][] = [];
-      for (const [id, entry] of scopes) {
-        const value = entry.kind === 'slot' ? entry.serialized
-          : entry.kind === 'raw' ? entry.serialized : null;
-        if (value === null) continue;
-        entries.push([id, scopesFromLegacy && entry.kind === 'raw' ? legacyScopeValue(value) : value]);
-      }
-      try {
-        storage.setItem(`${keys.current}:scopes`, JSON.stringify(entries));
-        scopesDirty = false;
-        scopesFromLegacy = false;
-      } catch {
-        // Refused write stays dirty in memory until the next dispatch or pagehide.
-      }
-    }
-    syncPagehideListener();
-  };
-
-  const handleStorageEvent = (key: string | null, newValue: string | null) => {
-    if (!persistent || !keys || key === null) return;
-    if (key === keys.current) {
-      if (!baseDirty && !hasBaseReaders()) {
-        baseLoaded = true;
-        baseEntry = rawEntry(newValue);
-        for (const id of [...transient.keys()]) {
-          if (!hasListeners(id)) transient.delete(id);
-        }
-      }
-      return;
-    }
-    if (key === `${keys.current}:scopes` && !scopesDirty) {
-      const incoming = parseScopeIndex(newValue);
-      const next = new Map<string, StoreEntry>();
-      for (const [id, entry] of scopes) {
-        if (hasListeners(id)) next.set(id, entry);
-      }
-      for (const [id, serialized] of incoming) {
-        if (next.size === RECENT_SCOPE_LIMIT) break;
-        if (!next.has(id) && !hasListeners(id)) next.set(id, { kind: 'raw', serialized });
-      }
-      for (const id of [...transient.keys()]) {
-        if (!hasListeners(id)) transient.delete(id);
-      }
-      scopesLoaded = true;
-      scopesFromLegacy = false;
-      scopes = next;
-    }
-  };
-
-  const ensureStorageListener = () => {
-    if (!persistent || !attachWindow || storageAttached || !keys || !storage) return;
-    if (storage !== browserStorage()) return;
-    const listener = (event: StorageEvent) => {
-      if (event.storageArea !== null && event.storageArea !== storage) return;
-      handleStorageEvent(event.key, event.newValue);
-    };
-    window.addEventListener('storage', listener);
-    storageAttached = true;
-  };
-
-  const read = (scope: string | null): StoreEntry => {
+  storage: PanelWorkspaceStorage | undefined,
+  scope: Scope,
+): WorkspaceRecord {
+  const at = clock;
+  if (!keys) return { input: null, at };
+  const disk = storage ?? NO_STORAGE;
+  const entry = registry.get(disk)?.get(keys.current);
+  try {
+    let scopedValue: string | undefined;
     if (scope !== null) {
-      ensureScopesLoaded();
-      const held = transient.get(scope);
-      if (held !== undefined) return held;
-      const scoped = scopes.get(scope);
-      if (scoped !== undefined) return scoped;
-    }
-    ensureBaseLoaded();
-    return baseEntry;
-  };
-
-  const writePersisted = (
-    scope: string | null,
-    slot: WorkspaceSlot,
-    declaredIds: readonly string[],
-    persistMaximize: boolean,
-  ): boolean => {
-    const serialized = serializeForScope(slot.state, scope, declaredIds, persistMaximize);
-    if (scope === null) {
-      const current = baseEntry;
-      const unchanged = !baseDirty && current.kind !== 'empty' && current.serialized === serialized;
-      baseEntry = { kind: 'slot', slot, serialized };
-      if (!unchanged && persistent) {
-        baseDirty = true;
-        schedulePersist();
+      let index = currentIndex(disk, keys, entry);
+      if (entry) {
+        for (const [pendingScope, pending] of entry.pending) {
+          if (pendingScope !== null) {
+            index = putScope(index, pendingScope, serializePreference(pending.state));
+          }
+        }
       }
-      return !unchanged;
+      scopedValue = index.get(scope);
     }
-    ensureScopesLoaded();
-    const existing = scopes.get(scope);
-    const unchanged = existing !== undefined && existing.kind !== 'empty' && existing.serialized === serialized;
-    const entry: StoreEntry = { kind: 'slot', slot, serialized };
-    transient.delete(scope);
-    if (unchanged) {
-      scopes.set(scope, entry);
-      if (scopesDirty && persistent) schedulePersist();
-      return false;
-    }
-    const { next, evicted } = withPromotedScope(scopes, scope, entry);
-    if (evicted && hasListeners(evicted[0])) transient.set(evicted[0], evicted[1]);
-    scopes = next;
-    if (persistent) {
-      scopesDirty = true;
-      schedulePersist();
-    }
-    return true;
-  };
+    const basePending = entry?.pending.get(null);
+    const value = scopedValue ?? (basePending ? serializePreference(basePending.state) : currentBase(disk, keys, entry));
+    return { input: value === null ? null : JSON.parse(value) as unknown, at };
+  } catch {
+    return { input: null, at };
+  }
+}
 
-  const writeMemoryOnly = (scope: string | null, slot: WorkspaceSlot) => {
-    if (scope === null) {
-      const serialized = baseEntry.kind === 'empty' ? null : baseEntry.serialized;
-      baseEntry = { kind: 'slot', slot, serialized };
-      return;
-    }
-    ensureScopesLoaded();
-    const existing = scopes.get(scope);
-    if (existing !== undefined) {
-      const serialized = existing.kind === 'empty' ? null : existing.serialized;
-      scopes.set(scope, { kind: 'slot', slot, serialized });
-      return;
-    }
-    transient.set(scope, { kind: 'slot', slot, serialized: null });
-  };
-
-  const dispatch: WorkspaceStore['dispatch'] = (scope, commands, ctx, base, options) => {
-    const current = read(scope);
-    let slot: WorkspaceSlot;
-    if (options?.seed && options.expected !== undefined) {
-      if (current !== options.expected || options.seed.state !== base) return false;
-      slot = options.seed;
-    } else if (current.kind === 'slot') {
-      if (current.slot.state !== base) return false;
-      slot = current.slot;
-    } else {
-      const opened = restoreWorkspace(parseStoreEntry(current), ctx);
-      if (opened.state !== base) return false;
-      slot = {
-        state: opened.state,
-        edited: false,
-        hasStoredState: opened.hasStoredState,
-        openingState: opened.state,
+export function createMemoryHandle(): WorkspaceHandle {
+  let cursor: WorkspaceState | null = null;
+  return {
+    enter: () => true,
+    show(local) {
+      cursor = local.state;
+    },
+    dispatch(commands, ctx, base, { mint }) {
+      if (base.state !== cursor) return null;
+      const next = applyWorkspaceCommands({ state: base.state, caps: base.caps }, commands, ctx);
+      if (next.state === base.state && next.caps === base.caps) return base;
+      const changed = next.state !== base.state;
+      const result: LocalState = {
+        state: next.state,
+        caps: next.caps,
+        edit: changed && mint ? { consumed: false } : base.edit,
       };
-    }
-
-    const inputCaps = options?.caps ?? null;
-    const next = applyWorkspaceCommands({ state: slot.state, caps: inputCaps }, commands, ctx);
-    if (next.caps !== inputCaps) options?.onCaps?.(next.caps);
-    if (next.state === slot.state) return true;
-    const persists = options?.persist !== false;
-    const nextSlot: WorkspaceSlot = {
-      ...slot,
-      state: next.state,
-      edited: persists || slot.edited,
-      seen: undefined,
-    };
-    if (persists) {
-      writePersisted(scope, nextSlot, options?.declaredIds ?? ctx.spec.panelIds, options?.persistMaximize ?? false);
-    } else {
-      writeMemoryOnly(scope, nextSlot);
-    }
-    notifyScope(scope);
-    return true;
+      cursor = result.state;
+      return result;
+    },
+    commit: () => {},
+    withdraw: () => {},
+    leave: () => {},
+    release: () => {},
   };
+}
 
-  const commit: WorkspaceStore['commit'] = (scope, expected, slot, options) => {
-    const current = read(scope);
-    if (current !== expected) return false;
-    if (current.kind === 'slot' && current.slot === slot) return true;
-    if (options?.persist) {
-      writePersisted(scope, slot, options.declaredIds ?? [], options.persistMaximize ?? false);
-    } else {
-      writeMemoryOnly(scope, slot);
-    }
-    notifyScope(scope);
-    return true;
-  };
-
-  const subscribe = (scope: string | null, listener: () => void) => {
-    ensureStorageListener();
-    let set = listeners.get(scope);
-    if (!set) {
-      set = new Set();
-      listeners.set(scope, set);
-    }
-    set.add(listener);
-    return () => {
-      set?.delete(listener);
-      if (set?.size === 0) listeners.delete(scope);
+export function holdWorkspace(
+  keys: WorkspaceKeys | null,
+  storage: PanelWorkspaceStorage | undefined,
+  onSiblingEdit: () => void,
+): WorkspaceHandle {
+  if (!keys) return createMemoryHandle();
+  const disk = storage ?? NO_STORAGE;
+  const key = keys.current;
+  let byKey = registry.get(disk);
+  if (!byKey) {
+    byKey = new Map();
+    registry.set(disk, byKey);
+  }
+  let entry = byKey.get(key);
+  if (!entry) {
+    const created: Entry = {
+      holders: 0,
+      refusedScopes: new Map(),
+      pending: new Map(),
+      editedAt: new Map(),
+      readers: new Map(),
+      onPagehide: () => {
+        for (const pendingScope of [...created.pending.keys()]) {
+          flushPending(created, pendingScope, disk);
+        }
+      },
     };
+    entry = created;
+    byKey.set(key, entry);
+  }
+  const heldEntry = entry;
+  heldEntry.holders++;
+  if (heldEntry.holders === 1 && typeof window !== 'undefined') {
+    window.addEventListener('pagehide', heldEntry.onPagehide);
+  }
+
+  const state: HandleState = {
+    scope: NOT_ENTERED,
+    at: clock,
+    cursor: null,
+    localEdit: null,
+    onSiblingEdit,
   };
 
   return {
-    read,
-    subscribe,
-    dispatch,
-    commit,
-    flush,
+    enter(scope, at, skipStaleCheck = false) {
+      const sameScope = state.scope === scope;
+      if (!sameScope && state.scope !== NOT_ENTERED) {
+        if (removeReader(heldEntry, state.scope, state)) {
+          flushPending(heldEntry, state.scope, disk);
+        }
+      }
+      const nextAt = skipStaleCheck ? clock : sameScope ? Math.max(state.at, at) : at;
+      const stale = !skipStaleCheck && (heldEntry.editedAt.get(scope) ?? 0) > nextAt;
+      state.scope = scope;
+      state.at = nextAt;
+      addReader(heldEntry, scope, state);
+      return !stale;
+    },
+    show(local) {
+      state.cursor = local.state;
+      state.localEdit = local.edit;
+    },
+    dispatch(commands, ctx, base, { declaredIds, mint, writable, keys: currentKeys }) {
+      if (base.state !== state.cursor) return null;
+      if (state.scope !== NOT_ENTERED && (heldEntry.editedAt.get(state.scope) ?? 0) > state.at) return null;
+      const next = applyWorkspaceCommands({ state: base.state, caps: base.caps }, commands, ctx);
+      if (next.state === base.state && next.caps === base.caps) return base;
+      const changed = next.state !== base.state;
+      const minted = changed && mint ? { consumed: false } : null;
+      const result: LocalState = { state: next.state, caps: next.caps, edit: minted ?? base.edit };
+      state.cursor = result.state;
+      state.localEdit = result.edit;
+      if (minted && writable && currentKeys && state.scope !== NOT_ENTERED) {
+        announce(heldEntry, state.scope, minted, result.state, declaredIds, currentKeys, disk, state);
+      }
+      return result;
+    },
+    commit(current, declaredIds, currentKeys) {
+      if (state.scope === NOT_ENTERED || !current.edit || current.edit.consumed) return;
+      const scope = state.scope;
+      const existing = heldEntry.pending.get(scope);
+      if (existing && existing.token === current.edit) {
+        existing.keys = currentKeys;
+        if (existing.sourceState !== current.state || !sameIds(existing.declaredIds, declaredIds)) {
+          clearTimeout(existing.timer);
+          schedulePending(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, disk);
+          const stamp = ++clock;
+          heldEntry.editedAt.set(scope, stamp);
+          state.at = stamp;
+          notifySiblings(heldEntry, scope, state);
+        }
+        return;
+      }
+      announce(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, disk, state);
+    },
+    withdraw() {
+      if (state.scope === NOT_ENTERED || !state.localEdit) return;
+      const existing = heldEntry.pending.get(state.scope);
+      if (existing && existing.token === state.localEdit) {
+        clearTimeout(existing.timer);
+        heldEntry.pending.delete(state.scope);
+      }
+    },
+    leave() {
+      if (state.scope === NOT_ENTERED) return;
+      const departingScope = state.scope;
+      state.scope = NOT_ENTERED;
+      if (removeReader(heldEntry, departingScope, state)) {
+        flushPending(heldEntry, departingScope, disk);
+      }
+    },
+    release() {
+      if (state.scope !== NOT_ENTERED) {
+        removeReader(heldEntry, state.scope, state);
+        state.scope = NOT_ENTERED;
+      }
+      heldEntry.holders--;
+      if (heldEntry.holders === 0) {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('pagehide', heldEntry.onPagehide);
+        }
+        const currentByKey = registry.get(disk);
+        currentByKey?.delete(key);
+        if (currentByKey && currentByKey.size === 0) registry.delete(disk);
+      }
+    },
   };
-}
-
-let registry = new WeakMap<PanelWorkspaceStorage, Map<string, WorkspaceStore>>();
-
-/** Clears cached stores between tests that share the global `localStorage` object. */
-export function resetWorkspaceStoresForTests(): void {
-  registry = new WeakMap();
-}
-
-export function getWorkspaceStore(keys: WorkspaceKeys | null, target?: PanelWorkspaceStorage): WorkspaceStore {
-  if (!keys) return createWorkspaceStore(null, null);
-  const storage = target ?? browserStorage();
-  if (!storage) return createWorkspaceStore(null, null);
-  let byKey = registry.get(storage);
-  if (!byKey) {
-    byKey = new Map();
-    registry.set(storage, byKey);
-  }
-  let store = byKey.get(keys.current);
-  if (!store) {
-    store = createWorkspaceStore(keys, storage);
-    byKey.set(keys.current, store);
-  }
-  return store;
 }

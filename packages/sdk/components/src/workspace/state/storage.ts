@@ -113,25 +113,52 @@ export function serializePreference(state: WorkspaceState, persistMaximize = fal
   return JSON.stringify(persistMaximize && maximized ? state : preference);
 }
 
-export function readRawScopeIndexInfo(
-  storage: PanelWorkspaceStorage,
-  keys: WorkspaceKeys,
-  migrating = false,
-): { index: Map<string, string>; fromLegacy: boolean } {
+export type RefusedWrites = { refusedBase?: string; refusedScopes: Map<string, string> };
+
+export function putScope(index: Map<string, string>, scope: string, serialized: string): Map<string, string> {
+  if (index.get(scope) === serialized) return index;
+  const updated = new Map([[scope, serialized]]);
+  for (const [id, value] of index) {
+    if (updated.size === RECENT_SCOPE_LIMIT) break;
+    if (id !== scope) updated.set(id, value);
+  }
+  return updated;
+}
+
+function scopeIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, migrating: boolean): Map<string, string> {
   try {
     // The JSON tuple ends in ], so the suffix cannot equal any platform workspace's base key.
     const current = storage.getItem(`${keys.current}:scopes`);
-    if (current !== null) return { index: parseScopeIndex(current), fromLegacy: false };
-    const index = parseScopeIndex(readLegacy(storage, keys.legacy, true), migrating);
-    return { index, fromLegacy: index.size > 0 };
+    return current === null
+      ? parseScopeIndex(readLegacy(storage, keys.legacy, true), migrating)
+      : parseScopeIndex(current);
   } catch {
-    return { index: new Map(), fromLegacy: false };
+    return new Map();
   }
 }
 
-export function readRawBase(storage: PanelWorkspaceStorage, keys: WorkspaceKeys): string | null {
+export function currentIndex(
+  storage: PanelWorkspaceStorage | undefined,
+  keys: WorkspaceKeys,
+  entry: RefusedWrites | undefined,
+  migrating = false,
+): Map<string, string> {
+  let index = storage ? scopeIndex(storage, keys, migrating) : new Map<string, string>();
+  if (entry) {
+    // Each retained put changed the effective index. A matching stale entry cannot restore its old recency.
+    for (const scope of entry.refusedScopes.keys()) index.delete(scope);
+    for (const [scope, value] of entry.refusedScopes) index = putScope(index, scope, value);
+  }
+  return index;
+}
+
+export function currentBase(
+  storage: PanelWorkspaceStorage | undefined,
+  keys: WorkspaceKeys,
+  entry: RefusedWrites | undefined,
+): string | null {
   try {
-    return storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false);
+    return entry?.refusedBase ?? (storage ? (storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false)) : null);
   } catch {
     // An unavailable persisted value falls back to the declared default.
     return null;

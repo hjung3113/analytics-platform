@@ -55,10 +55,18 @@ export function applyWorkspaceCommands(
   return { state, caps };
 }
 
+// A local command creates the first token for an opening. Declaration changes
+// that alter its preference renew the token. A save and departure share it.
+export type LocalEdit = { consumed: boolean };
+
 export function filterScopedPreferredSeen(state: WorkspaceState, declaredIds: readonly string[]): WorkspaceState {
   const { preferredSeen, ...rest } = state;
   const visiblePrefs = preferredSeen && Object.fromEntries(Object.entries(preferredSeen).filter(([id]) => declaredIds.includes(id)));
   return { ...rest, ...(visiblePrefs && Object.keys(visiblePrefs).length ? { preferredSeen: visiblePrefs } : {}) };
+}
+
+export function owedPreference(state: WorkspaceState, scope: string | null, declaredIds: readonly string[]): WorkspaceState {
+  return scope === null ? state : filterScopedPreferredSeen(state, declaredIds);
 }
 
 /** Opens the incoming scope over the provided stored input. */
