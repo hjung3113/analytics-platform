@@ -109,7 +109,8 @@ export function useDockSash(settings: Settings) {
       nextBoxes.forEach(({ offset, extent: trackExtent }, index) => {
         const before = trackBoxes[index];
         paintLength(frames[index], position, offset, before?.offset);
-        paintLength(frames[index], extent, trackExtent, before?.extent);
+        // A track narrower than its share of the gap has no visible width. CSS clamps the settled length there, but drops a negative assignment.
+        paintLength(frames[index], extent, Math.max(0, trackExtent), before && Math.max(0, before.extent));
       });
       for (const { handle, index } of separators) {
         const after = nextBoxes[index + 1];

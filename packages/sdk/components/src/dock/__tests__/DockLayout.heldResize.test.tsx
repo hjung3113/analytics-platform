@@ -93,3 +93,23 @@ it('moves the affected frames without changing inherited CSS or reading layout a
     styleMutations.disconnect();
   }
 });
+
+it('keeps drawing a held frame whose declared minimum is smaller than its share of the gap', async () => {
+  mountDock({
+    layout: row([50, 50], group(['a']), group(['b'])),
+    ids: ['a', 'b'],
+    inner: id => <input aria-label={id} />,
+    props: { minPanelSize: { width: 1, height: 20 } },
+  });
+  const sash = await screen.findByRole('separator', { name: 'row:a|b' });
+  const frame = (id: string) => drawnBounds(screen.getByRole('textbox', { name: id }).closest<HTMLElement>('[data-dock-group]')!, 900, 600);
+
+  pointer('pointerdown', sash, 450);
+  await nextFrame();
+  pointer('pointermove', window, 1);
+  await nextFrame();
+  // CSS rejects a negative length, which would leave the frame at the width it had before the drag, over its neighbour.
+  expect(frame('a').width).toBe(0);
+  expect(frame('b').x).toBeLessThan(10);
+  pointer('pointerup', window, 1);
+});
