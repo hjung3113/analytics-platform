@@ -18,7 +18,7 @@ type MainMetadata = {
   savedViewEntry: ScreenSavedViewEntry;
   myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
 };
-type Snapshot = { input: HostPlatform; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; onCommit?: () => void };
+type Snapshot = { input: HostPlatform; platform: HostPlatform; selected: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; onCommit?: () => void };
 type CommittedScreen = { current: Snapshot | null };
 type Source = { store: Store; committed: CommittedScreen };
 
@@ -54,13 +54,19 @@ function createScreenActions() {
   }
   const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'switchSpace'> = {
     navigate: (...args) => admitted()?.navigate(...args) ?? false,
-    setPage: (...args) => { writable()?.setPage(...args); },
-    setGlobal: (...args) => { writable()?.setGlobal(...args); },
-    resetContext: () => { writable()?.resetContext(); },
-    setDetailExpanded: (...args) => { writable()?.setDetailExpanded(...args); },
+    setPage: (...args) => { admitted()?.setPage(...args); },
+    setGlobal: (...args) => { admitted()?.setGlobal(...args); },
+    resetContext: () => { admitted()?.resetContext(); },
+    setDetailExpanded: (...args) => { admitted()?.setDetailExpanded(...args); },
     switchSpace: (...args) => { admitted()?.switchSpace(...args); },
   };
-  return { actions, bind: (next: HostPlatform | null) => { current = next; } };
+  // The whole screen's own address writers keep their existing policy. Selectors also check menu admission.
+  const selected: Pick<HostPlatform, 'setPage' | 'setGlobal' | 'setDetailExpanded'> = {
+    setPage: (...args) => { writable()?.setPage(...args); },
+    setGlobal: (...args) => { writable()?.setGlobal(...args); },
+    setDetailExpanded: (...args) => { writable()?.setDetailExpanded(...args); },
+  };
+  return { actions, selected, bind: (next: HostPlatform | null) => { current = next; } };
 }
 
 type ScreenActions = ReturnType<typeof createScreenActions>;
@@ -96,12 +102,14 @@ export function PlatformSubscriptionSource({ mode, snapshot, screen = null, main
   const { actions } = binding;
   const [committed] = useState<CommittedScreen>(() => ({ current: null }));
   const global = useStable(snapshot.global, sameGlobal);
-  const value = useMemo<Snapshot>(() => ({
-    input: snapshot,
-    platform: { ...snapshot, global, ...actions.actions },
-    screen: screen && { ...screen, setPage: actions.actions.setPage },
-    main, onCommit,
-  }), [snapshot, global, actions, screen, main, onCommit]);
+  const value = useMemo<Snapshot>(() => {
+    const platform = { ...snapshot, global, ...actions.actions };
+    return {
+      input: snapshot, platform, selected: { ...platform, ...actions.selected },
+      screen: screen && { ...screen, setPage: actions.actions.setPage },
+      main, onCommit,
+    };
+  }, [snapshot, global, actions, screen, main, onCommit]);
 
   // Admissions and projections get a fresh source. Changes to chart registration
   // also need the new address immediately for layout work that clears stale keys.
@@ -136,8 +144,7 @@ export function usePanePresent() {
 }
 
 export function useWholePlatform(fallbackLent: HostPlatform | null) {
-  const lent = use(LentStore);
-  const source = lent ?? (fallbackLent ? null : useSource(true));
+  const source = use(LentStore) ?? (fallbackLent ? null : use(PaneStore) ?? use(MainStore));
   const store = source?.store;
   const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.get ?? noSnapshot);
   return snapshot?.platform ?? fallbackLent;
@@ -181,14 +188,14 @@ function shallowSelection(a: unknown, b: unknown) {
 export function useHostPlatformSelector<T extends object>(selector: (snapshot: HostPlatform) => T, equal: 'shallow'): T;
 export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal?: (a: T, b: T) => boolean): T;
 export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal: ((a: T, b: T) => boolean) | 'shallow' = Object.is): T {
-  const selection = useSelected(snapshot => selector(snapshot.platform), equal === 'shallow' ? shallowSelection : equal);
+  const selection = useSelected(snapshot => selector(snapshot.selected), equal === 'shallow' ? shallowSelection : equal);
   if (!selection) throw new Error('usePlatformSelector outside PlatformProvider');
   return selection.value;
 }
 
 /** Select from the platform when the component can also be used outside the platform. */
 export function useHostPlatformSelectorOptional<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T | null {
-  const selection = useSelected(snapshot => selector(snapshot.platform), equal);
+  const selection = useSelected(snapshot => selector(snapshot.selected), equal);
   return selection ? selection.value : null;
 }
 
@@ -229,6 +236,6 @@ export function useReadHostPlatform(): () => HostPlatform {
   if (!committed) throw new Error('useReadHostPlatform outside PlatformProvider');
   return useMemo(() => () => {
     if (!committed.current) throw new Error('Platform screen is no longer mounted');
-    return committed.current.platform;
+    return committed.current.selected;
   }, [committed]);
 }
