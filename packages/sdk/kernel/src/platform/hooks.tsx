@@ -137,7 +137,9 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
       // A rest that is not a link to another menu, or that the person asked the browser to spare, downloads nothing.
       const { enabled, href, platform, downloadAhead } = latest.current;
       const target = enabled && !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? linkPreloadTarget(href, platform) : null;
-      if (target) downloadAhead?.(() => startMenuDownload(target));
+      if (target) downloadAhead?.(() => {
+        if (platform.session === platform.adapter.session()) return startMenuDownload(target);
+      });
     }, LINK_PRELOAD_DELAY_MS);
   };
   const change = useMemo(() => enabled ? compare(href) : null, [href, compare, enabled]);

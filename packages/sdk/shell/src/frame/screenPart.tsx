@@ -1,7 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
-import { createScreenModule, useScreenModule, type ScreenModule } from '@ap/kernel/host';
+import { createScreenModule, useScreenModule } from '@ap/kernel/host';
+
 import { ShellBoundary } from './ShellBoundary';
 import { ScreenLoading } from './ScreenLoading';
+
+type ScreenModule<T> = ReturnType<typeof createScreenModule<T>>;
 
 export function ScreenPartBody<T>({ module, pending, children }: {
   module: ScreenModule<T>;
