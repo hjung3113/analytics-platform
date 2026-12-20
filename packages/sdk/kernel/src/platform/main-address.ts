@@ -19,6 +19,7 @@ export type MainTraversal = SavedViewTraversal & { owner: object };
 export type ReadArrival = { url: string; hidden: Pair[]; rewrite: boolean };
 export type Arrival = ReadArrival & {
   generation: symbol;
+  visitKey: symbol;
   origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
@@ -94,25 +95,25 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
-    if (plan.visit.kind === 'traversal') {
-      requestFocus(env.pageNavigation, plan.visit.focus);
+    if (plan.move.kind === 'traversal') {
+      requestFocus(env.pageNavigation, plan.move.focus);
       env.usageNav.current.via = 'history';
       env.guard.dropRequest();
     }
     applyMemos(plan.memos, env.originProofs);
-    entry = plan.visit.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
-    switch (plan.visit.kind) {
+    entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
+    switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
         if (scroll) scrollMain();
         env.guard.traversed();
         break;
       case 'write':
-        env.settlePick(plan.visit.pick, plan.visit.keepsPick);
+        env.settlePick(plan.move.pick, plan.move.keepsPick);
         break;
     }
     for (const listener of listeners) listener();
-    if (scroll && plan.visit.kind === 'write') scrollMain();
+    if (scroll && plan.move.kind === 'write') scrollMain();
   }
 
   function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {
@@ -307,7 +308,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
       let read: { base: MainAddressEntry; admitted: MainAddressEntry } | undefined;
       if (decorator !== addressState || raw !== entry.arrival.url) {
-        read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation: Symbol() } } };
+        const generation = Symbol();
+        read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation, visitKey: generation } } };
       }
       return {
         getSnapshot: () => read?.base === entry ? read.admitted : entry,
@@ -356,7 +358,8 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const state = location.readState?.();
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
-    return createMainAddress({ arrival: { ...arrive(raw), generation: Symbol() }, idx, seg }, { addressState, addressPolicy });
+    const generation = Symbol();
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg }, { addressState, addressPolicy });
   });
   const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
     [store, location, addressState, addressPolicy, arrive]);

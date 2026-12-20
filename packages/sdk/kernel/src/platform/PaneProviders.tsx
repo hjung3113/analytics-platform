@@ -8,6 +8,7 @@ import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
 import { AppContext, type CommitOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
+import { useControlledVisitKey } from './visit';
 
 /** One analysis-board pane's screen (ADR-0049). `query` is `buildQuery(global, page, extras)` of that pane, with its leading `?` (or empty). */
 export type PaneScreen = { menuId: string; params: Record<string, string>; query: string };
@@ -66,18 +67,15 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   if (!app || !main) throw new Error('PaneScreenProvider outside PlatformProvider');
   const { registry, canOpen } = app.pub;
   const url = paneHref(registry, screen);
-  const { adapter, session, revision } = app.pub;
-  const owner = useMemo(() => ({ paneId, adapter, session, revision }), [paneId, adapter, session, revision]);
-  const address = useRef<{ owner: typeof owner; renderedUrl: string; url: string } | null>(null);
+  const visitKey = useControlledVisitKey(registry, paneId, url);
+  const address = useRef<{ visitKey: symbol; renderedUrl: string; url: string } | null>(null);
   // Reset on a new controlled address before any descendant layout writer can run.
   const commitAddress = useCallback(() => {
-    address.current = { owner, renderedUrl: url, url };
-  }, [owner, url]);
+    address.current = { visitKey, renderedUrl: url, url };
+  }, [visitKey, url]);
   useInsertionEffect(() => () => { address.current = null; }, []);
-  const readAddress = useCallback(() => {
-    const current = address.current;
-    return current?.owner === owner ? current : null;
-  }, [owner]);
+  const readAddress = useCallback(() => address.current, []);
+  const readVisitKey = useCallback(() => address.current?.visitKey ?? null, []);
   const [navigation] = useState(() => createPageNavigation(url, undefined, registry.canonicalHref));
   const latest = useRef({ onChange, onLeave });
   useInsertionEffect(() => { latest.current = { onChange, onLeave }; }, [onChange, onLeave]);
@@ -138,10 +136,10 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
-  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, availability: stores?.availability, mode: 'pane', paneId, paneLabel, url,
+  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey, readVisitKey, url,
     readAddress, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
-  [stores, paneId, paneLabel, url, readAddress, navigation, commit, go, main.sidebarSpace, countUsage]);
-  const { subscription, screen: rendered } = useControlledScreen(app, source, main, null, commitAddress);
+  [stores, paneId, paneLabel, visitKey, readVisitKey, url, readAddress, navigation, commit, go, main.sidebarSpace, countUsage]);
+  const { subscription, screen: rendered } = useControlledScreen(app, source, main, commitAddress);
   useLayoutEffect(() => {
     reportRef.current = rendered.reportError;
     for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) rendered.reportError(error);

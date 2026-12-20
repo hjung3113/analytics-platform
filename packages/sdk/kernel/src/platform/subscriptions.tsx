@@ -8,6 +8,7 @@ import type { ScreenSavedViewEntry } from '../saved-view/useSavedViews';
 import type { ShareArrivalSource } from './useShareArrival';
 import type { HostPlatform, MenuPlatform } from './types';
 import type { LeaveReleaseSnapshot } from './navigationGuard';
+import type { ScreenVisit } from './visit';
 
 type Store = Source['store'];
 
@@ -29,34 +30,26 @@ type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
 const MainStore = createContext<Source | null>(null);
 const PaneStore = createContext<Source | null>(null);
 const LentStore = createContext<Source | null>(null);
+const NearestOwner = createContext<CommittedScreen | null>(null);
 
-function createScreenActions(initial: ScreenPlatform) {
+function createScreenActions(initial: ScreenPlatform, ownsMain: boolean) {
   let current = initial;
-  function admitted() {
-    return current.isCurrentGeneration() ? current : null;
-  }
-  const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'switchSpace'> = {
-    navigate: (...args) => admitted()?.navigate(...args) ?? false,
-    setPage: (...args) => { admitted()?.setPage(...args); },
-    setGlobal: (...args) => { admitted()?.setGlobal(...args); },
-    resetContext: () => { admitted()?.resetContext(); },
-    setDetailExpanded: (...args) => { admitted()?.setDetailExpanded(...args); },
-    switchSpace: (...args) => { admitted()?.switchSpace(...args); },
+  const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded'> & Partial<Pick<HostPlatform, 'switchSpace'>> = {
+    navigate: (...args) => current.navigate(...args),
+    setPage: (...args) => { current.setPage(...args); },
+    setGlobal: (...args) => { current.setGlobal(...args); },
+    resetContext: () => { current.resetContext(); },
+    setDetailExpanded: (...args) => { current.setDetailExpanded(...args); },
+    ...(ownsMain ? { switchSpace: (...args) => { current.switchSpace(...args); } } : {}),
   };
   return { actions, bind: (next: ScreenPlatform) => { current = next; } };
 }
 
 type ScreenActions = ReturnType<typeof createScreenActions>;
 
-// The address can gain its space prefix while the same screen stays open, so the menu and its parameters name the screen.
-function sameWriterOwner(a: ScreenPlatform, b: ScreenPlatform) {
-  return a.adapter === b.adapter && a.session === b.session && a.revision === b.revision && a.registry === b.registry
-    && a.route?.menu === b.route?.menu && (a.route ? shallowEqual(a.route.params, b.route?.params ?? {}) : a.pathname === b.pathname) && a.paneId === b.paneId && a.scope.scopeId === b.scope.scopeId;
-}
-
 function prepare(publication: ScreenPublication, favorites: string[], mainReads: MainReads | undefined, previous: Snapshot | undefined): Snapshot {
   const { snapshot, screen, main } = publication;
-  const actions = previous && sameWriterOwner(previous.publication.snapshot, snapshot) ? previous.actions : createScreenActions(snapshot);
+  const actions = previous && previous.publication.snapshot.visit === snapshot.visit ? previous.actions : createScreenActions(snapshot, Boolean(main));
   // Guard and favorite changes publish private metadata without changing the public screen.
   const platform = previous?.publication.snapshot === snapshot && previous.platform.favorites === favorites
     && previous.platform.spaceEntry === (mainReads?.spaceEntry ?? snapshot.spaceEntry) ? previous.platform : {
@@ -81,14 +74,14 @@ export type ChartInput = { owner: Availability | undefined; channels: ChartChann
 type ScreenDefinition<I extends readonly ScreenInput[], P extends ScreenPublication, E> = {
   inputs: I;
   chart?: (publication: P) => Availability;
-  derive: (values: InputValues<I>, previous: P | undefined, event: E | undefined, dispatch: (event: E) => void, committedEntry: EntryKey | undefined, chart: ChartInput) => P;
+  derive: (values: InputValues<I>, previous: P | undefined, event: E | undefined, dispatch: (event: E) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) => P;
 };
 
 type ScreenConnection = { store: { get: () => Snapshot; getPlatform: () => HostPlatform; subscribe: ScreenInput['subscribe'] }; committed: CommittedScreen };
 
 function createSource<I extends readonly ScreenInput[], P extends ScreenPublication, E>(
   definition: ScreenDefinition<I, P, E>, favorites: AppInternal['favorites'], committed: CommittedScreen,
-  active: { readonly current: ScreenConnection | null }, dispatch: (event: E) => void, prior?: { derived: P; snapshot: Snapshot },
+  active: { readonly current: ScreenConnection | null }, dispatch: (event: E) => void, published: () => ScreenVisit | null, prior?: { derived: P; snapshot: Snapshot },
 ) {
   const listeners = new Set<() => void>();
   let current = prior;
@@ -156,7 +149,7 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
     for (const input of pending.splice(0)) {
       const previous = current?.snapshot;
       const derived = current && lastScreenInputs && sameItems(lastScreenInputs, input.values) && input.event === undefined && !input.channelsChanged
-        ? current.derived : definition.derive(input.values, current?.derived, input.event, dispatch, committed.current?.publication.settledEntry, input.chart);
+        ? current.derived : definition.derive(input.values, current?.derived, input.event, dispatch, committed.current?.publication.settledEntry, input.chart, published);
       lastScreenInputs = input.values;
       const sameAccess = previous?.publication.snapshot.canOpen === derived.snapshot.canOpen
         && previous.publication.snapshot.location === derived.snapshot.location;
@@ -208,11 +201,12 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
   const [committed] = useState<CommittedScreen>(() => ({ current: null }));
+  const [published] = useState(() => () => committed.current?.publication.snapshot.visit ?? null);
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
   const previous = active.current;
   const source = previous?.favorites === favorites && previous.definition === definition
-    ? previous : createSource(definition, favorites, committed, active, dispatch, previous?.read());
+    ? previous : createSource(definition, favorites, committed, active, dispatch, published, previous?.read());
   useInsertionEffect(() => {
     active.current = source;
     const disconnect = source.connect();
@@ -238,8 +232,9 @@ function CommitScreen({ source }: { source: Source }) {
 }
 
 const EMPTY_PARAMS: readonly string[] = [];
-const NoRepeatedKey = createContext<readonly string[] | null>(null);
-const keyContexts = new Map<string, ReturnType<typeof createContext<readonly string[] | null>>>();
+type RepeatedKeyEntry = { owner: CommittedScreen; value: readonly string[] };
+const NoRepeatedKey = createContext<RepeatedKeyEntry | null>(null);
+const keyContexts = new Map<string, ReturnType<typeof createContext<RepeatedKeyEntry | null>>>();
 
 function repeatedKeyContext(key: string) {
   return keyContexts.get(key) ?? null;
@@ -248,7 +243,7 @@ function repeatedKeyContext(key: string) {
 function ensureRepeatedKeyContext(key: string) {
   let context = keyContexts.get(key);
   if (!context) {
-    context = createContext<readonly string[] | null>(null);
+    context = createContext<RepeatedKeyEntry | null>(null);
     keyContexts.set(key, context);
   }
   return context;
@@ -258,7 +253,9 @@ function RepeatedKeyProvider({ keyName, source, children }: { keyName: string; s
   const Context = ensureRepeatedKeyContext(keyName);
   const selector = useCallback((snapshot: Snapshot) => snapshot.platform.pageParams(keyName), [keyName]);
   const selected = useStoreSelection(source.store, selector, sameItems);
-  return <Context.Provider value={selected?.value ?? EMPTY_PARAMS}>{children}</Context.Provider>;
+  const owner = source.committed;
+  const value = useMemo<RepeatedKeyEntry>(() => ({ owner, value: selected?.value ?? EMPTY_PARAMS }), [owner, selected]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function PlatformSubscriptionSource({ mode, source, repeatedKeys, children }: {
@@ -272,21 +269,22 @@ export function PlatformSubscriptionSource({ mode, source, repeatedKeys, childre
       if (keyName !== undefined) body = <RepeatedKeyProvider keyName={keyName} source={source}>{body}</RepeatedKeyProvider>;
     }
   }
-  return <Context.Provider value={source}>
-    {/* Hand off the committed snapshot and writer before mutations in the screen body. */}
-    <CommitScreen source={source} />
-    {body}
-  </Context.Provider>;
+  return <NearestOwner.Provider value={source.committed}>
+    <Context.Provider value={source}>
+      {/* Hand off the committed snapshot and writer before mutations in the screen body. */}
+      <CommitScreen source={source} />
+      {body}
+    </Context.Provider>
+  </NearestOwner.Provider>;
 }
 
-export function ControlledScreenSubscriptions({ mode, snapshot, screen, onCommit, children }: {
-  mode: 'main' | 'pane' | 'lent'; snapshot: ScreenPlatform; screen?: ScreenState | null; onCommit?: () => void; children: ReactNode;
+export function ControlledScreenSubscriptions({ snapshot, children }: {
+  snapshot: ScreenPlatform; children: ReactNode;
 }) {
-  const publication = useMemo(() => ({ snapshot, screen, onCommit }), [snapshot, screen, onCommit]);
+  const publication = useMemo(() => ({ snapshot }), [snapshot]);
   const definition = useMemo(() => ({ inputs: [], derive: () => publication }), [publication]);
   const source = useScreenSubscription(definition);
-  const repeatedKeys = mode === 'pane' ? screen?.route?.menu.repeatedPageKeys : undefined;
-  return <PlatformSubscriptionSource mode={mode} source={source} repeatedKeys={repeatedKeys}>{children}</PlatformSubscriptionSource>;
+  return <PlatformSubscriptionSource mode="lent" source={source}>{children}</PlatformSubscriptionSource>;
 }
 
 export function ReceivingPlatformSubscriptions({ children }: { children: ReactNode }) {
@@ -386,18 +384,11 @@ export function useMainScreenMetadata<T>(selector: (main: MainMetadata | null) =
 export function useMainBound(): MainBound | null {
   const source = use(MainStore);
   const selected = useStoreSelection(source?.store, snapshot => {
-    const { visibleMenus, sidebarSpace, spaceResume, spaceEntry } = snapshot.platform;
+    const { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace } = snapshot.platform;
     const recentHref = snapshot.mainReads?.recentHref ?? snapshot.platform.recentHref;
-    return { visibleMenus, sidebarSpace, spaceResume, spaceEntry, recentHref };
+    return { visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref };
   }, shallowEqual);
-  const committed = source?.committed;
-  return useMemo(() => {
-    if (!selected || !committed) return null;
-    return {
-      ...selected.value,
-      switchSpace: id => committed.current?.platform.switchSpace(id),
-    };
-  }, [selected, committed]);
+  return selected?.value ?? null;
 }
 
 /** Read the first value of a page key from the nearest screen. */
@@ -408,11 +399,13 @@ export function usePageParam(key: string): string | null {
 /** Read a repeated page key in address order. Equal values keep their identity. */
 export function usePageParams(key: string): readonly string[] {
   const lent = use(LentStore);
+  const nearestOwner = use(NearestOwner);
   const own = use((lent ? null : repeatedKeyContext(key)) ?? NoRepeatedKey);
-  const store = useSource(false, own === null)?.store;
+  const matched = own !== null && own.owner === nearestOwner;
+  const store = useSource(false, !matched)?.store;
   const selector = useCallback((snapshot: Snapshot) => snapshot.platform.pageParams(key), [key]);
   const selected = useStoreSelection(store, selector, sameItems);
-  if (own !== null) return own;
+  if (matched) return own.value;
   if (!selected) throw new Error('usePageParams outside PlatformProvider');
   return selected.value;
 }

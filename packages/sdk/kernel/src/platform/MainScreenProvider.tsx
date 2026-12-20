@@ -18,6 +18,7 @@ import { createOriginProofs } from './return-origin';
 import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
+import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
@@ -47,6 +48,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     () => addressState && !addressState.isCurrent(addressPolicy) ? null : mainAddress.get().arrival,
     [addressState, addressPolicy, mainAddress],
   );
+  const readVisitKey = useCallback(() => mainAddress.get().arrival.visitKey, [mainAddress]);
   // The sidebar pick (saved-view/my-menus.ts): this provider only calls it at its write points.
   const isOnMenu = useCallback((menuId: string) => {
     const current = readAddress();
@@ -72,10 +74,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const definition = useMemo(() => ({
     inputs: [addressInput, { get: guard.getSnapshot, subscribe: guard.subscribe },
       { get: readPick, subscribe: subscribePick }, ...runtime.inputs] as const,
-    derive: (values: MainValues, previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput) =>
-      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick },
-        values, runtime, previous, event, dispatch, committedEntry, chart),
-  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick,
+    derive: (values: MainValues, previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) =>
+      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick },
+        values, runtime, previous, event, dispatch, committedEntry, chart, published),
+  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick,
     addressInput, guard, readPick, subscribePick, runtime]);
   const source = useScreenSubscription(definition);
   const rendered = useSyncExternalStore(source.store.subscribe, source.readDerived, source.readDerived);
@@ -138,6 +140,7 @@ type MainInputs = {
   commit: (next: string, how: 'push' | 'replace', options?: MainCommitOptions) => boolean;
   go: ScreenSource['go'];
   readAddress: ScreenSource['readAddress'];
+  readVisitKey: ScreenSource['readVisitKey'];
   openPick: ReturnType<typeof useMyMenuPick>['open'];
 };
 type Address = ReturnType<ReturnType<typeof useMainAddress>[1]['get']>;
@@ -152,8 +155,8 @@ type MainScreenState = ScreenPublication & {
 };
 
 function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [pick, myMenuVisit], ...values]: MainValues, runtime: Runtime,
-  previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput): MainScreenState {
-  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick } = inputs;
+  previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null): MainScreenState {
+  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, readVisitKey, openPick } = inputs;
   const { registry, location, isCurrentGeneration, canOpen, accessibleSpaces, menusInSpace, user, shareSnapshotStore: store } = app.pub;
   const { addressState, addressPolicy, spaceIdMigrations, queryEngine, guard, mainNavigation: pageNavigation, rememberScope } = app.internal;
   const { gen } = queryEngine;
@@ -167,8 +170,8 @@ function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [p
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = retain('pendingAddress', pendingAddressFor(url), (a, b) => a?.id === b?.id && a?.path === b?.path);
-  const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
-  const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, traversed);
+  const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published, traversed);
   const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = state;
   const { pathname, route, contractError, navigate, currentSpace } = screen;
   const shareArrival = derive('shareArrival', [screen.platformScreen, pendingAddress, addressState, addressPolicy, pathname, store, gen, isCurrentGeneration, arrival, location, matchRoute, canOpen, commit, mainAddress], () => {

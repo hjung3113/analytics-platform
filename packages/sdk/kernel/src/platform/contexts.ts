@@ -10,6 +10,7 @@ import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
 import type { createViewSlotStore } from '../saved-view/table-slots';
 import type { HostPlatform, Recent, Toast } from './types';
+import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
@@ -18,7 +19,7 @@ import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
-export type ScreenFields = 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
+export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
 /** Shell navigation state that always follows the main screen, even when read from inside a pane (ADR-0049). */
 export type MainBoundFields = 'visibleMenus' | 'sidebarSpace' | 'spaceResume' | 'spaceEntry' | 'switchSpace' | 'recentHref';
 export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'paneId' | 'paneLabel'> & {
@@ -142,6 +143,10 @@ export type ScreenSource = ScreenAddress & {
   mode: 'main' | 'pane';
   paneId: string | null;
   paneLabel?: string | null;
+  /** Identity key for this screen visit, minted at the address owner. */
+  visitKey: symbol;
+  /** Reads the address owner's current visit key at call time, or null once the owner is gone. */
+  readVisitKey: () => symbol | null;
   /** Event-time write base, including any pane proposal since the rendered address. */
   readAddress: () => ScreenAddress | null;
   navigation: ReturnType<typeof createPageNavigation>;

@@ -197,7 +197,7 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
   return <LentPanelActionsContext.Provider value={actions}>
     <LentPanelQueryContext.Provider value={query}>
       <LentPanelPlatformContext.Provider value={platform}>
-        <ControlledScreenSubscriptions mode="lent" snapshot={platform}>
+        <ControlledScreenSubscriptions snapshot={platform}>
         <LentPanelOutputsContext.Provider value={outputs}>
           <Suspense fallback={null}>
             <Component inputs={inputs} actions={actions == null ? actions : headerActions} {...(outputKeys && { outputs: outputKeys })} />

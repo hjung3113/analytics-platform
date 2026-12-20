@@ -1,12 +1,13 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuView, type SavedView, type SavedViewSupport } from '@ap/contracts';
 import { createPageNavigation } from '../context/pageNavigation';
 import { AppContext, type ScreenSource } from '../platform/contexts';
-import { PlatformSubscriptionSource, useMainBound, usePanePresent, useScreenMetadata } from '../platform/subscriptions';
+import { PlatformSubscriptionSource, useMainBound, usePanePresent } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
 import type { HostPlatform } from '../platform/types';
 import { useControlledScreen } from '../platform/useScreenState';
+import { useControlledVisitKey } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
 import { restoreSavedView, type RestoreFailure } from './restore';
 import { createViewSlotStore } from './table-slots';
@@ -82,11 +83,15 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const app = useContext(AppContext);
   const main = useMainBound();
   const inPane = usePanePresent();
-  const pane = useScreenMetadata(screen => inPane ? screen : null);
   const preferences = useContext(PreferenceContext);
   if (!app || !main) throw new Error('SavedViewPreview requires PlatformProvider');
   const [url, setUrl] = useState(href);
-  const latest = useRef(href);
+  const visitKey = useControlledVisitKey(app.pub.registry, null, url);
+  const latest = useRef<{ visitKey: symbol; url: string } | null>(null);
+  const commitAddress = useCallback(() => {
+    latest.current = { visitKey, url };
+  }, [visitKey, url]);
+  useInsertionEffect(() => () => { latest.current = null; }, []);
   const [slots] = useState(createViewSlotStore);
   const [interactions] = useState(() => ({
     gestures: new WeakMap<Element, PreviewGestureHandler>(),
@@ -113,15 +118,16 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
   }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
-  const readAddress = useCallback(() => ({ url: latest.current }), []);
+  const readAddress = useCallback(() => latest.current ? { url: latest.current.url } : null, []);
+  const readVisitKey = useCallback(() => latest.current?.visitKey ?? null, []);
   const commit = useCallback<ScreenSource['commit']>((next, _how, options) => {
-    if (options?.kind !== 'materialize' || next === latest.current) return false;
-    latest.current = next; setUrl(next);
+    if (options?.kind !== 'materialize' || !latest.current || next === latest.current.url) return false;
+    latest.current = { ...latest.current, url: next }; setUrl(next);
     return true;
   }, []);
-  const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, countsUsage: false, go: refuse, readAddress, commit }),
-    [url, navigation, readAddress, commit]);
-  const { screen, subscription } = useControlledScreen(preview, source, main, pane);
+  const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, visitKey, readVisitKey, countsUsage: false, go: refuse, readAddress, commit }),
+    [url, navigation, visitKey, readVisitKey, readAddress, commit]);
+  const { screen, subscription } = useControlledScreen(preview, source, main, commitAddress);
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
     slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });
@@ -148,6 +154,6 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
   return <AppContext.Provider value={preview}>
-    <PlatformSubscriptionSource mode={pane ? 'pane' : 'main'} source={subscription} repeatedKeys={pane?.route?.menu.repeatedPageKeys}>{content}</PlatformSubscriptionSource>
+    <PlatformSubscriptionSource mode={inPane ? 'pane' : 'main'} source={subscription} repeatedKeys={inPane ? screen.route?.menu.repeatedPageKeys : undefined}>{content}</PlatformSubscriptionSource>
   </AppContext.Provider>;
 }

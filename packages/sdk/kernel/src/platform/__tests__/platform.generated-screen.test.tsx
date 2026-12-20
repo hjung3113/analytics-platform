@@ -68,13 +68,13 @@ it('keeps the same derived screen and committed readers across generated input s
   type Publication = ReturnType<Parameters<typeof import('../subscriptions').useScreenSubscription>[0]['derive']>;
   type Derive = Parameters<typeof import('../subscriptions').useScreenSubscription>[0]['derive'];
   type Previous = Publication & { cells: Derivation; state: { cells: Derivation } };
-  scratch.mockImplementation((current: Publication, derive: Derive, [values, previous, event, dispatch, committed, chart]: Parameters<Derive>) => {
+  scratch.mockImplementation((current: Publication, derive: Derive, [values, previous, event, dispatch, committed, chart, published]: Parameters<Derive>) => {
     // These cells identify an existing route, entry or chart registration. A scratch derivation must keep those owners.
     const before = previous as Previous | undefined;
     const owners = ['route', 'localAvailability', 'scopeView', 'arrival', 'key'];
     const seed = before && { ...before, cells: undefined,
       state: { ...before.state, cells: new Map([...before.state.cells].filter(([key]) => owners.includes(key))) } };
-    const fresh = derive(values, seed, event, dispatch, committed, chart);
+    const fresh = derive(values, seed, event, dispatch, committed, chart, published);
     expect(data(current.snapshot)).toEqual(data(fresh.snapshot));
     const mainData = (publication: Publication) => ({
       leave: publication.main?.leave,
