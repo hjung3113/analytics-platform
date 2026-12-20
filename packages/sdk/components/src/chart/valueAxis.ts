@@ -8,3 +8,27 @@
 export function valueAxisLabel(label: object): object {
   return { ...label, hideOverlap: true };
 }
+
+type Extent = { min: number; max: number };
+
+/**
+ * The ends of a value axis that must also hold a reference band or limits (#4448).
+ *
+ * ECharts labels a fixed end as it is given, so a raw data value such as 4.3374999999999995 would be printed in full. Each end moves
+ * outwards to a hundredth of the range's order of magnitude, at most to a whole number: nothing is cut off and the plot changes by under 1 %.
+ */
+export function axisEnds(low: (extent: Extent) => number, high: (extent: Extent) => number): { min: (extent: Extent) => number; max: (extent: Extent) => number } {
+  const digits = (extent: Extent) => {
+    const span = high(extent) - low(extent);
+    return span > 0 && Number.isFinite(span) ? Math.min(100, Math.max(0, 2 - Math.floor(Math.log10(span)))) : undefined;
+  };
+  const end = (value: number, decimals: number | undefined, side: 1 | -1) => {
+    if (decimals === undefined) return value;
+    const nearest = Number(value.toFixed(decimals));
+    return (nearest - value) * side >= 0 ? nearest : Number((nearest + side * 10 ** -decimals).toFixed(decimals));
+  };
+  return {
+    min: extent => end(low(extent), digits(extent), -1),
+    max: extent => end(high(extent), digits(extent), 1),
+  };
+}
