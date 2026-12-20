@@ -768,3 +768,70 @@ test.describe('unselected compact dock titles', () => {
     });
   }
 });
+
+test('a fractional sash keeps its hit lane and chart body aligned through a live container resize', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await openTabbedFitWorkspace(page);
+  const region = dock(page);
+  const frames = region.locator('[data-dock-group]:not([data-dock-floating])');
+  await expect(frames).toHaveCount(5);
+  const sash = region.locator('[data-dock-separator][aria-orientation="vertical"]').first();
+  await expect(sash).toBeVisible();
+  await region.evaluate(element => { element.style.width = 'calc(100% - 0.375px)'; });
+  await nextFrames(page);
+  const first = frames.first();
+  const body = first.locator('[data-dock-visible="true"] [data-dock-panel-content]');
+  const initial = (await first.boundingBox())!;
+  const bodyWidth = (await body.boundingBox())!.width;
+  const lane = (await sash.boundingBox())!;
+  const x = lane.x + lane.width / 2;
+  const y = lane.y + lane.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 48, y, { steps: 6 });
+    await expect.poll(async () => (await first.boundingBox())!.width).toBeGreaterThan(initial.width + 20);
+    await region.evaluate(element => { element.style.width = 'calc(100% - 60.375px)'; });
+    await nextFrames(page);
+    const gap = async () => {
+      const [a, b, handle] = await Promise.all([first.boundingBox(), frames.nth(1).boundingBox(), sash.boundingBox()]);
+      return Math.abs(handle!.x + handle!.width / 2 - (a!.x + a!.width + b!.x) / 2);
+    };
+    expect(await gap()).toBeLessThanOrEqual(1);
+    expect((await body.boundingBox())!.width).toBeCloseTo(bodyWidth, 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(region).not.toHaveAttribute('data-dock-resizing', '');
+  await expect.poll(async () => (await body.boundingBox())!.width).toBeGreaterThan(bodyWidth);
+});
+
+test('a native tab drag accents the bottom-row target and a whole-group drag clears it', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await page.goto('/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
+  const workspace = page.locator('[data-panel-workspace][data-workspace-mode="stack"]');
+  const rows = workspace.locator('[data-dock-row-separator]');
+  const tab = workspace.getByRole('tab', { name: '사이클타임 추세' });
+  await expect(tab).toBeVisible();
+  await expect(rows.first()).toBeVisible();
+  const initialRows = await rows.count();
+  const grip = workspace.locator('.dv-void-container[draggable="true"]').first();
+  const strip = workspace.locator('[data-dock-drop-below]');
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  try {
+    await tab.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await expect(strip).toBeVisible();
+    const idle = await strip.evaluate(element => getComputedStyle(element).borderTopColor);
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect.poll(() => strip.evaluate(element => getComputedStyle(element).borderTopColor)).not.toBe(idle);
+    await grip.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect(strip).toHaveCSS('border-top-color', idle);
+    await strip.dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(rows).toHaveCount(initialRows);
+    await expect(strip).toBeHidden();
+  } finally {
+    await tab.dispatchEvent('dragend', { dataTransfer: transfer });
+    await transfer.dispose();
+  }
+});
