@@ -1057,7 +1057,9 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
 
     view.rerender(tree(currentAdapter));
     expect(screen.queryByText(/: Old session note/)).toBeNull();
-    expect(await screen.findAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2);
+    // Each chart reads on its own, so the two notes may arrive in separate commits.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2));
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
     await act(async () => { deletion.resolve(); oldRead.resolve(); });
     await settleQueries();
 

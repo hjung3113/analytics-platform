@@ -48,9 +48,10 @@ function createScreenActions() {
 
 type ScreenActions = ReturnType<typeof createScreenActions>;
 
+// The address can gain its space prefix while the same screen stays open, so the menu and its parameters name the screen.
 function sameWriterOwner(a: ScreenPlatform, b: ScreenPlatform) {
   return a.adapter === b.adapter && a.session === b.session && a.revision === b.revision && a.registry === b.registry
-    && a.route === b.route && a.pathname === b.pathname && a.paneId === b.paneId && a.scope.scopeId === b.scope.scopeId;
+    && a.route?.menu === b.route?.menu && (a.route ? shallowEqual(a.route.params, b.route?.params ?? {}) : a.pathname === b.pathname) && a.paneId === b.paneId && a.scope.scopeId === b.scope.scopeId;
 }
 
 function prepare(publication: ScreenPublication, favorites: string[], mainReads: MainReads | undefined, previous: Snapshot | undefined): Snapshot {

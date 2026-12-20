@@ -10,7 +10,7 @@ import { serveStatic } from './serve.mjs';
 
 const guards = [
   { id: 'manage.drawer.open', allowed: ['PlatformDataTable', 'TableBody'], confirms: page => page.getByRole('button', { name: '상세 닫기' }).waitFor() },
-  { id: 'table.page.next', allowed: ['PlatformDataTable', 'TableBody', 'ActiveDataRow'], confirms: page => page.getByText('2/18 페이지', { exact: true }).waitFor() },
+  { id: 'table.page.next', allowed: ['PlatformDataTable', 'TableBody', 'ActiveDataRow'], confirms: page => page.getByRole('main').getByText('2/18 페이지').waitFor() },
   { id: 'analysis.condition.granularity', confirms: page => page.getByRole('button', { name: '주', exact: true, pressed: true }).waitFor() },
 ];
 
