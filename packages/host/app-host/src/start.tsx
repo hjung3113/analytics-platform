@@ -1,7 +1,8 @@
 import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
-import { startMenuDownload } from '@ap/kernel/host';
+import { preloadScreenFile, screenModuleFor, startMenuPreload } from '@ap/kernel/host';
+import { menuPermissions } from '@ap/contracts';
 import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
@@ -76,6 +77,8 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
     }
     const assembly = outcome;
     options.onAssembly?.(assembly, registry);
+    if (retired) return;
+    loadAuthorizedStartScreen(registry, assembly, location);
     render(
       <StrictMode>
         <StartupBoundary onStartupError={options.onStartupError}>
@@ -90,8 +93,28 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
 
 /** The start screen's code downloads while the session is still being asked for. Nothing that goes wrong here stops the start: the screen's own load reports it. */
 function preloadStartScreen(registry: Registry, location: PlatformLocation = createBrowserLocation()): void {
+  const menu = startMenu(registry, location);
+  preloadScreenFile(menu, document);
+  // Keep a legacy declaration's preload contract. Managed screens have a separate fetch-only path.
+  if (!screenModuleFor(menu)) downloadAhead(() => startMenuPreload(menu));
+}
+
+/** Kick the first import before scheduling React, but leave the outlet in charge of every render gate. */
+function loadAuthorizedStartScreen(registry: Registry, assembly: HostAssembly, location = createBrowserLocation()): void {
+  const menu = startMenu(registry, location);
+  const module = screenModuleFor(menu);
+  if (!menu || !module) return;
+  const { permissions } = assembly.adapter.session().user;
+  const spacePermission = registry.spaceOf(menu)?.permission;
+  if (spacePermission !== undefined && !permissions.includes(spacePermission)) return;
+  if (!menuPermissions(menu).every(permission => permissions.includes(permission))) return;
+  module.load();
+  downloadAhead(() => startMenuPreload(menu));
+}
+
+function startMenu(registry: Registry, location: PlatformLocation) {
   const pathname = location.read()?.split(/[?#]/)[0];
-  if (pathname) downloadAhead(() => startMenuDownload(registry.matchRoute(pathname)?.menu));
+  return pathname ? registry.matchRoute(pathname)?.menu : undefined;
 }
 
 /**

@@ -2,10 +2,9 @@
  * @ap/menu-log-my-work — Personal review and recent-model destinations for Log Dev (ADR-0065).
  * My log validation queue (`log-my-queue`, ADR-0181 decision 7); the planned recent-models menu stays declared and routable but leaves the navigation (#3689).
  */
-import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { MY_QUEUE_PERMISSION } from './endpoints';
 import { MY_QUEUE_LABELS as messages } from './manifestLabels';
 
@@ -26,7 +25,7 @@ export const manifests: MenuEntry[] = [
     },
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
     linkTargets: { optional: ['log-model-project'] },
-    component: lazy(() => import('./pages/MyQueuePage')),
+    component: screenModule(() => import('./pages/MyQueuePage')),
   },
   {
     id: 'log-recent-models', group: GROUP, navHidden: true, label: { ko: '최근 모델', en: 'Recent models' },
