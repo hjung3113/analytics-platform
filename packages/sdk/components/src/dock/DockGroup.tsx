@@ -212,7 +212,7 @@ type Group = DrawnGroup['group'];
 function GroupTabsEnd({ group, chartPanel, renderGroupTabsEnd }: Pick<HeaderProps, 'renderGroupTabsEnd'> & { group: Group; chartPanel?: string }) {
   const chart = useDockChartSlot(chartPanel, 'description');
   if (!renderGroupTabsEnd && !chart.singleChart) return null;
-  return <div data-dock-group-tabs-end data-dock-active={group.active} className="flex h-full min-w-0 items-center">
+  return <div data-dock-group-tabs-end data-dock-active={group.active} className="flex h-full min-w-min items-center">
     {chart.singleChart && <div ref={chart.ref} className="flex items-center empty:hidden" />}
     {renderGroupTabsEnd?.(group)}
   </div>;
