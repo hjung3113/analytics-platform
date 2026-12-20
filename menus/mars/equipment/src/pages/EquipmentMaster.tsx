@@ -1,8 +1,8 @@
 import { useMessages } from '@ap/kernel';
 import { EQUIPMENT_MESSAGES } from '../messages';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ColumnFilter } from '@ap/contracts';
-import { PlatformLink, useEntityQuery, useI18n, useMenuFetch, useMenuQuery, usePlatform, useQueryContext } from '@ap/kernel';
+import { PlatformLink, useEntityQuery, useI18n, useMenuFetch, useMenuQuery, usePageParam, usePlatformSelector, useQueryContext } from '@ap/kernel';
 import { EQUIPMENT_ENTITY_TYPE, equipmentExportEndpoint, equipmentMakersEndpoint, equipmentPageEndpoint, type Equipment } from '../endpoints';
 import { PanelRight } from 'lucide-react';
 import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, DetailDrawer, RowAction, ManagementLayout, type PlatformColumn, PlatformDataTable, PlatformPage, QueryView, TableQuickSearch, TableUrlWarning, useTableUrlState } from '@ap/components';
@@ -12,20 +12,20 @@ import { columnFilter, equipmentDateText, exportFilterSummary, exportParams, fie
 
 const NO_PARAMS = {} as const;
 const NO_FILTERS: ColumnFilter[] = [];
+const CLEAR_SEARCH_KEYS = ['q'];
 const leadingColumn = ({ key }: typeof fields[number]) => key === 'equipmentId' || key === 'status';
+const getRowId = (row: Equipment) => row.equipmentId;
 const tableFields = [...fields.filter(leadingColumn), ...fields.filter(field => !leadingColumn(field))];
 
 export default function EquipmentMaster() {
   const m = useMessages(EQUIPMENT_MESSAGES);
   const { lang } = useI18n();
-  const { pageParam, setPage, linkTo, global, scope, user, revision } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const userId = usePlatformSelector(platform => platform.user.id);
+  const revision = usePlatformSelector(platform => platform.revision);
   const queryContext = useQueryContext();
-  const q = pageParam('q') ?? '', focus = pageParam('focus');
-  // §6.1 page keys: sort/page/tab are URL-owned; invalid wire values alert instead of substituting.
-  const drawerTab = pageParam('tab') ?? 'attributes';
-  const validTab = ['attributes', 'validity', 'audit'].includes(drawerTab);
-  // §13: the fullscreen link carries the viewed tab when the destination knows it; the default tab stays off the URL.
-  const detailPage = validTab && drawerTab !== 'attributes' ? { tab: drawerTab } : undefined;
+  const q = usePageParam('q') ?? '';
+  const focus = usePageParam('focus');
   // ADR-0105: every condition (상태, Maker, the column filters) is one hidden repeated page key `filter`.
   // The URL codec does not check enum values against options, so the parse specs need no Maker options (they come from the makers endpoint below).
   const filterDeclarations = useMemo<TableFilterDeclaration[]>(() => fields.map(f => {
@@ -36,26 +36,11 @@ export default function EquipmentMaster() {
   const { urlState: tableUrlState, invalid: tableInvalid, sentences: invalidTableSentences, recoverKeys, cause } = useTableUrlState(sortFields, { filters: urlFilters });
   const conditions = tableUrlState?.filters ?? NO_FILTERS;
   // A settlement belongs to the applied query that received it, even when the table still shows the previous page.
-  const listQuery = JSON.stringify([user.id, revision, queryContext, q, conditions, tableUrlState?.sorting, tableUrlState?.page]);
+  const listQuery = JSON.stringify([userId, revision, queryContext, q, conditions, tableUrlState?.sorting, tableUrlState?.page]);
   const [readyListQuery, setReadyListQuery] = useState<string | null>(null);
   const onPageReadyChange = useCallback((ready: boolean) => setReadyListQuery(ready ? listQuery : null), [listQuery]);
   const filterKey = q;
   const list = useRef<HTMLDivElement>(null);
-  const detailEnabled = !!focus && scope.status === 'valid';
-  const detail = useEntityQuery<Equipment>({ type: EQUIPMENT_ENTITY_TYPE, id: focus ?? '', scopeId: global.scopeId }, null, detailEnabled);
-  const equipment = detail.response?.outcome === 'ok' && detail.response.data?.equipmentId === focus ? detail.response.data : null;
-  const missing = detail.response?.outcome === 'empty' || detail.response?.outcome === 'forbidden';
-  // Reuse the list's scoped filter contract and constrain the read to one ID across all pages.
-  const membership = useMenuQuery(equipmentExportEndpoint, {
-    q, ids: focus ? [focus] : [], sorting: [], ...(conditions.length ? { filters: conditions } : {}),
-  }, { enabled: detailEnabled && !tableInvalid && equipment !== null });
-  let isInList: boolean | undefined;
-  if (!tableInvalid && readyListQuery === listQuery && membership.status === 'done') {
-    if (membership.response?.outcome === 'empty') isInList = false;
-    if (membership.response?.outcome === 'ok') isInList = membership.response.data?.some(row => row.equipmentId === focus);
-  }
-  const clearFocus = () => setPage({ focus: null, tab: null });
-  const clearExcludedFocus = () => setPage({ focus: null, tab: null }, { replace: true });
   // #173 review P2-4: the full list is no longer the render gate. Maker options come from a small distinct-values
   // endpoint; the table renders its own outcomes.
   const makers = useMenuQuery(equipmentMakersEndpoint, NO_PARAMS, !tableInvalid);
@@ -86,17 +71,28 @@ export default function EquipmentMaster() {
     groupable: f.key === 'line',
   })), [lang, makerOptions, filterColumnProps]);
   // One clear for the search and every condition: one `setPage`, back to page 1.
-  const clearButton = useClearFiltersAction({ filterKey: urlFilters.key, hasFilters: !!q || conditions.length > 0, extraKeys: ['q'] });
-  const search = <TableQuickSearch pageKey="q" label={m('equipmentMasterSearchEquipmentId')} />;
+  const hasFilters = !!q || conditions.length > 0;
+  const clearButton = useMemo(() => hasFilters ? <EquipmentClearFilters filterKey={urlFilters.key} /> : null, [hasFilters, urlFilters.key]);
+  const searchLabel = m('equipmentMasterSearchEquipmentId');
+  const search = useMemo(() => <TableQuickSearch pageKey="q" label={searchLabel} />, [searchLabel]);
+  const loadPage = useCallback<NonNullable<React.ComponentProps<typeof PlatformDataTable<Equipment>>['loadPage']>>(
+    (page, signal) => pages.fetch({ q, ...page }, signal), [pages, q]);
+  const rowAction = useCallback<NonNullable<React.ComponentProps<typeof PlatformDataTable<Equipment>>['rowAction']>>(
+    (e, { compact }) => <RowAction compact={compact} icon={PanelRight} label={m('equipmentMasterView', { equipmentId: String(e.equipmentId) })}
+      text={m('equipmentMasterView2')} onClick={() => setPage({ focus: e.equipmentId, tab: null })} />, [m, setPage]);
+  const exportOptions = useMemo<React.ComponentProps<typeof PlatformDataTable<Equipment>>['export']>(() => ({
+    rows: (request, signal) => exports.fetch(exportParams({ q }, request), signal),
+    filterSummary: exportFilterSummary({ q }, lang),
+    context: equipmentExportEndpoint.context,
+  }), [exports, q, lang]);
+  const bulkSelectionActions = useCallback<NonNullable<React.ComponentProps<typeof PlatformDataTable<Equipment>>['bulkSelectionActions']>>(
+    selection => selection.kind === 'all' ? <span className="text-xs text-text-secondary">{m('equipmentMasterAnalyzeAllHint')}</span> : null, [m]);
+  const bulkActions = useCallback((ids: readonly string[]) => <EquipmentBulkLink ids={ids} />, []);
+
   return <PlatformPage description={m('equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly')}>
     <ManagementLayout
-      drawer={focus && (missing
-        ? <DetailDrawer key={focus} id={focus} missing onClose={clearFocus} />
-        : <DetailDrawer key={focus} id={focus} title={equipment?.model}
-          fullPageHref={equipment ? linkTo('equipment-detail', { params: { equipmentId: focus }, page: detailPage, returnTo: true }) : undefined}
-          isInList={isInList} listFocusRef={list} onClose={clearFocus} onListLeave={clearExcludedFocus}
-          tab={drawerTab} onTabRecover={() => setPage({ tab: null })} onTabChange={tab => setPage({ tab: tab === 'attributes' ? null : tab })}
-          tabs={[{ id: 'attributes', label: m('equipmentMasterAttributes'), content: <EquipmentPanel id={focus} kind="attributes" /> }, { id: 'validity', label: m('equipmentMasterValidityHistory'), content: <EquipmentPanel id={focus} kind="validity" /> }, { id: 'audit', label: m('equipmentMasterChangeHistory'), content: <EquipmentPanel id={focus} kind="audit" /> }]} />)}
+      drawer={focus && <EquipmentMasterDrawer key={focus} focus={focus} q={q} conditions={conditions} tableInvalid={tableInvalid}
+        listReady={readyListQuery === listQuery} list={list} />}
       table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
     <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
     {/* Maker options only feed the table's filter: their notice shows once the table has opened, so a read the two share
@@ -106,23 +102,73 @@ export default function EquipmentMaster() {
     <PlatformDataTable<Equipment>
       title={m('equipmentMasterEquipmentList')} ariaLabel={m('equipmentMasterEquipmentMasterList')}
       subtitle={m('equipmentMasterCheckRowsToExportOrOpenThem')}
-      columns={columns} getRowId={e => e.equipmentId} filterKey={filterKey} preferenceKey="equipment-master:columns:v1" activeRowId={focus} pageSize={25}
+      columns={columns} getRowId={getRowId} filterKey={filterKey} preferenceKey="equipment-master:columns:v1" activeRowId={focus} pageSize={25}
       urlState={tableUrlState}
-      loadPage={(page, signal) => pages.fetch({ q, ...page }, signal)}
+      loadPage={loadPage}
       onPageReadyChange={onPageReadyChange}
       search={search}
-      rowAction={(e, { compact }) => <RowAction compact={compact} icon={PanelRight} label={m('equipmentMasterView', { equipmentId: String(e.equipmentId) })} text={m('equipmentMasterView2')} onClick={() => setPage({ focus: e.equipmentId, tab: null })} />}
+      rowAction={rowAction}
       selectAllResults
-      bulkSelectionActions={selection => selection.kind === 'all' ? <span className="text-xs text-text-secondary">{m('equipmentMasterAnalyzeAllHint')}</span> : null}
-      bulkActions={ids => <Button asChild size="sm"><PlatformLink href={linkTo('productivity-overview', { global: { selection: ids } })}>{m('equipmentMasterAnalyzeSelectedEquipment')}</PlatformLink></Button>}
-      // Table-owned export (#173): the page only says how to read the rows; the table builds the file.
-      export={{
-        rows: (request, signal) => exports.fetch(exportParams({ q }, request), signal),
-        filterSummary: exportFilterSummary({ q }, lang),
-        context: equipmentExportEndpoint.context,
-      }}
+      bulkSelectionActions={bulkSelectionActions}
+      bulkActions={bulkActions}
+      export={exportOptions}
       emptyAction={clearButton}
     /></div>} />
 
   </PlatformPage>;
+}
+
+function EquipmentClearFilters({ filterKey }: { filterKey: string }) {
+  return useClearFiltersAction({ filterKey, hasFilters: true, extraKeys: CLEAR_SEARCH_KEYS });
+}
+
+function EquipmentBulkLink({ ids }: { ids: readonly string[] }) {
+  const m = useMessages(EQUIPMENT_MESSAGES);
+  const href = usePlatformSelector(platform => platform.linkTo('productivity-overview', { global: { selection: [...ids] } }));
+  return <Button asChild size="sm"><PlatformLink href={href}>{m('equipmentMasterAnalyzeSelectedEquipment')}</PlatformLink></Button>;
+}
+
+function EquipmentMasterDrawer({ focus, q, conditions, tableInvalid, listReady, list }: {
+  focus: string;
+  q: string;
+  conditions: ColumnFilter[];
+  tableInvalid: boolean;
+  listReady: boolean;
+  list: RefObject<HTMLDivElement | null>;
+}) {
+  const m = useMessages(EQUIPMENT_MESSAGES);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const scopeId = usePlatformSelector(platform => platform.global.scopeId);
+  const scopeValid = usePlatformSelector(platform => platform.scope.status === 'valid');
+  const drawerTab = usePageParam('tab') ?? 'attributes';
+  const validTab = ['attributes', 'validity', 'audit'].includes(drawerTab);
+  const detailPage = validTab && drawerTab !== 'attributes' ? { tab: drawerTab } : undefined;
+  const fullPageHref = usePlatformSelector(platform => platform.linkTo('equipment-detail', {
+    params: { equipmentId: focus }, page: detailPage, returnTo: true,
+  }));
+  const detailEnabled = scopeValid;
+  const detail = useEntityQuery<Equipment>({ type: EQUIPMENT_ENTITY_TYPE, id: focus, scopeId }, null, detailEnabled);
+  const equipment = detail.response?.outcome === 'ok' && detail.response.data?.equipmentId === focus ? detail.response.data : null;
+  const missing = detail.response?.outcome === 'empty' || detail.response?.outcome === 'forbidden';
+  // Reuse the list's scoped filter contract and constrain the read to one ID across all pages.
+  const membership = useMenuQuery(equipmentExportEndpoint, {
+    q, ids: focus ? [focus] : [], sorting: [], ...(conditions.length ? { filters: conditions } : {}),
+  }, { enabled: detailEnabled && !tableInvalid && equipment !== null });
+  let isInList: boolean | undefined;
+  if (!tableInvalid && listReady && membership.status === 'done') {
+    if (membership.response?.outcome === 'empty') isInList = false;
+    if (membership.response?.outcome === 'ok') isInList = membership.response.data?.some(row => row.equipmentId === focus);
+  }
+  const clearFocus = () => setPage({ focus: null, tab: null });
+  const clearExcludedFocus = () => setPage({ focus: null, tab: null }, { replace: true });
+  if (missing) return <DetailDrawer id={focus} missing onClose={clearFocus} />;
+  return <DetailDrawer id={focus} title={equipment?.model}
+    fullPageHref={equipment ? fullPageHref : undefined}
+    isInList={isInList} listFocusRef={list} onClose={clearFocus} onListLeave={clearExcludedFocus}
+    tab={drawerTab} onTabRecover={() => setPage({ tab: null })} onTabChange={tab => setPage({ tab: tab === 'attributes' ? null : tab })}
+    tabs={[
+      { id: 'attributes', label: m('equipmentMasterAttributes'), content: <EquipmentPanel id={focus} kind="attributes" /> },
+      { id: 'validity', label: m('equipmentMasterValidityHistory'), content: <EquipmentPanel id={focus} kind="validity" /> },
+      { id: 'audit', label: m('equipmentMasterChangeHistory'), content: <EquipmentPanel id={focus} kind="audit" /> },
+    ]} />;
 }

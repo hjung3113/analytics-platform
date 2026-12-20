@@ -1,7 +1,7 @@
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
 import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
-import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
   getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
@@ -103,7 +103,7 @@ function matricesView(queries: MatrixQueries, required: readonly string[], body:
 function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter; currentId: string | null; onDrill: (id: string) => void; root: React.RefObject<HTMLDivElement | null> }) {
   const m = useMessages(S);
   const shared = useMessages(HW_TIME_MESSAGES);
-  const { setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const path = currentId?.split('/') ?? [];
   const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
   const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
@@ -214,10 +214,10 @@ function useMatrices(queries: MatrixQueries) {
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
 function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onDrill, drillOptions, onCompareEquipment, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
-  const { pageParam, setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const matrices = useMatrices(queries);
-  const row = pageParam('row');
-  const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
+  const row = usePageParam('row');
+  const verdict = verdictCodec.decode(usePageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
   const drillTo = useStableCallback(onDrill);
   const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
@@ -370,7 +370,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict, markSelection }: {
 }) {
   const m = useMessages(S);
   const { lang } = useI18n();
-  const { setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
   // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
@@ -622,7 +622,11 @@ export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
-  const { pageParam, pageParams, setPage, session, revision } = usePlatform();
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
+  const pageParams = usePlatformSelector(platform => platform.pageParams);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const session = usePlatformSelector(platform => platform.session);
+  const revision = usePlatformSelector(platform => platform.revision);
   const { marks, overLimit } = useMemo(() => readChartMarks(pageParams), [pageParams]);
   const context = useQueryContext();
   const [detailOpens, setDetailOpens] = useState(0);
@@ -1003,7 +1007,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   useEffect(() => {
     if (trend && step !== 4) setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
   }, [trend, step]);
-  const { page, pageParam, pageParams, setPage, toast, can } = usePlatform();
+  const page = usePlatformSelector(platform => platform.page);
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
+  const pageParams = usePlatformSelector(platform => platform.pageParams);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const toast = usePlatformSelector(platform => platform.toast);
+  const can = usePlatformSelector(platform => platform.can);
   // The notice belongs to the arrival from an accepted explicit write. Discard it on the next page.
   const rangeDropped = !!rangeDrop && page !== rangeDrop.departure && (!rangeDrop.arrival || page === rangeDrop.arrival);
   if (rangeDrop && page !== rangeDrop.departure && !rangeDrop.arrival) setRangeDrop({ ...rangeDrop, arrival: page });
