@@ -98,8 +98,8 @@ function parseScopeIndex(value: string | null, migrating = false): Map<string, s
   return index;
 }
 
-// Refused puts are tab-local and live only while a workspace holds the key.
-type Held = { holders: number; base?: string; scopes: Map<string, string> };
+// Refused puts and a write still waiting for its delay are tab-local and live only while a workspace holds the key.
+type Held = { holders: number; base?: string; scopes: Map<string, string>; pending?: PreferenceWrite };
 const held = new WeakMap<PanelWorkspaceStorage, Map<string, Held>>();
 
 function browserStorage(): PanelWorkspaceStorage | undefined {
@@ -130,6 +130,21 @@ export function holdWorkspacePreference(keys: WorkspaceKeys, target?: WorkspaceS
   return () => {
     entry.holders--;
     if (entry.holders === 0) entries.delete(current);
+  };
+}
+
+/**
+ * Lets every reader of the held key see a delayed write before it lands: a workspace that replaces another in one commit
+ * reads its layout before the replaced one flushes.
+ */
+export function announcePreferenceWrite(keys: WorkspaceKeys, state: WorkspaceState, target?: WorkspaceStorageTarget): () => void {
+  const { scope, storage } = resolveWorkspaceStorage(target);
+  const entry = storage && held.get(storage)?.get(keys.current);
+  if (!entry) return () => {};
+  const write = { scope, state };
+  entry.pending = write;
+  return () => {
+    if (entry.pending === write) delete entry.pending;
   };
 }
 
@@ -199,11 +214,12 @@ export function resolveWorkspaceStorage(target: WorkspaceStorageTarget) {
 export function readWorkspacePreference(
   keys: WorkspaceKeys,
   target?: WorkspaceStorageTarget,
-  after?: PreferenceWrite | null,
+  departing?: PreferenceWrite | null,
 ): unknown {
   const { scope, storage } = resolveWorkspaceStorage(target);
   if (!storage) return null;
   const entry = held.get(storage)?.get(keys.current);
+  const after = departing ?? entry?.pending;
   try {
     let scopedValue: string | undefined;
     if (scope !== undefined) {

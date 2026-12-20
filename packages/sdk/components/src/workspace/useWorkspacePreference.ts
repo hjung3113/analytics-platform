@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { owedPreference, type LocalEdit, type ScopeSession } from './state/scope';
-import { holdWorkspacePreference, resolveWorkspaceStorage, scopedWorkspaceStorage, writeWorkspacePreference, WORKSPACE_WRITE_DELAY_MS, type WorkspaceStorageTarget, type workspaceStorageKeys } from './state/storage';
+import { announcePreferenceWrite, holdWorkspacePreference, resolveWorkspaceStorage, scopedWorkspaceStorage, writeWorkspacePreference, WORKSPACE_WRITE_DELAY_MS, type WorkspaceStorageTarget, type workspaceStorageKeys } from './state/storage';
 import type { WorkspaceState } from './state/types';
 
 export function useWorkspacePreference({
@@ -45,9 +45,11 @@ export function useWorkspacePreference({
     const state = owedPreference({ session, state: stored, edit, declaredIds, writable: keyId !== undefined && !readOnly });
     if (!state || !edit || keyId === undefined) return;
     const target = scope === undefined ? storage : scopedWorkspaceStorage(scope, storage);
+    const withdraw = announcePreferenceWrite({ current: keyId }, state, target);
     const flush = () => {
       pending.current = null;
       clearTimeout(timer);
+      withdraw();
       if (edit.consumed) return;
       edit.consumed = true;
       writeWorkspacePreference({ current: keyId, legacy }, state, target);
@@ -57,6 +59,7 @@ export function useWorkspacePreference({
     return () => {
       clearTimeout(timer);
       pending.current = null;
+      withdraw();
     };
   }, [session, stored, edit, declaredIds, keyId, legacy, scope, storage, readOnly]);
 }
