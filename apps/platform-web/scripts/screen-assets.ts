@@ -1,4 +1,4 @@
-type AssetLookup = [runtime: string, paths: string[], screens: Record<number, number[]>];
+type AssetLookup = [runtime: string, paths: string[], screens: Record<number, number[] | string>];
 
 const lookups = new WeakMap<Element, AssetLookup | undefined>();
 const runtimeUrl = new URL(import.meta.url);
@@ -37,16 +37,29 @@ function hint(document: Document, urls: readonly URL[], priority: 'low' | 'auto'
 export function screenAssetHints(ref: number, supplemental = false, url = runtimeUrl): (document: Document) => void {
   return document => {
     const table = lookupFor(document);
-    if (!table || typeof table[0] !== 'string' || !url.pathname.endsWith('/' + table[0])) return;
-    const indexes = table[2]?.[ref];
-    if (!Array.isArray(indexes) || !indexes.length) return;
+    if (!table || typeof table[0] !== 'string' || !url.pathname.endsWith('/' + table[0]) || !Array.isArray(table[1])) return;
+    const screen = table[2]?.[ref];
+    if (!screen?.length) return;
+    const width = Math.max(0, table[1].length - 1).toString(36).length;
+    const indexes = typeof screen === 'string' && /^[0-9a-z]+$/.test(screen) && screen.length % width === 0
+      ? Array.from({ length: screen.length / width }, (_, index) => Number.parseInt(screen.slice(index * width, (index + 1) * width), 36))
+      : screen;
+    if (!Array.isArray(indexes)) return;
     const base = new URL('./' + '../'.repeat(table[0].split('/').length - 1), url);
     const resolve = (paths: number[]) => paths.flatMap(index => {
-      const path = table[1]?.[index];
-      return typeof path === 'string' ? [new URL(path, base)] : [];
+      const path = Number.isSafeInteger(index) ? table[1][index] : undefined;
+      if (typeof path !== 'string' || !path) return [];
+      try {
+        const asset = new URL(path, base);
+        return asset.origin === base.origin && asset.pathname.startsWith(base.pathname) ? [asset] : [];
+      } catch { return []; }
     });
     if (!supplemental) hint(document, resolve(indexes.slice(0, 1)), 'low');
     // The session can start before expanding the page graph. Supplemental engines follow the page's own assets.
-    queueMicrotask(() => hint(document, resolve(indexes.slice(supplemental ? 0 : 1)), 'auto'));
+    queueMicrotask(() => {
+      try {
+        hint(document, resolve(indexes.slice(supplemental ? 0 : 1)), 'auto');
+      } catch { /* Hints are optional. */ }
+    });
   };
 }

@@ -1,52 +1,81 @@
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import type { Plugin, Rolldown } from 'vite';
 
 const HINTS = fileURLToPath(new URL('./screen-assets.ts', import.meta.url));
-const managedRoot = (name: string | undefined) => name === 'screenModule' || name === 'lazyChunk';
+const LAZY_CHUNK = fileURLToPath(new URL('../../../packages/sdk/components/src/lazyChunk.tsx', import.meta.url));
+
+/** Bind only this file. Following imports or type-checking the app is unnecessary to resolve lexical shadows. */
+function bindSource(id: string, code: string) {
+  const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
+  const options = { noLib: true, noResolve: true, allowJs: true };
+  const program = ts.createProgram([id], options, { ...ts.createCompilerHost(options), getSourceFile: file => file === id ? source : undefined });
+  return { source, checker: program.getTypeChecker() };
+}
 
 /** Shares the emitted JS/CSS graph with the fetch-only startup path. Normal imports and CSS injection still belong to Vite. */
-export function screenModuleFiles(): Plugin {
+export function screenModuleFiles(lazyChunkModule = LAZY_CHUNK): Plugin {
   const references: string[] = [];
+  const engineModule = realpathSync(lazyChunkModule);
   return {
     name: 'ap-screen-module-files',
     apply: 'build',
     enforce: 'pre',
     buildStart() { references.length = 0; },
-    async transform(code, id) {
-      if (!code.includes('screenModule(') && !code.includes('lazyChunk(')) return;
-      const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, false);
+    async transform(code, id, { magicString }) {
+      if (!magicString || (!code.includes('screenModule') && !code.includes('lazyChunk'))) return;
+      const { source, checker } = bindSource(id, code);
+      const bindings = new Map<ts.Symbol, boolean>();
+      for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+        const clause = statement.importClause;
+        if (clause?.isTypeOnly || !clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+        for (const specifier of clause.namedBindings.elements) {
+          if (specifier.isTypeOnly) continue;
+          const name = (specifier.propertyName ?? specifier.name).text;
+          const isPage = name === 'screenModule' && statement.moduleSpecifier.text === '@ap/kernel';
+          const isEngine = name === 'lazyChunk' && (await this.resolve(statement.moduleSpecifier.text, id))?.id === engineModule;
+          if (!isPage && !isEngine) continue;
+          const symbol = checker.getSymbolAtLocation(specifier.name);
+          if (symbol) bindings.set(symbol, isEngine);
+        }
+      }
+      if (bindings.size === 0) return;
+
+      const identifiers = new Set<string>();
       const calls: { specifier: string; insertAt: number; supplemental: boolean }[] = [];
       const visit = (node: ts.Node) => {
-        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && managedRoot(node.expression.text) && node.arguments.length === 1) {
+        if (ts.isIdentifier(node)) identifiers.add(node.text);
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 1) {
+          const symbol = checker.getSymbolAtLocation(node.expression);
+          const supplemental = symbol && bindings.get(symbol);
           const loader = node.arguments[0];
-          if (!loader || !ts.isArrowFunction(loader)) return;
-          // The loader must start with import(...), optionally selecting an export with .then(...).
-          const body = loader.body;
-          const load = ts.isCallExpression(body) && ts.isPropertyAccessExpression(body.expression) && body.expression.name.text === 'then'
-            ? body.expression.expression : body;
-          if (!ts.isCallExpression(load) || load.expression.kind !== ts.SyntaxKind.ImportKeyword) return;
-          const path = load.arguments[0];
-          if (path && ts.isStringLiteral(path)) calls.push({
-            specifier: path.text, insertAt: loader.end, supplemental: node.expression.text === 'lazyChunk',
-          });
-          return;
+          if (supplemental !== undefined && loader && ts.isArrowFunction(loader)) {
+            // Keep the import in the original declaration, including any export selection.
+            const body = loader.body;
+            const load = ts.isCallExpression(body) && ts.isPropertyAccessExpression(body.expression) && body.expression.name.text === 'then'
+              ? body.expression.expression : body;
+            const path = ts.isCallExpression(load) && load.expression.kind === ts.SyntaxKind.ImportKeyword ? load.arguments[0] : undefined;
+            if (path && ts.isStringLiteral(path)) calls.push({ specifier: path.text, insertAt: loader.end, supplemental });
+          }
         }
         ts.forEachChild(node, visit);
       };
       visit(source);
       if (calls.length === 0) return;
 
-      const edits = await Promise.all(calls.map(async ({ specifier, insertAt, supplemental }) => {
+      let binding = '__apScreenAssetHints';
+      while (identifiers.has(binding)) binding += '_';
+      for (const { specifier, insertAt, supplemental } of calls) {
         const resolved = await this.resolve(specifier, id);
-        if (!resolved || resolved.external) this.error(`Cannot resolve managed screen ${specifier} from ${id}`);
+        if (!resolved || resolved.external) continue;
         const ref = references.push(resolved.id) - 1;
-        return { insertAt, text: `, __apScreenAssetHints(${ref}${supplemental ? ', true' : ''})` };
-      }));
-      // The one-line insertions preserve all original line positions for diagnostics.
-      const edited = edits.reduceRight((result, edit) => result.slice(0, edit.insertAt) + edit.text + result.slice(edit.insertAt), code);
-      return { code: `${edited}
-import { screenAssetHints as __apScreenAssetHints } from ${JSON.stringify(HINTS)};`, map: null };
+        magicString.appendLeft(insertAt, `, ${binding}(${ref}${supplemental ? ', true' : ''})`);
+      }
+      magicString.append(`
+import { screenAssetHints as ${binding} } from ${JSON.stringify(HINTS)};`);
+      return { code: magicString.toString(), map: magicString.generateMap({ hires: 'boundary' }) };
     },
     generateBundle: {
       order: 'post',
@@ -59,7 +88,7 @@ import { screenAssetHints as __apScreenAssetHints } from ${JSON.stringify(HINTS)
         if (!runtime) return;
         const roots = new Map(chunks.filter(chunk => chunk.isDynamicEntry).map(chunk => [chunk.facadeModuleId, chunk]));
         const indexes = new Map<string, number>();
-        const entries = references.flatMap((id, ref) => {
+        const closures = references.map(id => {
           const root = roots.get(id);
           // Rolldown can inline the import into a static chunk, leaving no separate root.
           if (!root) return [];
@@ -72,13 +101,18 @@ import { screenAssetHints as __apScreenAssetHints } from ${JSON.stringify(HINTS)
             chunk.imports.forEach(visit);
           };
           visit(root.fileName);
-          return [[ref, [...files].map(file => {
-            if (!indexes.has(file)) indexes.set(file, indexes.size);
-            return indexes.get(file);
-          })]];
+          return [...files].map(file => {
+            const existing = indexes.get(file);
+            if (existing !== undefined) return existing;
+            const index = indexes.size;
+            indexes.set(file, index);
+            return index;
+          });
         });
-        // Keep the inert table after the boot frame and styles. The deferred entry still starts with the whole table.
-        const lookup = JSON.stringify([runtime.fileName, [...indexes.keys()], Object.fromEntries(entries)]).replaceAll('<', '\\u003c');
+        // Keep the closure order and use fixed-width base-36 indexes so paths and separators are not repeated.
+        const width = Math.max(0, indexes.size - 1).toString(36).length;
+        const screens = closures.map(closure => closure.map(index => index.toString(36).padStart(width, '0')).join(''));
+        const lookup = JSON.stringify([runtime.fileName, [...indexes.keys()], screens]).replaceAll('<', '\\u003c');
         html.source = html.source.replace('</body>', () => `<script id="ap-screen-assets" type="application/json">${lookup}</script></body>`);
       },
     },

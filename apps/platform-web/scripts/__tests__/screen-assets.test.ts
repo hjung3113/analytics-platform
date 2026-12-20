@@ -66,3 +66,29 @@ it('queues the page dependencies ahead of the supplemental engine', async () => 
   await Promise.resolve();
   expect(names()).toEqual([['page.js', 'low'], ['shared.js', 'auto'], ['engine.js', 'auto'], ['renderer.js', 'auto']]);
 });
+
+it('skips malformed URLs in the root and the queued dependencies', async () => {
+  lookup([
+    'assets/start-current.js',
+    ['http://[', 'assets/shared.js', 'assets/engine.js', 'https://other.example/foreign.js'],
+    { 0: [0, 1, 3], 1: [2, 0] },
+  ]);
+  screenAssetHints(0, false, runtime)(document);
+  screenAssetHints(1, true, runtime)(document);
+  await Promise.resolve();
+  expect([...document.querySelectorAll('link')].map(link => link.href)).toEqual([
+    'https://example.test/preview/assets/shared.js',
+    'https://example.test/preview/assets/engine.js',
+  ]);
+});
+
+it('decodes compact fixed-width indexes in fetch order', async () => {
+  const files = Array.from({ length: 38 }, (_, index) => `assets/chunk-${index}.js`);
+  lookup(['assets/start-current.js', files, ['100111']]);
+  screenAssetHints(0, false, runtime)(document);
+  expect(document.querySelector('link')?.href).toBe('https://example.test/preview/assets/chunk-36.js');
+  await Promise.resolve();
+  expect([...document.querySelectorAll('link')].map(link => link.href.split('/').at(-1))).toEqual([
+    'chunk-36.js', 'chunk-1.js', 'chunk-37.js',
+  ]);
+});
