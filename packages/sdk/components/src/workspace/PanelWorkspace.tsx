@@ -650,6 +650,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (result && result !== base) {
       live.current.local = result;
       setLocal(result);
+    } else if (result === null) {
+      // A permanent delete cannot be acknowledged without purging the latest scope state.
+      handleRef.current?.purge(id, context, { declaredIds: spec.panelIds, writable, keys });
     }
     if (compactKey !== null) {
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: spec.panelIds } };

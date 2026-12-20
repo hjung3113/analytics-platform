@@ -1,4 +1,4 @@
-import { applyWorkspaceCommands, owedPreference, type LocalEdit } from './scope';
+import { applyWorkspaceCommands, openScope, owedPreference, type LocalEdit } from './scope';
 import {
   browserWorkspaceStorage,
   currentBase,
@@ -6,6 +6,7 @@ import {
   putScope,
   RECENT_SCOPE_LIMIT,
   serializePreference,
+  storedWorkspaceDeletesPanels,
   WORKSPACE_WRITE_DELAY_MS,
   type PanelWorkspaceStorage,
   type RefusedWrites,
@@ -35,7 +36,7 @@ type HandleDispatchOptions = {
 };
 
 export interface WorkspaceHandle {
-  enter(scope: Scope, at: number): boolean;
+  enter(scope: Scope, at: number, keys?: WorkspaceKeys | null): boolean;
   show(local: LocalState): void;
   dispatch(
     commands: readonly Command[],
@@ -43,6 +44,11 @@ export interface WorkspaceHandle {
     base: LocalState,
     options: HandleDispatchOptions,
   ): LocalState | null;
+  purge(
+    id: string,
+    ctx: Ctx,
+    options: Pick<HandleDispatchOptions, 'declaredIds' | 'writable' | 'keys'>,
+  ): void;
   commit(current: LocalState, declaredIds: readonly string[], keys: WorkspaceKeys): void;
   retarget(storage: PanelWorkspaceStorage | undefined): void;
   release(): void;
@@ -164,13 +170,13 @@ function writeRecord(
   }
 }
 
-function flushPending(entry: Entry, scope: Scope): void {
+function flushPending(entry: Entry, scope: Scope, keysOverride?: WorkspaceKeys | null): void {
   const pending = entry.pending.get(scope);
   if (!pending) return;
   entry.pending.delete(scope);
   clearTimeout(pending.timer);
   pending.token.consumed = true;
-  writeRecord(entry, scope, pending.state, pending.keys);
+  writeRecord(entry, scope, pending.state, keysOverride ?? pending.keys);
 }
 
 function schedulePending(
@@ -264,6 +270,7 @@ export function createMemoryHandle(): WorkspaceHandle {
       return result;
     },
     commit: () => {},
+    purge: () => {},
     retarget: () => {},
     release: () => {},
   };
@@ -310,11 +317,11 @@ export function holdWorkspace(
   };
 
   return {
-    enter(scope, at) {
+    enter(scope, at, currentKeys) {
       const sameScope = state.scope === scope;
       if (!sameScope && state.scope !== NOT_ENTERED) {
         if (removeReader(heldEntry, state.scope, state)) {
-          flushPending(heldEntry, state.scope);
+          flushPending(heldEntry, state.scope, currentKeys);
         }
       }
       const nextAt = sameScope ? Math.max(state.at, at) : at;
@@ -340,6 +347,26 @@ export function holdWorkspace(
         announce(heldEntry, state.scope, minted, result.state, declaredIds, currentKeys, state);
       }
       return result;
+    },
+    purge(id, ctx, { declaredIds, writable, keys: currentKeys }) {
+      if (!writable || !currentKeys || state.scope === NOT_ENTERED) return;
+      const scope = state.scope;
+      const deleteCommand: Command = { type: 'delete', panelId: id, panelIds: [] };
+      const pending = heldEntry.pending.get(scope);
+      if (pending) {
+        const next = applyWorkspaceCommands({ state: pending.sourceState, caps: null }, [deleteCommand], ctx);
+        if (next.state === pending.sourceState) return;
+        const nextDeclaredIds = pending.declaredIds.filter(panelId => panelId !== id);
+        announce(heldEntry, scope, { consumed: false }, next.state, nextDeclaredIds, currentKeys, state);
+        return;
+      }
+      const record = readWorkspaceRecord(currentKeys, heldEntry.target, scope);
+      const opened = openScope(ctx, record.input);
+      const next = applyWorkspaceCommands({ state: opened.state, caps: null }, [deleteCommand], ctx);
+      const memoryDeleteWrite = next.state !== opened.state && opened.hasStoredState;
+      const storedDeleteWrite = !memoryDeleteWrite && storedWorkspaceDeletesPanels(record.input, [id], ctx);
+      if (!memoryDeleteWrite && !storedDeleteWrite) return;
+      announce(heldEntry, scope, { consumed: false }, next.state, declaredIds, currentKeys, state);
     },
     commit(current, declaredIds, currentKeys) {
       if (state.scope === NOT_ENTERED || !current.edit || current.edit.consumed) return;

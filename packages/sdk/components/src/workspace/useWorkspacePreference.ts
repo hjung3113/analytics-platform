@@ -50,9 +50,10 @@ export function useWorkspacePreference({
   useLayoutEffect(() => {
     const handle = handleRef.current;
     if (!handle) return;
-    if (!handle.enter(scope, opening.at)) {
+    if (!handle.enter(scope, opening.at, keys)) {
       onSiblingEdit();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `keys` is passed for departure legacy ownership on scope switch; registry-only changes update pending keys in C without re-entering.
   }, [scope, opening, onSiblingEdit]);
 
   // 4. S: set the cursor before any effect that can dispatch.
