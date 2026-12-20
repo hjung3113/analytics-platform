@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SavedViewListItem } from '@ap/contracts';
-import { useHostPlatform, useQueryEngine } from '../platform/platform';
+import { useQueryEngine } from '../platform/platform';
+import { useHostPlatformFields } from '../platform/subscriptions';
 import { customGroupItemId } from './expand-custom-groups';
 import { customGroupListQueryKey, customGroupListQueryOptions, type GroupListResult } from './custom-group-list-cache';
 
@@ -14,10 +15,13 @@ const EMPTY_ITEMS: readonly SavedViewListItem[] = [];
 
 /** Host observer of the same saved-group request awaited by menu expansion. */
 export function useCustomGroupList(scopeId: string | null, enabled: boolean): CustomGroupList {
-  const { savedViewStore: store, session } = useHostPlatform();
+  const { savedViewStore: store, session, scope } = useHostPlatformFields('savedViewStore', 'session', 'scope');
   const { client, gen } = useQueryEngine();
   const userId = session.user.id;
-  const active = enabled && !!store && !!scopeId;
+  const requested = enabled && !!store && !!scopeId;
+  // The screen's endpoint cannot join the shared read until its Scope gate opens.
+  // A list for a different draft Scope can still load independently.
+  const active = requested && !(scope.status === 'validating' && scope.scopeId === scopeId);
   const query = useQuery({
     ...customGroupListQueryOptions(client, gen, store, userId),
     enabled: active,
@@ -41,8 +45,8 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
   }, [identity, active, client, gen, userId]);
   let status: CustomGroupList['status'] = 'ready';
   let items = EMPTY_ITEMS;
-  if (active) {
-    if (observed.identity !== identity || !query.data || (observed.previous !== undefined && observed.previous === query.data)) status = 'loading';
+  if (requested) {
+    if (!active || observed.identity !== identity || !query.data || (observed.previous !== undefined && observed.previous === query.data)) status = 'loading';
     else if (!query.data.ok) status = 'error';
     else items = query.data.items;
   }

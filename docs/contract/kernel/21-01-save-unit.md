@@ -10,6 +10,8 @@
 
 `custom-group`은 한 Scope(`savedScopeId` 필수)의 조회 대상 묶음을 저장하는 세 번째 kind다. 구성원은 그 메뉴의 조회 대상 단위(HW Time은 설비)이고, 규칙은 어느 축으로든 쓸 수 있다. `target.rule`은 축 간 AND·축 안 OR 규칙이며 `customGroup` 중첩은 금지하고, `target.fixed`는 중복 없는 대상 ID 1~5,000개다(지금 구현은 설비 ID). 공개 대상은 나만(`private`) 또는 공유 그룹(`groups`)이며 공식 등급·승인·개인 기본이 없고 뷰로 복원하지 않는다. `{ menuId: null }` 목록은 계속 조건 세트만 반환하며 커스텀 조회 그룹은 `kind: 'custom-group'`을 명시해 읽는다([ADR-0164](https://github.com/hjung3113/analytics-platform/blob/main/docs/adr/0164-target-picker-dialog-and-custom-groups.md) 결정 6–8). 공유는 데이터 권한을 주지 않으며 소유자만 고치고 지운다.
 
+`custom-group` 편집기와 화면 조회는 진행 중인 같은 목록 읽기를 공유한다. 화면의 Scope를 검증하는 동안 해당 Scope의 편집기는 목록을 기다린다. 초안이 다른 Scope를 가리키면 그 목록은 따로 읽을 수 있다.
+
 - 보드 시트는 메뉴 뷰 여러 개의 배치이며 새 형식이 없다. 패널은 따로 저장하지 않고 메뉴 뷰의 `panels`다.
 - 메인 화면이 `useSavedViewPanels({ value, onOpen, saveBlocked })`에 사유를 넘기면 «현재 뷰에 저장»과 «새 뷰로 저장»이 사유를 안내하며, 사유가 있는 동안 저장을 거부하고 사유를 해제하면 다시 저장할 수 있다.
   - `undefined`로 차단을 해제하며, 빈 사유는 현재 언어의 기본 안내로 표시한다. 차단된 저장은 `Result`에 호환되는 `{ ok: false, reason: 'invalid', code: 'blocked' }`를 반환하고 저장에 이어 공유하는 단계도 공유 쓰기 직전에 `readSaveBlocks()`로 슬롯의 현재 사유를 읽는다.
@@ -26,4 +28,3 @@
 - **빌린 패널의 붙잡은 기간:** 인스턴스의 `source`는 `{ kind: 'declared', panel: '<menuId>/<panelId>' }`다. 붙잡은 기간은 v1 `inputs[]`의 `mode: 'hold'`, `value: { shape: 'range', from, to }`로 저장한다. `from` 참조는 기간을 가져온 인스턴스의 저장된 출력이고, 출력의 차원으로 붙잡은 값을 복원한다. 같은 원본을 빌린 인스턴스마다 ID와 입력을 따로 둔다. 붙잡은 범위는 화면 메모리와 저장된 뷰에만 둔다. 받는 메뉴의 적용 기간, URL 및 다른 인스턴스의 입력에는 영향을 주지 않는다.
 
 - **구현 상태:** Part A에서 패널 설정으로 저장된 연결을 편집하고, Part B에서 복원한 연결의 받는 방식을 실행에 적용한다. `AnalysisSelectionInstances`에 인스턴스를 등록하면 Kernel은 `from`으로 인스턴스 간 관계를 잇고, 거르기 간선만 순환 검사와 조회 조건 줄의 칩 순서에 쓴다. URL 채널의 가용성은 현재 발행 인스턴스(`publishers`로 지정할 수 있음)의 `instanceId`가 붙은 보고만 받는다. 다른 인스턴스나 호환되지 않는 출력을 따라가는 입력은 읽을 수 없는 연결로 돌려준다. 붙잡은 값은 기존 `HeldAnalysisSelections`로 넘기며 URL과 발행 인스턴스의 가용성에 의존하지 않는다.
-
