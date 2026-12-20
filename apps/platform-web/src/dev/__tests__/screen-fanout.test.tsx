@@ -17,27 +17,31 @@ vi.mock('#platform-assembly', async importOriginal => {
     ...assembly,
     createAssembly: Object.assign((args: Parameters<typeof assembly.createAssembly>[0]) => {
       retire = args.retireApp;
-      const built = assembly.createAssembly(args);
-      const origAudit = built.adapter.auditTrail.bind(built.adapter);
-      return {
-        ...built,
-        adapter: {
-          ...built.adapter,
-          auditTrail: async (query: Parameters<typeof origAudit>[0], signal?: Parameters<typeof origAudit>[1]) => {
-            const held = holdAuditPage;
-            if (!held) return origAudit(query, signal);
-            holdAuditPage = undefined;
-            held.started();
-            try {
-              const response = await origAudit(query, signal);
-              await held.releaseWait;
-              return response;
-            } finally {
-              held.settled();
-            }
+      const wrap = (outcome: Awaited<ReturnType<typeof assembly.createAssembly>>) => {
+        if (!('adapter' in outcome)) return outcome;
+        const origAudit = outcome.adapter.auditTrail.bind(outcome.adapter);
+        return {
+          ...outcome,
+          adapter: {
+            ...outcome.adapter,
+            auditTrail: async (query: Parameters<typeof origAudit>[0], signal?: Parameters<typeof origAudit>[1]) => {
+              const held = holdAuditPage;
+              if (!held) return origAudit(query, signal);
+              holdAuditPage = undefined;
+              held.started();
+              try {
+                const response = await origAudit(query, signal);
+                await held.releaseWait;
+                return response;
+              } finally {
+                held.settled();
+              }
+            },
           },
-        },
+        };
       };
+      const built = assembly.createAssembly(args);
+      return built instanceof Promise ? built.then(wrap) : wrap(built);
     }, assembly.createAssembly),
   };
 });
