@@ -199,7 +199,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
       try { await input.history.clear(key); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
     },
   }));
-  return { history, snapshot, checks, queryHistory, refresh, listen, initializeDraft };
+  return { history, checks, queryHistory, refresh, listen, initializeDraft };
 }
 
 export function useScreenHistoryEffects({ history, checks, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {

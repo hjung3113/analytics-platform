@@ -124,7 +124,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     recordVisit(route.menu.id, url);
   }, [url, route, contractError, userId, canOpen, registry, recordVisit, spaceIdMigrations]);
 
-  return <PlatformSubscriptionSource mode="main" source={source} snapshot={rendered.snapshot}>
+  return <PlatformSubscriptionSource mode="main" source={source}>
     <MainScreenSavedViews>{children}</MainScreenSavedViews>
   </PlatformSubscriptionSource>;
 });

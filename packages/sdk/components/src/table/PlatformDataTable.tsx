@@ -807,9 +807,13 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;
 }
 
-// Controlled cell selection travels through its own context. For both table modes,
-// equal inputs can skip layout even when a surrounding page uses the whole platform snapshot.
-const MemoizedDataTable = memo(DataTable) as typeof DataTable;
+// Controlled selection reaches the rows through context. A selection-only update skips the table layout.
+// Keep ordinary tables on their existing render path and read every changed prop on grid updates.
+const MemoizedDataTable = memo(DataTable, (previous, next) => {
+  if (!previous.onSelectCell || !next.onSelectCell) return false;
+  const keys = Object.keys(previous) as Array<keyof typeof previous>;
+  return keys.length === Object.keys(next).length && keys.every(key => Object.hasOwn(next, key) && Object.is(previous[key], next[key]));
+}) as typeof DataTable;
 
 /** §6.1 page-key codecs. Value domains (allowed columns, tab ids) stay page-owned; these pin only the shared wire format. */
 export function parsePageIndex(raw: string | null): { ok: true; page: number } | { ok: false } {

@@ -88,17 +88,7 @@ export default function EquipmentMaster() {
   const bulkSelectionActions = useCallback<NonNullable<React.ComponentProps<typeof PlatformDataTable<Equipment>>['bulkSelectionActions']>>(
     selection => selection.kind === 'all' ? <span className="text-xs text-text-secondary">{m('equipmentMasterAnalyzeAllHint')}</span> : null, [m]);
   const bulkActions = useCallback((ids: readonly string[]) => <EquipmentBulkLink ids={ids} />, []);
-
-  return <PlatformPage description={m('equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly')}>
-    <ManagementLayout
-      drawer={focus && <EquipmentMasterDrawer key={focus} focus={focus} q={q} conditions={conditions} tableInvalid={tableInvalid}
-        listReady={readyListQuery === listQuery} list={list} />}
-      table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
-    <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
-    {/* Maker options only feed the table's filter: their notice shows once the table has opened, so a read the two share
-        failing does not fold the table's own state into a shared notice. */}
-    {readyListQuery === listQuery && makers.response && makers.response.outcome !== 'ok' &&
-      <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} emptyText={m('equipmentMasterNoMakers')} compact>{() => null}</QueryView>}
+  const tableElement = useMemo(() => (
     <PlatformDataTable<Equipment>
       title={m('equipmentMasterEquipmentList')} ariaLabel={m('equipmentMasterEquipmentMasterList')}
       subtitle={m('equipmentMasterCheckRowsToExportOrOpenThem')}
@@ -113,7 +103,20 @@ export default function EquipmentMaster() {
       bulkActions={bulkActions}
       export={exportOptions}
       emptyAction={clearButton}
-    /></div>} />
+    />
+  ), [m, columns, filterKey, focus, tableUrlState, loadPage, onPageReadyChange, search, rowAction, bulkSelectionActions, bulkActions, exportOptions, clearButton]);
+
+  return <PlatformPage description={m('equipmentMasterEquipmentAttributesValidityChangeHistoryReadOnly')}>
+    <ManagementLayout
+      drawer={focus && <EquipmentMasterDrawer key={focus} focus={focus} q={q} conditions={conditions} tableInvalid={tableInvalid}
+        listReady={readyListQuery === listQuery} list={list} />}
+      table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
+    <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
+    {/* Maker options only feed the table's filter: their notice shows once the table has opened, so a read the two share
+        failing does not fold the table's own state into a shared notice. */}
+    {readyListQuery === listQuery && makers.response && makers.response.outcome !== 'ok' &&
+      <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} emptyText={m('equipmentMasterNoMakers')} compact>{() => null}</QueryView>}
+    {tableElement}</div>} />
 
   </PlatformPage>;
 }

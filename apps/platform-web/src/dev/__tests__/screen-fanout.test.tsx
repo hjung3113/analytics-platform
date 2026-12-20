@@ -4,8 +4,7 @@ import { getRole, setRole } from '@ap/mock-server';
 import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
 
 const probe = await vi.hoisted(async () => {
-  // eslint-disable-next-line ap/no-relative-package-escape -- share the exact browser probe in this jsdom test
-  const { installCommitFanout } = await import('../../../../platform-e2e/scripts/perf/commit-fanout.ts');
+  const { installCommitFanout } = await import('./commit-fanout');
   return installCommitFanout();
 });
 
@@ -58,7 +57,7 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
   const mainElement = await screen.findByRole('main');
   Object.defineProperty(mainElement, 'scrollTo', { value: vi.fn() });
   const main = () => within(mainElement);
-  const observations: Record<string, string[]> = {};
+  const observations: Record<string, { updates: string[]; mounts: string[] }> = {};
   async function measure(id: string, button: HTMLElement, done: () => Promise<unknown>) {
     await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
     probe.arm();
@@ -68,7 +67,10 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
     const commits = probe.read();
     expect(commits.some(commit => commit.updates > 0), id).toBe(true);
     console.info(id, JSON.stringify(commits));
-    observations[id] = [...new Set(commits.flatMap(commit => Object.keys(commit.subtreeUpdates)))].sort();
+    observations[id] = {
+      updates: [...new Set(commits.flatMap(commit => Object.keys(commit.subtreeUpdates)))].sort(),
+      mounts: [...new Set(commits.flatMap(commit => Object.keys(commit.subtreeMounts)))].sort(),
+    };
   }
 
   await measure('manage.drawer.open', await main().findByRole('button', { name: 'PHOTO0103 보기' }),
@@ -88,7 +90,9 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
   if (!week) throw new Error('Cycle Time did not render the weekly condition');
   await measure('analysis.condition.granularity', week, () => waitFor(() => expect(week.getAttribute('aria-pressed')).toBe('true')));
   for (const [id, subtrees] of Object.entries(observations)) {
-    expect(subtrees.filter(name => name.startsWith('AppRail')), id).toEqual([]);
+    expect(subtrees.updates.filter(name => name.startsWith('AppRail')), `${id} updates`).toEqual([]);
+    expect(subtrees.mounts.filter(name => name.startsWith('AppRail')), `${id} mounts`).toEqual([]);
   }
-  expect(observations['analysis.condition.granularity']?.filter(name => name.startsWith('AppSidebar'))).toEqual([]);
+  expect(observations['analysis.condition.granularity']?.updates.filter(name => name.startsWith('AppSidebar'))).toEqual([]);
+  expect(observations['analysis.condition.granularity']?.mounts.filter(name => name.startsWith('AppSidebar'))).toEqual([]);
 }, 30_000);

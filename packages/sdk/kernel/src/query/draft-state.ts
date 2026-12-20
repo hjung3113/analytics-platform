@@ -199,7 +199,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
   const normalizeFor = derive('draft-state/normalizeFor', [input], () => (values: Values) => normalize(input, values));
   const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace, historySnapshot);
   const queryDraft = derive('draft-state/queryDraft', [input, store, snapshot, active], (): QueryDraft => draftApi(input, store, reconcile(snapshot, input), active));
-  return { store, snapshot, historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
+  return { historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
 }
 export function useScreenDraftEffects({ historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, [active]);

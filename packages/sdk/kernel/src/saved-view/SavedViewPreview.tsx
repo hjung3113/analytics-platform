@@ -148,7 +148,6 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
   return <AppContext.Provider value={preview}>
-    <PlatformSubscriptionSource mode={pane ? 'pane' : 'main'} source={subscription} snapshot={subscription.store.get().publication.snapshot}
-      repeatedKeys={pane?.route?.menu.repeatedPageKeys}>{content}</PlatformSubscriptionSource>
+    <PlatformSubscriptionSource mode={pane ? 'pane' : 'main'} source={subscription} repeatedKeys={pane?.route?.menu.repeatedPageKeys}>{content}</PlatformSubscriptionSource>
   </AppContext.Provider>;
 }

@@ -3,7 +3,7 @@ import { createAnalysisSelectionAvailability } from '../context/analysisSelectio
 import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
-import { sameItems } from '../stable';
+import { sameItems, shallowEqual } from '../stable';
 import { isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
@@ -79,7 +79,23 @@ function registered(link: SelectionLinkResolution, menuId: string): RegisteredLi
 }
 
 type ScopeCheck = { adapter: HostPlatform['adapter']; generation: HostPlatform['scopeGeneration']; validationId: number; retry: number; scope: ScopeState };
-type BasisNotice = { revision: number; url: string; paneId: string | null; notice: NonNullable<ScreenState['rejectedBasis']> };
+type RetryScopeOwner = {
+  adapter: HostPlatform['adapter'];
+  session: HostPlatform['session'];
+  revision: number;
+  registry: HostPlatform['registry'];
+  menu: MenuEntry | null;
+  params: Record<string, string>;
+  pathname: string;
+  paneId: string | null;
+  scopeId: string | null;
+};
+function sameRetryOwner(a: RetryScopeOwner, b: RetryScopeOwner) {
+  return a.adapter === b.adapter && a.session === b.session && a.revision === b.revision && a.registry === b.registry
+    && a.menu === b.menu && (a.menu ? shallowEqual(a.params, b.params) : a.pathname === b.pathname)
+    && a.paneId === b.paneId && a.scopeId === b.scopeId;
+}
+type BasisNotice = { generation: HostPlatform['isCurrentGeneration']; revision: number; url: string; paneId: string | null; notice: NonNullable<ScreenState['rejectedBasis']> };
 
 type ScreenReducerState = {
   scopeCheck: ScopeCheck | null;
@@ -94,7 +110,7 @@ const initialState: ScreenReducerState = {
   scopeCheck: null, scopeRetry: 0, basisNotice: null, traversal: 0, lastTraversal: undefined, arrived: null, settling: null,
 };
 export type ScreenEvent = { kind: 'scope'; check: ScopeCheck | null }
-  | { kind: 'retryScope' }
+  | { kind: 'retryScope'; owner: RetryScopeOwner }
   | { kind: 'basisNotice'; notice: BasisNotice };
 
 export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
@@ -121,8 +137,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   let reducer = previous?.reducer ?? initialState;
   switch (event?.kind) {
     case 'scope': reducer = { ...reducer, scopeCheck: event.check }; break;
-    case 'retryScope': reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 }; break;
     case 'basisNotice': reducer = { ...reducer, basisNotice: event.notice }; break;
+    case 'retryScope':
     case undefined: break;
   }
   if (traversed !== undefined && traversed !== reducer.lastTraversal) {
@@ -230,7 +246,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return rawPage.filter(([key]) => !removed.has(key));
   }), samePairs);
   const { basisNotice } = reducer;
-  const settledNotice = basisNotice?.url === url && basisNotice.revision === revision && basisNotice.paneId === paneId ? basisNotice.notice : null;
+  const settledNotice = basisNotice?.url === url && basisNotice.generation === isCurrentGeneration && basisNotice.revision === revision && basisNotice.paneId === paneId ? basisNotice.notice : null;
   if (basisNotice && !settledNotice && rejectedLevelKey === undefined) reducer = { ...reducer, basisNotice: null };
   const setBasisNotice = derive('setBasisNotice', [dispatch], () => (notice: BasisNotice) => dispatch({ kind: 'basisNotice', notice }));
   const rejectedBasis = derive('rejectedBasis', [rejectedLevelKey, settledNotice], () => rejectedLevelKey === undefined ? settledNotice : { levelKey: rejectedLevelKey });
@@ -321,7 +337,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const refused = drill?.levels.find(level => level.basisKey !== undefined && requested[level.basisKey] && drillBasisRejected(drill, level, [...kept, ...added], global, can));
     if (refused) {
       const here = readSameScreen();
-      if (here) setBasisNotice({ revision, url: fullAddress(here), paneId, notice: { levelKey: refused.key, addressKept: true } });
+      if (here) setBasisNotice({ generation: isCurrentGeneration, revision, url: fullAddress(here), paneId, notice: { levelKey: refused.key, addressKept: true } });
       return;
     }
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);
@@ -396,8 +412,16 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return accessibleSpaces[0] ?? null;
   })();
 
+  const retryOwner = derive<RetryScopeOwner>('retryOwner', [adapter, session, revision, registry, routeMenu, route?.params, pathname, paneId, scopeId],
+    () => ({ adapter, session, revision, registry, menu: routeMenu, params: route?.params ?? {}, pathname, paneId, scopeId }));
+  if (event?.kind === 'retryScope' && sameRetryOwner(event.owner, retryOwner)) {
+    reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 };
+  }
   const { scopeCheck, scopeRetry, traversal } = reducer;
-  const retryScope = derive('retryScope', [dispatch], () => () => dispatch({ kind: 'retryScope' }));
+  const retryScope = derive('retryScope', [dispatch, isCurrentGeneration, retryOwner], () => () => {
+    if (!isCurrentGeneration()) return;
+    dispatch({ kind: 'retryScope', owner: retryOwner });
+  });
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session
     && scopeCheck.scope.scopeId === global.scopeId && scopeCheck.retry === scopeRetry ? scopeCheck : null;
@@ -539,7 +563,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   }));
   return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
     reconciliation: { setBasisNotice, source, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
-      url, search, rejectedLevelKey, rejectedBasis, settledNotice, canAutoApply, write } };
+      url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }
 
 export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: ReturnType<typeof deriveScreenState>, dispatch: (event: ScreenEvent) => void) {
@@ -624,8 +648,8 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
     proposed.current = key;
     const committed = materializeDefault(target);
     const landed = committed && rejectedLevelKey !== undefined ? readSameScreen() : null;
-    if (landed && rejectedBasis) setBasisNotice({ revision, url: fullAddress(landed), paneId, notice: rejectedBasis });
-  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canAutoApply, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, revision, setBasisNotice]);
+    if (landed && rejectedBasis) setBasisNotice({ generation: isCurrentGeneration, revision, url: fullAddress(landed), paneId, notice: rejectedBasis });
+  }, [mode, paneId, search, route, routeContractError, global, metricInit, page, extras, pathname, url, commit, defaultRangeTo, canAutoApply, materializeDefault, rejectedLevelKey, rejectedBasis, readSameScreen, isCurrentGeneration, revision, setBasisNotice]);
 
   useLayoutEffect(() => {
     // A platform screen owns its arrival; an alias keeps the same request until its canonical screen mounts (ADR-0093).

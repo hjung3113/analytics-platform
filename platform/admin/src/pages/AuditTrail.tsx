@@ -453,6 +453,25 @@ function AuditTrailView() {
     settleRows(isAnswered(response.outcome) ? rows : []);
     return { ...response, data: data && { rows, total: data.total } };
   }, [adapter, labelScope]);
+  const tableElement = useMemo(() => (
+    <PlatformDataTable<AuditRow>
+      // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
+      title={m('auditTrailAuditTrail')}
+      hideTitle
+      ariaLabel={m('auditTrailAuditTrailList')}
+      subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
+      columns={columns} getRowId={getAuditRowId}
+      preferenceKey="admin-audit:columns:v1" pageSize={25}
+      activeRowId={openRow?.id}
+      selectedCell={selectedCell}
+      onSelectCell={selectCell}
+      onActivateCell={activateCell}
+      urlState={urlState}
+      loadPage={loadPage}
+      emptyAction={clearButton}
+      rowAction={renderAuditRowAction}
+    />
+  ), [m, columns, openRow?.id, selectedCell, selectCell, activateCell, urlState, loadPage, clearButton]);
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
       drawer={drawer}
@@ -460,23 +479,7 @@ function AuditTrailView() {
         <OpenAuditRow.Provider value={openRow?.id ?? null}><div ref={tableBox} className="contents" onFocusCapture={event => {
           if (event.target instanceof HTMLElement && event.target.closest('[role="gridcell"]')) returnFocus.current = event.target;
         }}>
-          <PlatformDataTable<AuditRow>
-            // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
-            title={m('auditTrailAuditTrail')}
-            hideTitle
-            ariaLabel={m('auditTrailAuditTrailList')}
-            subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
-            columns={columns} getRowId={getAuditRowId}
-            preferenceKey="admin-audit:columns:v1" pageSize={25}
-            activeRowId={openRow?.id}
-            selectedCell={selectedCell}
-            onSelectCell={selectCell}
-            onActivateCell={activateCell}
-            urlState={urlState}
-            loadPage={loadPage}
-            emptyAction={clearButton}
-            rowAction={renderAuditRowAction}
-          />
+          {tableElement}
         </div></OpenAuditRow.Provider>
       )}
     />

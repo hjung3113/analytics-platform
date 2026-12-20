@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnPinningState, ColumnSizingState, OnChangeFn, VisibilityState } from '@tanstack/react-table';
 import { writeLocalStorage } from '@ap/ui';
 import type { JsonValue } from '@ap/contracts';
-import { usePlatformOptional, usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
+import { usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
+import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 
 import { browserPreferenceKey, readBrowserPreference } from '../preferences/browserPreference';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -73,7 +74,7 @@ export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) =
 export function useColumnPreferences(preferenceKey: string, initialLeft: readonly string[] = noInitialPins) {
   const preview = usePanelPreview();
   const fallback = useMemo(() => initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults, [initialLeft]);
-  const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
+  const localKey = browserPreferenceKey('columns', useHostPlatformSelectorOptional(platform => platform.session.user.id) ?? undefined, preferenceKey);
   const controller = usePreferenceController();
   const readSlot = () => openSlot(
     { controller, localKey, preview },

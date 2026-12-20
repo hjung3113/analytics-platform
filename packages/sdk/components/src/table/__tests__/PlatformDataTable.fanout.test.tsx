@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,7 +24,7 @@ const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 afterEach(cleanup);
 
-it('keeps equal table inputs when a whole-platform parent opens a drawer', async () => {
+it('keeps equal table inputs when a whole-platform parent memoizes the table element', async () => {
   const restore = stubCompactTableGeometry(800);
   const cell = vi.fn((row: { id: string }) => row.id);
   const columns = [{ id: 'id', header: 'ID', cell }];
@@ -33,8 +34,11 @@ it('keeps equal table inputs when a whole-platform parent opens a drawer', async
   function Page() {
     const platform = usePlatform();
     write = platform.setPage;
-    return <>
+    const table = useMemo(() => (
       <PlatformDataTable ariaLabel="Rows" title="Table" columns={columns} rows={rows} getRowId={getRowId} preferenceKey="fanout" />
+    ), []);
+    return <>
+      {table}
       {platform.pageParam('focus') && <aside>Drawer open</aside>}
     </>;
   }
@@ -53,18 +57,19 @@ it('keeps equal table inputs when a whole-platform parent opens a drawer', async
   }
 });
 
-it('only renders the newly active row when opening a drawer', async () => {
+it('only renders the newly active row when opening a drawer on a grid table', async () => {
   const restore = stubCompactTableGeometry(800);
   const rowAction = vi.fn((row: { id: string }) => <span>{row.id} action</span>);
   const columns = [{ id: 'id', header: 'ID', cell: (row: { id: string }) => row.id }];
   const rows = [{ id: 'synthetic-one' }, { id: 'synthetic-two' }];
   const getRowId = (row: { id: string }) => row.id;
+  const onSelectCell = () => {};
   let write: ReturnType<typeof usePlatform>['setPage'] | undefined;
   function Page() {
     const platform = usePlatform();
     write = platform.setPage;
     return <PlatformDataTable ariaLabel="Rows" title="Table" columns={columns} rows={rows} getRowId={getRowId}
-      preferenceKey="fanout" rowAction={rowAction} activeRowId={platform.pageParam('focus')} />;
+      preferenceKey="fanout" rowAction={rowAction} onSelectCell={onSelectCell} activeRowId={platform.pageParam('focus')} />;
   }
   window.history.replaceState(null, '', '/mars/table?v=1');
   try {

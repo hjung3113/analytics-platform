@@ -7,11 +7,13 @@ export type LiveRequester = {
   get: () => string;
   subscribe: (listener: () => void) => () => void;
 };
+export type ApprovalReviewOrigin = { entry: string; generation: () => boolean };
 export type ApprovalReview = {
   proposal: ReviewCopy | { view: ReviewCopy['view']; reason: string };
   approved?: ReviewCopy;
   request?: ApprovalRequestInfo;
   requester: string | LiveRequester;
+  origin: ApprovalReviewOrigin;
   frame: Pick<ApprovalReviewFrameProps, 'scope' | 'canDecide' | 'canApprove' | 'canWithdraw' | 'onAction'>;
 };
 export const OpenApprovalReview = createContext<((review: ApprovalReview) => void) | null>(null);

@@ -5,7 +5,7 @@ export function installCommitFanout() {
     flags: number; tag: number; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null;
   };
   type Root = { current: Fiber };
-  type Commit = { updates: number; mounts: number; subtreeUpdates: Record<string, number>; roots: string[]; readers: string[] };
+  type Commit = { updates: number; mounts: number; subtreeUpdates: Record<string, number>; subtreeMounts: Record<string, number>; roots: string[]; readers: string[] };
   type Probe = { arm: () => void; read: () => Commit[]; settled: () => boolean };
 
   let commits: Commit[] | null = null;
@@ -27,6 +27,7 @@ export function installCommitFanout() {
         const prior = previous.get(root);
         const next = new WeakSet<Fiber>();
         const subtreeUpdates: Record<string, number> = {};
+        const subtreeMounts: Record<string, number> = {};
         const roots = new Set<string>();
         const readers = new Set<string>();
         let updates = 0;
@@ -43,7 +44,10 @@ export function installCommitFanout() {
               if (fiber.alternate) {
                 updates++;
                 for (const subtree of subtrees) subtreeUpdates[subtree] = (subtreeUpdates[subtree] ?? 0) + 1;
-              } else mounts++;
+              } else {
+                mounts++;
+                for (const subtree of subtrees) subtreeMounts[subtree] = (subtreeMounts[subtree] ?? 0) + 1;
+              }
               if (!renderedParent && name) roots.add(name);
               if (fiber.alternate && name && ((subtrees.length > 0 && !localParent) || /^(RailTools|SystemSwitcher|NotificationsBell|DevTools|MyMenusSection|SidebarRecent|FeatureBlock|PanelWorkspace|DataRowContents|EquipmentMaster|CycleTimeFrame)$/.test(name))) {
                 readers.add(renderedParent ? `${name} ← ${renderedParent}` : name);
@@ -54,7 +58,7 @@ export function installCommitFanout() {
         }
         visit(root.current, [], undefined, false);
         previous.set(root, next);
-        commits?.push({ updates, mounts, subtreeUpdates, roots: [...roots], readers: [...readers] });
+        commits?.push({ updates, mounts, subtreeUpdates, subtreeMounts, roots: [...roots], readers: [...readers] });
       },
     },
   });

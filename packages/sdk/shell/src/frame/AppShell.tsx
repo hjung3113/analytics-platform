@@ -64,7 +64,9 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
   const openReview = useCallback((review: ApprovalReview) => {
     const { appliedUrl, isCurrentGeneration: current } = readPlatform();
-    if (current()) setActive({ review, entry: appliedUrl, generation: current, approved: false });
+    if (review.origin.generation() && review.origin.generation === current && review.origin.entry === appliedUrl) {
+      setActive({ review, entry: review.origin.entry, generation: review.origin.generation, approved: false });
+    }
   }, [readPlatform]);
   const review = useHostPlatformSelector(platform => active && active.entry === platform.appliedUrl
     && active.generation === platform.isCurrentGeneration && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);

@@ -211,8 +211,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const startReview = async (id: string) => {
     if (!openReview) return;
     const attempt = ++reviewAttempt.current;
+    const origin = { entry: host.appliedUrl, generation: host.isCurrentGeneration };
     const unavailable = { ok: false, reason: 'unavailable' } as const;
-    const current = () => alive.current && reviewAttempt.current === attempt && host.isCurrentGeneration();
+    const current = () => alive.current && reviewAttempt.current === attempt && origin.generation();
     try {
       const item = await readPending(id);
       if (!current()) return;
@@ -229,7 +230,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const previous = copy?.id === id && copy.approval === 'approved' ? prepareSavedViewPreview(copy, support, host) : null;
       const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
       const requesterId = item.view.ownerId;
-      openReview({ proposal: canApprove
+      openReview({ origin, proposal: canApprove
         ? { view: item.view, href: proposal.href }
         : { view: item.view, reason: pickFailureText(proposal.reason) },
         ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),

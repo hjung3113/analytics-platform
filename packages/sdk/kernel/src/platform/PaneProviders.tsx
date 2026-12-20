@@ -146,6 +146,5 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     reportRef.current = rendered.reportError;
     for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) rendered.reportError(error);
   });
-  return <PlatformSubscriptionSource mode="pane" source={subscription} snapshot={subscription.store.get().publication.snapshot}
-    repeatedKeys={rendered.route?.menu.repeatedPageKeys}>{children}</PlatformSubscriptionSource>;
+  return <PlatformSubscriptionSource mode="pane" source={subscription} repeatedKeys={rendered.route?.menu.repeatedPageKeys}>{children}</PlatformSubscriptionSource>;
 }

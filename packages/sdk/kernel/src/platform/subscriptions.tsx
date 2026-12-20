@@ -30,10 +30,10 @@ const MainStore = createContext<Source | null>(null);
 const PaneStore = createContext<Source | null>(null);
 const LentStore = createContext<Source | null>(null);
 
-function createScreenActions() {
-  let current: ScreenPlatform | null = null;
+function createScreenActions(initial: ScreenPlatform) {
+  let current = initial;
   function admitted() {
-    return current?.isCurrentGeneration() ? current : null;
+    return current.isCurrentGeneration() ? current : null;
   }
   const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'switchSpace'> = {
     navigate: (...args) => admitted()?.navigate(...args) ?? false,
@@ -43,7 +43,7 @@ function createScreenActions() {
     setDetailExpanded: (...args) => { admitted()?.setDetailExpanded(...args); },
     switchSpace: (...args) => { admitted()?.switchSpace(...args); },
   };
-  return { actions, bind: (next: ScreenPlatform | null) => { current = next; } };
+  return { actions, bind: (next: ScreenPlatform) => { current = next; } };
 }
 
 type ScreenActions = ReturnType<typeof createScreenActions>;
@@ -56,7 +56,7 @@ function sameWriterOwner(a: ScreenPlatform, b: ScreenPlatform) {
 
 function prepare(publication: ScreenPublication, favorites: string[], mainReads: MainReads | undefined, previous: Snapshot | undefined): Snapshot {
   const { snapshot, screen, main } = publication;
-  const actions = previous && sameWriterOwner(previous.publication.snapshot, snapshot) ? previous.actions : createScreenActions();
+  const actions = previous && sameWriterOwner(previous.publication.snapshot, snapshot) ? previous.actions : createScreenActions(snapshot);
   // Guard and favorite changes publish private metadata without changing the public screen.
   const platform = previous?.publication.snapshot === snapshot && previous.platform.favorites === favorites
     && previous.platform.spaceEntry === (mainReads?.spaceEntry ?? snapshot.spaceEntry) ? previous.platform : {
@@ -228,37 +228,54 @@ function CommitScreen({ source }: { source: Source }) {
   const { store, committed } = source;
   const value = useSyncExternalStore(store.subscribe, store.get, store.get);
   const { actions, publication } = value;
+  useInsertionEffect(() => () => { committed.current = null; }, [committed]);
   useInsertionEffect(() => {
     committed.current = value;
     actions.bind(publication.snapshot);
-    return () => {
-      committed.current = null;
-      actions.bind(null);
-    };
   }, [committed, value, actions, publication]);
   useInsertionEffect(() => { publication.onCommit?.(); }, [publication.onCommit]);
   return null;
 }
 
-type RepeatedPage = Readonly<Record<string, readonly string[]>>;
-const RepeatedPanePage = createContext<RepeatedPage | null>(null);
+const EMPTY_PARAMS: readonly string[] = [];
+const NoRepeatedKey = createContext<readonly string[] | null>(null);
+const keyContexts = new Map<string, ReturnType<typeof createContext<readonly string[] | null>>>();
 
-export function PlatformSubscriptionSource({ mode, source, snapshot, repeatedKeys, children }: {
-  mode: 'main' | 'pane' | 'lent'; source: Source; snapshot: ScreenPlatform; repeatedKeys?: readonly string[]; children: ReactNode;
+function repeatedKeyContext(key: string) {
+  return keyContexts.get(key) ?? null;
+}
+
+function ensureRepeatedKeyContext(key: string) {
+  let context = keyContexts.get(key);
+  if (!context) {
+    context = createContext<readonly string[] | null>(null);
+    keyContexts.set(key, context);
+  }
+  return context;
+}
+
+function RepeatedKeyProvider({ keyName, source, children }: { keyName: string; source: Source; children: ReactNode }) {
+  const Context = ensureRepeatedKeyContext(keyName);
+  const selector = useCallback((snapshot: Snapshot) => snapshot.platform.pageParams(keyName), [keyName]);
+  const selected = useStoreSelection(source.store, selector, sameItems);
+  return <Context.Provider value={selected?.value ?? EMPTY_PARAMS}>{children}</Context.Provider>;
+}
+
+export function PlatformSubscriptionSource({ mode, source, repeatedKeys, children }: {
+  mode: 'main' | 'pane' | 'lent'; source: Source; repeatedKeys?: readonly string[]; children: ReactNode;
 }) {
   const Context = mode === 'lent' ? LentStore : mode === 'pane' ? PaneStore : MainStore;
-  // A controlled address can replace the pane source while keeping equal repeated values settled.
-  const values = repeatedKeys ? Object.fromEntries(repeatedKeys.map(key => [key, snapshot.pageParams(key)])) : null;
-  const repeatedPage = useStable(values, (a, b) => a === b || (a !== null && b !== null
-    && Object.keys(a).length === Object.keys(b).length
-    && Object.entries(a).every(([key, items]) => {
-      const next = b[key];
-      return next !== undefined && sameItems(items, next);
-    })));
+  let body = children;
+  if (mode === 'pane' && repeatedKeys) {
+    for (let i = repeatedKeys.length - 1; i >= 0; i--) {
+      const keyName = repeatedKeys[i];
+      if (keyName !== undefined) body = <RepeatedKeyProvider keyName={keyName} source={source}>{body}</RepeatedKeyProvider>;
+    }
+  }
   return <Context.Provider value={source}>
     {/* Hand off the committed snapshot and writer before mutations in the screen body. */}
     <CommitScreen source={source} />
-    <RepeatedPanePage.Provider value={repeatedPage}>{children}</RepeatedPanePage.Provider>
+    {body}
   </Context.Provider>;
 }
 
@@ -269,7 +286,7 @@ export function ControlledScreenSubscriptions({ mode, snapshot, screen, onCommit
   const definition = useMemo(() => ({ inputs: [], derive: () => publication }), [publication]);
   const source = useScreenSubscription(definition);
   const repeatedKeys = mode === 'pane' ? screen?.route?.menu.repeatedPageKeys : undefined;
-  return <PlatformSubscriptionSource mode={mode} source={source} snapshot={snapshot} repeatedKeys={repeatedKeys}>{children}</PlatformSubscriptionSource>;
+  return <PlatformSubscriptionSource mode={mode} source={source} repeatedKeys={repeatedKeys}>{children}</PlatformSubscriptionSource>;
 }
 
 export function ReceivingPlatformSubscriptions({ children }: { children: ReactNode }) {
@@ -390,11 +407,12 @@ export function usePageParam(key: string): string | null {
 
 /** Read a repeated page key in address order. Equal values keep their identity. */
 export function usePageParams(key: string): readonly string[] {
-  const repeated = use(RepeatedPanePage);
-  const value = repeated && Object.hasOwn(repeated, key) ? repeated[key] : undefined;
-  const store = useSource(false, !value)?.store;
-  const selected = useStoreSelection(store, snapshot => snapshot.platform.pageParams(key), sameItems);
-  if (value) return value;
+  const lent = use(LentStore);
+  const own = use((lent ? null : repeatedKeyContext(key)) ?? NoRepeatedKey);
+  const store = useSource(false, own === null)?.store;
+  const selector = useCallback((snapshot: Snapshot) => snapshot.platform.pageParams(key), [key]);
+  const selected = useStoreSelection(store, selector, sameItems);
+  if (own !== null) return own;
   if (!selected) throw new Error('usePageParams outside PlatformProvider');
   return selected.value;
 }

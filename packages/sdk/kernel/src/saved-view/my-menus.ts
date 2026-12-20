@@ -130,7 +130,7 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
     if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
   }, [isCurrentGeneration, canOpen, usageNav, listeners, setPick]);
 
-  return { get pick() { return read()[0]; }, read, subscribe, admits, settle, drop, open };
+  return { read, subscribe, admits, settle, drop, open };
 }
 
 export function createSavedViewChanges() {

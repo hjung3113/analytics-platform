@@ -4,7 +4,7 @@ import { buildQuery, validateSavedView, type JsonValue, type MenuView, type Menu
 import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
-import { useSavedViewPlatform } from '../platform/mergePlatform';
+import { useHostPlatform } from '../platform/hooks';
 import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
 import { pathFor } from '../registry/registry';
 import { type MyMenuPick } from './my-menus';
@@ -121,7 +121,7 @@ const selectionKey = (userId: string, menuId: string, paneId: string | null) => 
   ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId])}`
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
-function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useSavedViewPlatform>['registry']): string | null {
+function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
   if (!menuId) return null;
   const owner = `${userId}:${menuId}`;
   for (let i = owner.indexOf(':'); i >= 0 && i < owner.length - 1; i = owner.indexOf(':', i + 1)) {
@@ -135,7 +135,7 @@ function legacySelectionKey(userId: string, menuId: string, registry: ReturnType
 // The main screen and each pane keep separate selections in the tab's sessionStorage (06 §21.3).
 const memory = new Map<string, string>();
 function readSelected(
-  key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useSavedViewPlatform>['registry'],
+  key: string, paneId: string | null, userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry'],
 ): string | null {
   if (paneId === null) {
     try {
@@ -167,7 +167,7 @@ function writeSelected(key: string, paneId: string | null, id: string | null) {
 const entryOf = (item: SavedViewListItem | null | undefined): RestorableEntry | null => (item && !item.denied && item.view.kind !== 'custom-group' ? item as RestorableEntry : null);
 
 /** The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too. */
-function arrivalHref(next: { global: ReturnType<typeof useSavedViewPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useSavedViewPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'addressStateMode'>): string {
+function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'addressStateMode'>): string {
   const hidden = hiddenKeysOf(from.route?.menu, { mode: from.screenMode, addressStateMode: from.addressStateMode });
   const pairs = next.page.map(([key, value]): Pair => [key, value]);
   return from.pathname + buildQuery(next.global, [...pairs.filter(([key]) => !hidden.includes(key)), ...pairs.filter(([key]) => hidden.includes(key))], from.extras);
@@ -197,7 +197,7 @@ export function MainScreenSavedViews({ children }: { children: ReactNode }) {
 }
 
 export function ScreenSavedViews({ entry, entryKey, materialize, children }: ScreenSavedViewEntry & { children: ReactNode }) {
-  const host = useSavedViewPlatform();
+  const host = useHostPlatform();
   const ownsViews = host.route?.menu.query?.mode === 'apply' && host.route.menu.query.autoApplyDefault === true && host.route.menu.features.savedView && host.savedViewStore !== undefined
     && host.canOpen(host.route.menu.id);
   const pick = useMainMetadata(main => main?.myMenus.pick) ?? undefined;
@@ -219,7 +219,7 @@ export function ScreenSavedViews({ entry, entryKey, materialize, children }: Scr
  * three change states. Inactive without a store, a `features.savedView` menu and its Saved View support.
  */
 export function useSavedViews(): SavedViews {
-  const host = useSavedViewPlatform();
+  const host = useHostPlatform();
   const owner = useContext(ScreenSavedViewsContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
   const owned = host.screenMode === 'main' && !lent ? owner : null;
@@ -232,7 +232,7 @@ export function useSavedViews(): SavedViews {
 }
 
 function useSavedViewController(
-  host: ReturnType<typeof useSavedViewPlatform>,
+  host: ReturnType<typeof useHostPlatform>,
   policy: EntryPolicy | null,
   { readLists = policy?.defaultSource === 'picker', entry, entryKey = null, materialize, pick }: {
     readLists?: boolean; entry?: EntryRunner; entryKey?: EntryKey | null; materialize?: (href: string) => boolean; pick?: MyMenuPick;

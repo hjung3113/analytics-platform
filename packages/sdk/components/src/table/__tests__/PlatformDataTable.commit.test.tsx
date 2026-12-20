@@ -48,6 +48,21 @@ it('runs the declared cell renderer on a table render with equal rows and column
   expect(clicked).toHaveBeenCalledWith('new label');
 });
 
+it('runs the declared cell renderer on equal table props when a live lookup changes', async () => {
+  const lookup = new Map([['first', 'old label']]);
+  const declared = [{ id: 'id', header: 'ID', cell: (row: { id: string }) => <span>{lookup.get(row.id) ?? row.id}</span> }];
+  const table = <Host>
+    <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel="Rows" rows={rows} columns={declared} getRowId={getRowId} />
+  </Host>;
+  const ui = render(table);
+  await screen.findByText('old label');
+  lookup.set('first', 'new label');
+  ui.rerender(<Host>
+    <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel="Rows" rows={rows} columns={declared} getRowId={getRowId} />
+  </Host>);
+  expect(screen.getByText('new label')).toBeDefined();
+});
+
 it('skips measuring the scroll fade on an address-independent accessible-name change', async () => {
   const table = (ariaLabel: string) => <Host>
     <PlatformDataTable title="Table" preferenceKey="commit" ariaLabel={ariaLabel} rows={rows} columns={columns} getRowId={getRowId} />

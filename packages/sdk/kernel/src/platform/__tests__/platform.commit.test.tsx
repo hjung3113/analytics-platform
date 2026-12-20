@@ -6,8 +6,7 @@ import { groupId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
-import { useSavedViewPlatform } from '../mergePlatform';
-import { PaneScreenProvider, PlatformProvider, usePlatform } from '../platform';
+import { PaneScreenProvider, PlatformProvider, useHostPlatform, usePlatform } from '../platform';
 import { useHostPlatformSelector, usePageParam, usePlatformSelector, useReadHostPlatform } from '../subscriptions';
 
 const space = testSpace({ homeMenuId: 'commit' });
@@ -31,7 +30,7 @@ it.each(['main', 'pane'] as const)('commits one address for every %s reader and 
   let write: ReturnType<typeof usePlatform>['setPage'] | undefined;
   function Reads() {
     const whole = usePlatform();
-    const savedView = useSavedViewPlatform();
+    const savedView = useHostPlatform();
     const page = usePageParam('page');
     const read = useReadHostPlatform();
     useLayoutEffect(() => {

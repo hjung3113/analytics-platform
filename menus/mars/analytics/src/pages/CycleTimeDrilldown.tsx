@@ -116,7 +116,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const [reload, setReload] = useState(0);
   // A global-Context change clears page/bucket/bin in the kernel (manifest contextResetKeys); pages write no reset effect.
 
-  const bucketRange = bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null;
+  const bucketRange = useMemo(() => (bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null), [bucket, granularity]);
   // The server resolves the computation version from the applied metric pair; the page only gates the unconfirmed pair.
   const kpi = useMenuQuery(cycleKpiEndpoint, NO_PARAMS, enabled);
   // keepPrevious ON (#1365, ADR-0114): another grain re-buckets the same period and Scope, so the old chart stays (refreshing) until the new buckets arrive.
@@ -131,7 +131,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const shownGrain = trend.resultParams?.granularity ?? granularity;
   const trendData = trend.response?.outcome === 'ok' ? trend.response.data : null;
   const cardTrend = (percentile: keyof CycleTrend) => trendData?.current[percentile].map(([, value]) => value) ?? [];
-  const listFilter = { tail: tailMode, granularity, bucket, bin };
+  const listFilter = useMemo(() => ({ tail: tailMode, granularity, bucket, bin }), [tailMode, granularity, bucket, bin]);
   const exportRows = exportRowsWhenConfirmed(cycleVersion, (request: TableExportRequest, signal: AbortSignal) =>
     exports.fetch(exportParams(listFilter, request), signal));
 
@@ -167,6 +167,63 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const filterKey = JSON.stringify({ tail: tailMode, granularity, bucket: bucketRange, bin, sort: sortRaw, reload });
   const kpiData = kpi.response?.outcome === 'ok' ? kpi.response.data : undefined;
   if (kpiData === null) throw new Error('Successful cycle-time KPI requires data');
+  const slowSubtitle = m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') });
+  const pageNumber = pageResult.ok && pageResult.page !== 1 ? pageResult.page : null;
+  const slowUrlState = useMemo<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['urlState']>>(() => ({
+    page: pageNumber,
+    sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
+    onChange: ({ page, sorting }, reason) => {
+      const first = sorting[0];
+      const nextSort = first ? encodeSort(first.id, first.desc) : null;
+      const history = { replace: reason === 'clamp' };
+      if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
+      if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
+      setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
+    },
+  }), [pageNumber, sortSpec.id, sortSpec.desc, setPage]);
+  const slowExport = useMemo(() => exportRows ? {
+    rows: exportRows,
+    filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
+    context: cycleExportEndpoint.context,
+    note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
+  } : undefined, [exportRows, listFilter, lang, m]);
+  const slowEmptyAction = useMemo(() => (bucketRange || bin || tailMode !== 'p95')
+    ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
+    : undefined, [bucketRange, bin, tailMode, setPage, m]);
+  const slowRowAction = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['rowAction']>>((row, { compact }) => {
+    const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
+    const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
+    return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
+  }, [linkTo, m]);
+  const slowBulkActions = useCallback((ids: readonly string[]) => <Button size="toolbar" onClick={() => {
+    const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
+    setGlobal({ selection: equipmentIds });
+    toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
+  }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>, [setGlobal, toast, m]);
+  const slowLoadPage = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['loadPage']>>(
+    (query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal),
+    [slowPages, listFilter, sortSpec.id, sortSpec.desc],
+  );
+  const slowTable = useMemo(() => (
+    <PlatformDataTable<SlowRow>
+      title={m('cycleTimeDrilldownSlowExecutions3')}
+      subtitle={slowSubtitle}
+      ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
+      columns={columns}
+      getRowId={executionKey}
+      preferenceKey="cycle-time-slow"
+      filterKey={filterKey}
+      pageSize={50}
+      fill
+      editableColumnGroups
+      urlState={slowUrlState}
+      export={slowExport}
+      emptyAction={slowEmptyAction}
+      rowAction={slowRowAction}
+      bulkActions={slowBulkActions}
+      loadPage={slowLoadPage}
+    />
+  ), [m, slowSubtitle, columns, filterKey, slowUrlState, slowExport, slowEmptyAction, slowRowAction, slowBulkActions, slowLoadPage]);
 
   return <CycleTimeFrame metric={metric}
     queryResult={{ completedAt: kpi.completedAt, status: kpi.status, failed: kpi.response != null && !isAnswered(kpi.response.outcome), message: kpi.response?.message }}
@@ -273,52 +330,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
             </QueryView>
             },
           { id: 'slow', icon: ListFilter, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
-          <PlatformDataTable<SlowRow>
-            title={m('cycleTimeDrilldownSlowExecutions3')}
-            subtitle={m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') })}
-            ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
-            columns={columns}
-            getRowId={executionKey}
-            preferenceKey="cycle-time-slow"
-            filterKey={filterKey}
-            pageSize={50}
-            fill
-            editableColumnGroups
-            urlState={{
-              page: pageResult.ok && pageResult.page !== 1 ? pageResult.page : null,
-              sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
-              onChange: ({ page, sorting }, reason) => {
-                const first = sorting[0];
-                const nextSort = first ? encodeSort(first.id, first.desc) : null;
-                const history = { replace: reason === 'clamp' };
-                if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
-                if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
-                setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
-              },
-            }}
-            // Table-owned export (#173): the page only says how to read the rows; the table builds the file and toasts.
-            // No confirmed metric version → no export menu (D-9).
-            export={exportRows ? {
-              rows: exportRows,
-              filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
-              context: cycleExportEndpoint.context,
-              note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
-            } : undefined}
-            emptyAction={(bucketRange || bin || tailMode !== 'p95')
-              ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
-              : undefined}
-            rowAction={(row, { compact }) => {
-              const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
-              const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
-              return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
-            }}
-            bulkActions={ids => <Button size="toolbar" onClick={() => {
-              const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
-              setGlobal({ selection: equipmentIds });
-              toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
-            }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>}
-            loadPage={(query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal)}
-          />
+          {slowTable}
           <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
           {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
           </div> },

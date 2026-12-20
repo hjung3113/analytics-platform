@@ -8,7 +8,7 @@ import { LentPanel, registerLentPanel, type LentPanelProps } from '../../registr
 import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testMenu, testScreen, testSession, testSpace } from '../../testing';
 import { PaneScreenProvider, PlatformProvider, usePlatform, useScopeValidationId, type PaneScreen } from '../platform';
-import { usePageParam, usePageParams, usePlatformSelector } from '../subscriptions';
+import { useHostPlatformSelector, usePageParam, usePageParams, usePlatformSelector, useScreenMetadata } from '../subscriptions';
 
 const space = testSpace({ homeMenuId: 'fanout' });
 const group = groupId('fanout');
@@ -47,6 +47,112 @@ it('reads and writes the controlled pane while the main page and equal repeated 
   expect(ui.getByRole('button', { name: '6' })).toBeDefined();
   expect(ui.getByText('2')).toBeDefined();
   expect(reads).toEqual(before);
+});
+
+it('keeps one repeated page key settled when another repeated key changes in a controlled pane', () => {
+  const twoKeyRegistry = createRegistry({
+    spaces: [space],
+    groups: registry.groups,
+    menus: [{
+      ...registry.menus[0]!,
+      pageKeys: ['page', 'firstKey', 'secondKey'],
+      repeatedPageKeys: ['firstKey', 'secondKey'],
+    }],
+  });
+  const reads = { first: 0, second: 0 };
+  const First = memo(function First() { reads.first++; return <span data-testid="first">{usePageParams('firstKey').join(',')}</span>; });
+  const Second = memo(function Second() { reads.second++; return <span data-testid="second">{usePageParams('secondKey').join(',')}</span>; });
+  const ChangeFirst = memo(function ChangeFirst() {
+    const setPage = usePlatformSelector(platform => platform.setPage);
+    return <button type="button" onClick={() => setPage({ firstKey: ['alpha', 'beta'] })}>change-first</button>;
+  });
+  function Pane() {
+    const [pane, setPane] = useState<PaneScreen>({ menuId: 'fanout', params: {}, query: '?v=1&page=5&firstKey=alpha&secondKey=keep&secondKey=still' });
+    return <PaneScreenProvider paneId="synthetic-pane" screen={pane} onChange={setPane} onLeave={() => {}}>
+      <ChangeFirst /><First /><Second />
+    </PaneScreenProvider>;
+  }
+  window.history.replaceState(null, '', '/mars/fanout?v=1&page=2');
+  const ui = render(<I18nProvider><PlatformProvider adapter={adapter} registry={twoKeyRegistry}><Pane /></PlatformProvider></I18nProvider>);
+  const before = { ...reads };
+  fireEvent.click(ui.getByRole('button', { name: 'change-first' }));
+  expect(ui.getByTestId('first').textContent).toBe('alpha,beta');
+  expect(ui.getByTestId('second').textContent).toBe('keep,still');
+  expect(reads.first).toBeGreaterThan(before.first);
+  expect(reads.second).toBe(before.second);
+});
+
+it('ignores a retained retryScope after the screen changes in place', async () => {
+  const scopeSpace = testSpace({ homeMenuId: 'first' });
+  const scopeRegistry = createRegistry({
+    spaces: [scopeSpace],
+    groups: registry.groups,
+    menus: [
+      testMenu({ id: 'first', group, path: '/first', primary: true, permission: 'platform:view', requiresScope: true, context: noContext, pageKeys: ['page'] }),
+      testMenu({ id: 'second', group, path: '/second', primary: false, permission: 'platform:view', requiresScope: true, context: noContext, pageKeys: ['page'] }),
+    ],
+  });
+  const calls: string[] = [];
+  const scopeSession = testSession(['platform:view'], { scopes: [{ id: 'scope-1', label: 'S1', grantedRooms: 1, totalRooms: 1 }] });
+  const scopeAdapter = testAdapter({
+    session: () => scopeSession,
+    validateScope: async (scopeId) => { calls.push(scopeId); return { status: 'valid', grantedRooms: [] }; },
+  });
+  let firstRetry!: () => void;
+  let move!: (href: string) => void;
+  function Probe() {
+    const retry = useHostPlatformSelector(p => p.retryScope);
+    const nav = useHostPlatformSelector(p => p.navigate);
+    const pathname = usePlatformSelector(p => p.pathname);
+    useLayoutEffect(() => {
+      if (pathname === '/mars/first') firstRetry = retry;
+      move = nav;
+    }, [pathname, retry, nav]);
+    return null;
+  }
+  window.history.replaceState(null, '', '/mars/first?v=1&scopeId=scope-1');
+  render(<I18nProvider><PlatformProvider adapter={scopeAdapter} registry={scopeRegistry}><Probe /></PlatformProvider></I18nProvider>);
+  await act(async () => { await Promise.resolve(); });
+  act(() => { move('/mars/second?v=1&scopeId=scope-1'); });
+  await act(async () => { await Promise.resolve(); });
+  const count = calls.length;
+  act(() => { firstRetry(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(calls).toHaveLength(count);
+});
+
+it('clears a refused-basis notice when the adapter generation changes at the same address and revision', () => {
+  const drillSpace = testSpace({ homeMenuId: 'drill' });
+  const drillRegistry = createRegistry({
+    spaces: [drillSpace],
+    groups: registry.groups,
+    menus: [testMenu({
+      id: 'drill', group, path: '/drill', primary: true, permission: 'platform:view', context: noContext,
+      pageKeys: ['step', 'basis'], contextResetKeys: ['step', 'basis'],
+      drill: { levels: [{ key: 'step', label: { ko: 'Step', en: 'Step' }, basisKey: 'basis', bases: [{ id: 'raw', label: 'Raw' }] }], isBasisAvailable: () => false },
+    })],
+  });
+  const s1 = testSession(['platform:view'], { user: { id: 'u1' } });
+  const s2 = testSession(['platform:view'], { user: { id: 'u2' } });
+  const a1 = testAdapter({ session: () => s1 });
+  const a2 = testAdapter({ session: () => s2 });
+  let setPage!: ReturnType<typeof usePlatform>['setPage'];
+  let seenNotice: unknown;
+  function Probe() {
+    const write = usePlatformSelector(p => p.setPage);
+    const notice = useScreenMetadata(screen => screen?.rejectedBasis ?? null);
+    useLayoutEffect(() => {
+      setPage = write;
+      seenNotice = notice;
+    });
+    return null;
+  }
+  window.history.replaceState(null, '', '/mars/drill?v=1');
+  const ui = render(<I18nProvider><PlatformProvider adapter={a1} registry={drillRegistry}><Probe /></PlatformProvider></I18nProvider>);
+  act(() => { setPage({ step: 'a', basis: 'raw' }); });
+  expect(seenNotice).toEqual({ levelKey: 'step', addressKept: true });
+  ui.rerender(<I18nProvider><PlatformProvider adapter={a2} registry={drillRegistry}><Probe /></PlatformProvider></I18nProvider>);
+  expect(seenNotice).toBeNull();
 });
 const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
