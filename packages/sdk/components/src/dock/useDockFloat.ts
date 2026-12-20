@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { usePointerDrag, watchBox, type DragPoint } from '../workspace/usePointerDrag';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import type { DockEdit, DockPanel } from './dockTypes';
 import { programmaticFocus } from './programmaticFocus';
 import { clampFloatingPanel, type DockFloatingPanel } from './schema';
@@ -35,7 +36,7 @@ export function useDockFloat(
     if (!canvas || !root || disabled) return;
     const floats = raised.current;
     const press = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || event.button !== 0 || event.target.closest('[data-dock-layout]') !== root) return;
+      if (!(event.target instanceof Element) || !canStartPointerPress(event, root) || event.target.closest('[data-dock-layout]') !== root) return;
       const frame = event.target.closest<HTMLElement>('[data-dock-floating]');
       const panelId = frame?.dataset.dockFloating;
       if (!frame || !panelId) return;

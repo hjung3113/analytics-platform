@@ -27,7 +27,6 @@ export const separatorKey = (path: readonly number[], index: number) => `${scope
 const HIT = 12;
 
 type Split = {
-  id: number;
   key: string;
   path: number[];
   axis: Axis;
@@ -38,16 +37,13 @@ type Split = {
 type NodeGeometry = { group: FreeGroup; key: string } | Split;
 type RowGeometry = { node: NodeGeometry; height?: number };
 
-/** Compile the tree once. Both CSS and measured geometry run the same track
- * calculation, and held edges override the very same track boundaries. */
+/** Compile the tree once for both CSS and measured geometry. */
 export function dockGeometry(layout: Layout, panels: ReadonlyMap<string, DockPanel>, minimum: Dimensions) {
-  let nextSplit = 0;
   const constraints = (group: FreeGroup) => engineGroupLimits(minimum, panels.get(group.active));
   function compile(node: FreeNode, path: number[], key: string): NodeGeometry {
     if (node.type === 'group') return { group: node, key: JSON.stringify([key, node.panels]) };
-    const id = nextSplit++;
     return {
-      id, key, path, axis: node.dir === 'row' ? 'width' : 'height',
+      key, path, axis: node.dir === 'row' ? 'width' : 'height',
       children: node.children.map((child, index) => compile(child, [...path, index], `${key}/${node.dir}/${index}`)),
       weights: node.sizes,
       minimums: splitLimits(node, constraints).map(limit => Math.ceil(limit.minimum)),
@@ -68,7 +64,6 @@ type Lengths<T> = {
   max: (a: T, b: T) => T;
   min: (a: T, b: T) => T;
   store: (value: T) => T;
-  edge: (split: Split, index: number, value: T) => T;
 };
 
 const pixels: Lengths<number> = {
@@ -76,10 +71,28 @@ const pixels: Lengths<number> = {
   add: (a, b) => a + b,
   subtract: (a, b) => a - b,
   proportional: (extent, weight, total) => Math.floor(extent * weight / total + 0.5),
-  max: Math.max, min: Math.min, store: value => value, edge: (_split, _index, value) => value,
+  max: Math.max, min: Math.min, store: value => value,
 };
 
-const heldEdge = (id: number, index: number) => `--dock-held-${id}-${index}`;
+/** Position a track and the separator before it in their containing split. */
+function trackBox<T>(from: T, to: T, index: number, count: number, { px, add, subtract }: Lengths<T>) {
+  const reduction = DOCK_GAP * (count - 1) / count;
+  return {
+    offset: add(from, px(DOCK_GAP * index / count)),
+    extent: subtract(subtract(to, from), px(reduction)),
+    separator: add(from, px(DOCK_GAP * (index - 0.5) / count - reduction / 2 - HIT / 2)),
+  };
+}
+
+export function dockTrackBoxes(tracks: readonly number[]) {
+  let from = 0;
+  return tracks.map((extent, index) => {
+    const to = from + extent;
+    const box = trackBox(from, to, index, tracks.length, pixels);
+    from = to;
+    return box;
+  });
+}
 
 function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handlers: {
   group: (node: Extract<NodeGeometry, { group: FreeGroup }>, box: Box<T>) => void;
@@ -88,7 +101,7 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
   /** On screen, each split owns a positioned containing block. */
   open?: (split: Split, box: Box<T>) => { box: Box<T>; close: () => void };
 }) {
-  const { px, add, subtract, proportional, min, max, store, edge } = ops;
+  const { px, add, subtract, proportional, min, max, store } = ops;
   function walk(node: NodeGeometry, box: Box<T>) {
     if ('group' in node) {
       handlers.group(node, box);
@@ -99,7 +112,6 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
     const { axis, children, weights, minimums } = node;
     const start = axis === 'width' ? 'left' : 'top';
     const count = children.length;
-    const reduction = DOCK_GAP * (count - 1) / count;
     const extent = box[axis];
     const total = sumWeights(weights);
     const minTotal = sumWeights(minimums);
@@ -115,19 +127,18 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
       }
       prefix = store(add(prefix, max(px(floor), proportional(extent, weights[index] ?? 0, total))));
       const offset = max(px(minimum), min(prefix, subtract(extent, px(minTotal - minimum))));
-      edges.push(edge(node, index + 1, offset));
+      edges.push(store(offset));
     }
     handlers.split?.(node, edges);
     children.forEach((child, index) => {
-      const offset = edges[index] ?? px(0);
+      const { offset, extent: trackExtent, separator } = trackBox(edges[index] ?? px(0), edges[index + 1] ?? extent, index, count, ops);
       if (index > 0) {
-        const centre = add(box[start], add(offset, px(DOCK_GAP * (index - 0.5) / count - reduction / 2 - HIT / 2)));
-        handlers.separator?.(node, index - 1, { ...box, [start]: centre, [axis]: px(HIT) });
+        handlers.separator?.(node, index - 1, { ...box, [start]: add(box[start], separator), [axis]: px(HIT) });
       }
       walk(child, {
         ...box,
-        [start]: store(add(box[start], add(offset, px(DOCK_GAP * index / count)))),
-        [axis]: store(subtract(subtract(edges[index + 1] ?? extent, offset), px(reduction))),
+        [start]: store(add(box[start], offset)),
+        [axis]: store(trackExtent),
       });
     });
     scope?.close();
@@ -141,28 +152,14 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
 
 export function measureDock(rows: RowGeometry[], { width, height }: Dimensions) {
   const groups: { group: FreeGroup; box: { x: number; y: number; width: number; height: number } }[] = [];
-  const splits: { id: number; path: number[]; axis: Axis; tracks: number[]; minimums: number[] }[] = [];
+  const splits: { path: number[]; axis: Axis; tracks: number[]; minimums: number[] }[] = [];
   project(rows, { left: 0, top: 0, width, height }, pixels, {
     group: ({ group }, { left: x, top: y, width, height }) => groups.push({ group, box: { x, y, width, height } }),
-    split: ({ id, path, axis, minimums }, edges) => {
-      splits.push({ id, path, axis, minimums, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
+    split: ({ path, axis, minimums }, edges) => {
+      splits.push({ path, axis, minimums, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
     },
   });
   return { groups, splits };
-}
-
-export function paintDockEdges(surface: HTMLElement, split: number, tracks: number[], previous?: number[]) {
-  let edge = 0;
-  let before = 0;
-  for (let index = 0; index < tracks.length - 1; index++) {
-    edge += tracks[index] ?? 0;
-    before += previous?.[index] ?? 0;
-    if (!previous || edge !== before) surface.style.setProperty(heldEdge(split, index + 1), `${edge}px`);
-  }
-}
-
-export function clearDockEdges(surface: HTMLElement, split: number, count: number) {
-  for (let index = 1; index < count; index++) surface.style.setProperty(heldEdge(split, index), 'initial');
 }
 
 export function drawDock(
@@ -193,11 +190,6 @@ export function drawDock(
     max: (a, b) => `max(${a}, ${b})`,
     min: (a, b) => `min(${a}, ${b})`,
     store,
-    edge: (split, index, value) => {
-      const name = heldEdge(split.id, index);
-      if (container) container.lengths[name] = 'initial';
-      return store(`var(${name}, ${value})`);
-    },
   };
   project(geometry, whole, ops, {
     group: ({ key, group }, box) => {

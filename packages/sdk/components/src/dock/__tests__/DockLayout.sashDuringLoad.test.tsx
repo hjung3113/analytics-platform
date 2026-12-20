@@ -9,12 +9,13 @@ import type { DockRows } from '../dockTypes';
 import { drawnBounds } from './drawnBounds';
 import { column, fitFixture, group, installResizeObserver, type Controls, mountDock, row, stackFixture } from './harness';
 
-const observer = installResizeObserver();
+const observerOptions = { deferred: false };
+const observer = installResizeObserver(observerOptions);
 beforeAll(() => { observer.resize(900, 600); });
 // A test that resizes the box leaves the shared observer there: every test starts at 900 × 600.
 beforeEach(() => { observer.resize(900, 600); });
 afterAll(() => { observer.restore(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); observerOptions.deferred = false; observer.deliver(); vi.restoreAllMocks(); });
 
 const ready = async () => {
   await screen.findAllByRole('tab');
@@ -246,12 +247,14 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
 
   it('C1: deferral, then maximize: the drag ends and the engine keeps the latest box and titles', async () => {
     await withLayoutParent(async () => {
-      const { calls, controls } = mountDock({ layout: BASE, ids: ['a', 'b'] });
+      const { calls, controls } = mountDock({ layout: BASE, ids: ['a', 'b'], props: { minPanelSize: MINIMUM } });
       await ready();
       await flush();
       pointer('pointerdown', divider(), 450);
       pointer('pointermove', document, 550);
       observer.resize(700, 500);
+      // A reattached observer must also wait for a later frame to deliver.
+      observerOptions.deferred = true;
       controls.setTitleSuffix(' · loaded');
       await flush();
       expect(resizing()).toBe(true);
@@ -266,7 +269,7 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
       controls.setMaximized(null);
       await flush();
       expect(heldSize()).toEqual(['', '']);
-      observer.resize(700, 500);
+      expect(divider()).toHaveAttribute('aria-valuemax', '97');
       await waitFor(() => { expect(screen.getByRole('tab', { name: '패널 a · loaded' })).toBeInTheDocument(); });
     });
   });
@@ -280,13 +283,15 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
       pointer('pointerdown', divider(), 450);
       pointer('pointermove', document, 550);
       observer.resize(700, 500);
+      // A reattached observer must also wait for a later frame to deliver.
+      observerOptions.deferred = true;
       await flush();
       expect(resizing()).toBe(true);
       fireEvent.click(screen.getByRole('button', { name: 'switch' }));
       await flush();
       expect(resizing()).toBe(false);
       expect(heldSize()).toEqual(['', '']);
-      observer.resize(700, 500);
+      expect(divider()).toHaveAttribute('aria-valuemax', '97');
       pointer('pointerup', document, 700);
       await flush();
       expect(onEdit).not.toHaveBeenCalled();
@@ -294,7 +299,7 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
       pointer('pointermove', document, 550);
       pointer('pointerup', document, 550);
       await flush();
-      expect(onEdit).toHaveBeenCalledTimes(1);
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'resize', px: [450, 250] }));
     });
   });
 

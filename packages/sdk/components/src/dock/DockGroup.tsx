@@ -98,7 +98,7 @@ export const DockGroup = memo(function DockGroup({
     </div>
     {float && floatMovable && !peek && ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(edge =>
       <div key={edge} data-dock-float-resize={edge} />)}
-    <div ref={slot} className={groupClass.content} />
+    <div ref={slot} data-dock-slot className={groupClass.content} />
   </div>;
 });
 

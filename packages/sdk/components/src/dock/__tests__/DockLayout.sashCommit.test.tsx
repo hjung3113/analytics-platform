@@ -60,6 +60,7 @@ describe('sash resize keeps the same groups and preserves saved layout', () => {
 
     groupElements().forEach((group, index) => expect(group).toBe(liveGroups[index]));
     expect(sash).toHaveAttribute('aria-valuenow', '37');
+    expect(groupElements().map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
   });
 
   it('updates the keyboard separator value without replacing the groups', async () => {
@@ -91,5 +92,6 @@ describe('sash resize keeps the same groups and preserves saved layout', () => {
     expect(saved).toEqual([row([45, 55], group(['a']), group(['b']))]);
     groupElements().forEach((group, index) => expect(group).toBe(groups[index]));
     expect(sash).toHaveAttribute('aria-valuenow', '45');
+    expect(groupElements().map(group => drawnBounds(group, 900, 600).width)).toEqual([401, 491]);
   });
 });

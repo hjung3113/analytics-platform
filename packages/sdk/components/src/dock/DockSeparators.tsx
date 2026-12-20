@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, type CSSProperties, type PointerE
 import { flushSync } from 'react-dom';
 import { cn, motionScroll, prefersReducedMotion } from '@ap/ui';
 import { scrollContainerOf, stickyChromeHeight } from '../visibleArea';
+import { usePointerDrag } from '../workspace/usePointerDrag';
 import { panelOrder } from './percent';
 import { dockBoundaries, pairBounds, topLevelRows, type DockBoundary, type PanelMinimums } from './displayModel';
 import type { DockEdit, DockRows, DockSeparatorInfo } from './dockTypes';
@@ -23,13 +24,13 @@ const EDGE_SCROLL_MAX = 24;
 const EDGE_SCROLL_STEP_REDUCED = 12;
 
 /** What one row-separator drag remembers: the px formula is `startPx + (clientY − startY) + (scrollTop − startScroll)`. */
-type RowDrag = { source: HTMLElement; pointerId: number; index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame?: number };
+type RowDrag = { index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame?: number };
 
 /**
  * Row mode (`DockRows`): the boundary under each top-level row, the last one included (it is the row's own bottom edge). Each resizes only the row
  * above it, in px: rows below keep their px and move. The keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, readPx, layoutScope }: {
+function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, readPx, layoutScope, gestureScope }: {
   layout: DockNode;
   rows: DockRows;
   readPx: (value: number) => number;
@@ -39,9 +40,21 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
   /** The layout root: the nearest scroll container of the workspace is found from it. */
   containerRef: RefObject<HTMLElement | null>;
   layoutScope?: string;
+  gestureScope?: object;
 }) {
   const parts = topLevelRows(layout);
+  const rowPanels = JSON.stringify(parts.map(panelOrder));
   const drag = useRef<RowDrag | null>(null);
+  const { start, cancel } = usePointerDrag<never, never>();
+  const stopScroll = useCallback(() => {
+    const active = drag.current;
+    drag.current = null;
+    if (active?.frame !== undefined) cancelAnimationFrame(active.frame);
+  }, []);
+  useLayoutEffect(() => () => {
+    cancel();
+    stopScroll();
+  }, [layoutScope, gestureScope, rowPanels, cancel, stopScroll]);
   const latest = useRef(rows);
   useLayoutEffect(() => { latest.current = rows; });
   const clamped = (index: number, px: number, startPx: number) => Math.min(Math.max(latest.current.maximum, startPx), Math.max(latest.current.minimums[index] ?? 0, readPx(px)));
@@ -53,17 +66,6 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
     return next;
   };
   const follow = (d: RowDrag) => { d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + ((d.container?.scrollTop ?? 0) - d.startScroll), d.startPx); };
-  const stop = useCallback(() => {
-    const active = drag.current;
-    if (!active) return;
-    drag.current = null;
-    if (active.frame !== undefined) cancelAnimationFrame(active.frame);
-    if (active.source.hasPointerCapture?.(active.pointerId)) active.source.releasePointerCapture(active.pointerId);
-  }, []);
-  useLayoutEffect(() => stop, [layoutScope, stop]);
-  const stopPointer = (event: PointerEvent<HTMLElement>) => {
-    if (drag.current?.pointerId === event.pointerId && drag.current.source === event.currentTarget) stop();
-  };
   /** While the pointer is in the edge zone the page scrolls and the row keeps following the pointer; it stops when the row cannot change any more or the page cannot scroll. */
   const tick = () => {
     const d = drag.current;
@@ -108,31 +110,42 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
         data-dock-placed="true"
         style={{ '--dock-left': '0px', '--dock-top': `${top}px`, '--dock-width': '100%', '--dock-height': `${HIT}px` } as CSSProperties}
         onPointerDown={event => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          stop();
-          const active: RowDrag = { source: event.currentTarget, pointerId: event.pointerId, index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, container: null, page: null };
-          // Focus can synchronously commit a layout scope. Register before focus so cleanup owns the capture.
-          drag.current = active;
-          active.source.setPointerCapture(active.pointerId);
-          if (drag.current !== active) return;
-          active.source.focus();
-          if (drag.current !== active) return;
           const root = containerRef.current;
-          active.container = root ? scrollContainerOf(root) : null;
-          active.startScroll = active.container?.scrollTop ?? 0;
-          active.page = root?.closest('[data-platform-page]') ?? null;
-          active.frame = requestAnimationFrame(tick);
+          if (!root) return;
+          const source = event.currentTarget;
+          const pointerId = event.pointerId;
+          const active: RowDrag = { index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, container: null, page: null };
+          const started = start(event.nativeEvent, {
+            source,
+            shield: root,
+            sourceAttributes: [],
+            isSourceAvailable: () => source.isConnected && source.closest('[data-dock-layout]') === root,
+            immediate: true,
+            previewMode: 'imperative',
+            samePreview: Object.is,
+            previewAt: () => null,
+            onDrop: () => 'skip',
+            onStart: () => {
+              drag.current = active;
+              // Focus can synchronously change scope and cancel the gesture.
+              source.focus();
+              if (drag.current !== active) return;
+              active.container = scrollContainerOf(root);
+              active.startScroll = active.container?.scrollTop ?? 0;
+              active.page = root.closest('[data-platform-page]');
+              active.frame = requestAnimationFrame(tick);
+            },
+            onMove: point => {
+              active.lastY = point.clientY;
+              follow(active);
+            },
+            onEnd: () => {
+              stopScroll();
+              if (source.hasPointerCapture?.(pointerId)) source.releasePointerCapture(pointerId);
+            },
+          });
+          if (started) event.preventDefault();
         }}
-        onPointerMove={event => {
-          const d = drag.current;
-          if (d?.pointerId !== event.pointerId || d.source !== event.currentTarget) return;
-          d.lastY = event.clientY;
-          follow(d);
-        }}
-        onPointerUp={stopPointer}
-        onPointerCancel={stopPointer}
-        onLostPointerCapture={stopPointer}
         onKeyDown={event => {
           const target = event.key === 'ArrowDown' ? now + ROW_STEP : event.key === 'ArrowUp' ? now - ROW_STEP : event.key === 'Home' ? min : event.key === 'End' ? max : null;
           if (target === null) return;
@@ -149,7 +162,7 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
 }
 
 /** The hit lanes use the split's drawn edges. Arrow keys change the adjacent pair by five percentage points. */
-export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef, layoutScope, onSash, separators, render, enabled }: {
+export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef, layoutScope, gestureScope, onSash, separators, render, enabled }: {
   layout: DockNode;
   addressLayout: Layout;
   splits: ReturnType<typeof measureDock>['splits'];
@@ -165,6 +178,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
   /** Row mode: the layout root (the scroll container of the page is found from it). */
   containerRef?: RefObject<HTMLElement | null>;
   layoutScope?: string;
+  gestureScope?: object;
   onSash?: (event: PointerEvent['nativeEvent'], boundary: DockBoundary) => void;
   separators: readonly DrawnSeparator[];
   render: (separators: ReadonlyMap<string, ReactNode>) => ReactNode;
@@ -190,6 +204,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
     inner.set(key, <div key={boundary.key} role="separator" tabIndex={0} data-dock-separator data-dock-sash-index={boundary.index}
       onPointerDownCapture={onSash ? event => onSash(event.nativeEvent, boundary) : undefined}
       aria-orientation={row ? 'vertical' : 'horizontal'} aria-valuenow={bounds.now} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
+      data-dock-sash-bounds={`${bounds.min} ${bounds.max} ${bounds.now}`}
       aria-label={label({ dir: boundary.dir, before: boundary.before, after: boundary.after })}
       aria-controls={`${instanceId}-panel-${boundary.beforeControl} ${instanceId}-panel-${boundary.afterControl}`}
       data-dock-placed="true"
@@ -215,7 +230,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
       )} />);
   }
   return <>
-    {enabled && rows && containerRef && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} layoutScope={layoutScope} />}
+    {enabled && rows && containerRef && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} layoutScope={layoutScope} gestureScope={gestureScope} />}
     {render(inner)}
   </>;
 }

@@ -1090,13 +1090,28 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const hasTop = topItems.length > 0;
   const edgeSlot = useWorkspaceEdgeSlot(hasTop);
   const railPx = leftItems.length ? WORKSPACE_RAIL_PX : 0;
+  const peekBox = useCallback((id: string, trigger: HTMLElement, edge: PanelEdge | null) => {
+    const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
+    const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
+    const left = edge === 'left' ? 0 : Math.max(0, trigger.getBoundingClientRect().left - (dock?.left ?? 0));
+    return clampFloatingPanel({ panelId: id, x: left, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area);
+  }, []);
   const openPeek = (id: string, trigger: HTMLElement) => {
     if (activePeek?.panelId === id) { dismissPeek(); return; }
-    const dock = fitSlot.current?.querySelector('[data-dock-layout]')?.getBoundingClientRect();
-    const tab = trigger.getBoundingClientRect();
-    const area = { width: dock?.width || FLOAT_LARGE.width, height: dock?.height || FLOAT_LARGE.height };
-    setPeek(clampFloatingPanel({ panelId: id, x: (edgeOf(id) ?? 'top') === 'top' ? Math.max(0, tab.left - (dock?.left ?? 0)) : 0, y: PEEK_TOP, width: FLOAT_SMALL.width, height: Math.min(FLOAT_SMALL.height, Math.max(1, area.height - PEEK_TOP)) }, area));
+    setPeek(peekBox(id, trigger, edgeOf(id)));
   };
+  // A change of owner can move a top chip while its workspace and peek stay mounted.
+  const previousEdgeOwner = useRef(edgeSlot.owner);
+  const peekEdge = activePeek ? edgeOf(activePeek.panelId) : null;
+  useLayoutEffect(() => {
+    if (previousEdgeOwner.current === edgeSlot.owner) return;
+    previousEdgeOwner.current = edgeSlot.owner;
+    if (!activePeek || peekEdge !== 'top') return;
+    const trigger = edgeButtons.current.get(activePeek.panelId);
+    if (!trigger) return;
+    const { x } = peekBox(activePeek.panelId, trigger, peekEdge);
+    if (x !== activePeek.x) setPeek({ ...activePeek, x });
+  }, [activePeek, edgeSlot.owner, peekBox, peekEdge]);
 
   const destinations: AnalysisPanelDestinations | null = analysisPanelAddition ? {
     ...analysisPanelAddition,

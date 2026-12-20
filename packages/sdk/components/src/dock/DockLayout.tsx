@@ -6,6 +6,7 @@ import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
@@ -297,12 +298,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
     onEdit(edit);
   }, [previewTabs, narrow, firstActive, onEdit, onTabActivate]);
-  const activate = (panelId: string) => {
+  const activate = useCallback((panelId: string) => {
     editDock({ kind: 'activate', panelId, user: true });
-    if (props.onTabActivate && !narrow && !previewTabs && groupOf(display, panelId)?.active !== panelId) {
+    if (onTabActivate && !narrow && !previewTabs && groupOf(display, panelId)?.active !== panelId) {
       onEdit({ kind: 'activate', panelId });
     }
-  };
+  }, [editDock, onTabActivate, narrow, previewTabs, display, onEdit]);
 
   const focusTab = useCallback((panelId: string) => {
     const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
@@ -511,9 +512,10 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
-      const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
+      const root = event.currentTarget;
+      const tab = tabOf(event.target, root);
       const id = tab?.dataset.tabPanelId;
-      if (!id) return;
+      if (!id || !canStartPointerPress(event, root)) return;
       const mouse = event.pointerType === 'mouse';
       let activated = false;
       const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
@@ -529,7 +531,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
           deferredActivation.current = requestAnimationFrame(() => {
             deferredActivation.current = undefined;
-            if (tab.isConnected) activate(id);
+            if (tabOf(tab, root) && canStartPointerPress(event.nativeEvent, root)) activate(id);
           });
         } else activate(id);
       }
@@ -548,7 +550,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
           containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} gestureScope={props.gestureScope} />
       </Suspense>
     </ChunkLoadBoundary>

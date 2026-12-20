@@ -1,14 +1,23 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import { layoutAddress } from './engineModel';
 import type { DockEdit } from './dockTypes';
 import type { Layout } from './engine/tree';
 import { measuredPairBounds, type DockBoundary } from './displayModel';
-import { clearDockEdges, measureDock, paintDockEdges, type dockGeometry } from './layoutGeometry';
+import { dockTrackBoxes, measureDock, type dockGeometry } from './layoutGeometry';
 import { RESIZE_END } from './panelGeometry';
 import { attachSashProbe } from './sashProbe';
 
 type Box = { width: number; height: number };
+type HeldLength = 'left' | 'top' | 'width' | 'height';
+
+function writeRange(handle: HTMLElement, min: string, max: string, now: string) {
+  handle.setAttribute('aria-valuemin', min);
+  handle.setAttribute('aria-valuemax', max);
+  handle.setAttribute('aria-valuenow', now);
+}
+
 type Settings = {
   root: RefObject<HTMLElement | null>;
   surface: RefObject<HTMLElement | null>;
@@ -34,7 +43,11 @@ export function useDockSash(settings: Settings) {
     const root = rootRef.current;
     const target = event.target;
     const source = target instanceof Element ? target.closest<HTMLElement>('[data-dock-separator]') : null;
-    if (!root || !source || !enabled || event.button > 0) return;
+    const press = {
+      pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
+      clientX: event.clientX, clientY: event.clientY, button: event.button ?? 0,
+    };
+    if (!root || !source || !enabled || !canStartPointerPress(press, root)) return;
     active.current?.settle?.();
     if (active.current || scope !== live.current.scope || generation !== live.current.generation || !live.current.enabled) return;
     const dimensions = size.current ?? root.getBoundingClientRect();
@@ -56,10 +69,24 @@ export function useDockSash(settings: Settings) {
       return body ? [{ host, body, width: host.clientWidth, height: host.clientHeight }] : [];
     });
     let tracks = split.tracks;
+    let trackBoxes = dockTrackBoxes(tracks);
+    const frames = [...branch.querySelectorAll<HTMLElement>(':scope > :is([data-dock-group], [data-dock-split])')];
     const separators = [...branch.querySelectorAll<HTMLElement>(':scope > [data-dock-sash-index]')].map(handle => ({
       handle, index: Number(handle.dataset.dockSashIndex),
-      attributes: ['aria-valuemin', 'aria-valuemax', 'aria-valuenow'].map(name => ({ name, initial: handle.getAttribute(name) })),
     }));
+    const position = vertical ? 'left' : 'top';
+    const extent = vertical ? 'width' : 'height';
+    const committedLengths = new Map<HTMLElement, Map<HeldLength, string>>();
+    const paintLength = (element: HTMLElement | undefined, property: HeldLength, value: number, previous: number | undefined) => {
+      if (!element || value === previous) return;
+      let lengths = committedLengths.get(element);
+      if (!lengths) {
+        lengths = new Map();
+        committedLengths.set(element, lengths);
+      }
+      if (!lengths.has(property)) lengths.set(property, element.style[property]);
+      element.style[property] = `${value}px`;
+    };
     const boxSize = { width: box.style.width, height: box.style.height };
     const freeze = () => {
       root.setAttribute('data-dock-resizing', '');
@@ -76,26 +103,38 @@ export function useDockSash(settings: Settings) {
     const preview = () => {
       const next = pushTracks(split.tracks, split.minimums, boundary.index, delta);
       if (next.every((value, index) => tracks[index] === value)) return;
-      paintDockEdges(branch, split.id, next, tracks);
+      const nextBoxes = dockTrackBoxes(next);
+      // These lengths apply to the frames alone. A nested split's committed
+      // percentages keep following its containing frame without inheriting a change.
+      nextBoxes.forEach(({ offset, extent: trackExtent }, index) => {
+        const before = trackBoxes[index];
+        paintLength(frames[index], position, offset, before?.offset);
+        paintLength(frames[index], extent, trackExtent, before?.extent);
+      });
       for (const { handle, index } of separators) {
+        const after = nextBoxes[index + 1];
+        if (after) paintLength(handle, position, after.separator, trackBoxes[index + 1]?.separator);
         if (tracks[index] === next[index] && tracks[index + 1] === next[index + 1]) continue;
         const before = next[index] ?? 0;
         const pair = before + (next[index + 1] ?? 0);
         if (pair <= 0) continue;
         const { min, max, now } = measuredPairBounds(pair, Math.round(before / pair * 100), split.minimums[index] ?? 0, split.minimums[index + 1] ?? 0);
-        handle.setAttribute('aria-valuemin', String(min));
-        handle.setAttribute('aria-valuemax', String(max));
-        handle.setAttribute('aria-valuenow', String(now));
+        writeRange(handle, String(min), String(max), String(now));
       }
       tracks = next;
+      trackBoxes = nextBoxes;
     };
     let detachProbe: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
       clearTimeout(timer);
-      clearDockEdges(branch, split.id, split.tracks.length);
-      for (const { handle, attributes } of separators) for (const { name, initial } of attributes) {
-        if (initial !== null) handle.setAttribute(name, initial);
+      for (const [element, lengths] of committedLengths) {
+        for (const [property, value] of lengths) element.style[property] = value;
+      }
+      for (const { handle } of separators) {
+        // React can commit new separator bounds while a held preview owns the ARIA attributes.
+        const [min, max, now] = handle.dataset.dockSashBounds?.split(' ') ?? [];
+        if (min !== undefined && max !== undefined && now !== undefined) writeRange(handle, min, max, now);
       }
       held.forEach(({ host, body }) => {
         host.removeAttribute('data-dock-frozen');
@@ -120,8 +159,7 @@ export function useDockSash(settings: Settings) {
         live.current.onEdit({ kind: 'resize', path: address, px: tracks, index: boundary.index, limits: split.minimums.map(minimum => ({ minimum, maximum: Infinity })) });
       }
     };
-    const started = start({ ...event, pointerId: event.pointerId, pointerType: event.pointerType,
-      clientX: event.clientX, clientY: event.clientY, button: event.button ?? 0, isPrimary: event.isPrimary }, {
+    const started = start(press, {
       source,
       sourceAttributes: [],
       isSourceAvailable: () => source.isConnected && source.closest('[data-dock-layout]') === root,

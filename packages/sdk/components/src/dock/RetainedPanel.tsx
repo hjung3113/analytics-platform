@@ -7,8 +7,11 @@ const pendingFocus = new WeakMap<HTMLElement, HTMLElement>();
 export function rememberRetainedFocus(group: HTMLElement) {
   const element = group.ownerDocument.activeElement;
   if (!(element instanceof HTMLElement) || !group.contains(element)) return;
-  const portal = element.closest<HTMLElement>('.dv-render-overlay');
-  if (portal && group.contains(portal)) pendingFocus.set(portal, element);
+  const slot = group.querySelector(':scope > [data-dock-slot]');
+  // The retained child of this slot moves with the field, even if the field
+  // also sits inside another retained panel in a nested dock.
+  const portal = Array.from(slot?.children ?? []).find(child => child.contains(element));
+  if (portal instanceof HTMLElement) pendingFocus.set(portal, element);
 }
 
 /**

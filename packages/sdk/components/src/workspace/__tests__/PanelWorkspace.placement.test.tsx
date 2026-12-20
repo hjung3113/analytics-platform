@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
-import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { dropDockGroup, group as dockGroup, groupsOnScreen, installResizeObserver, mountDock } from '../../dock/__tests__/harness';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 import { PanelWorkspace, type PanelWorkspaceLayout } from '../PanelWorkspace';
 import type { Command, WorkspaceState } from '../state/types';
@@ -177,6 +177,27 @@ describe('#3451 F4: native engine placement edits', () => {
 
     const target = frame('trend').querySelector<HTMLElement>(':scope > .dv-content-container')!;
     expect(dropOn(document.body, target, 20)).toBe(false);
+
+    // The foreign dock owns a live source even though this workspace also has a tab with the same ID.
+    const foreign = mountDock({ layout: dockGroup(['distribution']), ids: ['distribution'] });
+    const foreignTab = await screen.findByRole('tab', { name: '패널 distribution' });
+    const transfer = { effectAllowed: 'uninitialized', dropEffect: 'none', setData: vi.fn() };
+    const foreignDrag = (type: string, element: HTMLElement) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 150 });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      fireEvent(element, event);
+      return event.defaultPrevented;
+    };
+    foreignDrag('dragstart', foreignTab);
+    expect(transfer.setData).toHaveBeenCalledExactlyOnceWith('text/plain', '');
+    expect(foreignDrag('dragover', target)).toBe(false);
+    expect(view.container.querySelector('[data-dock-native-target]')).not.toBeVisible();
+    expect(foreignDrag('drop', target)).toBe(false);
+    foreignDrag('dragend', foreignTab);
+    expect(foreign.calls.layout).toEqual([]);
+    foreign.unmount();
+    expect(groups()).toEqual([['chart', 'trend'], ['distribution']]);
+
     expect(dropOn(tab('chart'), target, 300)).toBe(false);
     fireEvent.click(tab('chart'));
     await flush();

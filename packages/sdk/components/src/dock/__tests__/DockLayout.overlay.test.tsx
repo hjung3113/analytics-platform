@@ -4,9 +4,8 @@ import { observeDockPanelGeometry } from '../panelGeometry';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
 import { drawnBounds } from './drawnBounds';
 
-// #1173: the engine draws every panel in an overlay that dockview moves and sizes from the group's DOM box, and it re-reads that box only when the
-// group is laid out. After a window-less relayout (maximizing a board pane) the nested layout learns its new width a frame before the DOM column
-// above it grows, so the overlay kept the old box (a chart 475 px wide in a 1298 px workspace) until the next window resize.
+// #1173: a retained overlay previously kept its old width after the group slot grew without a window resize.
+// contract-board.spec.ts checks the overlay's actual 500 px and 800 px widths in Chromium.
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(900, 600); });
 afterAll(() => { observer.restore(); });

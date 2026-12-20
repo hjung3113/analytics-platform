@@ -1039,6 +1039,21 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     expect(await outside()).toBe(true);
   });
 
+  test('보드 패널 본문은 그룹 자리의 너비 변경을 따른다 (#1173)', async ({ page }) => {
+    await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
+    await dockReady(page, 2);
+    const slot = groupOfTab(page, 1).locator(':scope > [data-dock-slot]');
+    const overlay = slot.locator(':scope > :has(> [data-dock-visible="true"])');
+    await expect(overlay).toBeVisible();
+    const initial = await overlay.elementHandle();
+    for (const width of [500, 800]) {
+      // Change the body's allocation only. The viewport and the dock layout stay the same.
+      await slot.evaluate((element, px) => { element.style.width = `${px}px`; }, width);
+      await expect.poll(() => overlay.evaluate(element => element.getBoundingClientRect().width)).toBe(width);
+      expect(await overlay.evaluate((element, original) => element === original, initial)).toBe(true);
+    }
+  });
+
   test('창을 줄여 좁은 폭이 된 직후에도 보드에 가로 스크롤이 없다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '2x2', 4)]);

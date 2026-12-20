@@ -623,5 +623,21 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(0);
     });
+
+    it('stops the edge scroll loop when the dock unmounts during capture', async () => {
+      const onHeightsChange = vi.fn();
+      vi.useRealTimers();
+      const { view, main } = mountScroll(onHeightsChange);
+      await ready();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const separator = screen.getAllByRole('separator')[0]!;
+      fireEvent.pointerDown(separator, at(500));
+      fireEvent.pointerMove(separator, at(790));
+      expect(onHeightsChange).toHaveBeenCalledOnce();
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(80); });
+      expect(main.scrollTop).toBe(0);
+      expect(onHeightsChange).toHaveBeenCalledOnce();
+    });
   });
 });

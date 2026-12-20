@@ -21,7 +21,7 @@ function zonesOf(dock: HTMLElement, layout: FreeNode, blocked: string | undefine
   return Array.from(dock.querySelectorAll<HTMLElement>(ACTIONS)).flatMap(action => {
     const group = action.closest(GROUP);
     const panelId = action.dataset.dockActive;
-    if (!group || !panelId || group.closest(DOCK) !== dock || group.closest('.dv-hidden')) return [];
+    if (!group || !panelId || group.closest(DOCK) !== dock || group.closest('[hidden]')) return [];
     const rect = group.getBoundingClientRect();
     if (!rect.width || !rect.height) return [];
     const reason = locate(layout, panelId) ? blocked : floating;

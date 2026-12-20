@@ -36,6 +36,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   visible: ReadonlySet<string>;
   minPanelSize: { width: number; height: number };
   onEdit: (edit: DockEdit) => void;
+  onTabSelect: (id: string) => void;
   containerRef: RefObject<HTMLElement | null>;
   instanceId: string;
   /** The header host supplies the layout actions for the combined chart head. */
@@ -75,16 +76,27 @@ export default function DockEngine(props: DockEngineProps) {
   const editRef = useRef(onEdit);
   useLayoutEffect(() => { editRef.current = onEdit; }, [onEdit]);
   const edit = useCallback((value: DockEdit) => { editRef.current(value); }, []);
-  const activate = useCallback((id: string) => edit({ kind: 'activate', panelId: id, user: true }), [edit]);
   const register = useCallback((key: string, slot: HTMLElement | null) => {
     if (slot) slots.current.set(key, slot);
     else slots.current.delete(key);
   }, []);
 
-  const sashGeneration = useMemo(() => JSON.stringify([drawing, minPanelSize, panels.map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]), floating?.panels]),
-    [drawing, minPanelSize, panels, floating?.panels]);
+  // A tab press can select its source without changing the layout it drags.
+  // Resizes also track selection because they freeze the currently visible bodies.
+  const { nativeGeneration, sashGeneration } = useMemo(() => {
+    const selected: unknown[] = [];
+    const nativeGeneration = JSON.stringify(
+      [drawing, minPanelSize, panels.map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]), floating?.panels],
+      (key, value: unknown) => {
+        if (key !== 'active') return value;
+        selected.push(value);
+        return undefined;
+      },
+    );
+    return { nativeGeneration, sashGeneration: nativeGeneration + JSON.stringify(selected) };
+  }, [drawing, minPanelSize, panels, floating?.panels]);
   useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
-  const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable, generation: sashGeneration });
+  const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable, generation: nativeGeneration });
   const pressSash = useDockSash({
     root: containerRef, surface, size, geometry, addressLayout,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, enabled: movable, onEdit: edit,
@@ -122,7 +134,7 @@ export default function DockEngine(props: DockEngineProps) {
         focused={focusedGroup === entry.key} movable={movable} floatMovable={!props.readOnly} pointerMove={pointerMove !== undefined}
         peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined}
         chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
-        activate={activate}
+        activate={props.onTabSelect}
         register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId}
         renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} />;
   const renderTree = (handles: ReadonlyMap<string, ReactNode>) => {
@@ -154,7 +166,7 @@ export default function DockEngine(props: DockEngineProps) {
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedGroup(undefined);
       }}>
-      <MeasuredSeparators surface={surface} size={size} props={props} onSash={pressSash} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
+      <MeasuredSeparators surface={surface} size={size} props={props} onEdit={edit} onSash={pressSash} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {panels.map(panel => {
         const owner = owners.get(panel.id);
@@ -174,17 +186,18 @@ export default function DockEngine(props: DockEngineProps) {
 
 /** The visual groups use CSS lengths. The observer supplies pixel values for
  * separator limits and gesture projection without re-rendering those groups. */
-function MeasuredSeparators({ surface, size, props, onSash, enabled, separators, geometry, render }: {
+function MeasuredSeparators({ surface, size, props, onEdit, onSash, enabled, separators, geometry, render }: {
   surface: RefObject<HTMLElement | null>;
   size: RefObject<{ width: number; height: number } | null>;
   props: DockEngineProps;
+  onEdit: DockEngineProps['onEdit'];
   onSash: ReturnType<typeof useDockSash>;
   enabled: boolean;
   separators: readonly DrawnSeparator[];
   geometry: ReturnType<typeof dockGeometry>;
   render: (separators: ReadonlyMap<string, ReactNode>) => ReactNode;
 }) {
-  const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, onEdit, rows, containerRef, layoutScope } = props;
+  const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, rows, containerRef, layoutScope, gestureScope } = props;
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
   useEffect(() => {
     const element = surface.current;
@@ -203,5 +216,5 @@ function MeasuredSeparators({ surface, size, props, onSash, enabled, separators,
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
     panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
-    containerRef={containerRef} layoutScope={layoutScope} onSash={onSash} separators={separators} render={render} enabled={enabled} />;
+    containerRef={containerRef} layoutScope={layoutScope} gestureScope={gestureScope} onSash={onSash} separators={separators} render={render} enabled={enabled} />;
 }

@@ -73,7 +73,7 @@ export function drawnBounds(group: HTMLElement, width: number, height: number): 
     ? drawnBounds(parent, width, height) : { x: 0, y: 0, width, height };
   const prefix = group.hasAttribute('data-dock-separator') ? '--dock-' : '--dock-group-';
   const get = (key: 'left' | 'top' | 'width' | 'height', extent: number) =>
-    length(group.style.getPropertyValue(prefix + key) || group.style[key], extent, variable);
+    length(group.style[key] || group.style.getPropertyValue(prefix + key), extent, variable);
   return {
     x: scope.x + get('left', scope.width), y: scope.y + get('top', scope.height),
     width: get('width', scope.width), height: get('height', scope.height),

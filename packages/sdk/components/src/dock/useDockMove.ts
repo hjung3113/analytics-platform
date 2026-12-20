@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
 import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
@@ -228,7 +229,7 @@ export function useDockMove(options: Options) {
   const press: DockMovePress = (event, beforeMeasure) => {
     const initial = live.current;
     const root = initial.root.current;
-    if (!initial.project || !root || event.button !== 0 || event.isPrimary === false) return false;
+    if (!initial.project || !root || !canStartPointerPress(event, root)) return false;
     const id = movableDockTab(event.target, root)?.dataset.tabPanelId;
     if (!id) return false;
     beforeMeasure?.(event);

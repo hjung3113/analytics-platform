@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { canStartPointerPress, holdPointer } from './pointerOwner';
 
 const START_DISTANCE = 5;
 const LAYOUT_ATTRIBUTES = ['class', 'style'];
@@ -18,6 +19,7 @@ export type PointerDrag<Preview, Reason> = {
   /** Watches what can move under a stationary pointer (scroll, resize, layout); each change re-runs `previewAt`. */
   geometry?: DragGeometry;
   onStart?: () => void;
+  onMove?: (point: DragPoint) => void;
   /** Sashes and float handles own the press immediately. */
   immediate?: boolean;
   /** Paint only the most recent sample per animation frame. */
@@ -57,7 +59,6 @@ export function shieldDrag(root: HTMLElement) {
     }
   };
 }
-const pointerOwners = new WeakMap<HTMLElement, () => void>();
 
 function capturePointer(source: HTMLElement, pointerId: number) {
   try {
@@ -140,7 +141,7 @@ export function usePointerDrag<Preview, Reason>() {
     const source = drag.source;
     const doc = source.ownerDocument;
     const view = doc.defaultView;
-    if (event.button !== 0 || event.isPrimary === false || active.current || (drag.shield && pointerOwners.has(drag.shield)) || !view || !doc.body) return false;
+    if (!canStartPointerPress(event, drag.shield) || active.current || !view || !doc.body) return false;
     const win = view;
     const { pointerId, pointerType } = event;
     // A primary touch or pen press means every earlier contact of that kind has ended. Mouse keeps one id.
@@ -157,10 +158,12 @@ export function usePointerDrag<Preview, Reason>() {
     let done = false;
     let latest: Preview | null = null;
     let unshield: (() => void) | undefined;
+    let releasePointer: (() => void) | undefined;
     const releaseOwner = () => {
       unshield?.();
       unshield = undefined;
-      if (drag.shield && pointerOwners.get(drag.shield) === holdCancel) pointerOwners.delete(drag.shield);
+      releasePointer?.();
+      releasePointer = undefined;
     };
     const end = (reason: DragEnd) => { releaseOwner(); drag.onEnd?.(reason, last); };
     const show = (point: DragPoint) => {
@@ -216,7 +219,7 @@ export function usePointerDrag<Preview, Reason>() {
     }
     removal.observe(doc.body, removalWatch);
     active.current = holdCancel;
-    if (drag.shield) pointerOwners.set(drag.shield, holdCancel);
+    if (drag.shield) releasePointer = holdPointer(drag.shield);
     disposals.current.add(dispose);
     setStatus(null);
 
@@ -265,6 +268,8 @@ export function usePointerDrag<Preview, Reason>() {
         if (Math.hypot(move.clientX - origin.x, move.clientY - origin.y) < START_DISTANCE) return;
         activate();
       }
+      if (phase !== 'dragging') return;
+      drag.onMove?.(move);
       if (drag.coalesce) schedule();
       else show(move);
       move.preventDefault();
