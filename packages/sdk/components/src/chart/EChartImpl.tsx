@@ -18,7 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, refreshReducedPaint, repaintText } from './chartMotion';
+import { gatePaint, refreshReducedPaint } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -548,7 +548,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const fontGeneration = useChartFontGeneration({ enabled: true });
   useEffect(() => {
     if (!ready.current || !chart.current) return;
-    repaintText(chart.current.instance);
+    chart.current.paint.lateText();
     columnAxis.current?.repaintText();
   }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
