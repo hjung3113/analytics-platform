@@ -1,6 +1,7 @@
 import { heldSelectionProblem, panelOutputRef, parseQuery, type AnalysisSelection, type AnalysisSelectionShape, type AnalysisSelectionUse, type PanelInstance, type PanelInstanceInput, type Text } from '@ap/contracts';
 import { createContext, createElement, use, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { LentPanelOutputsContext, LentPanelPlatformContext, PaneScreenContext, ScreenContext, type AddressTransition } from '../platform/contexts';
+import { useScreenMetadata } from '../platform/subscriptions';
+import { LentPanelOutputsContext, LentPanelPlatformContext, type AddressTransition } from '../platform/contexts';
 import { usePlatform, usePlatformOptional } from '../platform/hooks';
 import type { MenuPlatform } from '../platform/types';
 import { analysisSelectionDependencies, indexChartSelectionChannels, indexInstanceOutputs, menuAnalysisSelections, selectionUses, type LentSelectionWriter } from '../registry/analysis-selections';
@@ -93,7 +94,7 @@ export function useAnalysisSelectionLabels(platform: Pick<MenuPlatform, 'route' 
   return useCallback((key: string) => channels.get(key)?.label, [channels]);
 }
 
-const useWriteScreen = (route: MenuPlatform['route']) => route ? use(PaneScreenContext) ?? use(ScreenContext) : null;
+const useWriteScreen = (route: MenuPlatform['route']) => useScreenMetadata(screen => route ? screen : null);
 
 const readNoGraph = () => undefined;
 

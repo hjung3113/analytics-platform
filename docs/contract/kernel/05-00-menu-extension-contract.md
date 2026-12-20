@@ -57,3 +57,5 @@ live에서 전환한 메뉴는 `query.applyPeriodOnLegacyEntry: true`를 `autoAp
 
 보드 칸은 live 메뉴와 같은 경로로 기본 기간을 곧바로 반영한다. 개인 기본 뷰를 읽거나 편집을 잠그지 않는다. 필수 Scope 검증은 데이터 조회에 계속 적용한다.
 
+
+[화면 상태 구독](05-05-screen-subscriptions.md)에서 전체 스냅샷과 선택 구독의 동작을 설명한다.

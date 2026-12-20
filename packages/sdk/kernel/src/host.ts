@@ -41,3 +41,5 @@ export { useLinkEquipmentSelectionNotice } from './platform/hooks';
 export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice';
 export type { WriteAttemptStore } from './platform/write-attempts';
 export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule, type ScreenModule } from './platform/screen-module';
+
+export { useHostPlatformSelector, useHostPlatformSelectorOptional, useHostPlatformFields, useReadHostPlatform } from './platform/subscriptions';

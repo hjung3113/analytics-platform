@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuView, type SavedView, type SavedViewSupport } from '@ap/contracts';
 import { createPageNavigation } from '../context/pageNavigation';
-import { AppContext, ScreenContext, type ScreenSource } from '../platform/contexts';
+import { AppContext, MainBoundContext, PaneScreenContext, ScreenContext, type ScreenSource } from '../platform/contexts';
+import { mergePlatform } from '../platform/mergePlatform';
+import { PlatformSubscriptionSource } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
 import type { HostPlatform } from '../platform/types';
@@ -79,8 +81,10 @@ export function SavedViewPreview(props: SavedViewPreviewProps) {
 
 function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPreviewProps) {
   const app = useContext(AppContext);
+  const main = useContext(MainBoundContext);
+  const pane = useContext(PaneScreenContext);
   const preferences = useContext(PreferenceContext);
-  if (!app) throw new Error('SavedViewPreview requires PlatformProvider');
+  if (!app || !main) throw new Error('SavedViewPreview requires PlatformProvider');
   const [url, setUrl] = useState(href);
   const latest = useRef(href);
   const [slots] = useState(createViewSlotStore);
@@ -118,6 +122,8 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const source: ScreenSource = { url, navigation, mode: 'main', paneId: null, countsUsage: false, go: refuse, readAddress, commit };
 
   const { screen } = useScreenState(preview, source);
+  const active = pane ?? screen;
+  const snapshot = useMemo(() => mergePlatform(preview.pub, main, active), [preview.pub, main, active]);
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
     slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });
@@ -143,5 +149,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
       {children}
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
-  return <AppContext.Provider value={preview}><ScreenContext.Provider value={screen}>{content}</ScreenContext.Provider></AppContext.Provider>;
+  return <AppContext.Provider value={preview}><ScreenContext.Provider value={screen}>
+    <PlatformSubscriptionSource mode={pane ? 'pane' : 'main'} snapshot={snapshot} screen={active}>{content}</PlatformSubscriptionSource>
+  </ScreenContext.Provider></AppContext.Provider>;
 }

@@ -6,6 +6,7 @@ import { cloneEqual } from '../clone-equal';
 import { jsonEqual } from '../json-equal';
 import { AppContext, LentPanelOutputsContext, LentPanelPlatformContext } from '../platform/contexts';
 import { lentPanelOutputs, lentPanelPlatform } from '../platform/lent-panel-platform';
+import { PlatformSubscriptionSource, ReceivingPlatformSubscriptions } from '../platform/subscriptions';
 import { useHostPlatform } from '../platform/platform';
 import { useQueryContext } from '../query/condition-preset';
 import { LentPanelQueryContext } from '../query/lent-panel-context';
@@ -151,7 +152,7 @@ function LentPanelActions() {
   const actions = useContext(LentPanelActionsContext);
   return <LentPanelPlatformContext.Provider value={null}>
     <LentPanelOutputsContext.Provider value={null}>
-      <LentPanelQueryContext.Provider value={null}>{actions}</LentPanelQueryContext.Provider>
+      <LentPanelQueryContext.Provider value={null}><ReceivingPlatformSubscriptions>{actions}</ReceivingPlatformSubscriptions></LentPanelQueryContext.Provider>
     </LentPanelOutputsContext.Provider>
   </LentPanelPlatformContext.Provider>;
 }
@@ -196,11 +197,13 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
   return <LentPanelActionsContext.Provider value={actions}>
     <LentPanelQueryContext.Provider value={query}>
       <LentPanelPlatformContext.Provider value={platform}>
+        <PlatformSubscriptionSource mode="lent" snapshot={platform}>
         <LentPanelOutputsContext.Provider value={outputs}>
           <Suspense fallback={null}>
             <Component inputs={inputs} actions={actions == null ? actions : headerActions} {...(outputKeys && { outputs: outputKeys })} />
           </Suspense>
         </LentPanelOutputsContext.Provider>
+        </PlatformSubscriptionSource>
       </LentPanelPlatformContext.Provider>
     </LentPanelQueryContext.Provider>
   </LentPanelActionsContext.Provider>;

@@ -1,3 +1,5 @@
+import { mergePlatform } from './mergePlatform';
+import { PlatformSubscriptionSource } from './subscriptions';
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
@@ -206,11 +208,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const mainBound = useMemo<MainBound>(() => ({ visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref }), [visibleMenus, sidebarSpace, spaceResume, spaceEntry, switchSpace, recentHref]);
   // A cold short address is a share screen until the live open replaces it with its logical address.
   const traversal = pendingAddress === null && arrival.traversal?.owner === traversalOwner ? arrival.traversal : null;
-  return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}>
+  const snapshot = useMemo(() => mergePlatform(app.pub, mainBound, screen), [app.pub, mainBound, screen]);
+  return <MainBoundContext.Provider value={mainBound}><ScreenContext.Provider value={screen}><PlatformSubscriptionSource mode="main" snapshot={snapshot} screen={screen}>
     <ShareArrivalContext.Provider value={shareArrival}>
       <SavedViewTraversalContext.Provider value={traversal}>
         <MyMenuPickContext.Provider value={myMenus}><ScreenSavedViews entry={entry} entryKey={entryKey} materialize={materializeDefault}>{children}</ScreenSavedViews></MyMenuPickContext.Provider>
       </SavedViewTraversalContext.Provider>
     </ShareArrivalContext.Provider>
-  </ScreenContext.Provider></MainBoundContext.Provider>;
+  </PlatformSubscriptionSource></ScreenContext.Provider></MainBoundContext.Provider>;
 });
