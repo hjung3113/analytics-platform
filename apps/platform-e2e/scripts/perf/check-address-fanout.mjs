@@ -9,25 +9,20 @@ import { serveStatic } from './serve.mjs';
 const guards = [
   { id: 'manage.drawer.open', maxRenders: 10 },
   { id: 'table.page.next', maxRenders: 10 },
-  { id: 'analysis.condition.granularity', maxRenders: 80, draft: true },
+  { id: 'analysis.condition.granularity', maxRenders: 80, draftChange: ['granularity', 'week'] },
 ];
 
 function installAddressProbe() {
   let previous = new WeakSet();
   let first = null;
-  let armed = false;
-  let draft = false;
-  let before;
+  let before = null;
+  let draftChange = null;
   const address = () => location.href + JSON.stringify(history.state);
   window.__addressFanout = {
-    arm(isDraft) {
+    arm(nextDraftChange) {
       before = address();
-      draft = isDraft;
+      draftChange = nextDraftChange;
       first = null;
-      if (!draft) armed = true;
-      else document.addEventListener('click', event => {
-        if (event.target.closest('button')?.textContent.trim() === '주') armed = true;
-      }, { capture: true, once: true });
     },
     first: () => first,
   };
@@ -37,8 +32,8 @@ function installAddressProbe() {
     onCommitFiberUnmount() {},
     onCommitFiberRoot(_renderer, root) {
       const next = new WeakSet();
-      const recording = armed && first === null;
-      let screenRendered = false;
+      const recording = before !== null && first === null;
+      let draftChanged = false;
       let renders = 0;
       const settled = new Set();
       function visit(start, owner) {
@@ -49,7 +44,10 @@ function installAddressProbe() {
           const component = [0, 1, 11, 15, 16].includes(fiber.tag);
           if (recording && component && !previous.has(fiber) && (fiber.flags & 1)) {
             renders++;
-            if (name === 'MainScreenProvider') screenRendered = true;
+            if (draftChange && name === 'PlatformSubscriptionSource' && fiber.memoizedProps.mode === 'main') {
+              const page = fiber.memoizedProps.snapshot.queryDraft.draft.page;
+              draftChanged = page.some(([key, value]) => key === draftChange[0] && value === draftChange[1]);
+            }
             if (subtree) settled.add(subtree);
           }
           visit(fiber.child, subtree);
@@ -58,7 +56,7 @@ function installAddressProbe() {
       visit(root.current);
       previous = next;
       // Draft conditions update the main screen owner without writing browser history.
-      if (recording && (draft ? screenRendered : address() !== before)) {
+      if (recording && (draftChange ? draftChanged : address() !== before)) {
         first = { renders, settled: Array.from(settled) };
       }
     },
@@ -70,7 +68,7 @@ const site = await serveStatic(resolve(process.argv[2]));
 let browser;
 try {
   browser = await chromium.launch();
-  for (const { id, maxRenders, draft = false } of guards) {
+  for (const { id, maxRenders, draftChange = null } of guards) {
     const action = actions.find(action => action.id === id);
     assert(action, `Missing inventory action ${id}`);
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
@@ -85,10 +83,10 @@ try {
       await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
       await action.setup?.(page, action);
-      await page.evaluate(draft => window.__addressFanout.arm(draft), draft);
+      await page.evaluate(change => window.__addressFanout.arm(change), draftChange);
       await action.input(page, action);
       await page.waitForFunction(() => window.__addressFanout.first() !== null, undefined, { timeout: 12_000 });
-      if (draft) {
+      if (draftChange) {
         await page.getByRole('button', { name: '주', exact: true, pressed: true }).waitFor();
       }
       const { renders, settled } = await page.evaluate(() => window.__addressFanout.first());
