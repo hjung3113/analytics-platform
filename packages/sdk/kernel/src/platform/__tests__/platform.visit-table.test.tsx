@@ -1,0 +1,1075 @@
+import { act, cleanup, render } from '@testing-library/react';
+import { House } from 'lucide-react';
+import { Activity, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { groupId, spaceId, type MenuView, type PlatformAdapter, type Session } from '@ap/contracts';
+import { useDrill } from '../../context/drill';
+import { I18nProvider } from '../../i18n';
+import { LentPanel, registerLentPanel, type LentPanelProps } from '../../registry/LentPanel';
+import { createRegistry } from '../../registry/registry';
+import { SavedViewPreview } from '../../saved-view/SavedViewPreview';
+import { noContext, testAdapter, testMenu, testSavedView, testScreen, testSession, testSpace } from '../../testing';
+import { LentPanelOutputsContext, type LentPanelOutputs } from '../contexts';
+import { PaneScreenProvider, PlatformProvider, useHostPlatform, type HostPlatform, type PaneScreen } from '../platform';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const BASE_FILE = resolve(__dirname, 'visit-table.base.json');
+const RECORD_TARGET = process.env.RECORD_VISIT_BASE;
+const RECORDING = Boolean(RECORD_TARGET);
+const BASE_SHA = 'a0ad0597d16a0b7e4a887b5c946e718472376c13';
+
+type BaseOutcome = Record<string, unknown>;
+type BaseRecording = { baseSha: string; kernel: Record<string, BaseOutcome>; shell?: Record<string, BaseOutcome> };
+
+const recorded: Record<string, BaseOutcome> = {};
+const loadedBase: BaseRecording | null = (() => {
+  if (RECORDING) return null;
+  try {
+    return JSON.parse(readFileSync(BASE_FILE, 'utf8')) as BaseRecording;
+  } catch {
+    return null;
+  }
+})();
+
+function checkOrRecordBase(key: string, actual: BaseOutcome) {
+  if (RECORDING) {
+    recorded[key] = actual;
+    return;
+  }
+  if (!loadedBase) {
+    throw new Error(`Missing ${BASE_FILE}; record origin/main outcomes first`);
+  }
+  expect(loadedBase.kernel[key], `Missing base recording for ${key}`).toBeDefined();
+  expect(actual).toEqual(loadedBase.kernel[key]);
+}
+
+afterAll(() => {
+  if (!RECORDING || !RECORD_TARGET) return;
+  let existing: BaseRecording = { baseSha: BASE_SHA, kernel: {} };
+  try {
+    existing = JSON.parse(readFileSync(RECORD_TARGET, 'utf8')) as BaseRecording;
+  } catch {
+    // new file
+  }
+  writeFileSync(RECORD_TARGET, JSON.stringify({ ...existing, baseSha: BASE_SHA, kernel: recorded }, null, 2) + '\n', 'utf8');
+});
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
+
+const mars = testSpace({ id: spaceId('mars'), homeMenuId: 'menu-a' });
+const beta = testSpace({ id: spaceId('beta'), homeMenuId: 'menu-c' });
+const gamma = testSpace({ id: spaceId('gamma'), homeMenuId: 'menu-d' });
+const gA = groupId('group-a');
+const gB = groupId('group-b');
+const gC = groupId('group-c');
+const label = { ko: 'Synthetic', en: 'Synthetic' };
+
+const LENT_SOURCE = 'visit-lent-source/summary';
+const boardFeatures = { export: false, savedView: false, annotate: false, compare: false, board: true };
+
+const registry = createRegistry({
+  spaces: [mars, beta, gamma],
+  groups: [
+    { id: gA, label, icon: House, space: mars.id },
+    { id: gB, label, icon: House, space: beta.id },
+    { id: gC, label, icon: House, space: gamma.id },
+  ],
+  menus: [
+    testMenu({
+      id: 'menu-a', group: gA, path: '/menu-a', primary: true, permission: 'platform:view',
+      requiresScope: true, query: { mode: 'live' }, features: boardFeatures,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      pageKeys: ['page', 'filter', 'step', 'basis', 'out'],
+      repeatedPageKeys: ['filter'],
+      contextResetKeys: ['step', 'basis', 'out'],
+      drill: {
+        levels: [{ key: 'step', label, basisKey: 'basis', bases: [{ id: 'raw', label: 'Raw' }] }],
+        isBasisAvailable: () => false,
+      },
+      analysisSelectionInbound: [{ key: 'out', dimension: 'synthetic', shape: 'range', label }],
+      lentPanels: [{ source: LENT_SOURCE, context: {}, page: { page: { kind: 'value', key: 'synthetic' } }, outputs: { out: { kind: 'page', key: 'out' } } }],
+    }),
+    testMenu({
+      id: 'menu-b', group: gA, path: '/menu-b', primary: false, permission: 'platform:view',
+      requiresScope: true, query: { mode: 'live' }, features: boardFeatures,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      pageKeys: ['page', 'filter'],
+      repeatedPageKeys: ['filter'],
+    }),
+    testMenu({
+      id: 'menu-c', group: gB, path: '/menu-c', primary: true, permission: 'platform:view',
+      requiresScope: true, query: { mode: 'live' }, features: boardFeatures,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      pageKeys: ['page'],
+    }),
+    testMenu({
+      id: 'menu-d', group: gC, path: '/menu-d', primary: true, permission: 'platform:view',
+      requiresScope: true, query: { mode: 'live' }, features: boardFeatures,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      pageKeys: ['page'],
+    }),
+    testMenu({
+      id: 'visit-lent-source', group: gA, path: '/visit-lent-source', primary: false, permission: 'platform:view',
+      pageKeys: ['page', 'out'], contextResetKeys: ['out'], context: noContext,
+      panels: [{
+        id: 'summary', title: label, queryInputs: { page: [{ key: 'page', required: true }] },
+        displayInputs: {}, outputs: [{ key: 'out', action: 'pick', selection: { shape: 'range', dimension: 'synthetic' } }], grain: 'dailyStat', endpoints: [],
+      }],
+    }),
+  ],
+});
+
+const sessionA = testSession(['platform:view'], {
+  user: { id: 'u1' },
+  scopes: [
+    { id: 'scope-a', label: 'Scope A', grantedRooms: 1, totalRooms: 1 },
+    { id: 'scope-b', label: 'Scope B', grantedRooms: 1, totalRooms: 1 },
+  ],
+});
+const sessionB = testSession(['platform:view'], {
+  user: { id: 'u1' },
+  scopes: [
+    { id: 'scope-a', label: 'Scope A', grantedRooms: 1, totalRooms: 1 },
+    { id: 'scope-b', label: 'Scope B', grantedRooms: 1, totalRooms: 1 },
+  ],
+});
+
+const PERIOD = 'from=2026-01-01T00:00:00&to=2026-01-02T00:00:00';
+const START = `/mars/menu-a?v=1&scopeId=scope-a&${PERIOD}&page=1`;
+const START_NO_PREFIX = `/menu-a?v=1&scopeId=scope-a&page=1`;
+const MENU_B = `/mars/menu-b?v=1&scopeId=scope-a&${PERIOD}`;
+const MENU_TARGET = `/mars/menu-c?v=1&scopeId=scope-a&${PERIOD}`;
+const PANE_START: PaneScreen = { menuId: 'menu-a', params: {}, query: `?v=1&scopeId=scope-a&${PERIOD}&page=1` };
+const PANE_B: PaneScreen = { menuId: 'menu-b', params: {}, query: `?v=1&scopeId=scope-a&${PERIOD}` };
+const PANE_SCOPE_B: PaneScreen = { menuId: 'menu-a', params: {}, query: `?v=1&scopeId=scope-b&${PERIOD}&page=1` };
+const PANE_PAGE_2: PaneScreen = { menuId: 'menu-a', params: {}, query: `?v=1&scopeId=scope-a&${PERIOD}&page=2` };
+
+const currentUrl = () => window.location.pathname + window.location.search;
+const paneUrlOf = (p: PaneScreen) => `/${p.menuId}${p.query}`;
+
+function makeAdapter(initialSession: Session = sessionA, onValidate?: (scopeId: string) => void) {
+  let current = initialSession;
+  const listeners = new Set<() => void>();
+  const adapter: PlatformAdapter = testAdapter({
+    session: () => current,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async validateScope(scopeId) {
+      onValidate?.(scopeId);
+      return { status: 'valid', grantedRooms: [] };
+    },
+  });
+  return {
+    adapter,
+    bump(next: Session = testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function makeErrorAdapter(onValidate: (scopeId: string) => void) {
+  let current = sessionA;
+  const listeners = new Set<() => void>();
+  const adapter: PlatformAdapter = testAdapter({
+    session: () => current,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async validateScope(scopeId) {
+      onValidate(scopeId);
+      throw new Error('synthetic scope validation error');
+    },
+  });
+  return {
+    adapter,
+    bump(next: Session = sessionB) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+type Column = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j';
+type MainWriter = 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'switchSpace';
+type DraftWriter = 'setDraftPage' | 'setDraftGlobal';
+type PaneWriter = 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded';
+
+function invokeMainWriter(host: Pick<HostPlatform, MainWriter>, writer: MainWriter): boolean | void {
+  switch (writer) {
+    case 'navigate': return host.navigate(MENU_TARGET);
+    case 'setPage': host.setPage({ page: '9' }); return;
+    case 'setGlobal': host.setGlobal({ roomNames: ['PHOTO'] }); return;
+    case 'resetContext': host.resetContext(); return;
+    case 'setDetailExpanded': host.setDetailExpanded(true); return;
+    case 'switchSpace': host.switchSpace(beta.id); return;
+  }
+}
+
+function invokeDraftWriter(draft: Pick<HostPlatform['queryDraft'], DraftWriter>, writer: DraftWriter) {
+  switch (writer) {
+    case 'setDraftPage': draft.setDraftPage({ page: '9' }); return;
+    case 'setDraftGlobal': draft.setDraftGlobal({ roomNames: ['PHOTO'] }); return;
+  }
+}
+
+function invokePaneWriter(host: Pick<HostPlatform, PaneWriter>, writer: PaneWriter): boolean | void {
+  switch (writer) {
+    case 'navigate': return host.navigate('/mars/menu-d?v=1&scopeId=scope-a');
+    case 'setPage': host.setPage({ page: '9' }); return;
+    case 'setGlobal': host.setGlobal({ roomNames: ['PHOTO'] }); return;
+    case 'resetContext': host.resetContext(); return;
+    case 'setDetailExpanded': host.setDetailExpanded(true); return;
+  }
+}
+
+function popTo(url: string) {
+  window.history.replaceState(null, '', url);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+const ALL_COLS: Column[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
+const PANE_COLS: Column[] = ['a', 'b', 'c', 'd', 'e', 'f', 'h', 'i', 'j'];
+
+function mountMain(initialUrl = START, firstAdapter?: PlatformAdapter) {
+  window.history.replaceState(null, '', initialUrl);
+  const owned = firstAdapter ? { adapter: firstAdapter, bump: () => {} } : makeAdapter();
+  let host!: HostPlatform;
+  let drill!: ReturnType<typeof useDrill>;
+  function Probe() {
+    host = useHostPlatform();
+    drill = useDrill();
+    return null;
+  }
+  const tree = (adapter: PlatformAdapter) => (
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider>
+    </I18nProvider>
+  );
+  const ui = render(tree(owned.adapter));
+  return {
+    ui,
+    owned,
+    getHost: () => host,
+    getDrill: () => drill,
+    replaceAdapter: (next: PlatformAdapter) => ui.rerender(tree(next)),
+  };
+}
+
+async function performMainMove(ctx: ReturnType<typeof mountMain>, col: Column, retained: Pick<HostPlatform, 'navigate' | 'setGlobal'>, runBeforeCommit?: () => void) {
+  switch (col) {
+    case 'a':
+      act(() => {
+        retained.navigate(MENU_B);
+        runBeforeCommit?.();
+      });
+      return;
+    case 'b':
+      act(() => {
+        retained.setGlobal({ scopeId: 'scope-b' });
+        runBeforeCommit?.();
+      });
+      return;
+    case 'c':
+      act(() => { retained.navigate(MENU_B); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'd': {
+      const next = makeAdapter(sessionB).adapter;
+      ctx.replaceAdapter(next);
+      act(() => { runBeforeCommit?.(); });
+      return;
+    }
+    case 'e':
+      act(() => { ctx.owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'f':
+      act(() => { retained.navigate(MENU_B); });
+      act(() => { ctx.getHost().navigate(START); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'g':
+      act(() => { popTo(MENU_B); });
+      act(() => { popTo(START); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'h':
+      act(() => { retained.setGlobal({ scopeId: 'scope-b' }); });
+      act(() => { ctx.getHost().setGlobal({ scopeId: 'scope-a' }); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'i':
+      act(() => { ctx.getHost().setPage({ page: '2' }); });
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+    case 'j':
+      // Capture started at START_NO_PREFIX; wait for canonicalization redirect + default period materialization.
+      await act(async () => {
+        await flushMicrotasks();
+        runBeforeCommit?.();
+      });
+      return;
+  }
+}
+
+describe('visit table — main writers', () => {
+  const writers: MainWriter[] = ['navigate', 'setPage', 'setGlobal', 'resetContext', 'setDetailExpanded', 'switchSpace'];
+  const cases = writers.flatMap(writer => ALL_COLS.map(col => ({ writer, col })));
+
+  it.each(cases)('main/$writer/$col', async ({ writer, col }) => {
+    const startUrl = col === 'j' ? START_NO_PREFIX : START;
+    const ctx = mountMain(startUrl);
+    await act(async () => { await flushMicrotasks(); });
+    const captured = ctx.getHost();
+    const retained = {
+      navigate: captured.navigate,
+      setPage: captured.setPage,
+      setGlobal: captured.setGlobal,
+      resetContext: captured.resetContext,
+      setDetailExpanded: captured.setDetailExpanded,
+      switchSpace: captured.switchSpace,
+    };
+    const urlBeforeCall = col === 'd' || col === 'e' ? currentUrl() : '';
+    let result: boolean | void = undefined;
+    await performMainMove(ctx, col, retained, () => {
+      result = invokeMainWriter(retained, writer);
+    });
+    const actual: BaseOutcome = {
+      url: currentUrl(),
+      ...(writer === 'navigate' ? { moved: result } : {}),
+    };
+    if (col === 'd' || col === 'e') {
+      if (!RECORDING) {
+        expect(currentUrl()).toBe(urlBeforeCall);
+        if (writer === 'navigate') expect(result).toBe(false);
+      }
+    } else {
+      checkOrRecordBase(`main/${writer}/${col}`, actual);
+    }
+  });
+});
+
+describe('visit table — draft live setters', () => {
+  const writers: DraftWriter[] = ['setDraftPage', 'setDraftGlobal'];
+  const cases = writers.flatMap(writer => ALL_COLS.map(col => ({ writer, col })));
+
+  it.each(cases)('draft/$writer/$col', async ({ writer, col }) => {
+    const startUrl = col === 'j' ? START_NO_PREFIX : START;
+    const ctx = mountMain(startUrl);
+    await act(async () => { await flushMicrotasks(); });
+    const captured = ctx.getHost();
+    const retainedNav = { navigate: captured.navigate, setGlobal: captured.setGlobal };
+    const retainedDraft = {
+      setDraftPage: captured.queryDraft.setDraftPage,
+      setDraftGlobal: captured.queryDraft.setDraftGlobal,
+    };
+    const urlBeforeCall = col === 'd' || col === 'e' ? currentUrl() : '';
+    await performMainMove(ctx, col, retainedNav, () => {
+      invokeDraftWriter(retainedDraft, writer);
+    });
+    if (col === 'd' || col === 'e') {
+      if (!RECORDING) expect(currentUrl()).toBe(urlBeforeCall);
+    } else {
+      checkOrRecordBase(`draft/${writer}/${col}`, { url: currentUrl() });
+    }
+  });
+});
+
+function mountPane(initialMain = START, initialPane: PaneScreen = PANE_START, firstAdapter?: PlatformAdapter) {
+  window.history.replaceState(null, '', initialMain);
+  const owned = firstAdapter ? { adapter: firstAdapter, bump: () => {} } : makeAdapter();
+  let mainHost!: HostPlatform;
+  let paneHost!: HostPlatform;
+  let setPaneExternal!: (next: PaneScreen) => void;
+  const leaves: string[] = [];
+  function MainProbe() {
+    mainHost = useHostPlatform();
+    return null;
+  }
+  function PaneProbe() {
+    paneHost = useHostPlatform();
+    return null;
+  }
+  function PaneHolder() {
+    const [pane, setPane] = useState<PaneScreen>(initialPane);
+    useLayoutEffect(() => { setPaneExternal = setPane; }, []);
+    return (
+      <PaneScreenProvider paneId="pane-1" screen={pane} onChange={next => setPane(next)} onLeave={href => leaves.push(href)}>
+        <PaneProbe />
+      </PaneScreenProvider>
+    );
+  }
+  const tree = (adapter: PlatformAdapter) => (
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry}>
+        <MainProbe />
+        <PaneHolder />
+      </PlatformProvider>
+    </I18nProvider>
+  );
+  const ui = render(tree(owned.adapter));
+  return {
+    ui,
+    owned,
+    leaves,
+    getMain: () => mainHost,
+    getPane: () => paneHost,
+    setPane: (next: PaneScreen) => setPaneExternal(next),
+    replaceAdapter: (next: PlatformAdapter) => ui.rerender(tree(next)),
+  };
+}
+
+describe('visit table — five pane writers (pane moves)', () => {
+  const writers: PaneWriter[] = ['navigate', 'setPage', 'setGlobal', 'resetContext', 'setDetailExpanded'];
+  const cases = writers.flatMap(writer => PANE_COLS.map(col => ({ writer, col })));
+
+  it.each(cases)('pane/$writer/$col', async ({ writer, col }) => {
+    const initialPane: PaneScreen = col === 'j' ? { menuId: 'menu-a', params: {}, query: '?v=1&scopeId=scope-a&page=1' } : PANE_START;
+    const ctx = mountPane(START, initialPane);
+    await act(async () => { await flushMicrotasks(); });
+    const captured = ctx.getPane();
+    const retained = {
+      navigate: captured.navigate,
+      setPage: captured.setPage,
+      setGlobal: captured.setGlobal,
+      resetContext: captured.resetContext,
+      setDetailExpanded: captured.setDetailExpanded,
+    };
+    const paneBefore = paneUrlOf({ menuId: ctx.getPane().route?.menu.id ?? '', params: {}, query: ctx.getPane().url.includes('?') ? ctx.getPane().url.slice(ctx.getPane().url.indexOf('?')) : '' });
+    const leavesBefore = ctx.leaves.length;
+    let result: boolean | void = undefined;
+    const run = () => { result = invokePaneWriter(retained, writer); };
+    switch (col) {
+      case 'a':
+        act(() => {
+          retained.navigate(`/mars/menu-b?v=1&scopeId=scope-a&${PERIOD}`);
+          run();
+        });
+        break;
+      case 'b':
+        act(() => {
+          retained.setGlobal({ scopeId: 'scope-b' });
+          run();
+        });
+        break;
+      case 'c':
+        act(() => { ctx.setPane(PANE_B); });
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+      case 'd':
+        ctx.replaceAdapter(makeAdapter(sessionB).adapter);
+        act(run);
+        break;
+      case 'e':
+        act(() => { ctx.owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+      case 'f':
+        act(() => { ctx.setPane(PANE_B); });
+        act(() => { ctx.setPane(PANE_START); });
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+      case 'h':
+        act(() => { ctx.setPane(PANE_SCOPE_B); });
+        act(() => { ctx.setPane(PANE_START); });
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+      case 'i':
+        act(() => { ctx.setPane(PANE_PAGE_2); });
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+      case 'j':
+        await act(async () => { await flushMicrotasks(); run(); });
+        break;
+    }
+    const paneNow = ctx.getPane().url;
+    if (col === 'd' || col === 'e') {
+      if (!RECORDING) {
+        expect(paneNow).toBe(`/mars${paneBefore}`);
+        expect(ctx.leaves.length).toBe(leavesBefore);
+        if (writer === 'navigate') expect(result).toBe(false);
+      }
+    } else {
+      const actual: BaseOutcome = {
+        mainUrl: currentUrl(),
+        paneUrl: paneNow,
+        leaves: ctx.leaves.slice(leavesBefore),
+        ...(writer === 'navigate' ? { moved: result } : {}),
+      };
+      checkOrRecordBase(`pane/${writer}/${col}`, actual);
+    }
+  });
+});
+
+describe('visit table — pane switchSpace (main moves)', () => {
+  const targets = [
+    { name: 'origin-mars', target: mars.id },
+    { name: 'third-gamma', target: gamma.id },
+  ] as const;
+  const cases = targets.flatMap(({ name, target }) => ALL_COLS.map(col => ({ name, target, col })));
+
+  it.each(cases)('pane-switchSpace/$name/$col', async ({ name, target, col }) => {
+    const startUrl = col === 'j' ? START_NO_PREFIX : START;
+    const ctx = mountPane(startUrl, PANE_START);
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSwitch = ctx.getPane().switchSpace;
+    const retainedMain = { navigate: ctx.getMain().navigate, setGlobal: ctx.getMain().setGlobal };
+    const urlBeforeCall = col === 'd' || col === 'e' ? currentUrl() : '';
+    const moveAndCall = async () => {
+      switch (col) {
+        case 'a': act(() => { retainedMain.navigate(MENU_B); retainedSwitch(target); }); return;
+        case 'b': act(() => { retainedMain.setGlobal({ scopeId: 'scope-b' }); retainedSwitch(target); }); return;
+        case 'c': act(() => { retainedMain.navigate(MENU_B); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'd': ctx.replaceAdapter(makeAdapter(sessionB).adapter); act(() => { retainedSwitch(target); }); return;
+        case 'e': act(() => { ctx.owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'f': act(() => { retainedMain.navigate(MENU_B); }); act(() => { ctx.getMain().navigate(START); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'g': act(() => { popTo(MENU_B); }); act(() => { popTo(START); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'h': act(() => { retainedMain.setGlobal({ scopeId: 'scope-b' }); }); act(() => { ctx.getMain().setGlobal({ scopeId: 'scope-a' }); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'i': act(() => { ctx.getMain().setPage({ page: '2' }); }); await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+        case 'j': await act(async () => { await flushMicrotasks(); retainedSwitch(target); }); return;
+      }
+    };
+    await moveAndCall();
+    if (col === 'd' || col === 'e') {
+      if (!RECORDING) expect(currentUrl()).toBe(urlBeforeCall);
+    } else {
+      checkOrRecordBase(`pane-switchSpace/${name}/${col}`, { url: currentUrl() });
+    }
+  });
+
+  it('round 2 Major 1: pane switchSpace captured on Mars after main moves to Beta', async () => {
+    const ctx = mountPane(START, PANE_START);
+    await act(async () => { await flushMicrotasks(); });
+    const retainedMars = ctx.getPane().switchSpace;
+    act(() => { ctx.getMain().navigate(MENU_TARGET); });
+    const onBeta = currentUrl();
+    await act(async () => {
+      await flushMicrotasks();
+      retainedMars(mars.id);
+    });
+    expect(currentUrl()).toBe(onBeta);
+
+    await act(async () => {
+      await flushMicrotasks();
+      retainedMars(gamma.id);
+    });
+    expect(currentUrl()).toContain('/gamma/menu-d');
+    expect(currentUrl()).toContain('scopeId=scope-a');
+  });
+});
+
+describe('visit table — preview switchSpace and lent output setPage', () => {
+  const previewView = testSavedView({ id: 'pv-1', name: 'PV', kind: 'menu-view', menuId: 'menu-a', menuSchemaVersion: 1, context: {}, page: [], chartOptions: {}, layout: null }) as MenuView;
+
+  it.each(['c', 'd', 'g'] as const)('preview-switchSpace/%s', async col => {
+    window.history.replaceState(null, '', START);
+    const owned = makeAdapter();
+    let mainHost!: HostPlatform;
+    let previewHost!: HostPlatform;
+    function MainProbe() { mainHost = useHostPlatform(); return null; }
+    function PreviewProbe() { previewHost = useHostPlatform(); return null; }
+    const tree = (adapter: PlatformAdapter) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <MainProbe />
+          <SavedViewPreview view={previewView} href={START}><PreviewProbe /></SavedViewPreview>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(owned.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSwitch = previewHost.switchSpace;
+    if (col === 'c') {
+      act(() => { mainHost.navigate(MENU_B); });
+      await act(async () => { await flushMicrotasks(); retainedSwitch(gamma.id); });
+      checkOrRecordBase(`preview-switchSpace/${col}`, { url: currentUrl() });
+    } else if (col === 'g') {
+      act(() => { popTo(MENU_B); });
+      act(() => { popTo(START); });
+      await act(async () => { await flushMicrotasks(); retainedSwitch(gamma.id); });
+      checkOrRecordBase(`preview-switchSpace/${col}`, { url: currentUrl() });
+    } else {
+      ui.rerender(tree(makeAdapter(sessionB).adapter));
+      const before = currentUrl();
+      act(() => { retainedSwitch(gamma.id); });
+      if (!RECORDING) expect(currentUrl()).toBe(before);
+    }
+  });
+
+  it.each(['c', 'd', 'g'] as const)('lent-output-setPage/%s', async col => {
+    let capturedOutputs: LentPanelOutputs | null = null;
+    function LentBody(_props: LentPanelProps) {
+      const outputs = useContext(LentPanelOutputsContext);
+      useLayoutEffect(() => { capturedOutputs = outputs; }, [outputs]);
+      return null;
+    }
+    registerLentPanel(LENT_SOURCE, LentBody);
+    window.history.replaceState(null, '', START);
+    const owned = makeAdapter();
+    let mainHost!: HostPlatform;
+    function MainProbe() {
+      mainHost = useHostPlatform();
+      return <LentPanel source={LENT_SOURCE} values={{ synthetic: 'v1' }} />;
+    }
+    const tree = (adapter: PlatformAdapter) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}><MainProbe /></PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(owned.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSetPage = capturedOutputs!.receiver.setPage;
+    if (col === 'c') {
+      act(() => { mainHost.navigate(MENU_B); });
+      await act(async () => { await flushMicrotasks(); retainedSetPage({ out: 'from-lent' }); });
+      checkOrRecordBase(`lent-output-setPage/${col}`, { url: currentUrl() });
+    } else if (col === 'g') {
+      act(() => { popTo(MENU_B); });
+      act(() => { popTo(START); });
+      await act(async () => { await flushMicrotasks(); retainedSetPage({ out: 'from-lent' }); });
+      checkOrRecordBase(`lent-output-setPage/${col}`, { url: currentUrl() });
+    } else {
+      ui.rerender(tree(makeAdapter(sessionB).adapter));
+      const before = currentUrl();
+      act(() => { retainedSetPage({ out: 'from-lent' }); });
+      if (!RECORDING) expect(currentUrl()).toBe(before);
+    }
+  });
+});
+
+describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
+  it.each(ALL_COLS)('retryScope/main/%s', async col => {
+    const calls: string[] = [];
+    const owned = makeErrorAdapter(scopeId => calls.push(scopeId));
+    const ctx = mountMain(col === 'j' ? START_NO_PREFIX : START, owned.adapter);
+    await act(async () => { await flushMicrotasks(); });
+    const captured = ctx.getHost();
+    const retainedRetry = captured.retryScope;
+    const retainedNav = { navigate: captured.navigate, setGlobal: captured.setGlobal };
+    let countBefore = 0;
+    let verdictBefore = '';
+    const snapBefore = () => {
+      countBefore = calls.length;
+      verdictBefore = ctx.getHost().scope.status;
+    };
+    switch (col) {
+      case 'a':
+        act(() => {
+          retainedNav.navigate(MENU_B);
+          snapBefore();
+          retainedRetry();
+        });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        return;
+      case 'b':
+        act(() => {
+          retainedNav.setGlobal({ scopeId: 'scope-b' });
+          snapBefore();
+          retainedRetry();
+        });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore + 1); // only scope-b's own initial check, not a retry
+        return;
+      case 'c':
+        act(() => { retainedNav.navigate(MENU_B); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      case 'd': {
+        const nextOwned = makeErrorAdapter(scopeId => calls.push(scopeId));
+        ctx.replaceAdapter(nextOwned.adapter);
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      }
+      case 'e':
+        act(() => { owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      case 'f':
+        act(() => { retainedNav.navigate(MENU_B); });
+        act(() => { ctx.getHost().navigate(START); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      case 'g':
+        act(() => { popTo(MENU_B); });
+        act(() => { popTo(START); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      case 'h':
+        act(() => { retainedNav.setGlobal({ scopeId: 'scope-b' }); });
+        act(() => { ctx.getHost().setGlobal({ scopeId: 'scope-a' }); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        return;
+      case 'i':
+        act(() => { ctx.getHost().setPage({ page: '2' }); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore + 1);
+        return;
+      case 'j':
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore + 1);
+        return;
+    }
+  });
+
+  it.each(PANE_COLS)('retryScope/pane/%s', async col => {
+    const calls: string[] = [];
+    const owned = makeErrorAdapter(scopeId => calls.push(scopeId));
+    const initialPane: PaneScreen = col === 'j' ? { menuId: 'menu-a', params: {}, query: '?v=1&scopeId=scope-a&page=1' } : PANE_START;
+    const ctx = mountPane(`/mars/menu-a?v=1&${PERIOD}&page=1`, initialPane, owned.adapter);
+    await act(async () => { await flushMicrotasks(); });
+    const captured = ctx.getPane();
+    const retainedRetry = captured.retryScope;
+    let countBefore = 0;
+    let verdictBefore = '';
+    const snapBefore = () => {
+      countBefore = calls.length;
+      verdictBefore = ctx.getPane().scope.status;
+    };
+    switch (col) {
+      case 'a':
+        act(() => {
+          snapBefore();
+          ctx.setPane(PANE_B);
+          retainedRetry();
+        });
+        await act(async () => { await flushMicrotasks(); });
+        // Controlled pane has not rendered PANE_B yet (§1.4 asymmetry): the retry ran against the still-rendered visit.
+        expect(calls.length).toBe(countBefore + 1);
+        return;
+      case 'b':
+        act(() => {
+          snapBefore();
+          ctx.setPane(PANE_SCOPE_B);
+          retainedRetry();
+        });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.slice(countBefore)).toEqual(['scope-b']);
+        return;
+      case 'c':
+        act(() => { ctx.setPane(PANE_B); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getPane().scope.status).toBe(verdictBefore);
+        return;
+      case 'd': {
+        const nextOwned = makeErrorAdapter(scopeId => calls.push(scopeId));
+        ctx.replaceAdapter(nextOwned.adapter);
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getPane().scope.status).toBe(verdictBefore);
+        return;
+      }
+      case 'e':
+        act(() => { owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getPane().scope.status).toBe(verdictBefore);
+        return;
+      case 'f':
+        act(() => { ctx.setPane(PANE_B); });
+        act(() => { ctx.setPane(PANE_START); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getPane().scope.status).toBe(verdictBefore);
+        return;
+      case 'h':
+        act(() => { ctx.setPane(PANE_SCOPE_B); });
+        act(() => { ctx.setPane(PANE_START); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore);
+        expect(ctx.getPane().scope.status).toBe(verdictBefore);
+        return;
+      case 'i':
+        act(() => { ctx.setPane(PANE_PAGE_2); });
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore + 1);
+        return;
+      case 'j':
+        await act(async () => { await flushMicrotasks(); });
+        snapBefore();
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(countBefore + 1);
+        return;
+    }
+  });
+});
+
+describe('visit table — stored refused-basis notice', () => {
+  const NOTICE_COLS: Column[] = ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
+
+  it.each(NOTICE_COLS)('basis-notice/%s', async col => {
+    const startUrl = col === 'j' ? START_NO_PREFIX : START;
+    const ctx = mountMain(startUrl);
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { ctx.getHost().setPage({ step: 'a', basis: 'raw' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(ctx.getDrill().rejectedBasis).toEqual({ levelKey: 'step', addressKept: true });
+
+    const retainedNav = { navigate: ctx.getHost().navigate, setGlobal: ctx.getHost().setGlobal };
+    await performMainMove(ctx, col, retainedNav);
+    const actual = { notice: ctx.getDrill().rejectedBasis };
+    if (col === 'i' || col === 'j') {
+      checkOrRecordBase(`basis-notice/${col}`, actual);
+    } else if (!RECORDING) {
+      expect(actual.notice).toBeNull();
+    }
+  });
+});
+
+describe.skipIf(RECORDING)('visit table — identity, nested pane, nested preview, Activity', () => {
+  it('keeps writer and visit identity across same-visit edits and mints new ones after arrivals', async () => {
+    const subsPath = '../subscriptions';
+    const { useHostPlatformSelector } = await import(/* @vite-ignore */ subsPath);
+    window.history.replaceState(null, '', START_NO_PREFIX);
+    let current!: HostPlatform;
+    let visit!: HostPlatform['visit'];
+    function Probe() {
+      current = useHostPlatform();
+      visit = useHostPlatformSelector((p: HostPlatform) => p.visit);
+      return null;
+    }
+    const owned = makeAdapter();
+    const tree = (adapter: PlatformAdapter) => (
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>
+    );
+    const ui = render(tree(owned.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    const v0 = visit;
+    const w0 = current.setPage;
+
+    // j: capture at START_NO_PREFIX, allow redirect + materialize to settle -> same visit/writer.
+    act(() => { current.setPage({ page: '2' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(visit).toBe(v0);
+    expect(current.setPage).toBe(w0);
+
+    // A -> B -> A by writes (f): three distinct visits
+    act(() => {
+      current.navigate(MENU_B);
+      expect(v0.isCurrent()).toBe(false);
+    });
+    const vB = visit;
+    const wB = current.setPage;
+    expect(vB).not.toBe(v0);
+    expect(wB).not.toBe(w0);
+    act(() => { current.navigate(currentUrl()); });
+    act(() => { current.navigate(START); });
+    const vA2 = visit;
+    expect(vA2).not.toBe(v0);
+    expect(vA2).not.toBe(vB);
+    expect(current.setPage).not.toBe(w0);
+
+    // Back / Forward to identical URL (g): three distinct visits
+    act(() => { popTo(MENU_B); });
+    const vBack = visit;
+    act(() => { popTo(START); });
+    const vFwd = visit;
+    expect(vBack).not.toBe(vA2);
+    expect(vFwd).not.toBe(vA2);
+    expect(vFwd).not.toBe(vBack);
+    expect(current.setPage).not.toBe(w0);
+
+    // Scope A -> B -> A (h)
+    act(() => { current.setGlobal({ scopeId: 'scope-b' }); });
+    const vSB = visit;
+    act(() => { current.setGlobal({ scopeId: 'scope-a' }); });
+    expect(vSB).not.toBe(vFwd);
+    expect(visit).not.toBe(vFwd);
+    expect(visit).not.toBe(vSB);
+
+    // Adapter replacement (d)
+    const beforeAdapter = visit;
+    const secondOwned = makeAdapter(sessionB);
+    ui.rerender(tree(secondOwned.adapter));
+    expect(visit).not.toBe(beforeAdapter);
+
+    // Revision bump (e)
+    const beforeBump = visit;
+    act(() => { secondOwned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(visit).not.toBe(beforeBump);
+  });
+
+  it('gives a nested pane its own singular filter value instead of the outer repeated values', async () => {
+    const subsPath = '../subscriptions';
+    const { usePageParam, usePageParams } = await import(/* @vite-ignore */ subsPath);
+    const nestedRegistry = createRegistry({
+      spaces: [testSpace({ id: spaceId('mars'), homeMenuId: 'outer-menu' })],
+      groups: [{ id: gA, label, icon: House, space: mars.id }],
+      menus: [
+        testMenu({
+          id: 'outer-menu', group: gA, path: '/outer-menu', primary: true, permission: 'platform:view',
+          features: boardFeatures, context: noContext, pageKeys: ['filter'], repeatedPageKeys: ['filter'],
+        }),
+        testMenu({
+          id: 'inner-menu', group: gA, path: '/inner-menu', primary: false, permission: 'platform:view',
+          features: boardFeatures, context: noContext, pageKeys: ['filter'],
+        }),
+      ],
+    });
+    function Inner() {
+      return <><span data-testid="inner-one">{usePageParam('filter')}</span><span data-testid="inner-all">{usePageParams('filter').join(',')}</span></>;
+    }
+    window.history.replaceState(null, '', '/mars/outer-menu?v=1');
+    const ui = render(
+      <I18nProvider>
+        <PlatformProvider adapter={makeAdapter().adapter} registry={nestedRegistry}>
+          <PaneScreenProvider paneId="outer" screen={{ menuId: 'outer-menu', params: {}, query: '?v=1&filter=alpha&filter=beta' }} onChange={() => {}} onLeave={() => {}}>
+            <PaneScreenProvider paneId="inner" screen={{ menuId: 'inner-menu', params: {}, query: '?v=1&filter=gamma' }} onChange={() => {}} onLeave={() => {}}>
+              <Inner />
+            </PaneScreenProvider>
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    expect(ui.getByTestId('inner-one').textContent).toBe('gamma');
+    expect(ui.getByTestId('inner-all').textContent).toBe('gamma');
+  });
+
+  it('gives a SavedViewPreview nested inside a controlled pane its own screen and writers', async () => {
+    const subsPath = '../subscriptions';
+    const { usePageParam, usePlatformSelector } = await import(/* @vite-ignore */ subsPath);
+    const pv = testSavedView({ id: 'pv-nested', name: 'PV', kind: 'menu-view', menuId: 'menu-a', menuSchemaVersion: 1, context: {}, page: [], chartOptions: {}, layout: null }) as MenuView;
+    let paneState: PaneScreen = { menuId: 'menu-a', params: {}, query: `?v=1&scopeId=scope-a&${PERIOD}&page=1` };
+    let previewSetPage!: HostPlatform['setPage'];
+    function PreviewBody() {
+      const page = usePageParam('page');
+      previewSetPage = usePlatformSelector((p: Pick<HostPlatform, 'setPage'>) => p.setPage);
+      return <span data-testid="preview-page">{page}</span>;
+    }
+    function Outer() {
+      const [pane, setPane] = useState<PaneScreen>(paneState);
+      return (
+        <PaneScreenProvider paneId="outer-pane" screen={pane} onChange={next => { paneState = next; setPane(next); }} onLeave={() => {}}>
+          <SavedViewPreview view={pv} href={`/mars/menu-a?v=1&scopeId=scope-a&${PERIOD}&page=77`}>
+            <PreviewBody />
+          </SavedViewPreview>
+        </PaneScreenProvider>
+      );
+    }
+    window.history.replaceState(null, '', START);
+    const ui = render(
+      <I18nProvider>
+        <PlatformProvider adapter={makeAdapter().adapter} registry={registry}><Outer /></PlatformProvider>
+      </I18nProvider>,
+    );
+    expect(ui.getByTestId('preview-page').textContent).toBe('77');
+    act(() => { previewSetPage({ page: '99' }); });
+    expect(paneState.query).toContain('page=1');
+  });
+
+  it('keeps the same visit and writers across Activity hide and reveal', async () => {
+    let current!: HostPlatform;
+    function Probe() {
+      current = useHostPlatform();
+      return null;
+    }
+    const owned = makeAdapter();
+    const fixture = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <I18nProvider><PlatformProvider adapter={owned.adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(fixture('visible'));
+    await act(async () => { await flushMicrotasks(); });
+    const v0 = current.visit;
+    const w0 = current.setPage;
+    await act(async () => { ui.rerender(fixture('hidden')); });
+    ui.rerender(fixture('visible'));
+    expect(current.visit).toBe(v0);
+    expect(current.setPage).toBe(w0);
+  });
+});
+
+// Keep unused imports quiet while allowing base-only compilation.
+export type _UsedTypes = { ReactNode: ReactNode; TestScreen: typeof testScreen };

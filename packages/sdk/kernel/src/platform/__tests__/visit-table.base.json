@@ -1,0 +1,485 @@
+{
+  "baseSha": "a0ad0597d16a0b7e4a887b5c946e718472376c13",
+  "kernel": {
+    "main/navigate/a": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/b": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/c": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/f": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/g": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/h": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/i": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/navigate/j": {
+      "url": "/mars/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "moved": true
+    },
+    "main/setPage/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setPage/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "main/setPage/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setPage/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "main/setPage/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "main/setPage/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "main/setPage/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "main/setPage/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=9"
+    },
+    "main/setGlobal/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setGlobal/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "main/setGlobal/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setGlobal/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "main/setGlobal/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "main/setGlobal/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "main/setGlobal/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=2"
+    },
+    "main/setGlobal/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "main/resetContext/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/resetContext/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "main/resetContext/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/resetContext/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "main/resetContext/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "main/resetContext/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "main/resetContext/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=2"
+    },
+    "main/resetContext/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "main/setDetailExpanded/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setDetailExpanded/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1&expand=1"
+    },
+    "main/setDetailExpanded/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "main/setDetailExpanded/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1&expand=1"
+    },
+    "main/setDetailExpanded/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1&expand=1"
+    },
+    "main/setDetailExpanded/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1&expand=1"
+    },
+    "main/setDetailExpanded/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=2&expand=1"
+    },
+    "main/setDetailExpanded/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1&expand=1"
+    },
+    "main/switchSpace/a": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/b": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/c": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/f": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/g": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/h": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/i": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "main/switchSpace/j": {
+      "url": "/beta/menu-c?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00"
+    },
+    "draft/setDraftPage/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "draft/setDraftPage/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftPage/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "draft/setDraftPage/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftPage/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftPage/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftPage/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftPage/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=9"
+    },
+    "draft/setDraftGlobal/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "draft/setDraftGlobal/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "draft/setDraftGlobal/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "draft/setDraftGlobal/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "draft/setDraftGlobal/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "draft/setDraftGlobal/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "draft/setDraftGlobal/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=2"
+    },
+    "draft/setDraftGlobal/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&roomNames=PHOTO&page=1"
+    },
+    "pane/navigate/a": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/b": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/c": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/f": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/h": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/i": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=2",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/navigate/j": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": [
+        "/mars/menu-d?v=1&scopeId=scope-a"
+      ],
+      "moved": true
+    },
+    "pane/setPage/a": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setPage/b": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setPage/c": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": []
+    },
+    "pane/setPage/f": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setPage/h": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setPage/i": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setPage/j": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=9",
+      "leaves": []
+    },
+    "pane/setGlobal/a": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1",
+      "leaves": []
+    },
+    "pane/setGlobal/b": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1",
+      "leaves": []
+    },
+    "pane/setGlobal/c": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": []
+    },
+    "pane/setGlobal/f": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1",
+      "leaves": []
+    },
+    "pane/setGlobal/h": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=1",
+      "leaves": []
+    },
+    "pane/setGlobal/i": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&roomNames=PHOTO&page=2",
+      "leaves": []
+    },
+    "pane/setGlobal/j": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&roomNames=PHOTO&page=1",
+      "leaves": []
+    },
+    "pane/resetContext/a": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/resetContext/b": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/resetContext/c": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": []
+    },
+    "pane/resetContext/f": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/resetContext/h": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/resetContext/i": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=2",
+      "leaves": []
+    },
+    "pane/resetContext/j": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/a": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/b": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/c": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/f": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/h": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/i": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=2",
+      "leaves": []
+    },
+    "pane/setDetailExpanded/j": {
+      "mainUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1",
+      "paneUrl": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1",
+      "leaves": []
+    },
+    "pane-switchSpace/origin-mars/a": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "pane-switchSpace/origin-mars/b": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-b&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1"
+    },
+    "pane-switchSpace/origin-mars/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "pane-switchSpace/origin-mars/f": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1"
+    },
+    "pane-switchSpace/origin-mars/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1"
+    },
+    "pane-switchSpace/origin-mars/h": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=1"
+    },
+    "pane-switchSpace/origin-mars/i": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=2"
+    },
+    "pane-switchSpace/origin-mars/j": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00&page=1"
+    },
+    "pane-switchSpace/third-gamma/a": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/b": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/c": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/f": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/g": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/h": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/i": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "pane-switchSpace/third-gamma/j": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00"
+    },
+    "preview-switchSpace/c": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "preview-switchSpace/g": {
+      "url": "/gamma/menu-d?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00"
+    },
+    "lent-output-setPage/c": {
+      "url": "/mars/menu-b?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00"
+    },
+    "lent-output-setPage/g": {
+      "url": "/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00&page=1"
+    },
+    "basis-notice/i": {
+      "notice": null
+    },
+    "basis-notice/j": {
+      "notice": {
+        "levelKey": "step",
+        "addressKept": true
+      }
+    }
+  },
+  "shell": {
+    "approval/read-rejects/i": {
+      "frameOpen": false,
+      "dialogOpen": true,
+      "errorShown": true
+    },
+    "approval/extra/page-roundtrip": {
+      "frameOpen": true,
+      "dialogOpen": false
+    },
+    "approval/extra/detail-expanded": {
+      "frameOpen": true,
+      "dialogOpen": false
+    }
+  }
+}

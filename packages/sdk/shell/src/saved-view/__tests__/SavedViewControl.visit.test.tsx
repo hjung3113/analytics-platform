@@ -1,0 +1,443 @@
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { House } from 'lucide-react';
+import { Activity } from 'react';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { groupId, spaceId, type PlatformAdapter, type SavedViewSupport, type Session } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewSupport } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
+import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace, testViewCapabilities as ALL } from '@ap/kernel/testing';
+import { GlobalContextBar } from '../../context/GlobalContextBar';
+import { AppShell } from '../../frame/AppShell';
+
+function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const BASE_FILE = resolve(__dirname, '../../../../kernel/src/platform/__tests__/visit-table.base.json');
+const RECORD_TARGET = process.env.RECORD_VISIT_BASE;
+const RECORDING = Boolean(RECORD_TARGET);
+const BASE_SHA = 'a0ad0597d16a0b7e4a887b5c946e718472376c13';
+
+type BaseOutcome = Record<string, unknown>;
+type BaseRecording = { baseSha: string; kernel: Record<string, BaseOutcome>; shell?: Record<string, BaseOutcome> };
+
+const recordedShell: Record<string, BaseOutcome> = {};
+const loadedBase: BaseRecording | null = (() => {
+  if (RECORDING) return null;
+  try {
+    return JSON.parse(readFileSync(BASE_FILE, 'utf8')) as BaseRecording;
+  } catch {
+    return null;
+  }
+})();
+
+function checkOrRecordShell(key: string, actual: BaseOutcome) {
+  if (RECORDING) {
+    recordedShell[key] = actual;
+    return;
+  }
+  if (!loadedBase?.shell?.[key]) {
+    throw new Error(`Missing base shell recording for ${key}`);
+  }
+  expect(actual).toEqual(loadedBase.shell[key]);
+}
+
+afterAll(() => {
+  if (!RECORDING || !RECORD_TARGET) return;
+  let existing: BaseRecording = { baseSha: BASE_SHA, kernel: {} };
+  try {
+    existing = JSON.parse(readFileSync(RECORD_TARGET, 'utf8')) as BaseRecording;
+  } catch {
+    // new file
+  }
+  writeFileSync(RECORD_TARGET, JSON.stringify({ ...existing, baseSha: BASE_SHA, shell: recordedShell }, null, 2) + '\n', 'utf8');
+});
+
+const period = 'from=2026-09-25T09%3A00%3A00&to=2026-09-26T09%3A00%3A00';
+const baseSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames'], pageKeys: ['page'] };
+const baseView = testSavedView({
+  id: 'l1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1,
+  page: [], chartOptions: {}, layout: null, panels: [{ id: 'p' }],
+  context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] },
+} as never);
+
+const registry = createRegistry({
+  spaces: [testSpace()],
+  groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  menus: [
+    {
+      id: 'home', group: groupId('overview'), primary: true, label: { ko: 'home', en: 'home' }, description: { ko: '', en: '' },
+      path: '/', icon: House, permission: 'platform:view', requiresScope: true,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      savedViews: 'screen', query: { mode: 'apply', required: { context: ['time'] } },
+      pageKeys: ['page'], pageType: 'analysis',
+      features: { export: false, savedView: true, annotate: false, compare: false },
+      component: Conditions as never,
+    },
+    {
+      id: 'live', group: groupId('overview'), primary: false, label: { ko: 'live', en: 'live' }, description: { ko: '', en: '' },
+      path: '/live', icon: House, permission: 'platform:view', requiresScope: false,
+      context: { ...noContext, time: 'apply', roomNames: 'apply' },
+      pageKeys: ['page'], pageType: 'analysis',
+      features: { export: false, savedView: false, annotate: false, compare: false },
+    },
+  ],
+});
+
+const session = testSession(['platform:view'], {
+  user: { id: 'u1' },
+  scopes: [
+    { id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 },
+    { id: 'FDRY', label: 'FDRY', grantedRooms: 1, totalRooms: 1 },
+  ],
+});
+
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>(r => { release = r; });
+  return { promise, resolve: release, release };
+}
+
+function makeControlAdapter(initial: Session = session) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  const adapter: PlatformAdapter = testAdapter({
+    session: () => current,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  });
+  return {
+    adapter,
+    bump(next: Session = testSession(['platform:view'], { user: { id: 'u1' }, scopes: session.scopes })) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function popTo(url: string) {
+  window.history.replaceState(null, '', url);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+const frame = () => screen.queryByRole('region', { name: '승인 검토' });
+const manageDialog = () => screen.queryByRole('dialog', { name: '뷰 관리' });
+const errorNotice = () => screen.queryByText('뷰를 불러오지 못했습니다.', { selector: 'li' });
+
+function setupApproval() {
+  if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+  const approved = { ...baseView, id: 'request', ownerId: 'u9', approval: 'approved' as const };
+  const waiting = {
+    ...approved, name: '공식 신청', approval: 'pending' as const, menuSchemaVersion: 1,
+    context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1,
+  };
+  const store = createFakeSavedViewStore([baseView, waiting]);
+  store.caps.set(waiting.id, { ...ALL, canApprove: true });
+  store.requests = [{ viewId: waiting.id, requestedBy: 'u9', requestedAt: 1, targetVersion: waiting.version, changes: [], approvedCopy: approved }];
+  const owned = makeControlAdapter();
+  let host!: ReturnType<typeof useHostPlatform>;
+  function Probe() {
+    useSavedViewSupport(baseSupport);
+    host = useHostPlatform();
+    return null;
+  }
+  const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+  window.history.replaceState(null, '', startUrl);
+  const tree = (adapter: PlatformAdapter, mode: 'visible' | 'hidden' = 'visible') => (
+    <Activity mode={mode}>
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+          <Probe />
+          <AppShell><GlobalContextBar /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>
+    </Activity>
+  );
+  const ui = render(tree(owned.adapter));
+  const user = userEvent.setup();
+  return {
+    ui, user, store, owned, waiting, startUrl,
+    getHost: () => host,
+    replaceAdapter: (next: PlatformAdapter) => ui.rerender(tree(next)),
+    setActivity: (mode: 'visible' | 'hidden') => ui.rerender(tree(owned.adapter, mode)),
+    async openManageAndGetReviewButton() {
+      await waitFor(() => expect(host.scope.status).toBe('valid'));
+      const mainEl = document.getElementById('platform-main');
+      if (mainEl) Object.defineProperty(mainEl, 'scrollTo', { configurable: true, value: () => {} });
+      await user.click(screen.getByRole('button', { name: /^저장된 뷰:/, hidden: true }));
+      await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '뷰 관리' }));
+      await user.click(dialog.getByRole('radio', { name: '승인 대기' }));
+      await user.click(await dialog.findByRole('button', { name: /^공식 신청(?! 동작)/ }));
+      return dialog.getByRole('button', { name: '검토 열기' });
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false');
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+type ApprovalRow = 'view-read' | 'list-read' | 'read-rejects';
+type ApprovalCol = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i';
+
+const ROWS: ApprovalRow[] = ['view-read', 'list-read', 'read-rejects'];
+const COLS: ApprovalCol[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+
+describe('visit table — shell approval review', () => {
+  const cases = ROWS.flatMap(row => COLS.map(col => ({ row, col })));
+
+  it.each(cases)('approval/$row/$col', async ({ row, col }) => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const original = ctx.getHost().appliedUrl;
+    const altMenu = `/live?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    const altScope = original.replace('scopeId=MEM', 'scopeId=FDRY');
+    const page2 = original.replace('page=1', 'page=2');
+
+    const gate = deferred();
+    const settled = deferred();
+    let armed = false;
+
+    if (row === 'view-read') {
+      const origGet = ctx.store.get.bind(ctx.store);
+      vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+        if (!armed) return origGet(id);
+        await gate.promise;
+        try { return await origGet(id); } finally { settled.resolve(); }
+      });
+    } else if (row === 'list-read') {
+      const origList = ctx.store.listApprovalRequests.bind(ctx.store);
+      vi.spyOn(ctx.store, 'listApprovalRequests').mockImplementation(async args => {
+        if (armed && args.menuId === 'home') {
+          await gate.promise;
+          try { return await origList(args); } finally { settled.resolve(); }
+        }
+        return origList(args);
+      });
+    } else {
+      vi.spyOn(ctx.store, 'get').mockImplementation(async () => {
+        await gate.promise;
+        try { throw new Error('boom'); } finally { settled.resolve(); }
+      });
+    }
+
+    armed = true;
+    await ctx.user.click(button);
+
+    // Wait until the mocked promise is actually awaiting gate.
+    await act(async () => { await flushMicrotasks(); });
+
+    let dialogBeforeRelease = manageDialog() !== null;
+    const releaseAndAwait = async () => {
+      dialogBeforeRelease = manageDialog() !== null;
+      await act(async () => {
+        gate.release();
+        await settled.promise;
+        await flushMicrotasks();
+      });
+    };
+
+    switch (col) {
+      case 'a':
+        await act(async () => {
+          ctx.getHost().navigate(altMenu);
+          dialogBeforeRelease = manageDialog() !== null;
+          gate.release();
+          await settled.promise;
+          await flushMicrotasks();
+        });
+        break;
+      case 'b':
+        await act(async () => {
+          ctx.getHost().setGlobal({ scopeId: 'FDRY' });
+          dialogBeforeRelease = manageDialog() !== null;
+          gate.release();
+          await settled.promise;
+          await flushMicrotasks();
+        });
+        break;
+      case 'c':
+        act(() => { ctx.getHost().navigate(altMenu); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+      case 'd':
+        ctx.replaceAdapter(makeControlAdapter(testSession(['platform:view'], { user: { id: 'u1' }, scopes: session.scopes })).adapter);
+        await releaseAndAwait();
+        break;
+      case 'e':
+        act(() => { ctx.owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: session.scopes })); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+      case 'f':
+        act(() => { ctx.getHost().navigate(altMenu); });
+        act(() => { ctx.getHost().navigate(original); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+      case 'g':
+        act(() => { popTo(page2); });
+        act(() => { popTo(original); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+      case 'h':
+        act(() => { ctx.getHost().setGlobal({ scopeId: 'FDRY' }); });
+        act(() => { ctx.getHost().setGlobal({ scopeId: 'MEM' }); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+      case 'i':
+        act(() => { ctx.getHost().setPage({ page: '2' }); });
+        await act(async () => { await flushMicrotasks(); });
+        await releaseAndAwait();
+        break;
+    }
+    void altScope;
+
+    const actual = {
+      frameOpen: frame() !== null,
+      dialogOpen: manageDialog() !== null,
+      errorShown: errorNotice() !== null,
+    };
+
+    if (col === 'i') {
+      if (row === 'read-rejects') {
+        checkOrRecordShell(`approval/${row}/${col}`, actual);
+      } else if (!RECORDING) {
+        expect(actual.frameOpen).toBe(false);
+        expect(actual.dialogOpen).toBe(dialogBeforeRelease);
+        expect(actual.errorShown).toBe(false);
+      }
+      return;
+    }
+
+    if (!RECORDING) {
+      expect(actual.frameOpen).toBe(false);
+      // On menu/Scope changes (a, b) SavedViewControl unmounts and remounts, so check dialog state only when it stays mounted.
+      if (col !== 'a' && col !== 'b') {
+        expect(actual.dialogOpen).toBe(dialogBeforeRelease);
+      }
+      expect(actual.errorShown).toBe(false);
+    }
+    // Also note for `f` inside one visit on same URL: menu-home -> menu-live -> menu-home remounts control;
+    // keep a clear check in extra test below where two acceptances happen in one batch.
+  });
+
+  it('admits when a same-visit page edit returns to the starting URL', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const original = ctx.getHost().appliedUrl;
+    const gate = deferred();
+    const settled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      try { return await origGet(id); } finally { settled.resolve(); }
+    });
+    await ctx.user.click(button);
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { ctx.getHost().setPage({ page: '2' }); });
+    act(() => { ctx.getHost().setPage({ page: '1' }); });
+    expect(ctx.getHost().appliedUrl).toBe(original);
+    await act(async () => {
+      gate.release();
+      await settled.promise;
+      await flushMicrotasks();
+    });
+    checkOrRecordShell('approval/extra/page-roundtrip', { frameOpen: frame() !== null, dialogOpen: manageDialog() !== null });
+  });
+
+  it('admits when detail expansion is toggled while pending', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const gate = deferred();
+    const settled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      try { return await origGet(id); } finally { settled.resolve(); }
+    });
+    await ctx.user.click(button);
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { ctx.getHost().setDetailExpanded(true); });
+    await act(async () => {
+      gate.release();
+      await settled.promise;
+      await flushMicrotasks();
+    });
+    checkOrRecordShell('approval/extra/detail-expanded', { frameOpen: frame() !== null, dialogOpen: manageDialog() !== null });
+  });
+
+  it.skipIf(RECORDING)('refuses when two acceptances happen in one batch (A -> B -> A)', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const original = ctx.getHost().appliedUrl;
+    const altMenu = `/live?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    const gate = deferred();
+    const settled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      try { return await origGet(id); } finally { settled.resolve(); }
+    });
+    await ctx.user.click(button);
+    await act(async () => { await flushMicrotasks(); });
+    await act(async () => {
+      const beforeVisit = ctx.getHost().visit;
+      ctx.getHost().navigate(altMenu);
+      ctx.getHost().navigate(original);
+      expect(beforeVisit.isCurrent()).toBe(false);
+      gate.release();
+      await settled.promise;
+      await flushMicrotasks();
+    });
+    expect(frame()).toBeNull();
+    expect(manageDialog()).not.toBeNull();
+    expect(errorNotice()).toBeNull();
+  });
+
+  it.skipIf(RECORDING)('refuses an approval read that resolves while hidden by Activity', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const gate = deferred();
+    const settled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      try { return await origGet(id); } finally { settled.resolve(); }
+    });
+    await ctx.user.click(button);
+    await act(async () => { await flushMicrotasks(); });
+    await act(async () => { ctx.setActivity('hidden'); });
+    await act(async () => {
+      gate.release();
+      await settled.promise;
+      await flushMicrotasks();
+    });
+    ctx.setActivity('visible');
+    await act(async () => { await flushMicrotasks(); });
+    expect(frame()).toBeNull();
+    expect(errorNotice()).toBeNull();
+  });
+});
