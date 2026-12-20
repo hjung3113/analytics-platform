@@ -4,10 +4,9 @@
  * Task Requests owns the platform-only `detailPage=1` key for the full-page reading view. Omit it for the queue.
  * The app-declared carry set carries `managedSystem` (#1099b, replacing ADR-0081 decision 4). `focus` selects the record (06 §13).
  */
-import { lazy } from 'react';
 import { Flag, Inbox, ListTodo, User } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -25,7 +24,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'reviewer', 'reviewerTeam', 'managedSystem', 'returnTo', 'detailPage'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureTaskRequests')),
+    component: screenModule(() => import('./pages/FeatureTaskRequests')),
   },
   {
     id: 'tasks', primary: true, group: GROUP, label: { ko: 'Task 보드', en: 'Task board' },
@@ -34,7 +33,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'q', 'publicUpdate', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureTaskBoard')),
+    component: screenModule(() => import('./pages/FeatureTaskBoard')),
   },
   {
     id: 'my-tasks', group: MY_ACTIVITY, label: { ko: '내 Task', en: 'My Tasks' },
@@ -43,7 +42,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: { ...TASK_CAPABILITY, scopePicker: 'page' },
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'q', 'area', 'status', 'statusGroup', 'overdue', 'publicUpdate', 'reporterUpdate', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureMyTasks')),
+    component: screenModule(() => import('./pages/FeatureMyTasks')),
   },
   {
     id: 'milestones', group: GROUP, label: { ko: '마일스톤', en: 'Milestones' },
@@ -52,7 +51,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureMilestones')),
+    component: screenModule(() => import('./pages/FeatureMilestones')),
   },
   {
     id: 'task-list', group: GROUP, label: { ko: 'Task 목록', en: 'Task list' }, navHidden: true, parent: 'tasks',
@@ -61,6 +60,6 @@ export const manifests: MenuEntry[] = [
     requiredCapability: TASK_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'q', 'area', 'status', 'statusGroup', 'overdue', 'publicUpdate', 'reporterUpdate', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureTaskList')),
+    component: screenModule(() => import('./pages/FeatureTaskList')),
   },
 ];

@@ -1,14 +1,28 @@
-import { lazy, Suspense, type ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
+import { createScreenModule, useScreenModule, type ScreenModule } from '@ap/kernel/host';
 import { ShellBoundary } from './ShellBoundary';
 import { ScreenLoading } from './ScreenLoading';
 
-/**
- * A shell part only some screens draw, in its own chunk (#4380). While it loads the screen's placeholder keeps its place; a failed download
- * shows the shell's retry line there. The wrapper is one component identity, so what the mounted part holds survives every re-render.
- */
-export function screenPart<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
-  const Part = lazy(load);
+export function ScreenPartBody<T>({ module, pending, children }: {
+  module: ScreenModule<T>;
+  pending: ReactNode;
+  children: (value: T) => ReactNode;
+}) {
+  const snapshot = useScreenModule(module);
+  if (snapshot.status === 'failed') throw snapshot.error;
+  return snapshot.status === 'ready' ? children(snapshot.value) : pending;
+}
+
+export function screenPartFromModule<T, P extends object>(module: ScreenModule<T>, select: (value: T) => ComponentType<P>): ComponentType<P> {
   return function ScreenPart(props: P) {
-    return <ShellBoundary><Suspense fallback={<ScreenLoading />}><Part {...props} /></Suspense></ShellBoundary>;
+    return <ShellBoundary><ScreenPartBody module={module} pending={<ScreenLoading />}>{value => {
+      const Part = select(value);
+      return <Part {...props} />;
+    }}</ScreenPartBody></ShellBoundary>;
   };
+}
+
+/** A part in its own chunk. Its component identity stays fixed across updates. */
+export function screenPart<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
+  return screenPartFromModule(createScreenModule(load), value => value.default);
 }

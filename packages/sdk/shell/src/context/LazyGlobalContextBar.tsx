@@ -1,17 +1,30 @@
-import { lazy, type ReactNode } from 'react';
-import { useHostPlatform } from '@ap/kernel/host';
+import { lazy, useState, type ComponentProps, type ReactNode } from 'react';
+import { createScreenModule, useHostPlatform } from '@ap/kernel/host';
+import type { MenuEntry } from '@ap/kernel';
 import { contextBarVisible } from './contextBarVisible';
 import { ShellBoundary } from '../frame/ShellBoundary';
 
-/** The condition bar, saved views, share and the target picker load in their own chunk (#4380), which the Host starts beside the first screen (`../frame/startDownloads`). */
-export const loadContextBar = () => import('./GlobalContextBar');
-const Bar = lazy(() => loadContextBar().then(module => ({ default: module.GlobalContextBar })));
+export const contextBarModule = createScreenModule(() => import('./GlobalContextBar'));
+export const loadContextBar = () => contextBarModule.load(true);
 
-/**
- * One component identity for the page's lifetime: once loaded it never remounts on a re-render, so a held condition draft survives. It has no
- * placeholder of its own: until the bar is here the screen that draws it waits under the screen's placeholder, so the bar never pushes a drawn
- * page down. A screen whose bar would be empty never asks for the chunk, so it neither waits for it nor shows its failure.
- */
+// A legacy outlet or a host drawing the bar independently may still use a Suspense boundary for its whole screen.
+const LegacyBar = lazy(async () => {
+  const snapshot = contextBarModule.status();
+  if (snapshot.status === 'ready') return { default: snapshot.value.GlobalContextBar };
+  if (snapshot.status === 'failed') throw snapshot.error;
+  try {
+    return { default: (await contextBarModule.load()).GlobalContextBar };
+  } catch (error) {
+    if (contextBarModule.status().status === 'idle') return { default: (await contextBarModule.load()).GlobalContextBar };
+    throw error;
+  }
+});
+
+export function menuUsesContextBar(menu: MenuEntry): boolean {
+  return menu.query?.mode === 'apply' || contextBarVisible(menu.context);
+}
+
+/** The managed outlet waits for this slot before mounting the page, so the bar and body arrive together. */
 export function GlobalContextBar({ label, whenEmpty = null }: {
   /** Board only: names the bar after its pane (visible text and region name). */
   label?: { visible: string; region: string };
@@ -19,6 +32,16 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
   whenEmpty?: ReactNode;
 } = {}) {
   const { route } = useHostPlatform();
-  if (!route || (route.menu.query?.mode !== 'apply' && !contextBarVisible(route.menu.context))) return <>{whenEmpty}</>;
-  return <ShellBoundary><Bar label={label} whenEmpty={whenEmpty} /></ShellBoundary>;
+  if (!route || !menuUsesContextBar(route.menu)) return <>{whenEmpty}</>;
+  return <ShellBoundary><VisibleBar label={label} whenEmpty={whenEmpty} /></ShellBoundary>;
+}
+
+function VisibleBar(props: ComponentProps<typeof GlobalContextBar>) {
+  // A mounted legacy bar keeps the same component type even after its import resolves.
+  const [Bar] = useState(() => {
+    const snapshot = contextBarModule.status();
+    if (snapshot.status === 'failed') throw snapshot.error;
+    return snapshot.status === 'ready' ? snapshot.value.GlobalContextBar : LegacyBar;
+  });
+  return <Bar {...props} />;
 }

@@ -3,10 +3,9 @@
  * The feature operator Survey screens through the bridge; the page keys equal the route tables in `@ap/feature-bridge` (`surveysRoute`, `surveyBuilderRoute`, `surveyResultsRoute`, `surveyFollowUpRoute`; pinned by the manifests test),
  * and the app-declared carry set carries `managedSystem` (#1099b, replacing ADR-0081 decision 4). `focus` is the selected Survey on the list and the selected response on the follow-up (06 §13). The reporter `설문` menus own `/surveys` and `/surveys/:id/respond`; these paths never alias them.
  */
-import { lazy } from 'react';
 import { ClipboardCheck, ClipboardList, FileSpreadsheet, PencilRuler } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -22,7 +21,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureSurveys')),
+    component: screenModule(() => import('./pages/FeatureSurveys')),
   },
   {
     id: 'survey-builder', group: GROUP, label: { ko: '설문 빌더', en: 'Survey builder' }, navHidden: true, parent: 'survey-management',
@@ -31,7 +30,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureSurveyBuilder')),
+    component: screenModule(() => import('./pages/FeatureSurveyBuilder')),
   },
   {
     id: 'survey-results', group: GROUP, label: { ko: '설문 결과', en: 'Survey results' }, navHidden: true, parent: 'survey-management',
@@ -40,7 +39,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureSurveyResults')),
+    component: screenModule(() => import('./pages/FeatureSurveyResults')),
   },
   {
     id: 'survey-follow-up', group: GROUP, label: { ko: '설문 후속 조치', en: 'Survey follow-up' }, navHidden: true, parent: 'survey-management',
@@ -49,6 +48,6 @@ export const manifests: MenuEntry[] = [
     requiredCapability: SURVEY_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'area', 'status', 'follow_up', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureSurveyFollowUp')),
+    component: screenModule(() => import('./pages/FeatureSurveyFollowUp')),
   },
 ];

@@ -11,7 +11,7 @@ import { isChunkLoadFailure } from '@ap/kernel/host';
  *
  * A mount keeps the component it started with (in state), so a load that finishes later does not swap its element type and remount it.
  */
-export function lazyChunk<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+export function lazyChunk<P extends object>(load: () => Promise<{ default: ComponentType<P> }>, fetchAhead?: (document: Document) => void) {
   type Load = Promise<{ default: ComponentType<P> }>;
   let loaded: ComponentType<P> | null = null;
   let pending: Load | null = null;
@@ -29,6 +29,7 @@ export function lazyChunk<P extends object>(load: () => Promise<{ default: Compo
   return {
     /** Starts the download before any mount needs it. It rejects when the download fails; a mount that needs the chunk then downloads it again. */
     preload: (): Promise<unknown> => early = start(),
+    fetchAhead,
     current: (): ComponentType<P> => loaded ?? shared,
     // Another mount's retry may have loaded it meanwhile.
     retry: (): ComponentType<P> => loaded ?? (shared = lazy(need)),
