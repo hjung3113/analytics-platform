@@ -21,7 +21,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/feature-screens": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "lucide-react": "^1.89.0",
+    "lucide-react": "^1.94.0",
     "@ap/mock-server": "workspace:*",
     "@ap/components": "workspace:*",
     "@ap/ui": "workspace:*"
@@ -33,9 +33,9 @@
   "devDependencies": {
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
