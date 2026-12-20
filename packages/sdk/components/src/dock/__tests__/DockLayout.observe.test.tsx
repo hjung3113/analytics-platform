@@ -18,9 +18,10 @@ describe('DockLayout group observation', () => {
     for (const strip of strips) expect(observer.observed(strip)).toBe(true);
 
     view.controls.setLayout(row([100], group(['a'])));
-    const gone = before.filter(element => !element.isConnected);
-    expect(gone.length).toBeGreaterThan(0);
+    const removedStrip = strips[1]!;
+    expect(removedStrip).not.toBeInTheDocument();
+    expect(observer.observed(removedStrip)).toBe(false);
     observer.deliver();
-    for (const strip of strips.filter(strip => !strip.isConnected)) expect(observer.observed(strip)).toBe(false);
+    expect(observer.observed(removedStrip)).toBe(false);
   });
 });

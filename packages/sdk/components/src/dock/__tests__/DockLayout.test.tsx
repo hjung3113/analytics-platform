@@ -614,6 +614,8 @@ describe('DockLayout FIX1 regressions', () => {
     expect(document.querySelector('[data-tab-panel-id="a"]')).toHaveAccessibleName('패널 a (새 이름)');
     await waitFor(() => { expect(document.querySelectorAll('[data-dock-group][hidden]').length).toBeGreaterThan(0); });
     expect(root('a')).toHaveAttribute('inert');
+    controls.setMaximized(null);
+    expect(await screen.findByRole('tab', { name: '패널 a (새 이름)' })).toBeVisible();
     expect(mounts).toEqual({ a: 1, b: 1, c: 1 });
   });
 });

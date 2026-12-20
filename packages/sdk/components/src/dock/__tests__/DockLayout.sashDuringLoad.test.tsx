@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { DockNode } from '../schema';
 import type { DockRows } from '../dockTypes';
+import { drawnBounds } from './drawnBounds';
 import { column, fitFixture, group, installResizeObserver, type Controls, mountDock, row, stackFixture } from './harness';
 
 const observer = installResizeObserver();
@@ -68,6 +69,9 @@ describe('#4429 a sash drag survives a loading screen', () => {
       expect(calls.layout).toHaveLength(0);
       // The engine keeps the box the drag started in, so the pointer and the sash stay together.
       expect(heldSize()).toEqual(['900px', '600px']);
+      expect(drawnBounds(sash(), 900, 600).x + 6).toBe(550);
+      const [left, right] = [...document.querySelectorAll<HTMLElement>('[data-dock-group]')].map(frame => drawnBounds(frame, 900, 600));
+      expect((left!.x + left!.width + right!.x) / 2).toBe(550);
       pointer('pointermove', document, 600);
       pointer('pointerup', document, 600);
       await flush();
@@ -76,7 +80,7 @@ describe('#4429 a sash drag survives a loading screen', () => {
       // The share the person saw when letting go: 600 of 900 px. The new box applies after it.
       expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((600 / 900) * 100, 0);
       expect(heldSize()).toEqual(['', '']);
-      observer.resize(700, 500);
+      expect(drawnBounds(sash(), 700, 500).x + 6).toBeCloseTo(467, 0);
       // Far past the edge, the last panel keeps its 20 px track minimum in the final layout (a track share is 20 of 700).
       pointer('pointerdown', sash(), 600);
       pointer('pointermove', document, 1000);

@@ -63,7 +63,7 @@ const float = () => document.querySelector<HTMLElement>('[data-dock-floating="di
 
 function resizeFloat(width: number, height: number) {
   const current = float();
-  const root = current.closest<HTMLElement>('[data-dock-layout]')!;
+  const root = current.closest<HTMLElement>('[data-panel-workspace-renderer]')!;
   vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 600));
   vi.spyOn(current, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 400, 300));
   const pointer = (type: string, target: HTMLElement | Document, clientX: number, clientY: number) =>
@@ -149,13 +149,14 @@ describe('#3451 F4: native engine placement edits', () => {
     await flush();
     view.unmount();
     expect(receivers(preference())).not.toHaveProperty('distribution');
+    expect(preference()?.panels?.distribution?.place).toMatchObject({ at: 'float', box: { width: 360, height: 240 } });
 
     // Remount and re-dock the persistent float into the grid through the real engine.
     const returned = render(<StageHarness initialMode={mode} />);
     await ready();
     await waitFor(() => expect(float()).toBeInTheDocument());
 
-    const target = frame('trend').querySelector<HTMLElement>('[role=tabpanel]')!;
+    const target = frame('trend').querySelector<HTMLElement>(':scope > .dv-content-container')!;
     expect(dropOn(tab('distribution'), target, 570)).toBe(true);
     await flush();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
@@ -174,7 +175,7 @@ describe('#3451 F4: native engine placement edits', () => {
     await ready();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
 
-    const target = frame('trend').querySelector<HTMLElement>('[role=tabpanel]')!;
+    const target = frame('trend').querySelector<HTMLElement>(':scope > .dv-content-container')!;
     expect(dropOn(document.body, target, 20)).toBe(false);
     expect(dropOn(tab('chart'), target, 300)).toBe(false);
     fireEvent.click(tab('chart'));

@@ -42,10 +42,10 @@ describe('workspace peek regressions (#2435)', () => {
   it.each(['content', 'edge'])('whole peek group cannot preview or drop onto %s', async kind => {
     const onEdit = await mount();
     const root = document.querySelector<HTMLElement>('[data-dock-layout]')!;
-    const target = screen.getAllByRole('tabpanel')[0]!;
+    const target = root.querySelector<HTMLElement>('[data-dock-group]:not([data-dock-floating]) > .dv-content-container')!;
     vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 700));
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 40, 800, 600));
-    fireEvent.dragStart(peek().querySelector('.dv-void-container')!);
+    fireEvent(peek().querySelector('.dv-void-container')!, new MouseEvent('dragstart', { bubbles: true, cancelable: true, shiftKey: true }));
     const x = kind === 'edge' ? 1 : 400;
     expect(nativeAt(target, 'dragover', x, 300)).toBe(false);
     expect(root.querySelector('[data-dock-native-target]')).toHaveAttribute('hidden');
@@ -58,14 +58,21 @@ describe('workspace peek regressions (#2435)', () => {
     { natural: 900, available: 652, floor: 360, expected: 440 },
     { natural: 60, available: 250, floor: 500, expected: 250 },
   ])('fits natural=$natural with floor=$floor inside available=$available', async ({ natural, available, floor, expected }) => {
-    await mount({ floor });
+    const delayed = installResizeObserver({ deferred: true });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const height = available + 48;
       return { x: 0, y: 0, top: 0, left: 0, right: 1000, bottom: height, width: 1000, height, toJSON() {} };
     });
     contentHeight(() => natural);
-    act(() => observer.resize(1000, available + 48));
-    expect(peek().style.height).toBe(`${expected}px`);
+    try {
+      await mount({ floor });
+      expect(peek().style.height).toBe(`${expected}px`);
+      delayed.deliver();
+      expect(peek().style.height).toBe(`${expected}px`);
+    } finally {
+      cleanup();
+      delayed.restore();
+    }
   });
   it('content that gets shorter shrinks the peek back to its floor (the measure never echoes the allocated height)', async () => {
     await mount();
@@ -99,13 +106,15 @@ describe('workspace peek regressions (#2435)', () => {
       const c = document.querySelector('[data-tab-panel-id="c"]');
       expect(a?.closest('[data-dock-group]')).toBe(c?.closest('[data-dock-group]'));
       const frame = peek();
-      const root = frame.closest<HTMLElement>('[data-dock-layout]')!;
-      vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
+      const canvas = frame.closest<HTMLElement>('[data-panel-workspace-renderer]')!;
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
       vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 48, 500, 300));
       fireEvent(frame.querySelector('[data-dock-float-resize="se"]')!, Object.assign(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 500, clientY: 348 }), { pointerId: 2 }));
       fireEvent(document, Object.assign(new MouseEvent('pointermove', { bubbles: true, cancelable: true, button: 0, clientX: 320, clientY: 248 }), { pointerId: 2 }));
-      expect(frame.style.width).toBe('320px');
-      expect(frame.style.height).toBe('200px');
+      await waitFor(() => {
+        expect(frame.style.width).toBe('320px');
+        expect(frame.style.height).toBe('200px');
+      });
       fireEvent(document, Object.assign(new MouseEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 320, clientY: 248 }), { pointerId: 2 }));
       await waitFor(() => expect(readSaved().panels?.b?.place).toMatchObject({
         at: 'float', box: { width: 320, height: 200 },
@@ -126,6 +135,11 @@ describe('workspace peek regressions (#2435)', () => {
   });
   it('workspace floats use only the panel tabbar as their header', async () => {
     await mount();
+    const header = peek().firstElementChild!;
+    const grab = header.querySelector('.dv-void-container')!;
+    expect(header).toHaveClass('dv-tabs-and-actions-container');
+    expect(grab).toHaveAttribute('draggable', 'false');
+    expect(grab).not.toHaveAttribute('data-dock-float-handle');
     expect(peek().querySelectorAll('[role=tablist]')).toHaveLength(1);
     expect(peek().querySelectorAll('[role=tab]')).toHaveLength(1);
   });

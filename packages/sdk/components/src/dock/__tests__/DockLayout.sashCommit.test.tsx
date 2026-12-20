@@ -4,6 +4,7 @@ import { I18nProvider } from '@ap/kernel';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DockLayout } from '../DockLayout';
 import type { DockNode } from '../schema';
+import { drawnBounds } from './drawnBounds';
 import { group, installResizeObserver, row } from './harness';
 
 const observer = installResizeObserver();
@@ -48,7 +49,9 @@ describe('sash resize keeps the same groups and preserves saved layout', () => {
 
     pointer('pointerdown', sash, 270);
     pointer('pointermove', document, 330);
-    expect(liveGroups.map(group => group.style.getPropertyValue('--dock-sash-width'))).toEqual(['326px', '566px']);
+    await flush();
+    expect(liveGroups.map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
+    expect(drawnBounds(sash, 900, 600).x + 6).toBe(330);
     expect(saved).toEqual([]);
     pointer('pointerup', document, 330);
     await flush();

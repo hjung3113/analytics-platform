@@ -2,6 +2,7 @@ import { act, cleanup, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { observeDockPanelGeometry } from '../panelGeometry';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
+import { drawnBounds } from './drawnBounds';
 
 // #1173: the engine draws every panel in an overlay that dockview moves and sizes from the group's DOM box, and it re-reads that box only when the
 // group is laid out. After a window-less relayout (maximizing a board pane) the nested layout learns its new width a frame before the DOM column
@@ -30,25 +31,27 @@ describe('DockLayout overlay after the group box grows without a layout (#1173)'
     await screen.findAllByRole('tab');
     const content = screen.getByTestId('content-a');
     const frame = containerOf(content, '[data-dock-group]');
-    const slot = containerOf(content, '[role=tabpanel]');
+    const slot = containerOf(content, '.dv-content-container');
     const retained = containerOf(content, '.dv-render-overlay');
-    const host = containerOf(content, '[data-dock-panel]');
     const measure = vi.fn();
     const dispose = observeDockPanelGeometry(content, { measure });
     try {
-      observer.touch(target => target === host, 500);
+      observer.touch(target => target === slot, 500);
       drainFrames();
       expect(measure).toHaveBeenCalledTimes(1);
       expect(retained.parentElement).toBe(slot);
       expect(retained.style.width).toBe('');
+      expect(drawnBounds(frame, 500, 600).width).toBe(500);
 
       // Only the browser's local width report changes. CSS keeps the retained
       // panel sizing with its slot and the panel's subscribers see the change.
-      observer.touch(target => target === host, 800);
+      observer.touch(target => target === slot, 800);
       drainFrames();
       expect(measure).toHaveBeenCalledTimes(2);
       expect(containerOf(content, '[data-dock-group]')).toBe(frame);
       expect(containerOf(content, '.dv-render-overlay')).toBe(retained);
+      expect(retained.parentElement).toBe(slot);
+      expect(drawnBounds(frame, 800, 600).width).toBe(800);
       expect(retained.style.width).toBe('');
     } finally {
       dispose?.();

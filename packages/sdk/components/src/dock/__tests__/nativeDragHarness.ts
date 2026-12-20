@@ -15,7 +15,7 @@ export function nativeGroup(id: string) {
 }
 
 export function nativeBody(id: string) {
-  return required(nativeGroup(id).querySelector('[role="tabpanel"]'), 'tab panel');
+  return required(nativeGroup(id).querySelector(':scope > .dv-content-container'), 'group content slot');
 }
 
 export function nativeHandle(id: string) {
@@ -28,7 +28,7 @@ export function mockNativeBounds() {
   for (const [index, group] of root.querySelectorAll<HTMLElement>('[data-dock-group]').entries()) {
     const bounds = new DOMRect(40 + index * 270, 40, 250, 250);
     vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(bounds);
-    const body = required(group.querySelector('[role="tabpanel"]'), 'tab panel');
+    const body = required(group.querySelector(':scope > .dv-content-container'), 'group content slot');
     vi.spyOn(body, 'getBoundingClientRect').mockReturnValue(new DOMRect(bounds.x, 80, 250, 210));
     for (const [tab, element] of group.querySelectorAll<HTMLElement>('[data-tab-panel-id]').entries()) {
       vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(bounds.x + tab * 60, 40, 60, 40));

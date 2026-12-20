@@ -54,7 +54,7 @@ function frameOf(panelId: string) {
 }
 
 function dropTab(source: string, onto: string, position: 'center' | 'top') {
-  const target = frameOf(onto).querySelector<HTMLElement>('[role=tabpanel]')!;
+  const target = frameOf(onto).querySelector<HTMLElement>(':scope > .dv-content-container')!;
   const rect = vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 300));
   try {
     fireEvent.dragStart(tabElement(source));

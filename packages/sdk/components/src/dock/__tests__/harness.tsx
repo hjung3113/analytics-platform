@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Profiler, useEffect, useLayoutEffect, useMemo, useState, type ProfilerOnRenderCallback, type ReactNode } from 'react';
 import { act, render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -96,6 +96,7 @@ export function mountDock(options: {
   maximized?: string | null;
   /** True (default): the parent stores what the layout reports. False: a parent that ignores every change. */
   controlled?: boolean;
+  onRender?: ProfilerOnRenderCallback;
 }) {
   const ids = options.ids ?? ['a', 'b', 'c'];
   const calls: Calls = { layout: [], activate: [], maximized: [] };
@@ -120,7 +121,8 @@ export function mountDock(options: {
       separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
       label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} {...options.props} />;
   }
-  const view = render(<I18nProvider><Harness /></I18nProvider>);
+  const app = <Harness />;
+  const view = render(<I18nProvider>{options.onRender ? <Profiler id="DockLayout" onRender={options.onRender}>{app}</Profiler> : app}</I18nProvider>);
   return { ...view, controls, calls, panels };
 }
 

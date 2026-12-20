@@ -5,6 +5,7 @@ import { groupId, type MenuView } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { SavedViewPreview } from '@ap/kernel/host';
 import { testAdapter, testMenu, testSavedView, testSpace } from '@ap/kernel/testing';
+import { Profiler } from 'react';
 import { column, fitFixture, group, installResizeObserver, row, stackFixture } from './harness';
 import { DockLayout, DockLayoutBase } from '../DockLayout';
 import { resizeBranchBoundary } from '../engine/edit';
@@ -227,11 +228,13 @@ it('keeps the preview selectable with sashes, drag and floating edits disabled',
   expect(float).toBeInTheDocument();
   expect(float.querySelector('[data-dock-float-handle], [data-dock-float-resize]')).toBeNull();
   expect(screen.getAllByRole('tab').every(tab => tab.getAttribute('draggable') === 'false')).toBe(true);
-  const width = float.style.getPropertyValue('--dock-group-width');
-  fireEvent.pointerDown(float, { button: 0, clientX: 300, clientY: 140, pointerId: 1 });
-  fireEvent.pointerMove(document, { clientX: 320, clientY: 160, pointerId: 1 });
-  fireEvent.pointerUp(document, { clientX: 320, clientY: 160, pointerId: 1 });
-  expect(float.style.getPropertyValue('--dock-group-width')).toBe(width);
+  const bounds = drawnBounds(float, 900, 600);
+  for (const [x, y] of [[bounds.x + 12, bounds.y + 12], [bounds.x + bounds.width - 2, bounds.y + bounds.height - 2]] as const) {
+    fireEvent.pointerDown(float, { button: 0, clientX: x, clientY: y, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: x + 32, clientY: y + 24, pointerId: 1 });
+    fireEvent.pointerUp(document, { clientX: x + 32, clientY: y + 24, pointerId: 1 });
+    expect(drawnBounds(float, 900, 600)).toEqual(bounds);
+  }
   expect(edit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('tab', { name: '패널 b', selected: false }));
   expect(await screen.findByRole('tab', { name: '패널 b', selected: true })).toHaveFocus();
@@ -301,13 +304,30 @@ describe('DockLayout rows (workspace stack mode)', () => {
     expect(screen.getAllByRole('separator')).toHaveLength(1);
     expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '500');
     single.unmount();
-    mountRows(column([50, 50], row([50, 50], group(['a']), group(['b'])), group(['c'])));
+    const layout = stackFixture(column([50, 50], row([50, 50], group(['a']), group(['b'])), group(['c'])));
+    const edit = vi.fn<(edit: DockEdit) => void>();
+    const draw = (current: typeof layout) => <I18nProvider><DockLayoutBase layout={current} panels={panels} onEdit={edit}
+      rows={{ heights: [300, 400], minimums: [200, 200], maximum: 700 }} label="Stack" separatorLabel={label}
+      minPanelSize={{ width: 20, height: 20 }} /></I18nProvider>;
+    const view = render(draw(layout));
     await ready();
     const separators = screen.getAllByRole('separator');
     expect(separators).toHaveLength(3);
     const inside = separators.find(item => item.getAttribute('aria-orientation') === 'vertical')!;
     expect(inside).toHaveAttribute('aria-valuenow', '50');
     expect(inside.getAttribute('aria-valuemax')).toBe('97');
+    inside.focus();
+    await userEvent.keyboard('{End}');
+    const resize = edit.mock.calls.at(-1)?.[0];
+    if (resize?.kind !== 'resizeBoundary') throw new Error('Expected a keyboard resize');
+    const resized = resizeBranchBoundary(layout, resize.path, resize.index, resize.delta, resize.minimums);
+    if (resized.mode !== 'stack') throw new Error('Expected stack rows');
+    view.rerender(draw(resized));
+    const before = drawnBounds(nativeGroup('a'), 900, 708);
+    const after = drawnBounds(nativeGroup('b'), 900, 708);
+    expect(after.width).toBeGreaterThanOrEqual(20);
+    expect(after.width).toBeLessThan(30);
+    expect(Math.round((before.width + 4) / (before.width + after.width + 8) * 100)).toBe(97);
   });
 
   it('the strip under the last row appears only with a drop handler, and refuses a foreign tab, a whole group and a drag that is not a panel', async () => {
@@ -317,20 +337,29 @@ describe('DockLayout rows (workspace stack mode)', () => {
     startTabDrag();
     expect(dropStrip()).toBeNull();
     without.unmount();
-    mountRows(column([40, 60], group(['a']), group(['c'])), { dropBelowLabel: '여기에 놓으면 아래에 새 줄' }, onDropBelow);
-    await ready();
-    const foreign = document.createElement('div');
-    document.body.append(foreign);
-    try {
-      for (const source of [foreign, nativeHandle('a'), document.body]) {
-        fireEvent.dragStart(source);
-        expect(dropStrip()).not.toBeInTheDocument();
-        const content = nativeBody('c');
-        if (source !== nativeHandle('a')) expect(nativeAt(content, 'drop', 500, 200)).toBe(false);
-        fireEvent.dragEnd(source);
-      }
-    } finally {
-      foreign.remove();
+    for (const kind of ['group', 'foreign', 'untracked']) {
+      mountRows(column([40, 60], group(['a']), group(['c'])), { dropBelowLabel: '여기에 놓으면 아래에 새 줄' }, onDropBelow);
+      await ready();
+      const foreign = kind === 'foreign' ? mountRows(group(['b']), null) : undefined;
+      const source = kind === 'group' ? nativeHandle('a') : foreign?.container.querySelector('[data-tab-panel-id="b"]') ?? document.body;
+      startTabDrag();
+      const strip = dropStrip()!;
+      expect(strip).toBeInTheDocument();
+      // The original tab can disconnect before the old strip receives the new drag.
+      const tab = nativeTab('a');
+      const parent = tab.parentElement!;
+      if (kind !== 'group') tab.remove();
+      fireEvent.dragStart(source);
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      fireEvent(strip, over);
+      fireEvent(strip, drop);
+      expect(over.defaultPrevented).toBe(false);
+      expect(drop.defaultPrevented).toBe(false);
+      expect(strip).not.toHaveAttribute('data-dock-drop-accepted');
+      fireEvent.dragEnd(source);
+      if (!tab.isConnected) parent.append(tab);
+      cleanup();
     }
     expect(onDropBelow).not.toHaveBeenCalled();
   });
@@ -451,14 +480,21 @@ describe('DockLayout rows (workspace stack mode)', () => {
   });
 
   it('updates the row heights and total in the same commit', async () => {
-    const view = mountRows(column([40, 60], group(['a']), group(['c'])));
+    const commits: number[][] = [];
+    const draw = (layout: DockNode, heights: number[]) => <Profiler id="rows" onRender={() => {
+      const surface = document.querySelector<HTMLElement>('[data-dock-rows]');
+      if (!surface) return;
+      const height = Number.parseFloat(surface.style.getPropertyValue('--dock-rows-box'));
+      commits.push([height, ...['a', 'c'].map(id => drawnBounds(nativeGroup(id), 900, height).height)]);
+    }}><I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label}
+      label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={{ heights, minimums: [200, 200], maximum: 700 }} /></I18nProvider></Profiler>;
+    const view = render(draw(column([40, 60], group(['a']), group(['c'])), [300, 400]));
     await ready();
-    view.rerender(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(column([45, 55], group(['a']), group(['c'])))} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={{ heights: [330, 400], minimums: [200, 200], maximum: 700 }} />
-    </I18nProvider>);
-    const surface = document.querySelector<HTMLElement>('[data-dock-rows]')!;
-    expect(surface.style.getPropertyValue('--dock-rows-box')).toBe('738px');
-    expect(drawnBounds(nativeGroup('a'), 900, 738).height).toBe(330);
-    expect(drawnBounds(nativeGroup('c'), 900, 738).height).toBe(400);
+    expect(commits).toContainEqual([708, 300, 400]);
+    commits.length = 0;
+    view.rerender(draw(column([45, 55], group(['a']), group(['c'])), [330, 400]));
+    expect(commits).not.toHaveLength(0);
+    expect(commits.every(commit => commit.join(',') === '738,330,400')).toBe(true);
   });
 });
 

@@ -20,9 +20,10 @@ const PlatformChange = createContext<'query' | 'session' | undefined>(undefined)
 
 function panelWidth(root: Element) {
   const frame = root.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
-  return Number.parseFloat(frame.style.getPropertyValue('--dock-sash-width')) || drawnBounds(frame, 1200, 650).width;
+  return drawnBounds(frame, 1200, 650).width;
 }
 
+const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
 
 vi.mock(import('@ap/kernel'), async importOriginal => {
   const original = await importOriginal();
@@ -138,6 +139,7 @@ it.each(['pressed', 'released'] as const)('cancels a %s native sash when both sc
     const start = width();
     act(() => pointer('pointerdown', sash(), start, 0));
     act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
     expect(width()).toBe(start + 60);
     expect(dock).toHaveAttribute('data-dock-resizing');
 
@@ -234,6 +236,7 @@ it.each(['sash capture', 'resize end', 'resize end during another press'] as con
         dock.addEventListener('dock-resize-end', switchScope, { once: true });
         act(() => pointer('pointerdown', sash, start, 0));
         act(() => pointer('pointermove', document, start + 60, 0));
+        await paint();
         expect(width()).toBe(start + 60);
         if (boundary === 'resize end') {
           act(() => pointer('pointerup', document, start + 60, 0));
@@ -285,22 +288,25 @@ it('keeps another workspace sash moving when native resize end commits a scope c
     const secondSash = other.container.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
     const secondWidth = () => panelWidth(secondSash.closest('[data-dock-layout]')!);
     const secondStart = secondWidth();
-    let secondWidthBeforeSwitch: number | undefined;
+    let secondHeldBeforeSwitch: boolean | undefined;
     const switchScope = vi.fn(() => {
       pointer('pointerdown', secondSash, secondStart, 0, 2);
       pointer('pointermove', document, secondStart + 25, 0, 2);
-      secondWidthBeforeSwitch = secondWidth();
+      secondHeldBeforeSwitch = secondSash.closest('[data-dock-layout]')?.hasAttribute('data-dock-resizing');
       flushSync(workspace.switchScope);
     });
     firstDock.addEventListener('dock-resize-end', switchScope, { once: true });
 
     act(() => pointer('pointerdown', firstSash, firstStart, 0));
     act(() => pointer('pointermove', document, firstStart + 60, 0));
+    await paint();
     expect(firstWidth()).toBe(firstStart + 60);
     const dispatch = vi.spyOn(document, 'dispatchEvent');
     await act(async () => pointer('pointerup', document, firstStart + 60, 0));
     await waitFor(() => expect(switchScope).toHaveBeenCalledTimes(1));
-    expect(secondWidthBeforeSwitch).toBe(secondStart + 25);
+    expect(secondHeldBeforeSwitch).toBe(true);
+    await paint();
+    expect(secondWidth()).toBe(secondStart + 25);
     expect(firstWidth()).toBe(firstStart);
     expect(firstDock).not.toHaveAttribute('data-dock-resizing');
     workspace.expectMounted();
@@ -309,6 +315,7 @@ it('keeps another workspace sash moving when native resize end commits a scope c
     expect(readScope('B')).toEqual(workspace.initial);
 
     act(() => pointer('pointermove', document, secondStart + 60, 0, 2));
+    await paint();
     expect(secondWidth()).toBe(secondStart + 60);
     await act(async () => pointer('pointerup', document, secondStart + 60, 0, 2));
     expect(firstWidth()).toBe(firstStart);

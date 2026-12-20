@@ -1,5 +1,5 @@
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DockNode } from '../schema';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
 
@@ -23,7 +23,7 @@ const pointer = (type: string, target: EventTarget, clientX: number) => {
 };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
 const groupWidths = () => [...document.querySelectorAll<HTMLElement>('[data-dock-group]')]
-  .map(group => Number.parseFloat(group.style.getPropertyValue('--dock-sash-width')) || drawnBounds(group, 900, 600).width);
+  .map(group => drawnBounds(group, 900, 600).width);
 const ratio = () => { const [a = 0, b = 0] = groupWidths(); return ((a + 4) / (a + b + 8)) * 100; };
 const sizesOf = (node: DockNode | undefined) => (node?.type === 'branch' ? node.sizes : []);
 
@@ -38,7 +38,7 @@ const moveAcross = async (from: number) => {
   frameRatios.length = 0;
   for (let i = 1; i <= MOVES; i += 1) {
     pointer('pointermove', document, from + i * 10);
-    for (let j = 0; j < 8; j += 1) await Promise.resolve();
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { resolve(); })); });
     frameRatios.push(ratio());
   }
 };
@@ -72,12 +72,21 @@ describe('DockLayout defers a sash drag to its end (#1013)', () => {
     await ready();
     const host = document.querySelector<HTMLElement>('[data-dock-panel="a"]')!;
     const content = host.querySelector<HTMLElement>('[data-dock-panel-content]')!;
+    const initialWidth = groupWidths()[0]!;
+    const mockWidth = vi.spyOn(host, 'clientWidth', 'get').mockReturnValue(initialWidth);
+    const mockHeight = vi.spyOn(host, 'clientHeight', 'get').mockReturnValue(450);
     const root = document.querySelector('[data-dock-layout]')!;
     expect(root).not.toHaveAttribute('data-dock-resizing');
     pointer('pointerdown', document.querySelector<HTMLElement>('[data-dock-separator]')!, 450);
     expect(root).toHaveAttribute('data-dock-resizing');
     expect(host).toHaveAttribute('data-dock-frozen');
-    pointer('pointerup', document, 450);
+    await moveAcross(450);
+    expect(groupWidths()[0]).toBeGreaterThan(initialWidth);
+    expect(content.style.width).toBe(`${initialWidth}px`);
+    expect(content.style.height).toBe('450px');
+    pointer('pointerup', document, 570);
+    mockWidth.mockRestore();
+    mockHeight.mockRestore();
     await flush();
     expect(root).not.toHaveAttribute('data-dock-resizing');
     expect(host).not.toHaveAttribute('data-dock-frozen');

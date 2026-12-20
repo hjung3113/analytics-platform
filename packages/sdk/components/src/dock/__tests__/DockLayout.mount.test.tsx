@@ -1,3 +1,5 @@
+import { useLayoutEffect } from 'react';
+import { drawnBounds } from './drawnBounds';
 import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { group, installResizeObserver, mountDock, row } from './harness';
@@ -13,19 +15,34 @@ afterEach(() => {
 
 it('commits the populated dock once before its first resize observation', async () => {
   const observer = installResizeObserver({ deferred: true });
-  const render = vi.fn();
-  engine.beforeRender = render;
+  const beforeRender = vi.fn();
+  engine.beforeRender = beforeRender;
+  const draws: ReturnType<typeof drawnBounds>[][] = [];
+  const attached: string[] = [];
+  function Body({ id }: { id: string }) {
+    useLayoutEffect(() => {
+      const body = document.querySelector(`[data-dock-panel="${id}"]`);
+      const frame = body?.closest('[data-dock-group]');
+      if (frame?.querySelector(`[data-tab-panel-id="${id}"]`)) attached.push(id);
+    }, [id]);
+    return null;
+  }
   try {
-    mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
+    mountDock({
+      layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'], inner: id => <Body id={id} />,
+      onRender: () => {
+        const frames = [...document.querySelectorAll<HTMLElement>('[data-dock-group]')];
+        if (frames.length > 0) draws.push(frames.map(frame => drawnBounds(frame, 900, 600)));
+      },
+    });
     await screen.findByText('content b');
-    const groups = [...document.querySelectorAll<HTMLElement>('[data-dock-group]')];
-    const geometry = groups.map(group => group.getAttribute('style'));
-    expect(groups).toHaveLength(2);
-    expect(render).toHaveBeenCalledTimes(1);
-    expect(geometry.every(style => style?.includes('--dock-group-width'))).toBe(true);
+    const boxes = [{ x: 0, y: 0, width: 446, height: 600 }, { x: 454, y: 0, width: 446, height: 600 }];
+    expect(draws).toEqual([boxes]);
+    expect(attached).toEqual(['a', 'b']);
+    expect(beforeRender).toHaveBeenCalledTimes(1);
     observer.deliver();
-    expect(render).toHaveBeenCalledTimes(1);
-    expect(groups.map(group => group.getAttribute('style'))).toEqual(geometry);
+    expect(beforeRender).toHaveBeenCalledTimes(1);
+    for (const draw of draws) expect(draw).toEqual(boxes);
   } finally {
     cleanup();
     observer.restore();

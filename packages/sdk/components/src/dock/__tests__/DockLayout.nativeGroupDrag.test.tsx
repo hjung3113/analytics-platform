@@ -21,7 +21,7 @@ function aimAt(panelId: string, kind: Target = 'content') {
   const group = nativeGroup(panelId);
   const root = group.closest<HTMLElement>('[data-dock-layout]')!;
   const target = kind === 'edge' ? root
-    : group.querySelector<HTMLElement>(kind === 'content' ? '[role=tabpanel]' : '.dv-void-container')!;
+    : group.querySelector<HTMLElement>(kind === 'content' ? ':scope > .dv-content-container' : '.dv-void-container')!;
   const bounds = new DOMRect(0, 0, 300, 300);
   vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(bounds);
   vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(bounds);
@@ -148,10 +148,14 @@ it.each(['group', 'panel'] as const)('accepts a mouse %s transfer through native
   const whole = sourceType === 'group';
   const handle = whole ? nativeHandle('b') : nativeTab('b');
   const target = aimAt('a');
-  htmlDrag('dragstart', handle);
+  const transfer = { effectAllowed: 'uninitialized', dropEffect: 'none', setData: vi.fn() };
+  htmlDrag('dragstart', handle, {}, transfer);
   await Promise.resolve();
   try {
-    htmlDrag('dragover', target);
+    expect(transfer.effectAllowed).toBe('move');
+    expect(transfer.setData).toHaveBeenCalledExactlyOnceWith('text/plain', '');
+    htmlDrag('dragover', target, {}, transfer);
+    expect(transfer.dropEffect).toBe('move');
     expect(container.querySelector(preview)).toBeInTheDocument();
     htmlDrag('drop', target);
     expect(calls.layout).toHaveLength(1);
@@ -167,18 +171,22 @@ it.each(['group', 'panel'] as const)('accepts a mouse %s transfer through native
 
 it('refuses a real whole-group pointer drag over a second dock', async () => {
   const outer = mountDock({ layout: group(['a']), ids: ['a'] });
-  const inner = mountDock({ layout: group(['b']), ids: ['b'] });
+  const inner = mountDock({ layout: row([50, 50], group(['b']), group(['c'])), ids: ['b', 'c'] });
   await within(inner.container).findByRole('tab', { name: '패널 b' });
   const handle = nativeHandle('b');
-  aimAt('a');
+  aimAt('c');
   await startPointerDrag(handle);
   pointer('pointermove', window, center.x, center.y);
+  expect(inner.container.querySelector(preview)).toBeInTheDocument();
+  aimAt('a');
+  pointer('pointermove', window, center.x, center.y);
   expect(outer.container.querySelector(preview)).toBeNull();
+  expect(inner.container.querySelector(preview)).toBeNull();
   pointer('pointerup', window, center.x, center.y);
   expect(outer.calls.layout).toEqual([]);
   expect(inner.calls.layout).toEqual([]);
   expect(groupsOnScreen(outer.container)).toEqual([['a']]);
-  expect(groupsOnScreen(inner.container)).toEqual([['b']]);
+  expect(groupsOnScreen(inner.container)).toEqual([['b'], ['c']]);
 });
 
 it('keeps a tracked whole peek group from previewing or moving back into the dock', async () => {
@@ -231,7 +239,8 @@ it('refuses a whole-group transfer that has no corresponding group drag start', 
   expect(calls.layout).toEqual([]);
 });
 
-function htmlDrag(type: string, target: HTMLElement, options: MouseEventInit = {}) {
+function htmlDrag(type: string, target: HTMLElement, options: MouseEventInit = {}, dataTransfer?: object) {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y, ...options });
+  if (dataTransfer) Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
   act(() => { target.dispatchEvent(event); });
 }

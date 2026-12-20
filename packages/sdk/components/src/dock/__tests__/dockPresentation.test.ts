@@ -31,7 +31,8 @@ describe('native Dock presentation (#1141)', () => {
     await screen.findByRole('tab', { name: '패널 b' });
     fireEvent.pointerDown(nativeTab('b'), { button: 0, pointerType: 'mouse' });
     expect(nativeTab('b')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('content-b').closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
+    expect(screen.getByRole('tabpanel', { name: '패널 b' })).toContainElement(screen.getByTestId('content-b'));
+    expect(screen.queryByRole('tabpanel', { name: '패널 a' })).toBeNull();
     expect(screen.getByTestId('content-a').closest('[data-dock-panel]')).toHaveAttribute('inert');
   });
 });

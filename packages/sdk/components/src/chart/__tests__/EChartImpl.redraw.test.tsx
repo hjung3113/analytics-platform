@@ -404,7 +404,7 @@ describe('dock chart geometry (#4388)', () => {
     const view = render(tree(null));
     await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(surface()).toBeInTheDocument());
-    deliver(el => el.matches('[data-panel-workspace-renderer], [data-dock-panel]'));
+    deliver(el => el.matches('[data-panel-workspace-renderer], .dv-content-container, [data-dock-panel]'));
     await waitFor(() => expect(state.charts).toHaveLength(4));
     quiet();
     const settle = () => {
@@ -416,7 +416,7 @@ describe('dock chart geometry (#4388)', () => {
     settle();
     const update = (next: ReturnType<typeof tree>) => {
       view.rerender(next);
-      deliver(el => el.matches('[data-panel-workspace-renderer], [data-dock-panel]'));
+      deliver(el => el.matches('[data-panel-workspace-renderer], .dv-content-container'));
     };
     return { ...view, deliver, settle, inset: (value: number) => { inset = value; }, maximize: (id: string | null) => update(tree(id)), activateA: () => update(tree('b', layoutFor('a'))) };
   }
