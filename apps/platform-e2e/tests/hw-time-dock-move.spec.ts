@@ -813,8 +813,12 @@ test('a native tab drag accents the bottom-row target and a whole-group drag cle
   const rows = workspace.locator('[data-dock-row-separator]');
   const tab = workspace.getByRole('tab', { name: '사이클타임 추세' });
   await expect(tab).toBeVisible();
-  await expect(rows.first()).toBeVisible();
-  const initialRows = await rows.count();
+  await expect(rows).toHaveCount(3);
+  await workspace.getByRole('button', { name: '사이클타임 요약 동작' }).click();
+  await page.getByRole('menuitem', { name: '아래 새 줄로 옮기기' }).click();
+  await expect(rows).toHaveCount(4);
+  const rowBoxes = await rows.evaluateAll(separators => separators.map(separator => separator.getBoundingClientRect().top));
+  expect(rowBoxes.every((top, index) => index === 0 || top > rowBoxes[index - 1]!)).toBe(true);
   const grip = workspace.locator('.dv-void-container[draggable="true"]').first();
   const strip = workspace.locator('[data-dock-drop-below]');
   const transfer = await page.evaluateHandle(() => new DataTransfer());
@@ -828,7 +832,7 @@ test('a native tab drag accents the bottom-row target and a whole-group drag cle
     await strip.dispatchEvent('dragover', { dataTransfer: transfer });
     await expect(strip).toHaveCSS('border-top-color', idle);
     await strip.dispatchEvent('drop', { dataTransfer: transfer });
-    await expect(rows).toHaveCount(initialRows);
+    await expect(rows).toHaveCount(4);
     await expect(strip).toBeHidden();
   } finally {
     await tab.dispatchEvent('dragend', { dataTransfer: transfer });
