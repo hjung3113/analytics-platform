@@ -244,7 +244,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
   const applyingReason = isQueryApplying(platform) ? m('queryApplying') : null;
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
-  if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
+  const checkingScope = scope.status === 'validating' && scope.scopeId !== null;
+  if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m(checkingScope ? 'queryScopeChecking' : 'queryScopeRequired') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
   if (editError) reasons.push({ key: 'edit', reason: editError });
@@ -253,6 +254,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   if (!canApply && !reasons.length && !applyingReason) reasons.push({ key: 'validation', reason: m('queryValidationError') });
   const hasIssues = Boolean(applyingReason) || reasons.length > 0;
   const reasonId = `${id}-reasons`;
+  // A running Scope check asks nothing of the user and ends by itself, so a folded bar takes no row for it: the row would push the page down and back on every opening.
+  const quiet = !expanded && checkingScope && !applyingReason && reasons.every(item => item.key === 'scope');
   const summaryOptions = { lang, axes: equipmentAxes, context: cap, pageSummary: extension?.pageSummary };
   // The seeded default period is not a change (#913) but is not applied either: until Apply the summary still reads as the draft.
   // The period is one change however many of its ends moved (`오늘` moves both, `최근 7일` only `from`).
@@ -303,7 +306,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
     : <p key={r.key}>{r.reason}</p>);
   const diagnostics = diagnosticsHost && createPortal(
-    <Alert id={reasonId} role={undefined} className={hasIssues ? undefined : 'contents'}>
+    <Alert id={reasonId} role={undefined} className={!hasIssues ? 'contents' : quiet ? 'sr-only' : undefined}>
       <AlertDescription>
         <div className="flex flex-wrap items-center gap-1 break-keep">
           <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{liveReasonNodes}</div>

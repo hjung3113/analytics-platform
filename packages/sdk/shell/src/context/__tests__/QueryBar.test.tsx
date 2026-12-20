@@ -390,12 +390,34 @@ it('announces automatic Apply only after a required Scope is chosen', async () =
   expect(visibleApplying).toBeVisible();
   expect(visibleApplying.closest(liveSelector)).toBeNull();
   expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription(expect.stringContaining(applying));
-  expect(liveSources(scopeReason)).toHaveLength(1);
-  expect(screen.getByRole('status')).toHaveTextContent(scopeReason);
+  expect(liveSources(scopeReason)).toHaveLength(0);
+  expect(screen.getByRole('status')).toHaveTextContent('Scope 권한을 확인하고 있습니다.');
   expect(screen.getByRole('status')).not.toHaveTextContent(applying);
   await act(async () => validate({ status: 'valid', grantedRooms: [] }));
   await waitFor(() => expect(platform.global.from).toBe('2026-09-25T00:00:00'));
   expect(liveSources(applying)).toHaveLength(0);
+});
+it('does not ask for a Scope, or push the page down, while the chosen Scope is being checked', async () => {
+  let settle!: (scope: Awaited<ReturnType<PlatformAdapter['validateScope']>>) => void;
+  const validation = new Promise<Awaited<ReturnType<PlatformAdapter['validateScope']>>>(resolve => { settle = resolve; });
+  const session = testSession(['platform:view']);
+  window.history.replaceState(null, '', '/?scopeId=MEM&roomNames=PHOTO&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
+  const box = () => document.querySelector('[id$="-reasons"]')!;
+
+  expect(platform.scope.status).toBe('validating');
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+  expect(box()).toHaveTextContent(/^Scope 권한을 확인하고 있습니다\.$/);
+  expect(box()).toHaveClass('sr-only');
+
+  // Opened, the bar explains why Apply cannot be pressed yet.
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  expect(box()).not.toHaveClass('sr-only');
+  expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription('Scope 권한을 확인하고 있습니다.');
+
+  await act(async () => settle({ status: 'forbidden', grantedRooms: [] }));
+  expect(box()).toHaveTextContent('Scope를 선택하고 권한 확인을 완료하세요.');
+  expect(box()).not.toHaveClass('sr-only');
 });
 it('disables period inputs, the target dialog and Apply while the first-entry lookup is held', async () => {
   const { lookup } = mountFirstEntry(true);
