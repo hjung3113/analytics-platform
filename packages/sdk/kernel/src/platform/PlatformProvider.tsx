@@ -2,7 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { createHierarchyRefresh } from './hierarchy-refresh';
 import { createWriteAttempts } from './write-attempts';
 import { stripDetailExpansion } from '../links/detail-expansion';
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortCache } from '../scope/selection-port-cache';
 import { createScopeSelectorRequest } from '../scope/scopeSelectorRequest';
 import { addressPath, addressStateReference, createAddressStateLocation, type AddressStatePolicy } from '../context/address-state-location';
@@ -17,7 +17,7 @@ import { commitQueryEngine, createQueryClient, createQueryEngine, invalidateEndp
 import { CUSTOM_GROUP_AXIS, menuPermissions, type AddressMode, type AddressStateStore, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type PeopleSearch, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
 import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
-import { createPreferenceController } from './preferenceController';
+import { createPreferenceController, type PreferenceController } from './preferenceController';
 import { sameItems, useStable } from '../stable';
 import { ServerLanguage, textFor } from '../i18n';
 import { decodeFavorites, decodeRecent, decodeScopeId, readPreference, readStoredPreference, writePreference } from './preferences';
@@ -512,6 +512,21 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
+    <PlatformContexts value={value} toasts={toasts} overlay={overlay} recent={recent} preferences={preferences}>
+      {children}
+    </PlatformContexts>
+  );
+}
+
+/**
+ * The contexts around the host tree, apart from the Provider's own state (#4443). The Provider re-renders for a toast, a recorded visit, a
+ * Scope preference or the palette gate; each value below keeps its identity unless what it holds changed, and `children` comes from the host, so
+ * this layer and the tree under it stay unrendered until a context value the tree reads really changed.
+ */
+const PlatformContexts = memo(function PlatformContexts({ value, toasts, overlay, recent, preferences, children }: {
+  value: AppValue; toasts: readonly Toast[]; overlay: OverlayState; recent: readonly Recent[]; preferences: PreferenceController | null; children: ReactNode;
+}) {
+  return (
     <AppContext.Provider value={value}>
       <ToastsContext.Provider value={toasts}>
         <OverlayContext.Provider value={overlay}>
@@ -524,4 +539,4 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       </ToastsContext.Provider>
     </AppContext.Provider>
   );
-}
+});
