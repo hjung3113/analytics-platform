@@ -31,7 +31,11 @@ const boardModule = createScreenModule(() => import('../board/BoardHost'));
  * open nothing of the board is loaded (ADR-0087). The board's container is the child of `FloatingWindow` (ADR-0091): `off` while maximized or minimized,
  * `window` or `fill` while it is a window — the same React place in every display, so the mode changes the frame, never the board's instance.
  */
-export const RouteOutlet = memo(function RouteOutlet() {
+export function RouteOutlet() {
+  return <RouteOutletBody />;
+}
+
+const RouteOutletBody = memo(function RouteOutletBody() {
   const { mounted, maximized, floating } = useBoardPresentationSync();
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
@@ -51,7 +55,11 @@ declareStartDownloads(RouteOutlet, () => [pageFrameModule.load(true), loadContex
  * permission / planned states (docs/06 §17, §19). Inside a board pane (`PaneScreenProvider`, ADR-0049) it runs the same gate
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
-export const ScreenOutlet = memo(function ScreenOutlet() {
+export function ScreenOutlet(): React.JSX.Element | null {
+  return <ScreenOutletBody />;
+}
+
+const ScreenOutletBody = memo(function ScreenOutletBody() {
   const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode } = useHostPlatformFields('route', 'platformScreen', 'contractError', 'can', 'session', 'metricInit', 'currentSpace', 'slots', 'screenMode');
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();

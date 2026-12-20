@@ -16,7 +16,11 @@ import { useSystemSections } from './systemSections';
 import { isSidebarMenu } from './sidebarVisibility';
 
 /** The business-system sidebar (240px). Collapsing removes it and leaves the rail (#2727); `onToggle` collapses it. */
-export const AppSidebar = memo(function AppSidebar({ onToggle }: { onToggle: () => void }) {
+export function AppSidebar({ onToggle }: { onToggle: () => void }) {
+  return <AppSidebarBody onToggle={onToggle} />;
+}
+
+const AppSidebarBody = memo(function AppSidebarBody({ onToggle }: { onToggle: () => void }) {
   const { visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen } = useHostPlatformFields('visibleMenus', 'route', 'favorites', 'registry', 'sidebarSpace', 'slots', 'canOpen');
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);

@@ -23,7 +23,11 @@ import { SIDEBAR_ID } from './AppSidebar';
 export type RailSidebar = { collapsed: boolean; setCollapsed: (collapsed: boolean) => void; platform: boolean };
 
 /** System switcher, the current system's section buttons and global tools; the app keeps ownership of topBarTools. */
-export const AppRail = memo(function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
+export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
+  return <AppRailBody sidebar={sidebar} />;
+}
+
+const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSidebar }) {
   const { navigate, registry, visibleMenus, currentSpace } = useHostPlatformFields('navigate', 'registry', 'visibleMenus', 'currentSpace');
   const readPlatform = useReadHostPlatform();
   const { t, tx } = useI18n();
