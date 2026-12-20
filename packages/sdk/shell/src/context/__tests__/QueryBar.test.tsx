@@ -402,15 +402,10 @@ it('does not ask for a Scope, or push the page down, while the chosen Scope is b
   const validation = new Promise<Awaited<ReturnType<PlatformAdapter['validateScope']>>>(resolve => { settle = resolve; });
   const session = testSession(['platform:view']);
   window.history.replaceState(null, '', '/?scopeId=MEM&roomNames=PHOTO&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
-  const changes = new MutationObserver(() => {});
-  changes.observe(document.body, { childList: true, characterData: true, subtree: true });
   render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
   const box = () => document.querySelector('[id$="-reasons"]')!;
 
   expect(platform.scope.status).toBe('validating');
-  // A live region speaks only when its text changes after it is mounted, so the text must arrive in an already mounted, empty one.
-  const announcer = screen.getByText('Scope 권한을 확인하고 있습니다.', { selector: '[aria-live="polite"]' });
-  expect(changes.takeRecords().filter(record => record.target === announcer)).not.toHaveLength(0);
   expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
   expect(box()).toHaveTextContent(/^Scope 권한을 확인하고 있습니다\.$/);
   expect(box()).toHaveClass('sr-only');
@@ -424,8 +419,6 @@ it('does not ask for a Scope, or push the page down, while the chosen Scope is b
   expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription('Scope 권한을 확인하고 있습니다.');
 
   await act(async () => settle({ status: 'forbidden', grantedRooms: [] }));
-  changes.disconnect();
-  expect(announcer).toBeEmptyDOMElement();
   expect(box()).toHaveTextContent('Scope를 선택하고 권한 확인을 완료하세요.');
   expect(box()).not.toHaveClass('sr-only');
   fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));

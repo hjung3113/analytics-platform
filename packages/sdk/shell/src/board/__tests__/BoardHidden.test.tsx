@@ -6,7 +6,7 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { useHostPlatform, useToastList } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { DetailDrawer, PlatformPage } from '@ap/components';
-import { groupId, spaceId, type PlatformAdapter, type Session } from '@ap/contracts';
+import { groupId, spaceId, type Session } from '@ap/contracts';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 // RouteOutlet loads the board lazily (#821); evaluate it up front so a short settle does not race a cold dynamic import.
@@ -74,14 +74,12 @@ const registry = createRegistry({
     { ...entry('home', '/', { component: () => <PlatformPage><p>home</p></PlatformPage>, features: { ...features, board: false } }), primary: true },
     entry('alpha', '/alpha', { component: Owner, label: { ko: '알파', en: 'Alpha' } }),
     entry('beta', '/beta', { component: Ordinary, pageKeys: ['x', 'focus'], label: { ko: '베타', en: 'Beta' } }),
-    entry('scoped', '/scoped', { component: () => <PlatformPage><p>scoped</p></PlatformPage>, requiresScope: true, query: { mode: 'apply', required: ['time'] }, label: { ko: '범위', en: 'Scoped' } }),
     entry('locked', '/locked', { component: Gated, permission: 'console:access', label: { ko: '잠김', en: 'Locked' } }),
   ],
 });
 const alpha = { menuId: 'alpha', params: {}, query: '' };
 
 let session: Session;
-let validateScope: PlatformAdapter['validateScope'];
 const listeners = new Set<() => void>();
 function Nav() {
   const { navigate } = useHostPlatform();
@@ -90,7 +88,7 @@ function Nav() {
 function mount(url: string, permissions: Session['user']['permissions'] = ['platform:view']) {
   window.history.replaceState(null, '', url);
   session = testSession(permissions);
-  const adapter = testAdapter({ session: () => session, validateScope: (...args) => validateScope(...args), subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; } });
+  const adapter = testAdapter({ session: () => session, subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; } });
   return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Nav /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
 }
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 30)));
@@ -106,7 +104,6 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   requests.length = 0; resolvers.clear(); mounted.mockClear(); unmounted.mockClear();
-  validateScope = async () => ({ status: 'valid', grantedRooms: [] });
   resetBoardPresentationForTests();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); listeners.clear(); window.history.replaceState(null, '', '/'); });
@@ -275,26 +272,6 @@ describe('session and permission edges of a minimized board (893c2)', () => {
     expect(chip()).toBeNull();
     expect(document.querySelector('[data-board]')).toBeNull();
     expect(screen.queryByDisplayValue('secret draft')).toBeNull();
-  });
-
-  it('S4: a Scope check renewed while minimized is not announced over the screen in front, and is announced once the board returns', async () => {
-    const checking = 'Scope 권한을 확인하고 있습니다.';
-    const said = () => [...document.querySelectorAll('[aria-live="polite"]')].filter(region => !region.closest('[inert]') && region.textContent?.includes(checking));
-    seed(boardOf([sheet('a', { panes: [{ menuId: 'scoped', params: {}, query: '?scopeId=MEM&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00' }] })]));
-    mount('/board?sheet=a');
-    await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'go beta' }));
-    await settle();
-    const renewed = vi.fn<PlatformAdapter['validateScope']>(() => new Promise(() => {}));
-    validateScope = renewed;
-    session = testSession(['platform:view']);
-    act(() => { listeners.forEach(l => l()); });
-    await settle();
-    expect(renewed).toHaveBeenCalled();
-    expect(said()).toHaveLength(0);
-    fireEvent.click(chip()!);
-    await settle();
-    expect(said()).not.toHaveLength(0);
   });
 
   it('S4: a permission revoked while minimized shows the pane\'s unavailable state on return, never the earlier result first', async () => {

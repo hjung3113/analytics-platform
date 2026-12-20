@@ -9,7 +9,7 @@ import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQuer
 import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost, useSurfacePaused } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { SHELL_MESSAGES } from '../messages';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
@@ -44,9 +44,7 @@ export function QueryBar(props: QueryBarProps) {
   const platform = useHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
   const pending = isQueryApplying(platform);
-  // The announcer is drawn outside its surface, so the `inert` of a minimized board does not silence it.
-  const covered = useSurfacePaused();
-  const progress = covered ? '' : pending ? m('queryApplying') : isScopeChecking(platform) ? m('queryScopeChecking') : '';
+  const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
   const [announced, setAnnounced] = useState('');
@@ -55,11 +53,11 @@ export function QueryBar(props: QueryBarProps) {
     setAnnounced('');
   }
   useEffect(() => {
-    setAnnounced(progress);
-  }, [progress, screenKey]);
+    setAnnounced(pending ? applyingText : '');
+  }, [pending, applyingText, screenKey]);
   return <>
     <ShareControlSession><WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={screenKey} {...props} workspace={workspace} pinText={pinText} />} /></ShareControlSession>
-    {/* Persistent polite region: mounts empty before the progress text arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
+    {/* Persistent polite region: mounts empty before pending status arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
     {typeof document !== 'undefined' && createPortal(<div aria-live="polite" aria-atomic="false" className="sr-only">{announced}</div>, document.body)}
   </>;
 }
