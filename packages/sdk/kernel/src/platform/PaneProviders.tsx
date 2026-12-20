@@ -1,5 +1,5 @@
 import { mergePlatform } from './mergePlatform';
-import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
+import { ControlledScreenSubscriptions, useMainBound } from './subscriptions';
 import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
@@ -146,5 +146,5 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) state.screen.reportError(error);
   });
   const snapshot = useMemo(() => mergePlatform(app.pub, main, state.screen), [app.pub, main, state.screen]);
-  return <PlatformSubscriptionSource mode="pane" snapshot={snapshot} screen={state.screen} onCommit={commitAddress}>{children}</PlatformSubscriptionSource>;
+  return <ControlledScreenSubscriptions mode="pane" snapshot={snapshot} screen={state.screen} onCommit={commitAddress}>{children}</ControlledScreenSubscriptions>;
 }

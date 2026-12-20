@@ -35,9 +35,10 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
 };
 export type PageWriteOptions = NonNullable<Parameters<HostPlatform['setPage']>[1]> & { run?: CommitOptions['run'] };
 export type MainBound = Pick<HostPlatform, MainBoundFields>;
-export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel'>;
+export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel' | 'favorites'>;
 /** App-internal handles the screen layers need; never part of the public `usePlatform()` value. */
 export type AppInternal = {
+  favorites: { get: () => string[]; subscribe: (listener: () => void) => () => void };
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;

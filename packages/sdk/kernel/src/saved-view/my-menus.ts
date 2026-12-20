@@ -56,6 +56,12 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
   // `active` is read by writes and async callbacks before React renders; `stored` is what the screen renders with.
   const active = useRef<MyMenuPick | undefined>(undefined);
   const [stored, setStored] = useState<MyMenuPick | undefined>(undefined);
+  const [listeners] = useState(() => new Set<() => void>());
+  const subscribe = useCallback((listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, [listeners]);
+  const read = useCallback(() => active.current?.generation === isCurrentGeneration ? active.current : undefined, [isCurrentGeneration]);
   // Counts accepted same-menu picks, so the screen records one usage entry per pick.
   const [visit, setVisit] = useState(0);
   // The same-menu pick whose focus callbacks may still move focus. Its focus ends at the first accepted address off its menu and never
@@ -119,14 +125,15 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
       active.current = request;
       focusOwner.current = request;
       setStored(request);
+      for (const listener of listeners) listener();
       return;
     }
     const prior = usageNav.current.via;
     usageNav.current.via = 'my-menus';
     if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
-  }, [isCurrentGeneration, canOpen, usageNav]);
+  }, [isCurrentGeneration, canOpen, usageNav, listeners]);
 
-  return { pick, visit, admits, settle, drop, open };
+  return { pick, visit, read, subscribe, admits, settle, drop, open };
 }
 
 export function createSavedViewChanges() {

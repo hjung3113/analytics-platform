@@ -3,7 +3,7 @@ import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuVi
 import { createPageNavigation } from '../context/pageNavigation';
 import { AppContext, type ScreenSource } from '../platform/contexts';
 import { mergePlatform } from '../platform/mergePlatform';
-import { PlatformSubscriptionSource, useMainBound, usePanePresent, useScreenMetadata } from '../platform/subscriptions';
+import { ControlledScreenSubscriptions, useMainBound, usePanePresent, useScreenMetadata } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
 import type { HostPlatform } from '../platform/types';
@@ -151,6 +151,6 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
   return <AppContext.Provider value={preview}>
-    <PlatformSubscriptionSource mode={pane ? 'pane' : 'main'} snapshot={snapshot} screen={active} immediate>{content}</PlatformSubscriptionSource>
+    <ControlledScreenSubscriptions mode={pane ? 'pane' : 'main'} snapshot={snapshot} screen={active}>{content}</ControlledScreenSubscriptions>
   </AppContext.Provider>;
 }
