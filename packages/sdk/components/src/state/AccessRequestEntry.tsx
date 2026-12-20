@@ -2,7 +2,7 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { IdSet, PermissionRequestTarget } from '@ap/contracts';
 import { PlatformLink, useI18n, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { useHostPlatformSelector, useHostPlatformOptional } from '@ap/kernel/host';
+import { useHostPlatformSelector, useHostPlatformSelectorOptional } from '@ap/kernel/host';
 import { Button, StatusBadge } from '@ap/ui';
 import { pageFallbackTarget } from './pageFocus';
 import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequestState';
@@ -12,8 +12,7 @@ import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequ
  * comes from a platform grant-table source (`requestableScopes` present). Null → the place renders as without a slot.
  */
 export function useScopeAccessRequest(): AccessRequestSlot | null {
-  const host = useHostPlatformOptional();
-  return host?.session.requestableScopes === undefined ? null : host.slots.accessRequest ?? null;
+  return useHostPlatformSelectorOptional(host => host.session.requestableScopes === undefined ? null : host.slots.accessRequest ?? null);
 }
 
 /**
@@ -21,7 +20,7 @@ export function useScopeAccessRequest(): AccessRequestSlot | null {
  * data, since the target is a permission, not a site. Null when the app injects none. Site and room places use `useScopeAccessRequest`.
  */
 export function useAccessRequestSlot(): AccessRequestSlot | null {
-  return useHostPlatformOptional()?.slots.accessRequest ?? null;
+  return useHostPlatformSelectorOptional(host => host.slots.accessRequest ?? null);
 }
 
 /**

@@ -123,6 +123,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
     document.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus();
   }, [collapsed]);
   const railSidebar = useMemo(() => (showSidebar || showPlatformSidebar ? { collapsed, setCollapsed, platform: showPlatformSidebar } : undefined), [showSidebar, showPlatformSidebar, collapsed, setCollapsed]);
+  const navigation = useMemo(() => <>
+    <AppRail sidebar={railSidebar} />
+    {showSidebar && !collapsed && <AppSidebar onToggle={toggle} />}
+    {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
+  </>, [railSidebar, showSidebar, showPlatformSidebar, collapsed, toggle]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -137,10 +142,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
-    <AppRail sidebar={railSidebar} />
-    {/* Collapsed leaves the rail alone (#2727); the open sidebar pushes the page, it never overlays it. */}
-    {showSidebar && !collapsed && <AppSidebar onToggle={toggle} />}
-    {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
+    {navigation}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
     {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}

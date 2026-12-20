@@ -114,17 +114,20 @@ function admitsReturn(href: string | null, registry: HostPlatform['registry'], c
   return route !== null && canOpen(route.menu.id);
 }
 
-/**
- * For the main screen's outlet: keeps the store in step with the address. Arriving at `/board` (typed, Back/Forward, a link) opens the board;
- * every ordinary path that can be opened again is remembered as the place a minimize goes back to. Returns whether the board is mounted.
- */
-export function useBoardPresentationSync(): { mounted: boolean; maximized: boolean; floating: boolean } {
-  const { user, platformScreen, registry, canOpen } = useHostPlatformSelector(({ user, platformScreen, registry, canOpen }) => ({ user, platformScreen, registry, canOpen }), 'shallow');
+export function useBoardDisplay() {
+  const userId = useHostPlatformSelector(platform => platform.user.id);
+  const maximized = useHostPlatformSelector(platform => platform.platformScreen === 'board');
+  const live = useSyncExternalStore(subscribe, () => read(userId).live);
+  const windowed = useSyncExternalStore(subscribe, () => read(userId).floating);
+  return { mounted: live || maximized, maximized, floating: live && windowed && !maximized };
+}
+
+/** The outlet's address observer. Every resumable path is remembered independently of the visible board frame. */
+export function useBoardPresentationSync() {
+  const { user, registry, canOpen } = useHostPlatformSelector(({ user, registry, canOpen }) => ({ user, registry, canOpen }), 'shallow');
   const url = useHostPlatformSelector(platform => withoutDetailKey(platform.url));
   const appliedUrl = useHostPlatformSelector(platform => withoutDetailKey(platform.appliedUrl));
-  const live = useSyncExternalStore(subscribe, () => read(user.id).live);
-  const windowed = useSyncExternalStore(subscribe, () => read(user.id).floating);
-  const maximized = platformScreen === 'board';
+  const { maximized, floating } = useBoardDisplay();
   // The mounted board of the previous user unmounts with this render (`mounted` is read per user); its stored state goes with it.
   const signedIn = useRef(user.id);
   useLayoutEffect(() => {
@@ -146,10 +149,8 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
   }, [maximized, url, appliedUrl, user.id, registry, canOpen]);
   // `lastMode` is always the last visible mode, so an automatic minimize (the address moved) restores to what was on screen.
   useLayoutEffect(() => {
-    if (!maximized && live && windowed) write(user.id, { lastMode: 'floating' });
-  }, [maximized, live, windowed, user.id]);
-  const floating = live && windowed && !maximized;
-  return { mounted: live || maximized, maximized, floating };
+    if (floating) write(user.id, { lastMode: 'floating' });
+  }, [floating, user.id]);
 }
 
 /** The board's presentation and its transitions. Every address change is a `replace`, so the history holds one entry however often the board comes and goes. */

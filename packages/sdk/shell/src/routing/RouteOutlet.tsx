@@ -13,7 +13,7 @@ import { contextBarModule, GlobalContextBar, loadContextBar, menuUsesContextBar 
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
-import { useBoardPresentationSync } from '../board/boardPresentation';
+import { useBoardDisplay, useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
 
 // The page frame (module screens, planned menus) is one lazy chunk: only those routes draw it (#4380).
@@ -32,11 +32,16 @@ const boardModule = createScreenModule(() => import('../board/BoardHost'));
  * `window` or `fill` while it is a window — the same React place in every display, so the mode changes the frame, never the board's instance.
  */
 export function RouteOutlet() {
-  return <RouteOutletBody />;
+  return <><BoardAddressSync /><RouteOutletBody /></>;
+}
+
+function BoardAddressSync() {
+  useBoardPresentationSync();
+  return null;
 }
 
 const RouteOutletBody = memo(function RouteOutletBody() {
-  const { mounted, maximized, floating } = useBoardPresentationSync();
+  const { mounted, maximized, floating } = useBoardDisplay();
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
   return <>

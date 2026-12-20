@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { ChevronLeft, Clock3, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
-import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentLinks } from '@ap/kernel';
+import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatformSelector } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MyMenusSection } from './MyMenusSection';
@@ -135,10 +135,13 @@ function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEn
 
 /** The recent-visit list, a leaf of its own: a visit wakes only this list, never the menu tree around it (#824). */
 function SidebarRecent() {
-  const visibleMenus = useHostPlatformSelector(platform => platform.visibleMenus);
-  const recent = useRecentLinks();
+  const visits = useRecentVisits();
   const { t } = useI18n();
-  const recentItems = recent.filter(({ menu }) => visibleMenus.some(visible => visible.id === menu.id)).slice(0, 5);
+  const recentItems = useHostPlatformSelector(({ visibleMenus, recentHref }) => visits.flatMap(visit => {
+    const menu = visibleMenus.find(menu => menu.id === visit.menuId);
+    const href = menu && recentHref(visit);
+    return menu && href ? [{ menu, href }] : [];
+  }).slice(0, 5), (a, b) => a.length === b.length && a.every((item, index) => item.menu === b[index]?.menu && item.href === b[index]?.href));
   return <section aria-label={t('recent')}>
     <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Clock3 className="size-3" aria-hidden />{t('recent')}</p>
     {recentItems.length > 0
@@ -189,30 +192,37 @@ export function PageScopeChip() {
 }
 
 function FeatureBlock() {
-  const { slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo } = useHostPlatformSelector(({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo }) => ({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo }), 'shallow');
+  const block = useHostPlatformSelector(({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink }) => {
+    const slot = slots.features;
+    // A denied space or an unmatched path cannot show features from the fallback sidebar.
+    if (!slot || !route || !sidebarSpace || currentSpace?.id !== sidebarSpace.id
+      || !accessibleSpaces.some(space => space.id === sidebarSpace.id)
+      || (slot.permission !== undefined && !can(slot.permission))) return null;
+    const links = slot.entriesFor(sidebarSpace.id)?.flatMap(({ key, menuId, page, label, icon }) => {
+      const target = resolveLink(menuId, { global: emptyGlobal, page, returnTo: true });
+      return target.allowed ? [{ key, label, icon, href: target.href }] : [];
+    });
+    return links?.length ? { space: sidebarSpace, links } : null;
+  }, (a, b) => a === b || (a !== null && b !== null && a.space === b.space && a.links.length === b.links.length
+    && a.links.every((link, index) => {
+      const other = b.links[index];
+      return other !== undefined && link.key === other.key && link.href === other.href && link.icon === other.icon
+        && link.label.ko === other.label.ko && link.label.en === other.label.en;
+    })));
   const { tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const slot = slots.features;
-  // Only the space this sidebar is drawing, and only when the route is that space's menu.
-  // A denied-space URL and an unmatched path keep a fallback sidebar but must not query another space.
-  if (!slot || sidebarSpace === null || !accessibleSpaces.some(space => space.id === sidebarSpace.id)) return null;
-  if (route === null || currentSpace?.id !== sidebarSpace.id) return null;
-  // No access to features → no block at all (ADR-0081 decision 8); the shell names no app permission, the slot does.
-  if (slot.permission !== undefined && !can(slot.permission)) return null;
-  // An entry opens in this tab with only its own page keys and the way back; no global Context is carried (ADR-0045, UX-9).
-  const entries = slot.entriesFor(sidebarSpace.id)
-    ?.filter(entry => resolveLink(entry.menuId, { global: emptyGlobal, page: entry.page, returnTo: true }).allowed);
-  if (!entries || entries.length === 0) return null;
-  const spaceName = tx(sidebarSpace.label);
+  if (!block) return null;
+  const { space, links } = block;
+  const spaceName = tx(space.label);
   const featureName = m('featuresLabel');
   const heading = `${featureName} · ${spaceName}`;
   return <nav aria-label={heading} className="shrink-0 border-t border-border-subtle px-2 py-2">
     <p className={cn(SIDEBAR_GROUP_TITLE)}>{heading}</p>
-    <ul className="space-y-0.5 [&_a:has(>[data-equipment-selection-notice])]:grid [&_a:has(>[data-equipment-selection-notice])]:grid-cols-[auto_minmax(0,1fr)] [&_a:has(>[data-equipment-selection-notice])]:gap-y-0 [&_a>[data-equipment-selection-notice]]:col-start-2">{entries.map(entry => {
+    <ul className="space-y-0.5 [&_a:has(>[data-equipment-selection-notice])]:grid [&_a:has(>[data-equipment-selection-notice])]:grid-cols-[auto_minmax(0,1fr)] [&_a:has(>[data-equipment-selection-notice])]:gap-y-0 [&_a>[data-equipment-selection-notice]]:col-start-2">{links.map(entry => {
       const Icon = entry.icon;
       const label = tx(entry.label);
       const inShellName = `${label} · ${spaceName}, ${featureName}`;
-      const inShell = <PlatformLink via="sidebar" href={linkTo(entry.menuId, { global: emptyGlobal, page: entry.page, returnTo: true })} aria-label={inShellName}
+      const inShell = <PlatformLink via="sidebar" href={entry.href} aria-label={inShellName}
         className={navRowVariants({ feature: true })}>
         <Icon className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{label}</span>

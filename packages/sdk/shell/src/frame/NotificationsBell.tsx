@@ -1,7 +1,8 @@
 import { Bell } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { badgeCountText } from '@ap/components';
-import { PlatformLink, useI18n, usePlatform, type NotificationsSlot } from '@ap/kernel';
+import { PlatformLink, useI18n, usePlatformSelector, type NotificationsSlot } from '@ap/kernel';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipTrigger } from '@ap/ui';
 import { ShellBoundary } from './ShellBoundary';
 import { MenuUnread } from './unread';
@@ -11,7 +12,8 @@ import { MenuUnread } from './unread';
  * and the popover body. Focus: the dialog itself on open, the bell on Esc, the destination title after `모두 보기` (06 §26).
  */
 export function NotificationsBell({ slot }: { slot: NotificationsSlot }) {
-  const { registry, linkTo, location, pathname } = usePlatform();
+  const { registry, location, pathname } = useHostPlatformSelector(
+    ({ registry, location, pathname }) => ({ registry, location, pathname }), 'shallow');
   const { t, tx } = useI18n();
   const titleId = useId();
   const [open, setOpen] = useState(false);
@@ -52,9 +54,15 @@ export function NotificationsBell({ slot }: { slot: NotificationsSlot }) {
       </div>
       <div className="max-h-[min(480px,70vh)] overflow-y-auto"><ShellBoundary><slot.Recent /></ShellBoundary></div>
       <div className="border-t border-border-subtle px-4 py-2.5 text-sm">
-        <PlatformLink via="sidebar" href={linkTo(slot.menuId)} onClick={() => setOpen(false)}
-          className="rounded-md px-1.5 py-0.5 font-medium text-accent-primary hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('viewAll')}</PlatformLink>
+        <NotificationsLink menuId={slot.menuId} close={() => setOpen(false)} />
       </div>
     </PopoverContent>
   </Popover>;
+}
+
+function NotificationsLink({ menuId, close }: { menuId: string; close: () => void }) {
+  const href = usePlatformSelector(platform => platform.linkTo(menuId));
+  const { t } = useI18n();
+  return <PlatformLink via="sidebar" href={href} onClick={close}
+    className="rounded-md px-1.5 py-0.5 font-medium text-accent-primary hover:bg-surface-row-hover hover:text-accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('viewAll')}</PlatformLink>;
 }

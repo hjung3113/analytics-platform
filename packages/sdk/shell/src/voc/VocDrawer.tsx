@@ -1,3 +1,4 @@
+import { useLatestRef } from '../latestRef';
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
@@ -174,18 +175,24 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   const draftHidden = !visible && session !== null && session.dirty;
   const confirming = visible && state.confirming;
   const submittedTraces = state.submittedTraces;
+  const latest = useLatestRef({ activation, snapshot, canOpen });
+  const toggle = useCallback(() => {
+    opener.current = null;
+    const { activation, snapshot, canOpen } = latest.current;
+    dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: admittedContext(snapshot(), canOpen), activation });
+  }, [latest, visible]);
+  const openError = useCallback((traceId: string, frozen: VocFreezeInput) => {
+    const { activation, canOpen } = latest.current;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const error = { traceId, menuId: frozen.route?.menu.id ?? null, menuLabel: frozen.route?.menu.label[frozen.lang] ?? null };
+    dispatch({ type: 'openError', activation, frozen: admittedContext({ ...frozen, error }, canOpen) });
+  }, [latest]);
   return useMemo(() => slot === undefined ? null : {
-    slot, panelId, visible, confirming, context, railButton, heading, keepButton,
-    toggle: () => { opener.current = null; dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: admittedContext(snapshot(), canOpen), activation }); },
-    openError: (traceId: string, frozen: VocFreezeInput) => {
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const error = { traceId, menuId: frozen.route?.menu.id ?? null, menuLabel: frozen.route?.menu.label[frozen.lang] ?? null };
-      dispatch({ type: 'openError', activation, frozen: admittedContext({ ...frozen, error }, canOpen) });
-    },
+    slot, panelId, visible, confirming, context, railButton, heading, keepButton, toggle, openError,
     generation: gen, submittedTraces, forgetTrace,
     requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel,
     draftHidden,
-  }, [slot, panelId, visible, confirming, context, snapshot, canOpen, activation, gen, submittedTraces,
+  }, [slot, panelId, visible, confirming, context, toggle, openError, gen, submittedTraces,
     forgetTrace, requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel, draftHidden]);
 }
 
