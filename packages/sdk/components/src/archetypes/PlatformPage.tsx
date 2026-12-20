@@ -17,7 +17,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
+import { type HostPlatform, useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -177,7 +177,7 @@ function samePageMetadata<T>(a: T, b: T): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function requirePageRoute(route: ReturnType<typeof useHostPlatformSelector<'route'>>['route']) {
+function requirePageRoute(route: HostPlatform['route']) {
   if (!route) throw new TypeError('PlatformPage requires an active menu route');
   return route;
 }
