@@ -2013,7 +2013,11 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     if (!(await modeRadio(page, name).isVisible())) await modeMenu(page).click();
     return modeRadio(page, name);
   }
-  async function chooseMode(page: Page, name: '화면 맞춤' | '아래로 쌓기') { await (await modeItem(page, name)).click(); }
+  async function chooseMode(page: Page, name: '화면 맞춤' | '아래로 쌓기') {
+    await (await modeItem(page, name)).click();
+    // The closing menu gives focus back to its button. A key pressed before that lands on the button and opens the menu again.
+    await expect(modeMenu(page)).toBeFocused();
+  }
   const mainScrolls = (page: Page) => page.locator('#platform-main').evaluate(element => element.scrollHeight > element.clientHeight + 1);
   const heightOf = async (locator: Locator) => (await locator.boundingBox())!.height;
   const rowPx = (page: Page) => rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuenow'))));
