@@ -1,6 +1,6 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
+import { initializedWorkspace, normalizeWorkspace, parseStoredWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
@@ -70,6 +70,10 @@ export function owedPreference(state: WorkspaceState, scope: string | null, decl
 }
 
 /** Opens the incoming scope over the provided stored input. */
-export function openScope(ctx: Ctx, input: unknown): ScopeOpening {
+export function openScope(ctx: Ctx, input: unknown, options?: { keepUndeclared?: boolean }): ScopeOpening {
+  if (options?.keepUndeclared) {
+    const saved = parseStoredWorkspace(input, ctx);
+    return saved ? { state: saved, hasStoredState: true } : { state: initializedWorkspace(ctx), hasStoredState: false };
+  }
   return restoreWorkspace(input, ctx);
 }

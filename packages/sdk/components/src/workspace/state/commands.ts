@@ -435,13 +435,16 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
     case 'delete': {
       if (primary && !command.panelIds) return state;
       const ids = command.panelIds ? [command.panelId, ...command.panelIds] : [command.panelId];
+      const deleted = new Set(ids.filter(panelId => panelId !== ctx.spec.primaryId));
       next = ids.reduce((current, panelId) =>
         panelId === ctx.spec.primaryId
           ? current
           : deletePanel(current, panelId, ctx.spec.panelIds.includes(panelId)),
         state);
-      if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx);
-      break;
+      if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx, 'live', undefined, { except: deleted });
+      const layout = carryAutomaticRows(state, next.layout, ctx);
+      const updated = restore(layout === next.layout ? next : { ...next, layout });
+      return normalizeWorkspace(updated, ctx, 'live', undefined, { except: deleted });
     }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;

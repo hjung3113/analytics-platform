@@ -569,8 +569,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const live = useRef({ local, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: opening.opened.hasStoredState, writable, keys });
-  useLayoutEffect(() => { live.current = { local, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: opening.opened.hasStoredState, writable, keys }; });
+  const live = useRef({ local, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: opening.opened.hasStoredState, writable, keys, storage, scopeKey, stale });
+  useLayoutEffect(() => { live.current = { local, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: opening.opened.hasStoredState, writable, keys, storage, scopeKey, stale }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -628,7 +628,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const projectMove = (edit: MoveEdit) => projectFitDrop(local, { spec, viewport: null }, edit);
   const moveScope = useMemo(() => ({ dragScope, opening, panelIdentity }), [dragScope, opening, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
-    const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState, writable, keys } = live.current;
+    const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState, writable, keys, storage: liveStorage, scopeKey: liveScope, stale: liveStale } = live.current;
     if (id === livePrimary) return;
     const panel = livePanels.find(candidate => candidate.id === id);
     if (panel?.keep) return;
@@ -641,18 +641,32 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const spec = { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(panelId => panelId !== id) };
     const context = { spec, viewport: narrow ? null : readViewport() };
     const base = live.current.local;
+    const options = { declaredIds: spec.panelIds, writable, keys };
     const result = handleRef.current?.dispatch([command], context, base, {
-      declaredIds: spec.panelIds,
+      ...options,
       mint: base.edit !== null || hasStoredState,
-      writable,
-      keys,
     });
     if (result && result !== base) {
       live.current.local = result;
       setLocal(result);
-    } else if (result === null) {
-      // A permanent delete cannot be acknowledged without purging the latest scope state.
-      handleRef.current?.purge(id, context, { declaredIds: spec.panelIds, writable, keys });
+    } else if (result === null && keys && handleRef.current) {
+      // Adopt the latest record as a sibling reopen does (keeping undeclared entries intact), then dispatch delete on it.
+      const record = readWorkspaceRecord(keys, liveStorage, liveScope);
+      const opened = openScope(ctx, record.input, { keepUndeclared: true });
+      const adopted: LocalState = { state: opened.state, caps: null, edit: null };
+      handleRef.current.enter(liveScope, record.at);
+      handleRef.current.show(adopted);
+      live.current.local = adopted;
+      live.current.hasStoredState = opened.hasStoredState;
+      setOpening({ scope: liveScope, opened, at: record.at, stale: liveStale });
+      setCompactEdit(null);
+      const deleted = handleRef.current.dispatch([command], context, adopted, {
+        ...options,
+        mint: opened.hasStoredState,
+      });
+      const nextLocal = deleted ?? adopted;
+      live.current.local = nextLocal;
+      setLocal(nextLocal);
     }
     if (compactKey !== null) {
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: spec.panelIds } };
