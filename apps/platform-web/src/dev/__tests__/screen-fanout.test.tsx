@@ -1,0 +1,94 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { getRole, setRole } from '@ap/mock-server';
+import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
+
+const probe = await vi.hoisted(async () => {
+  // eslint-disable-next-line ap/no-relative-package-escape -- share the exact browser probe in this jsdom test
+  const { installCommitFanout } = await import('../../../../platform-e2e/scripts/perf/commit-fanout.ts');
+  return installCommitFanout();
+});
+
+// Keep the real mock assembly and all its slots, with the host's existing teardown.
+let retire: (() => void) | undefined;
+vi.mock('#platform-assembly', async importOriginal => {
+  const assembly = await importOriginal<typeof import('../mock-assembly')>();
+  return {
+    ...assembly,
+    createAssembly: Object.assign((args: Parameters<typeof assembly.createAssembly>[0]) => {
+      retire = args.retireApp;
+      return assembly.createAssembly(args);
+    }, assembly.createAssembly),
+  };
+});
+
+const originalRole = getRole();
+let restoreGeometry: (() => void) | undefined;
+afterEach(() => {
+  act(() => retire?.());
+  restoreGeometry?.();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  setRole(originalRole);
+  localStorage.clear();
+  document.body.replaceChildren();
+  window.history.replaceState(null, '', '/');
+});
+
+it('keeps the rail settled over real screen actions and the sidebar settled during draft edits', async () => {
+  expect(probe).toBeDefined();
+  setRole('admin');
+  localStorage.setItem('platform:lang', 'ko');
+  restoreGeometry = stubCompactTableGeometry(1440);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.stubGlobal('innerWidth', 1440);
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  const query = '?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO';
+  window.history.replaceState(null, '', '/mars/equipment-master' + query);
+  await act(async () => { await import('../../main'); });
+
+  async function enter(address: string) {
+    await act(async () => {
+      window.history.replaceState(null, '', address);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+  }
+  const mainElement = await screen.findByRole('main');
+  Object.defineProperty(mainElement, 'scrollTo', { value: vi.fn() });
+  const main = () => within(mainElement);
+  const observations: Record<string, string[]> = {};
+  async function measure(id: string, button: HTMLElement, done: () => Promise<unknown>) {
+    await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
+    probe.arm();
+    fireEvent.click(button);
+    await done();
+    await waitFor(() => expect(probe.settled()).toBe(true), { timeout: 5000 });
+    const commits = probe.read();
+    expect(commits.some(commit => commit.updates > 0), id).toBe(true);
+    console.info(id, JSON.stringify(commits));
+    observations[id] = [...new Set(commits.flatMap(commit => Object.keys(commit.subtreeUpdates)))].sort();
+  }
+
+  await measure('manage.drawer.open', await main().findByRole('button', { name: 'PHOTO0103 보기' }),
+    () => screen.findByRole('button', { name: '상세 닫기' }));
+  await enter('/operations/admin-audit?v=1');
+  const auditAddress = window.location.href;
+  await measure('table.page.next', await main().findByRole('button', { name: '다음' }),
+    () => waitFor(() => expect(window.location.href).not.toBe(auditAddress)));
+  await enter('/mars/cycle-time' + query);
+  await main().findByRole('heading', { level: 1, name: '사이클타임 상세' });
+  const expand = screen.queryByRole('button', { name: '조회 조건 펼치기' });
+  if (expand) fireEvent.click(expand);
+  const edit = screen.queryByRole('button', { name: '집계 시간' });
+  if (edit) fireEvent.click(edit);
+  const editor = edit ? await screen.findByRole('dialog', { name: '페이지 조건' }) : await main().findByTestId('page-filter-bar');
+  const week = Array.from(editor.querySelectorAll('button')).find(button => button.textContent === '주');
+  if (!week) throw new Error('Cycle Time did not render the weekly condition');
+  await measure('analysis.condition.granularity', week, () => waitFor(() => expect(week.getAttribute('aria-pressed')).toBe('true')));
+  for (const [id, subtrees] of Object.entries(observations)) {
+    expect(subtrees.filter(name => name.startsWith('AppRail')), id).toEqual([]);
+  }
+  expect(observations['analysis.condition.granularity']?.filter(name => name.startsWith('AppSidebar'))).toEqual([]);
+}, 30_000);
