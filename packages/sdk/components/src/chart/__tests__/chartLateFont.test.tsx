@@ -101,14 +101,34 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(notified).not.toHaveBeenCalled();
   });
 
-  it('keeps the render events of a paint that was already waiting', async () => {
+  it('leaves a paint that was already waiting, and its render events, to the next frame', async () => {
     const { instance } = await open(<EChart option={option} ariaLabel="waiting" />);
+    const first = text(instance);
     const rendered = vi.fn();
     instance.on('rendered', rendered);
+    painted.clear();
     instance.getZr().refresh();
     await arrive();
+    expect(text(instance)).toEqual(first);
+    expect(rendered).not.toHaveBeenCalled();
     await frames();
-    expect(rendered).toHaveBeenCalled();
+    expect(rendered).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a pointer move once, with its emphasis drawn', async () => {
+    const { instance } = await open(<EChart option={{ ...option, tooltip: { trigger: 'axis' } }} ariaLabel="pointer" />);
+    const emphasized: number[] = [];
+    instance.on('finished', () => {
+      emphasized.push(instance.getZr().storage.getDisplayList(true).filter(mark => mark.currentStates?.includes('emphasis')).length);
+    });
+    const [x, y] = instance.convertToPixel('grid', ['b', 1.5]);
+    const move = new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y });
+    Object.defineProperties(move, { offsetX: { value: x }, offsetY: { value: y } });
+    act(() => { instance.getDom().firstElementChild!.dispatchEvent(move); });
+    await arrive();
+    await frames();
+    expect(emphasized).toHaveLength(1);
+    expect(emphasized[0]).toBeGreaterThan(0);
   });
 
   it('waits until a hidden panel is shown', async () => {

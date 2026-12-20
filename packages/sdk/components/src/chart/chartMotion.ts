@@ -105,12 +105,13 @@ export function redrawText(instance: ECharts) {
   for (const mark of instance.getZr?.()?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
 }
 
-/** Paints that text now, on a chart with nothing else to draw. Consumers get render events only if another paint was already waiting. */
+/** Paints that text now, without render events. A paint that was already waiting keeps its own frame, where the engine applies its state first. */
 export function repaintText(instance: ECharts) {
   const zr = instance.getZr?.();
-  // zrender 6.1 has no public way to ask whether a paint is waiting.
-  const waiting = (zr as unknown as { _needsRefresh?: boolean } | undefined)?._needsRefresh;
+  // zrender 6.1 has no public way to ask what is waiting, and painting now clears both requests.
+  const { _needsRefresh: paint, _needsRefreshHover: hover } = (zr ?? {}) as unknown as { _needsRefresh?: boolean; _needsRefreshHover?: boolean };
   redrawText(instance);
-  if (waiting) zr?.flush?.();
-  else zr?.refreshImmediately?.(true);
+  zr?.refreshImmediately?.(true);
+  if (paint) zr?.refresh?.();
+  if (hover) zr?.refreshHover?.();
 }
