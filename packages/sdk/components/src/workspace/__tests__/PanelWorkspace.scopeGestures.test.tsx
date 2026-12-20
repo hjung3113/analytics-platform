@@ -9,7 +9,6 @@ import { PanelAddMenu } from '../PanelAdd';
 import { PanelWorkspace } from '../PanelWorkspace';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { resetWorkspaceStoresForTests } from '../state/store';
 import { writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { ScopeProviders, sizeScopedPanes } from './scope-concurrent/test-support';
 import { allPanels, indexKey, keys, pagehide, readScope, tab } from './test-support';
@@ -88,7 +87,6 @@ async function mount(mode: 'fit' | 'stack') {
 
 afterEach(() => {
   cleanup();
-  resetWorkspaceStoresForTests();
   vi.restoreAllMocks();
   vi.useRealTimers();
   localStorage.removeItem(indexKey);

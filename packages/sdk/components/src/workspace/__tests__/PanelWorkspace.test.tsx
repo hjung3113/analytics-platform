@@ -23,7 +23,6 @@ import { PageFlowContext } from '../../pageFlow';
 import { scrollContainerOf } from '../../visibleArea';
 import { PanelSettingsDrawer } from '../PanelSettingsDrawer';
 import { AnalysisPanelAddContext } from '../PanelAdd';
-import { resetWorkspaceStoresForTests } from '../state/store';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { applyCommand } from '../state/commands';
 import { readWorkspace } from '../state/read';
@@ -199,7 +198,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', PERIOD);
   observer.resize(1200, 600);
 });
-afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); resetWorkspaceStoresForTests(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
   it('follows the new default on an untouched workspace without replacing retained panels', async () => {
@@ -2919,7 +2918,6 @@ describe('row geometry and focus at the command boundary (#701 fix round)', () =
     const real = window.getComputedStyle.bind(window);
     const reads = vi.fn();
     storage.removeItem(KEY()); // O-1 owner decision
-    resetWorkspaceStoresForTests();
     const stackLimit = Error.stackTraceLimit;
     Error.stackTraceLimit = 60;
     vi.spyOn(window, 'getComputedStyle').mockImplementation(((element: Element, pseudo?: string | null) => { if (element.hasAttribute('data-panel-workspace')) { reads(new Error().stack); } return real(element, pseudo); }) as typeof window.getComputedStyle);

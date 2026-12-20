@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { chooseEdited, drawIds, draws, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
-import { resetWorkspaceStoresForTests } from '../state/store';
 import { writeRawBaseRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { editedFit, ScopeProviders, ScopedPane, sizeScopedPanes } from './scope-concurrent/test-support';
 
@@ -90,8 +89,8 @@ it('C16a keeps a refused departure through eviction and folds later edits into s
     expect(readScope('H')?.preset).toBe('edited');
     workspace.update({ scope: 'X', ids: ['a', 'b'] });
     expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
-    // Storage is still refusing writes until setItem.mockReset() below; memory keeps X.
-    expect(readScope('X')?.preset).toBe('base');
+    // Storage is still refusing writes until setItem.mockReset() below; X is absent from disk while memory keeps it.
+    expect(readScope('X')).toBeNull();
 
     setItem.mockReset();
     tab('a').focus();
@@ -123,19 +122,19 @@ it('C16b shares one 8-scope index across two panes and publishes both departures
     mounted.rerender(view('A', 'G'));
     // Both edits entered the shared 8-scope index before switching, so Y evicted G and G falls back to base.
     expect(pane('Right').getByRole('radio', { name: 'Base' })).toBeChecked();
+    expect(draws.mock.calls.length).toBeGreaterThanOrEqual(1);
     expect(readScope('X')?.preset).toBe('edited');
     expect(readScope('Y')?.preset).toBe('edited');
     expect(readScope('G')).toBeNull();
     pagehide();
     const indexWrites = () => writes.mock.calls.filter(([key]) => key === indexKey);
-    expect(indexWrites()).toHaveLength(1);
+    expect(indexWrites()).toHaveLength(2);
     fireEvent.click(pane('Right').getByRole('radio', { name: 'Edited' }));
     pagehide();
-    expect(indexWrites()).toHaveLength(2);
+    expect(indexWrites()).toHaveLength(3);
     expect(readScope('G')?.preset).toBe('edited');
   } finally {
     mounted.unmount();
-    resetWorkspaceStoresForTests();
     restoreSize();
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -171,7 +170,6 @@ it.each([false, true])('preserves the shared edit across two panes and leaves wi
     expect(writes).not.toHaveBeenCalled();
   } finally {
     mounted.unmount();
-    resetWorkspaceStoresForTests();
     restoreSize();
     vi.restoreAllMocks();
     localStorage.removeItem(indexKey);

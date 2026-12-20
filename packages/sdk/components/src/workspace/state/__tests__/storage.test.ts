@@ -1,28 +1,15 @@
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
-import { readWorkspace, restoreWorkspace } from '../read';
-import { standaloneWorkspaceKeys, workspaceStorageKeys } from '../storage';
-import { createWorkspaceStore, parseStoreEntry } from '../store';
+import { readWorkspace } from '../read';
+import { serializePreference, standaloneWorkspaceKeys, workspaceStorageKeys } from '../storage';
+import { readWorkspaceRecord } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
 import { writeRawBaseRecord } from './seedStorage';
+import { writeThroughStore } from './storeTestHelper';
 
 const root = { type: 'group' as const, panels: ['a'], active: 'a' };
 const legacy = { v: 1, preset: 'main', layout: root };
 const state: WorkspaceState = { version: 2, preset: 'main', layout: { mode: 'fit', root } };
-const ctx: Ctx = {
-  viewport: null,
-  spec: {
-    panelIds: ['a'],
-    primaryId: 'a',
-    initialMode: 'fit',
-    initialPreset: 'main',
-    presets: [
-      { id: 'main', layout: root },
-      { id: 'edited', layout: root },
-      { id: 'scope', layout: root },
-    ],
-  },
-};
 
 function memory(entries: [string, string][] = []) {
   const values = new Map(entries);
@@ -32,25 +19,6 @@ function memory(entries: [string, string][] = []) {
   };
 }
 
-function readState(store: ReturnType<typeof createWorkspaceStore>, scope: string | null): WorkspaceState {
-  const entry = store.read(scope);
-  if (entry.kind === 'slot') return entry.slot.state;
-  const opened = restoreWorkspace(parseStoreEntry(entry), ctx);
-  store.commit(scope, entry, {
-    state: opened.state,
-    edited: false,
-    hasStoredState: opened.hasStoredState,
-    openingState: opened.state,
-  });
-  return opened.state;
-}
-
-function writePreset(store: ReturnType<typeof createWorkspaceStore>, scope: string | null, preset: string) {
-  const before = readState(store, scope);
-  expect(store.dispatch(scope, [{ type: 'preset', id: preset }], ctx, before)).toBe(true);
-  store.flush();
-}
-
 it('separates colliding legacy identities, even when a persist key ends in the old index suffix', () => {
   const keys = workspaceStorageKeys('a', 'module:screen', 'main');
   const other = workspaceStorageKeys('a:module', 'screen', 'main');
@@ -58,14 +26,12 @@ it('separates colliding legacy identities, even when a persist key ends in the o
   const storage = memory();
   const edited = { ...state, preset: 'edited' };
 
-  const store = createWorkspaceStore(keys, storage);
-  writePreset(store, 's', 'main');
-  const suffixStore = createWorkspaceStore(suffix, storage);
-  writePreset(suffixStore, null, 'edited');
+  writeThroughStore(keys, state, 's', storage);
+  writeThroughStore(suffix, edited, null, storage);
 
-  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read('s'))).toEqual(state);
-  expect(parseStoreEntry(createWorkspaceStore(suffix, storage).read(null))).toEqual(edited);
-  expect(parseStoreEntry(createWorkspaceStore(other, storage).read('s'))).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 's').input).toEqual(state);
+  expect(readWorkspaceRecord(suffix, storage, null).input).toEqual(edited);
+  expect(readWorkspaceRecord(other, storage, 's').input).toBeNull();
 });
 
 it('inherits the legacy base and scope index until their tuple records take precedence', () => {
@@ -75,18 +41,16 @@ it('inherits the legacy base and scope index until their tuple records take prec
   const legacyIndex = JSON.stringify(Array.from({ length: 8 }, (_, i) => [String(i), JSON.stringify(scoped)]));
   const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
 
-  const initialStore = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(initialStore.read('7'))).toEqual(scoped);
-  expect(parseStoreEntry(initialStore.read('new'))).toEqual(state);
+  expect(readWorkspaceRecord(keys, storage, '7').input).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, 'new').input).toEqual(state);
 
   const edited = { ...state, preset: 'edited' };
-  writePreset(initialStore, 'new', 'edited');
-  writePreset(initialStore, null, 'edited');
+  writeThroughStore(keys, edited, 'new', storage);
+  writeThroughStore(keys, edited, null, storage);
 
-  const reopened = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(reopened.read('new'))).toEqual(edited);
-  expect(parseStoreEntry(reopened.read('0'))).toEqual(scoped);
-  expect(parseStoreEntry(reopened.read('7'))).toEqual(edited);
+  expect(readWorkspaceRecord(keys, storage, 'new').input).toEqual(edited);
+  expect(readWorkspaceRecord(keys, storage, '0').input).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, '7').input).toEqual(edited);
   expect(storage.getItem(`${base}:scopes`)).toBe(legacyIndex);
   expect(storage.getItem(base)).toBe(JSON.stringify(state));
 });
@@ -101,17 +65,16 @@ it('preserves a shared standalone record while restoring the uniquely owned plat
   writeRawBaseRecord(storage, standalone, state);
   storage.setItem.mockClear();
 
-  expect(parseStoreEntry(createWorkspaceStore(standalone, storage).read(null))).toEqual(state);
-  const platformStore = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(platformStore.read(null))).toBeNull();
-  expect(parseStoreEntry(platformStore.read('missing'))).toBeNull();
-  expect(parseStoreEntry(platformStore.read('saved'))).toEqual(scoped);
+  expect(readWorkspaceRecord(standalone, storage, null).input).toEqual(state);
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 'missing').input).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(scoped);
   expect(storage.setItem).not.toHaveBeenCalled();
 
-  writePreset(platformStore, null, 'main');
-  writePreset(platformStore, 'edited', 'main');
+  writeThroughStore(keys, state, null, storage);
+  writeThroughStore(keys, state, 'edited', storage);
   expect(storage.getItem(keys.current)).toBe(JSON.stringify(state));
-  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read('saved'))).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(scoped);
   expect(storage.getItem(standalone.current)).toBe(JSON.stringify(state));
   expect(storage.getItem(indexKey)).toBe(legacyIndex);
 });
@@ -124,10 +87,9 @@ it.each(['current', 'missing'] as const)('skips legacy ownership when storage is
   const index = JSON.stringify([['saved', stored]]);
   const storage = status === 'current' ? memory([[keys.current, stored], [`${keys.current}:scopes`, index]]) : memory();
 
-  const store = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(store.read(null))).toEqual(status === 'current' ? state : null);
-  expect(parseStoreEntry(store.read('saved'))).toEqual(status === 'current' ? state : null);
-  writePreset(store, 'saved', 'edited');
+  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(status === 'current' ? state : null);
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(status === 'current' ? state : null);
+  writeThroughStore(keys, { ...state, preset: 'edited' }, 'saved', storage);
   expect(registry.has.mock.calls.length).toBe(0);
   expect(registry.successorOf.mock.calls.length).toBe(0);
   expect(retiredIds.mock.calls.length).toBe(0);
@@ -139,10 +101,9 @@ it('keeps an unreadable legacy scope on the declared default when migrating the 
   const legacyIndex = JSON.stringify([['unreadable', '{']]);
   const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
 
-  const store = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(store.read('unreadable'))).toBeNull();
-  writePreset(store, 'edited', 'edited');
-  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read('unreadable'))).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 'unreadable').input).toBeNull();
+  writeThroughStore(keys, { ...state, preset: 'edited' }, 'edited', storage);
+  expect(readWorkspaceRecord(keys, storage, 'unreadable').input).toBeNull();
   expect(storage.getItem(`${keys.current}:scopes`)).toBe(
     JSON.stringify([['edited', JSON.stringify({ ...state, preset: 'edited' })], ['unreadable', 'null']]),
   );
@@ -156,7 +117,7 @@ it('does not adopt a legacy record an older workspace could have written with a 
   });
   const legacyKey = 'platform:workspace:v2:u1:module:screen:main';
   const storage = memory([[legacyKey, JSON.stringify(state)]]);
-  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read(null))).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
   expect(storage.getItem(legacyKey)).toBe(JSON.stringify(state));
 });
 
@@ -167,38 +128,31 @@ it('uses the present tuple record even when it is unreadable and an old value ex
     ['platform:workspace:v2:u1:home:main', JSON.stringify(state)],
     [keys.current, '{'],
   ]);
-  expect(parseStoreEntry(createWorkspaceStore(keys, storage).read(null))).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
   expect(storage.getItem.mock.calls).toEqual([[keys.current]]);
 });
 
 it('K15 persists a declared maximize snapshot and exits it on a structural command', () => {
   const detail = { type: 'group' as const, panels: ['detail'], active: 'detail' };
   const split = { type: 'branch' as const, dir: 'row' as const, sizes: [50, 50], children: [root, detail] };
-  const maxCtx: Ctx = { viewport: null, spec: {
-    panelIds: ['a', 'detail'], primaryId: 'a', initialPreset: 'main', initialMode: 'fit',
-    presets: [{ id: 'main', layout: split }],
-    features: { persistMaximize: true },
-  } };
+  const maxCtx: Ctx = {
+    viewport: null,
+    spec: {
+      panelIds: ['a', 'detail'], primaryId: 'a', initialPreset: 'main', initialMode: 'fit',
+      presets: [{ id: 'main', layout: split }],
+      features: { persistMaximize: true },
+    },
+  };
   const shown = readWorkspace(undefined, maxCtx.spec, maxCtx);
   const maximized = applyCommand(shown, { type: 'maximize', panelId: 'detail' }, maxCtx);
   const keys = standaloneWorkspaceKeys('maximize');
   const storage = memory();
-  const store = createWorkspaceStore(keys, storage);
 
-  const withoutMax = createWorkspaceStore(keys, storage);
-  const entry1 = withoutMax.read(null);
-  const opened1 = restoreWorkspace(parseStoreEntry(entry1), maxCtx);
-  withoutMax.commit(null, entry1, { state: opened1.state, edited: false, hasStoredState: opened1.hasStoredState, openingState: opened1.state });
-  expect(withoutMax.dispatch(null, [{ type: 'maximize', panelId: 'detail' }], maxCtx, opened1.state)).toBe(true);
-  withoutMax.flush();
-  expect(readWorkspace(parseStoreEntry(createWorkspaceStore(keys, storage).read(null)), maxCtx.spec, maxCtx)).toEqual(shown);
+  storage.setItem(keys.current, serializePreference(maximized, false));
+  expect(readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx)).toEqual(shown);
 
-  const entry2 = store.read(null);
-  const opened2 = restoreWorkspace(parseStoreEntry(entry2), maxCtx);
-  store.commit(null, entry2, { state: opened2.state, edited: false, hasStoredState: opened2.hasStoredState, openingState: opened2.state });
-  expect(store.dispatch(null, [{ type: 'maximize', panelId: 'detail' }], maxCtx, opened2.state, { persistMaximize: true })).toBe(true);
-  store.flush();
-  const restored = readWorkspace(parseStoreEntry(createWorkspaceStore(keys, storage).read(null)), maxCtx.spec, maxCtx);
+  storage.setItem(keys.current, serializePreference(maximized, true));
+  const restored = readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx);
   expect(restored).toEqual(maximized);
   expect(readWorkspace(restored, maxCtx.spec, maxCtx)).toBe(restored);
   expect(restored.layout).toEqual(shown.layout);

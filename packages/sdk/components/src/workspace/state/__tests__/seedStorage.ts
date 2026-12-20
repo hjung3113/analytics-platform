@@ -29,17 +29,16 @@ export function readRawRecord(
 ): unknown {
   if (scope !== undefined) {
     const rawIndex = storage.getItem(`${keys.current}:scopes`);
-    if (rawIndex !== null) {
-      try {
-        const parsed: unknown = JSON.parse(rawIndex);
-        if (Array.isArray(parsed)) {
-          const hit = parsed.find((entry): entry is [string, string] =>
-            Array.isArray(entry) && entry.length === 2 && entry[0] === scope && typeof entry[1] === 'string');
-          if (hit) return JSON.parse(hit[1]) as unknown;
-        }
-      } catch {
-        // Fall through to base record on malformed index.
-      }
+    if (rawIndex === null) return null;
+    try {
+      const parsed: unknown = JSON.parse(rawIndex);
+      if (!Array.isArray(parsed)) return null;
+      const hit = parsed.find((entry): entry is [string, string] =>
+        Array.isArray(entry) && entry.length === 2 && entry[0] === scope && typeof entry[1] === 'string');
+      if (!hit) return null;
+      return JSON.parse(hit[1]) as unknown;
+    } catch {
+      return null;
     }
   }
   const rawBase = storage.getItem(keys.current);

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { column, group, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { workspaceStorageKeys } from '../state/storage';
-import { createWorkspaceStore, parseStoreEntry, resetWorkspaceStoresForTests } from '../state/store';
+import { holdWorkspace, readWorkspaceRecord } from '../state/store';
 import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
@@ -49,7 +49,6 @@ function memory(entries: [string, string][] = []) {
 
 afterEach(() => {
   cleanup();
-  resetWorkspaceStoresForTests();
   vi.restoreAllMocks();
   localStorage.removeItem(oldPlatformKey);
   localStorage.removeItem(`${oldPlatformKey}:scopes`);
@@ -106,17 +105,22 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   };
 
   writeRawBaseRecord(storage, keys, base);
-  const store = createWorkspaceStore(keys, storage);
-  const entry = store.read('saved-view');
-  const state = (entry.kind === 'slot' ? entry.slot.state : JSON.parse(JSON.stringify(base))) as WorkspaceState;
-  store.commit('saved-view', entry, { state, edited: false, hasStoredState: true, openingState: state });
-  expect(store.dispatch('saved-view', [{ type: 'preset', id: 'saved' }], ctx, state)).toBe(true);
-  store.flush();
+  const handle = holdWorkspace(keys, storage, () => {});
+  try {
+    expect(handle.enter('saved-view', 0)).toBe(true);
+    const local = { state: base, caps: null, edit: null };
+    handle.show(local);
+    expect(handle.dispatch([{ type: 'preset', id: 'saved' }], ctx, local, {
+      declaredIds: ['a'], mint: true, writable: true, keys,
+    })).toMatchObject({ state: saved });
+    handle.leave();
+  } finally {
+    handle.release();
+  }
 
-  const reopened = createWorkspaceStore(keys, storage);
-  expect(parseStoreEntry(reopened.read(null))).toEqual(base);
-  expect(parseStoreEntry(reopened.read('saved-view'))).toEqual(saved);
-  expect(parseStoreEntry(reopened.read('old'))).toEqual(base);
+  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(base);
+  expect(readWorkspaceRecord(keys, storage, 'saved-view').input).toEqual(saved);
+  expect(readWorkspaceRecord(keys, storage, 'old').input).toEqual(base);
   expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:') && !key.startsWith('platform:workspace:v1:'))).toBe(true);
 });
 
@@ -175,9 +179,8 @@ it.each([
     const bytes = JSON.stringify(state);
     const index = JSON.stringify([['saved', bytes]]);
     const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
-    const store = createWorkspaceStore(keys, storage);
-    expect(parseStoreEntry(store.read(null))).toEqual(isUnique ? state : null);
-    expect(parseStoreEntry(store.read('saved'))).toEqual(isUnique ? state : null);
+    expect(readWorkspaceRecord(keys, storage, null).input).toEqual(isUnique ? state : null);
+    expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(isUnique ? state : null);
     expect(candidateLookup.mock.calls.length).toBe(0);
     expect(storage.getItem(base)).toBe(bytes);
     expect(storage.getItem(`${base}:scopes`)).toBe(index);
