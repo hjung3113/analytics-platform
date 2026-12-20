@@ -1,29 +1,28 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
-import { Suspense, lazy, useRef } from 'react';
+import { Suspense, isValidElement, useRef } from 'react';
 import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type AccessRequestState } from '@ap/kernel';
-import { isImplementedMenu, ScreenContentLoading, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
+import { createScreenModule, isImplementedMenu, menuAccess, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
-import { menuPermissions, type Permission } from '@ap/contracts';
+import type { Permission } from '@ap/contracts';
 import { HomeLink, useHomeHref } from '../frame/HomeLink';
 import { ScreenLoading } from '../frame/ScreenLoading';
-import { screenPart } from '../frame/screenPart';
+import { screenPartFromModule, ScreenPartBody } from '../frame/screenPart';
 import { declareStartDownloads } from '../frame/startDownloads';
-import { loadContextBar } from '../context/LazyGlobalContextBar';
+import { contextBarModule, GlobalContextBar, loadContextBar, menuUsesContextBar } from '../context/LazyGlobalContextBar';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
-import type { ModuleScreenProps } from './ModuleScreen';
 import { useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
 
 // The page frame (module screens, planned menus) is one lazy chunk: only those routes draw it (#4380).
-const loadPageFrame = () => import('./ModuleScreen');
-const ModuleScreen = screenPart<ModuleScreenProps>(() => loadPageFrame().then(module => ({ default: module.ModuleScreen })));
-const PlannedPage = screenPart<Record<string, never>>(() => loadPageFrame().then(module => ({ default: module.PlannedPage })));
+const pageFrameModule = createScreenModule(() => import('./ModuleScreen'));
+const ModuleScreen = screenPartFromModule(pageFrameModule, module => module.ModuleScreen);
+const PlannedPage = screenPartFromModule(pageFrameModule, module => module.PlannedPage);
 
 // The board is a lazy chunk: only `/board` needs it, and the start-up chunk stays without it (#821, `pnpm check:lazy-chunks`).
-const BoardHost = lazy(() => import('../board/BoardHost').then(module => ({ default: module.BoardHost })));
+const boardModule = createScreenModule(() => import('../board/BoardHost'));
 
 /**
  * The main screen's outlet: `ScreenOutlet` for the URL-bound screen, and the analysis board (a platform screen, docs/16) beside it. The board is mounted
@@ -39,11 +38,13 @@ export function RouteOutlet() {
   return <>
     {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet /></Suspense>}
     {/* A stale board chunk (or a board render throw) shows a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} /></Suspense></ShellBoundary>}
+    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
+      {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
+    </ScreenPartBody></Suspense></ShellBoundary>}
   </>;
 }
 
-declareStartDownloads(RouteOutlet, () => [loadPageFrame(), loadContextBar()]);
+declareStartDownloads(RouteOutlet, () => [pageFrameModule.load(true), loadContextBar()]);
 
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
@@ -51,7 +52,7 @@ declareStartDownloads(RouteOutlet, () => [loadPageFrame(), loadContextBar()]);
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
 export function ScreenOutlet() {
-  const { route, platformScreen, contractError, can, session, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
+  const { route, platformScreen, contractError, can, session, adapter, url, global, metricInit, setGlobal, currentSpace, slots, screenMode, reportError } = useHostPlatform();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -61,12 +62,14 @@ export function ScreenOutlet() {
   if (route.viaAlias) return null;
   if (contractError) return <ContractErrorView />;
   // Space entry is checked before the menu permission (06 §9.1/§2): the route still matches, but the page never mounts and nothing redirects.
-  if (currentSpace !== null && currentSpace.permission !== undefined && !can(currentSpace.permission)) {
-    return <KernelMessage heading={tx(currentSpace.label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
-      body={<>{tx(currentSpace.label)}. {t('askAccessOwner')}</>} />;
+  const access = menuAccess(currentSpace, route.menu, can);
+  if (access.deniedSpace) {
+    const { label } = access.deniedSpace;
+    return <KernelMessage heading={tx(label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
+      body={<>{tx(label)}. {t('askAccessOwner')}</>} />;
   }
   // A requirement this server never gives (ADR-0069) decides the wall before the metric pair is judged: clearing the pair would only reveal a menu that cannot open.
-  const missingAll = menuPermissions(route.menu).filter(permission => !can(permission));
+  const missingAll = access.missing;
   const grantable = session.grantablePermissions;
   if (grantable !== undefined && missingAll.some(permission => !grantable.includes(permission))) return <KernelStatePage title={tx(route.menu.label)}>
     <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
@@ -92,18 +95,41 @@ export function ScreenOutlet() {
     <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
   </KernelStatePage>;
   const Page = route.menu.component;
+  const module = screenModuleFor(route.menu);
+  const waitsForBar = module !== undefined && screenMode !== 'pane' && isValidElement(slots.contextBar)
+    && slots.contextBar.type === GlobalContextBar && menuUsesContextBar(route.menu);
   // Every screen is a different instance per session generation (#2075): a session change notice (revision), another user or an adapter
   // swap (its revision count restarts at 0, even for the same user) remounts it and drops its local state; URL state survives because it comes from the URL.
   const instanceKey = `${route.menu.id}${JSON.stringify(route.params)}|${sessionKey}`;
   if (!isImplementedMenu(route.menu)) return <PlannedPage />;
   const screen = route.menu.moduleScreen
     ? <ModuleScreen key={instanceKey} entry={route.menu} params={route.params} />
+    : module ? <ManagedScreen key={instanceKey} module={module} params={route.params} waitsForBar={waitsForBar} mayStart={() => session === adapter.session()} />
     : Page && <Page key={instanceKey} params={route.params} />;
-  return <RouteErrorBoundary onError={reportError} resetKey={instanceKey}>
+  return <RouteErrorBoundary onError={error => {
+    module?.clearFailure();
+    return reportError(error);
+  }} resetKey={instanceKey}>
     <PlatformPageBodyBoundary.Provider value={body => <RouteErrorBoundary body onError={reportError} resetKey={instanceKey + url}>{body}</RouteErrorBoundary>}>
       {screen}
     </PlatformPageBodyBoundary.Provider>
   </RouteErrorBoundary>;
+}
+
+function ManagedScreen({ module, params, waitsForBar, mayStart }: {
+  module: NonNullable<ReturnType<typeof screenModuleFor>>;
+  params: Record<string, string>;
+  waitsForBar: boolean;
+  mayStart: () => boolean;
+}) {
+  const snapshot = useScreenModule(module, mayStart);
+  const bar = useScreenModule(waitsForBar ? contextBarModule : undefined);
+  if (snapshot.status === 'failed') throw snapshot.error;
+  if (snapshot.status !== 'ready' || (waitsForBar && (bar.status === 'idle' || bar.status === 'loading'))) {
+    return <><ScreenLoading /><ScreenContentLoading /></>;
+  }
+  const Page = snapshot.value.default;
+  return <Page params={params} />;
 }
 
 function ShareArrivalScreen() {

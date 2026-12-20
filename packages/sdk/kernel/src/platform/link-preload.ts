@@ -1,3 +1,4 @@
+import { screenModuleFor } from './screen-module';
 import type { MenuEntry, RouteMatch } from '../registry/registry';
 
 /**
@@ -13,19 +14,27 @@ export type Timeout = ReturnType<typeof setTimeout>;
 /** Menus whose declared `preload` is downloading or has downloaded. The first failed file takes the menu out, so a later rest tries again. */
 const downloaded = new WeakSet<MenuEntry>();
 
-/** The menu whose code a rest on `href` downloads ahead (06 §5), or null: no menu at the address, none the person can open, the menu already open, or no declared `preload`. */
+/** The menu whose code a rest on `href` downloads ahead (06 §5), or null: no menu at the address, none the person can open, the menu already open, or no managed loader or preload callback. */
 export function linkPreloadTarget(href: string, platform: { registry: { matchRoute: (pathname: string) => RouteMatch | null }; canOpen: (menuId: string) => boolean; pathname: string }): MenuEntry | null {
   const { registry, canOpen, pathname } = platform;
   const menu = registry.matchRoute(href.split(/[?#]/)[0] ?? '')?.menu;
-  if (!menu?.preload || !canOpen(menu.id) || registry.matchRoute(pathname)?.menu === menu) return null;
+  if (!menu || (!menu.preload && !screenModuleFor(menu)) || !canOpen(menu.id) || registry.matchRoute(pathname)?.menu === menu) return null;
   return menu;
 }
 
 /**
- * Starts the menu's declared `preload`, once per menu while it is downloading or has downloaded. The start screen and links share this, so
- * neither repeats the other. Call it inside the Host's `downloadAhead`: a runner that does not start it leaves the menu for a later rest.
+ * Starts a managed screen import and any supplemental preload. Use it only for a permitted menu, inside the Host's
+ * `downloadAhead`. The outlet and startup reuse the managed attempt and can load it again after a speculative failure.
  */
 export function startMenuDownload(menu: MenuEntry | null | undefined): readonly Promise<unknown>[] | undefined {
+  const screen = screenModuleFor(menu);
+  const download = screen?.status().status === 'idle' ? screen.load(true) : undefined;
+  const extra = startMenuPreload(menu);
+  return download ? [download, ...(extra ?? [])] : extra;
+}
+
+/** Compatibility path for existing preload callbacks and supplemental imports. */
+export function startMenuPreload(menu: MenuEntry | null | undefined): readonly Promise<unknown>[] | undefined {
   if (!menu?.preload || downloaded.has(menu)) return undefined;
   let downloads: readonly Promise<unknown>[];
   try { downloads = menu.preload(); } catch { return undefined; }

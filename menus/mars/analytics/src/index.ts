@@ -2,10 +2,9 @@
  * @ap/menu-analytics — analytics group manifests (docs/06 §5, §9).
  * Menus declare, the kernel's createRegistry validates and the shell consumes.
  */
-import { lazy } from 'react';
 import { Activity, Route, Timer } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { CYCLE_CONDITION_PRESET, CYCLE_EQUIPMENT_OUTPUT, cycleTimePanels } from './panels';
 import { PERMISSION } from './permission';
 
@@ -17,7 +16,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: '차트 종류별 동작과 지원 조건을 확인합니다.', en: 'Explore chart interactions and support conditions.' },
     path: '/analytics/chart-catalog', icon: Activity, permission: PERMISSION, requiresScope: true, pageType: 'analysis', query: { mode: 'live' },
     context: contextCapabilities({ time: 'apply' }), features: { export: true, savedView: false, annotate: true, compare: true }, pageKeys: ['kind', 'node'], contextResetKeys: ['node'],
-    component: lazy(() => import('./pages/chart-catalog/ChartCatalog')),
+    component: screenModule(() => import('./pages/chart-catalog/ChartCatalog')),
   },
   {
     id: 'productivity-overview', primary: true, group: GROUP, label: { ko: '생산성 개요', en: 'Productivity overview' },
@@ -36,7 +35,7 @@ export const manifests: MenuEntry[] = [
       { key: 'drillStgroup', label: { ko: 'StGroup', en: 'StGroup' } },
       { key: 'drillEquipment', label: { ko: '설비', en: 'Equipment' } },
     ] },
-    component: lazy(() => import('./pages/ProductivityOverview')),
+    component: screenModule(() => import('./pages/ProductivityOverview')),
   },
   {
     panels: cycleTimePanels,
@@ -55,7 +54,7 @@ export const manifests: MenuEntry[] = [
     conditionPreset: CYCLE_CONDITION_PRESET,
     query: { mode: 'apply', required: { context: ['time', 'roomNames'] } },
     savedViews: 'screen',
-    component: lazy(() => import('./pages/CycleTimeDrilldown')),
+    component: screenModule(() => import('./pages/CycleTimeDrilldown')),
   },
   {
     id: 'execution-detail', group: GROUP, parent: 'cycle-time', navHidden: true, label: { ko: '실행 상세', en: 'Execution detail' },
@@ -64,7 +63,7 @@ export const manifests: MenuEntry[] = [
     path: '/analytics/executions/:equipmentId', icon: Timer, permission: PERMISSION, requiresScope: true, pageType: 'analysis', query: { mode: 'live' },
     context: contextCapabilities({ time: 'reference', roomNames: 'reference', condition: 'reference', selection: 'reference', lot: 'reference', ppid: 'reference', recipe: 'reference', metric: 'reference' }),
     features: NO_FEATURES, pageKeys: ['entityType', 'anchor', 'returnTo'],
-    component: lazy(() => import('./pages/ExecutionDetail')),
+    component: screenModule(() => import('./pages/ExecutionDetail')),
   },
   {
     id: 'wafer-journey', group: GROUP, label: { ko: 'Wafer Journey', en: 'Wafer journey' },

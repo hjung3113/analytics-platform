@@ -7,7 +7,7 @@ import { reloadApp } from './reload';
 
 type Props = {
   /** What a failed region renders instead: absent = one compact line with a retry button; `null` = nothing (rail buttons, collapsed sidebar); any other node = that node (e.g. the menu list without counts). */
-  fallback?: ReactNode;
+  fallback?: ReactNode | ((recovery: { retry: () => void; reloadRequired: boolean }) => ReactNode);
   children: ReactNode;
 };
 
@@ -22,21 +22,29 @@ export function ShellBoundary({ fallback, children }: Props) {
 }
 
 type InnerProps = Props & { onError: (error: unknown) => string; resetKey: string };
-type State = { failed: boolean; chunkFailure: boolean };
+type State = { failed: boolean; reloadRequired: boolean };
+
+/** A demanded screen-part import is cached by the module store, including evaluation errors. */
+export class ScreenPartImportError extends Error {
+  constructor(error: unknown) { super('Screen part import failed', { cause: error }); }
+}
 
 class ShellBoundaryInner extends Component<InnerProps, State> {
-  state: State = { failed: false, chunkFailure: false };
-  static getDerivedStateFromError(error: unknown): Partial<State> { return { failed: true, chunkFailure: isChunkLoadFailure(error) }; }
-  componentDidCatch(error: unknown) { this.props.onError(error); }
+  state: State = { failed: false, reloadRequired: false };
+  static getDerivedStateFromError(error: unknown): State {
+    return { failed: true, reloadRequired: error instanceof ScreenPartImportError || isChunkLoadFailure(error) };
+  }
+  componentDidCatch(error: unknown) { this.props.onError(error instanceof ScreenPartImportError ? error.cause : error); }
   componentDidUpdate(prev: InnerProps, prevState: State) {
     if (prevState.failed && this.state.failed && prev.resetKey !== this.props.resetKey) this.reset();
   }
-  reset = () => this.setState({ failed: false, chunkFailure: false });
-  // A rejected lazy import is cached by React, so only a reload can fetch the chunk again (same rule as `RouteErrorBoundary`).
-  retry = () => { if (this.state.chunkFailure) reloadApp(); else this.reset(); };
+  reset = () => this.setState({ failed: false, reloadRequired: false });
+  retry = () => { if (this.state.reloadRequired) reloadApp(); else this.reset(); };
   render() {
     if (!this.state.failed) return this.props.children;
-    return this.props.fallback === undefined ? <RegionRetry onRetry={this.retry} /> : this.props.fallback;
+    const { fallback } = this.props;
+    if (typeof fallback === 'function') return fallback({ retry: this.retry, reloadRequired: this.state.reloadRequired });
+    return fallback === undefined ? <RegionRetry onRetry={this.retry} /> : fallback;
   }
 }
 
