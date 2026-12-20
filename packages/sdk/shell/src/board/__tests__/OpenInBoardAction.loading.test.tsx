@@ -189,13 +189,16 @@ it('retries a loaded body render without reloading the document or importing aga
   expect(attempt).toHaveBeenCalledTimes(1);
 });
 
-it('warms the destination module when the overflow opens without opening a dialog', async () => {
+it('downloads the destination choices only when the dialog is asked for', async () => {
   const { openMenu, attempt, finish } = await setup();
+  const action = openMenu();
+  await act(() => vi.dynamicImportSettled());
+  // A download nobody asked for could fail on its own: the Host would announce a new version and the dialog would inherit the failure.
   expect(attempt).not.toHaveBeenCalled();
-  openMenu();
-  await waitFor(() => expect(attempt).toHaveBeenCalledTimes(1));
+  fireEvent.click(action);
   await finish();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(attempt).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole('radio', { name: '새 시트' })).toBeVisible();
 });
 
 it('reloads a failed import in another screen part without attempting the cached module again', async () => {

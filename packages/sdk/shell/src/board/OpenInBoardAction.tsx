@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatform, useLeaveRequest, type HostPlatform } from '@ap/kernel/host';
 import { useHeaderOverflowDialog, type HeaderOverflowDialogControl } from '@ap/components';
@@ -16,8 +16,6 @@ const dialogModule = createScreenModule(() => import('./OpenInBoardDialog'));
 export function OpenInBoardAction() {
   const { lang } = useI18n();
   const show = useHeaderOverflowDialog();
-  // The action only mounts in the open overflow, giving the import a head start.
-  useEffect(() => { if (show) void dialogModule.load(); }, [show]);
   const open = () => show?.(control => <BoardDestinationDialog control={control} />);
   return <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={open}>
     {boardText(lang).openInBoard}
