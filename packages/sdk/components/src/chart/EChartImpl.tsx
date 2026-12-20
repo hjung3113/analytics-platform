@@ -835,6 +835,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const getDataURL = instance.getDataURL;
     if (getDataURL) instance.getDataURL = function (opts) {
       if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
+        // An export at another pixel ratio draws the live marks elsewhere and marks them as painted. Paint the screen's copy first.
+        instance.getZr?.().flush?.();
         return getDataURL.call(this, opts);
       }
       catchingUp = true;

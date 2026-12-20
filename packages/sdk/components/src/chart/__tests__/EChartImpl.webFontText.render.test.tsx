@@ -76,7 +76,7 @@ describe('chart text after a web font arrives (#3658)', () => {
     expect(axisTexts(container, 'Moun'), 'loaded face draws every label whole').toEqual(categories);
   });
 
-  it('makes no engine call on a drawn chart for a font arrival alone, so a running Brush or zoom is never moved (#3672)', async () => {
+  it('applies no option to a drawn chart for a font arrival alone, so a running Brush or zoom is never moved (#3672)', async () => {
     const loadFont = simulateWebFont();
     const { getByRole } = render(<EChartImpl option={option(['Quiet-001', 'Quiet-002'])} ariaLabel="quiet" />);
     const setOption = vi.spyOn(echarts.getInstanceByDom(getByRole('img'))!, 'setOption');
