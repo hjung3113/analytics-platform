@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from 'vitest';
-import { render, waitFor, within } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayoutBase } from '../DockLayout';
@@ -15,7 +15,7 @@ const gap = 6;
 const observer = installResizeObserver();
 afterAll(() => observer.restore());
 
-it('replays the recorded groups through the model and the mounted renderer', async () => {
+function mountReplay() {
   const errors: unknown[] = [];
   const rendered = render(createElement(I18nProvider));
   async function replay(fixture: string, layout: Layout, boxes: typeof fixtures.board[number]['boxes'], minimum: { width: number; height: number }) {
@@ -36,10 +36,13 @@ it('replays the recorded groups through the model and the mounted renderer', asy
       }) }));
       await waitFor(() => expect(rendered.container.querySelectorAll('[data-dock-group]')).toHaveLength(groups.length));
       const actual = [...rendered.container.querySelectorAll<HTMLElement>('[data-dock-group]')].map(element => {
-        const tabs = within(element);
+        // Role queries compute accessibility for the whole page. This replay reads hundreds of groups.
+        const tabs = [...element.querySelectorAll('[role="tab"]')];
+        const selected = tabs.filter(tab => tab.getAttribute('aria-selected') === 'true');
+        expect(selected, fixture).toHaveLength(1);
         return {
-          panels: tabs.getAllByRole('tab').map(tab => tab.getAttribute('data-tab-panel-id')),
-          active: tabs.getByRole('tab', { selected: true }).getAttribute('data-tab-panel-id'),
+          panels: tabs.map(tab => tab.getAttribute('data-tab-panel-id')),
+          active: selected[0]!.getAttribute('data-tab-panel-id'),
           box: drawnBounds(element, width, currentHeight),
         };
       });
@@ -55,6 +58,11 @@ it('replays the recorded groups through the model and the mounted renderer', asy
       });
     }
   }
+  return { replay, finish() { rendered.unmount(); expect(errors).toEqual([]); } };
+}
+
+it('replays the recorded workspace groups through the model and the mounted renderer', async () => {
+  const { replay, finish } = mountReplay();
   for (const [index, fixture] of fixtures.workspace.entries()) {
     const read = fixture.reads.find(read => read.boxes)!;
     const root = decodeV1Tree(read.expected.layout)!;
@@ -64,6 +72,11 @@ it('replays the recorded groups through the model and the mounted renderer', asy
       ? { mode: 'stack', rows: nodes.map((node, at) => ({ node: node as StackRow['node'], px: heights[at]! })) }
       : { mode: 'fit', root }, read.boxes!, { width: 240, height: 160 });
   }
+  finish();
+});
+
+it('replays the recorded board groups through the model and the mounted renderer', async () => {
+  const { replay, finish } = mountReplay();
   function boardTree(node: unknown): unknown {
     const value = node as { panes?: string[]; children?: unknown[] };
     return value.panes ? { ...value, panels: value.panes } : { ...value, children: value.children?.map(boardTree) };
@@ -71,6 +84,5 @@ it('replays the recorded groups through the model and the mounted renderer', asy
   for (const [index, fixture] of fixtures.board.entries()) {
     await replay(`board ${index}`, { mode: 'fit', root: decodeV1Tree(boardTree(fixture.expected.sheets[0]!.tree))! }, fixture.boxes, { width: 340, height: 162 });
   }
-  rendered.unmount();
-  expect(errors).toEqual([]);
+  finish();
 });

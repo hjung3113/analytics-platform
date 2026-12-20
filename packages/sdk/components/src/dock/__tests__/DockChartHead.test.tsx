@@ -209,7 +209,7 @@ it('keeps the table toggle accessible and focused as its docked slot switches be
   const tableSlot = (target: Element) => target.matches('[data-dock-chart-table-slot]');
   const textProbe = (target: Element) => target.matches('[data-dock-chart-table-probe]');
 
-  observer.touch(target => target.matches('[data-dock-group-host-actions]'), 0);
+  observer.touch(target => target.matches('[data-workspace-group-actions]'), 0);
   observer.touch(target => target === strip, 194);
   observer.touch(textProbe, 86);
   observer.touch(tableSlot, 28);
