@@ -29,7 +29,7 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { resolveWorkspaceStorage, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type WorkspaceStorageTarget } from './state/storage';
+import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay, type RowCaps } from './state/rows';
@@ -339,7 +339,6 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const dragScope = useMemo(() => ({ session, revision, scopeId }), [session, revision, scopeId]);
   useDevChecks(props);
   const persistenceScope = platform ? props.persistenceScope : undefined;
-  const scopedStorage = useMemo(() => persistenceScope === undefined ? undefined : scopedWorkspaceStorage(persistenceScope), [persistenceScope]);
   const registry = platform?.registry;
   const userId = session?.user.id;
   const menuId = platform?.route?.menu.id;
@@ -351,7 +350,7 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const [firstPanel] = props.panels;
   if (!firstPanel) return null;
   const primaryId = (props.panels.find(panel => panel.primary) ?? firstPanel).id;
-  const storage = platform ? scopedStorage : props.persistence?.storage;
+  const storage = platform ? undefined : props.persistence?.storage;
   // A persistKey (or menu, or user, or standalone key) change is a different workspace: its body remounts and restores that key's state on its own.
   // A layout scope change (a saved view) keeps the body and its panels mounted; the body reads that scope's layout in place (#3128).
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
@@ -361,10 +360,10 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
 
 type WorkspacePersistence = {
   keys: ReturnType<typeof workspaceStorageKeys> | null;
-  storage: WorkspaceStorageTarget;
+  storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -408,14 +407,16 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const ctx: Ctx = { spec, viewport };
   const scopeKey = persistenceScope ?? null;
-  const { storage } = resolveWorkspaceStorage(storageTarget);
+  const keyId = keys?.current ?? null;
   const store = useMemo(
     () => readOnly ? createWorkspaceStore(null, null) : getWorkspaceStore(keys, storage),
-    [keys, storage, readOnly],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `keyId` keeps the mounted non-persistent store when `keys` gets a new object identity for the same key and storage is refused.
+    [keyId, storage, readOnly],
   );
   const readOnlySource = useMemo(
     () => readOnly && keys ? getWorkspaceStore(keys, storage) : null,
-    [readOnly, keys, storage],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `keyId` matches the store identity key above.
+    [keyId, storage, readOnly],
   );
   const subscribeStore = useCallback((listener: () => void) => store.subscribe(scopeKey, listener), [store, scopeKey]);
   const getStoreSnapshot = useCallback(() => store.read(scopeKey), [store, scopeKey]);
@@ -515,7 +516,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       ? applyWorkspaceCommands({ state: baseSlot.state, caps: baseCaps }, [deleteCommand], ctx)
       : { state: baseSlot.state, caps: baseCaps };
     const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
-      && !baseSlot.hasStoredState && !currentEdited;
+      && !baseSlot.hasStoredState && !baseSlot.edited && !currentEdited;
     let reconciled = afterDeletes;
     let openingState = baseSlot.openingState;
     if (followDefault) {
@@ -527,7 +528,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     }
     nextCaps = reconciled.caps;
     const deletedChange = afterDeletes.state !== baseSlot.state;
-    const memoryDeleteWrite = deletedChange && (currentEdited || baseSlot.hasStoredState);
+    const memoryDeleteWrite = deletedChange && (currentEdited || baseSlot.edited || baseSlot.hasStoredState);
     const persistedRaw = rawEntry.kind === 'slot' ? rawEntry.serialized : rawEntry.kind === 'raw' ? rawEntry.serialized : null;
     const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && keys !== null && !readOnly
       && persistedRaw !== null && storedWorkspaceDeletesPanels(parseStoreEntry({ kind: 'raw', serialized: persistedRaw }), deleteIds, ctx);
@@ -730,7 +731,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const baseSlot = current.kind === 'slot' ? current.slot
       : current === entry ? presentedSlot : null;
     if (baseSlot) {
-      const shouldPersist = !readOnly && (liveEdited || baseSlot.hasStoredState);
+      const shouldPersist = !readOnly && (liveEdited || baseSlot.edited || baseSlot.hasStoredState);
       const accepted = store.dispatch(scopeKey, [command], context, baseSlot.state, {
         declaredIds: spec.panelIds,
         persist: shouldPersist,

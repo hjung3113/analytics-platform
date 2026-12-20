@@ -1,4 +1,3 @@
-import { createStore } from './externalStore';
 import { applyWorkspaceCommands, filterScopedPreferredSeen } from './scope';
 import {
   browserStorage,
@@ -49,7 +48,6 @@ export type CommitOptions = {
 };
 
 export interface WorkspaceStore {
-  readonly persistent: boolean;
   read(scope: string | null): StoreEntry;
   subscribe(scope: string | null, listener: () => void): () => void;
   dispatch(
@@ -61,9 +59,6 @@ export interface WorkspaceStore {
   ): boolean;
   commit(scope: string | null, expected: StoreEntry, slot: WorkspaceSlot, options?: CommitOptions): boolean;
   flush(): void;
-  handleStorageEvent(key: string | null, newValue: string | null): void;
-  readonly dirty: boolean;
-  readonly scopeIds: readonly string[];
 }
 
 export function parseStoreEntry(entry: StoreEntry): unknown {
@@ -112,11 +107,9 @@ function withPromotedScope(
 export function createWorkspaceStore(
   keys: WorkspaceKeys | null,
   storage: PanelWorkspaceStorage | null,
-  options?: { attachWindowListeners?: boolean },
 ): WorkspaceStore {
   const persistent = keys !== null && storage !== null;
-  const attachWindow = options?.attachWindowListeners !== false && typeof window !== 'undefined';
-  const version = createStore(0);
+  const attachWindow = typeof window !== 'undefined';
   const listeners = new Map<string | null, Set<() => void>>();
   let baseLoaded = !persistent;
   let scopesLoaded = !persistent;
@@ -160,7 +153,6 @@ export function createWorkspaceStore(
   };
 
   const notifyScope = (scope: string | null) => {
-    version.set(version.get() + 1);
     const targets = new Set<() => void>();
     const direct = listeners.get(scope);
     if (direct) for (const listener of direct) targets.add(listener);
@@ -317,6 +309,7 @@ export function createWorkspaceStore(
     transient.delete(scope);
     if (unchanged) {
       scopes.set(scope, entry);
+      if (scopesDirty && persistent) schedulePersist();
       return false;
     }
     const { next, evicted } = withPromotedScope(scopes, scope, entry);
@@ -413,15 +406,11 @@ export function createWorkspaceStore(
   };
 
   return {
-    persistent,
     read,
     subscribe,
     dispatch,
     commit,
     flush,
-    handleStorageEvent,
-    get dirty() { return baseDirty || scopesDirty; },
-    get scopeIds() { return [...scopes.keys()]; },
   };
 }
 
