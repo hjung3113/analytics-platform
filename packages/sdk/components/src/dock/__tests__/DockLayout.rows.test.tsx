@@ -562,6 +562,20 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px');
   });
 
+  it('keeps the pressed button and its focus when a row is maximized and restored', async () => {
+    const at = (maximizedPanelId: string | null) => <I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }}
+      rows={rowsProps(maximizedPanelId === null ? {} : { maximizedHeight: 520 })} maximizedPanelId={maximizedPanelId} renderGroupActions={group => <button type="button">{group.active} 크기</button>} /></I18nProvider>;
+    const view = render(at(null));
+    await ready();
+    const button = screen.getByRole('button', { name: 'a 크기' });
+    button.focus();
+    view.rerender(at('a'));
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    view.rerender(at(null));
+    expect(button).toBeInTheDocument();
+  });
+
   describe('row separator drag near the edge of the visible area', () => {
     // Fake timers that follow the real clock keep `waitFor` working; the "does not scroll" checks step the edge-scroll frames through virtual time.
     beforeEach(() => {

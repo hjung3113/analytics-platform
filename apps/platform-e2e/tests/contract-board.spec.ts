@@ -1043,7 +1043,7 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
     await dockReady(page, 2);
     const slot = groupOfTab(page, 1).locator(':scope > [data-dock-slot]');
-    const overlay = slot.locator(':scope > :has(> [data-dock-visible="true"])');
+    const overlay = slot.locator(':scope > *').filter({ has: page.locator('[data-dock-visible="true"]') });
     await expect(overlay).toBeVisible();
     const initial = await overlay.elementHandle();
     for (const width of [500, 800]) {

@@ -274,7 +274,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const floating = props.floating;
   const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
 
-  const drawingRows = rowMode && !(maximized && rows.maximizedHeight !== undefined) ? rows : undefined;
+  const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
   const pointerMove = !narrow && !previewTabs && !maximized && !rows && props.pointerMove ? {
     scope: props.pointerMove.scope,
