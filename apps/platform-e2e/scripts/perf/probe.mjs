@@ -8,7 +8,8 @@
 //   `main` before `QUIET_MS` without one;
 // - the frame timestamps between input and done give `longest` (largest gap between two frames minus the idle frame interval)
 //   and, for continuous gestures, the frame-time median and 95th percentile.
-// "Painted" means committed in that frame: the rAF callback that sees the change runs before that frame's style, layout and paint.
+// The rAF callback that sees a change runs before that frame's style, layout and paint, and its timestamp is the frame's start, which
+// can even precede the input whose handler held the thread. So a painted time is `paints[i]`: the first task after frame `i` rendered.
 export const QUIET_MS = 300;
 
 export function installProbe() {
@@ -92,6 +93,10 @@ export function installProbe() {
   };
 
   const frames = [];
+  const paints = [];
+  const afterPaint = new MessageChannel();
+  let epoch = 0; // a window's frames restart at 0: a late message of the window before must not write into this one
+  afterPaint.port1.onmessage = ({ data }) => { if (data.epoch === epoch) paints[data.index] = performance.now(); };
   const idleGaps = [];
   let previousFrame = null;
   let pending = null; // a change seen since the previous frame: `{ at, inMain }`
@@ -114,7 +119,7 @@ export function installProbe() {
   observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   const tick = now => {
-    frames.push(now);
+    afterPaint.port2.postMessage({ epoch, index: frames.push(now) - 1 });
     if (!armed && previousFrame !== null) { idleGaps.push(now - previousFrame); if (idleGaps.length > 240) idleGaps.shift(); }
     previousFrame = now;
     if (armed) {
@@ -162,6 +167,8 @@ export function installProbe() {
     /** Starts a window. `done` is an observable, `'settle'`, or absent for a continuous gesture; `first` names the first painted answer; `nav` measures a document load from its start; `anywhere` counts shell changes too. */
     arm({ done = null, first = undefined, nav = false, anywhere = false, hover = false } = {}) {
       frames.length = 0;
+      paints.length = 0;
+      epoch += 1;
       lastStamp = stamp();
       pending = null;
       armed = { t0: nav ? 0 : null, first: null, done: null, doneSpec: done, firstSpec: first, nav, anywhere, hover, origin: null, lastChange: null, changes: 0, inputType: null, closed: null };
@@ -175,7 +182,7 @@ export function installProbe() {
     markDone() { if (armed && armed.done === null) { armed.closed = performance.now(); armed.done = performance.now(); } return armed?.done ?? null; },
     /** Ends a continuous gesture: frames are taken from the input to this call. */
     endContinuous() { if (armed) { armed.closed = performance.now(); armed.done = armed.t0; } return armed?.closed ?? null; },
-    snapshot() { return armed ? { ...armed, lastInput: probe.lastInput ?? null, frames: frames.slice(), timers: timers.filter(timer => !timer.cancelled && timer.start >= armed.t0 - 50) } : null; },
+    snapshot() { return armed ? { ...armed, lastInput: probe.lastInput ?? null, frames: frames.slice(), paints: paints.slice(), timers: timers.filter(timer => !timer.cancelled && timer.start >= armed.t0 - 50) } : null; },
     /** Median gap between two frames while nothing was measured: the display interval, subtracted from a stop. */
     get idleGap() { const sorted = idleGaps.slice().sort((a, b) => a - b); return sorted.length ? (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2 : 16.7; },
   });
