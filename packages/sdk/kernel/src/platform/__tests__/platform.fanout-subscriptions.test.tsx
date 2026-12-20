@@ -207,3 +207,36 @@ it('retires retained writers at the permission notice and publishes the new sess
   act(() => retained?.({ page: '3' }));
   expect(window.location.href).toBe(address);
 });
+
+describe('menu state changed together with the address', () => {
+  // A menu may reset its own state when the address changes. A render with the new state and the old address breaks such a reset.
+  function Filter({ seen }: { seen: string[] }) {
+    const [draft, setDraft] = useState('closed');
+    const page = usePageParam('page');
+    const setPage = usePlatformSelector(platform => platform.setPage);
+    seen.push(`${draft} ${page}`);
+    return <button type="button" onClick={() => { setDraft('open'); setPage({ page: '3' }); }}>{page}</button>;
+  }
+
+  it('renders both in one step on the main screen', () => {
+    const seen: string[] = [];
+    window.history.replaceState(null, '', '/mars/fanout?v=1&page=2');
+    const ui = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Filter seen={seen} /></PlatformProvider></I18nProvider>);
+    fireEvent.click(ui.getByRole('button', { name: '2' }));
+    expect(ui.getByRole('button', { name: '3' })).toBeDefined();
+    expect([...new Set(seen)]).toEqual(['closed 2', 'open 3']);
+  });
+
+  it('renders both in one step in a pane', () => {
+    const seen: string[] = [];
+    function Pane() {
+      const [pane, setPane] = useState<PaneScreen>({ menuId: 'fanout', params: {}, query: '?v=1&page=2' });
+      return <PaneScreenProvider paneId="synthetic-pane" screen={pane} onChange={setPane} onLeave={() => {}}><Filter seen={seen} /></PaneScreenProvider>;
+    }
+    window.history.replaceState(null, '', '/mars/fanout?v=1');
+    const ui = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Pane /></PlatformProvider></I18nProvider>);
+    fireEvent.click(ui.getByRole('button', { name: '2' }));
+    expect(ui.getByRole('button', { name: '3' })).toBeDefined();
+    expect([...new Set(seen)]).toEqual(['closed 2', 'open 3']);
+  });
+});
