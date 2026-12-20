@@ -327,16 +327,18 @@ const EMPTY_PAGE_DATA: GroupedPageResult<never> = { rows: [], total: 0, groups: 
 
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
 export function PlatformDataTable<T>({ selectedCell, activeRowId, ...props }: PlatformDataTableProps<T>) {
+  const initialLeft = useMemo(() => props.columns.filter(column => column.initialPin === 'left').map(column => column.id), [props.columns]);
+  const columnPreferences = useColumnPreferences(props.preferenceKey, initialLeft);
   return <ActiveRow.Provider value={activeRowId ?? null}><CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
-    <MemoizedDataTable {...props} />
+    <MemoizedDataTable {...props} columnPreferences={columnPreferences} />
   </CellSelection.Provider></ActiveRow.Provider>;
 }
 
-function DataTable<T>(props: PlatformDataTableProps<T>) {
+function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T> & { columnPreferences: ReturnType<typeof useColumnPreferences> }) {
   const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource(props);
-  const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
+  const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = columnPreferences;
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
   const dataVersion = props.rows ? source.version : watch;
