@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { useI18n, usePlatform } from '@ap/kernel';
+import { useI18n, usePlatformSelector } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
 import { useCollapsePreference } from '../filters/useCollapsePreference';
 import { AnalysisCollapseButton, AnalysisSectionContext } from './AnalysisSectionContext';
@@ -18,7 +18,7 @@ export type AnalysisLayoutProps = {
 };
 
 export function AnalysisLayout(props: AnalysisLayoutProps) {
-  const { route } = usePlatform();
+  const route = usePlatformSelector(platform => platform.route);
   // Remount preference state when the route changes without remounting the consumer.
   const key = `platform:analysis-collapsed:${route?.menu.id ?? ''}`;
   return <AnalysisLayoutBody key={key} {...props} storageKey={key} />;

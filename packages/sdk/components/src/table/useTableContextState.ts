@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { serializeGlobal, type ColumnFilter } from '@ap/contracts';
-import { usePlatform, useQueryContext } from '@ap/kernel';
+import { useQueryContext } from '@ap/kernel';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import type { RowSelectionState } from '@tanstack/react-table';
 import type { TableCell } from './PlatformDataTable';
 
@@ -15,7 +16,7 @@ function scopeChange(previous: Scope, current: Scope) {
 }
 
 export function useTableContextKey(filterKey: string) {
-  const { user, revision } = usePlatform();
+  const { user, revision } = useHostPlatformFields('user', 'revision');
   const global = useQueryContext();
   // §15: use the Context narrowed to the applied Condition preset.
   return [serializeGlobal(global), user.id, filterKey, revision] as const;

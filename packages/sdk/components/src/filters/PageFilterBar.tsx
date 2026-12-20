@@ -167,7 +167,7 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
   const panelId = `${id}-panel`;
   // While the first-entry automatic decision is pending (#2502), the arriving applied address resets the draft, so an edit here would vanish (#2515).
   // `disabled` covers native inputs; `inert` also stops pointer-opened controls (Radix Select opens on pointerdown, which a disabled fieldset does not block).
-  const pendingDefault = useHostPlatformOptional()?.queryPolicy.autoApplyingDefault === true;
+  const pendingDefault = useHostPlatformOptional('queryPolicy')?.queryPolicy.autoApplyingDefault === true;
   const summaryId = `${id}-summary`;
   const summaryText = `${summaryItems.map(item => `${item.label} ${item.value}`).join(' · ')}${hasPendingChanges ? ` · ${t('pageFilterPendingChanges')}` : ''}`;
   const expandedByParent = useContext(PageFilterExpandedContext);

@@ -1,7 +1,7 @@
 import { Ban, FileQuestion, Link2Off, Loader2 } from 'lucide-react';
-import { Suspense, isValidElement, useRef } from 'react';
-import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type AccessRequestState } from '@ap/kernel';
-import { createScreenModule, isImplementedMenu, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useShareArrival } from '@ap/kernel/host';
+import { Suspense, isValidElement, memo, useCallback, useRef, type ReactNode } from 'react';
+import { PlatformLink, contractErrorSentence, routeParamNames, useI18n, useMessages, type MenuEntry, type AccessRequestState } from '@ap/kernel';
+import { createScreenModule, isImplementedMenu, screenModuleFor, ScreenContentLoading, useScreenModule, useArrivalFocus, useHostPlatform, useHostPlatformFields, useHostPlatformSelector, useShareArrival } from '@ap/kernel/host';
 import { PlatformPageBodyBoundary, StateMessage, focusPageFallback, useAccessRequestState } from '@ap/components';
 import { Button, PermissionBlockedPanel, shortcutLabel } from '@ap/ui';
 import { menuPermissions, type Permission } from '@ap/contracts';
@@ -31,7 +31,7 @@ const boardModule = createScreenModule(() => import('../board/BoardHost'));
  * open nothing of the board is loaded (ADR-0087). The board's container is the child of `FloatingWindow` (ADR-0091): `off` while maximized or minimized,
  * `window` or `fill` while it is a window — the same React place in every display, so the mode changes the frame, never the board's instance.
  */
-export function RouteOutlet() {
+export const RouteOutlet = memo(function RouteOutlet() {
   const { mounted, maximized, floating } = useBoardPresentationSync();
   // Own boundaries, so the outlet works without the shell's (tests, other hosts); the fallback matches the shell's page fallback. The ordinary screen
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
@@ -42,7 +42,7 @@ export function RouteOutlet() {
       {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
     </ScreenPartBody></Suspense></ShellBoundary>}
   </>;
-}
+});
 
 declareStartDownloads(RouteOutlet, () => [pageFrameModule.load(true), loadContextBar()]);
 
@@ -51,13 +51,13 @@ declareStartDownloads(RouteOutlet, () => [pageFrameModule.load(true), loadContex
  * permission / planned states (docs/06 §17, §19). Inside a board pane (`PaneScreenProvider`, ADR-0049) it runs the same gate
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
-export function ScreenOutlet() {
-  const { route, platformScreen, contractError, can, session, url, global, metricInit, setGlobal, currentSpace, slots, screenMode, reportError } = useHostPlatform();
+export const ScreenOutlet = memo(function ScreenOutlet() {
+  const { route, platformScreen, contractError, can, session, metricInit, currentSpace, slots, screenMode } = useHostPlatformFields('route', 'platformScreen', 'contractError', 'can', 'session', 'metricInit', 'currentSpace', 'slots', 'screenMode');
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   if (platformScreen === 'share') return <ShareArrivalScreen />;
-  if (!route) return <KernelMessage heading={t('notFoundTitle')} icon={<FileQuestion className="size-4" aria-hidden />} title={t('notFound')} body={<span className="t-mono">{url}</span>} extra={<OpenPaletteButton />} />;
+  if (!route) return <UnmatchedAddress />;
   // An alias address is replaced by the canonical one right after this render (ADR-0093): the screen waits, so nothing queries on the legacy path.
   if (route.viaAlias) return null;
   if (contractError) return <ContractErrorView />;
@@ -77,22 +77,12 @@ export function ScreenOutlet() {
     return <div className="p-6"><StateMessage icon={<Link2Off className="size-4" aria-hidden />} title={m('metricConfirmingTitle')}
       body={m('metricConfirmingBody')} action={<HomeLink />} /></div>;
   }
-  if (metricInit.phase === 'blocked') {
-    const id = global.metricId;
-    const blockedBody = metricInit.reason === 'unknown_metric'
-      ? (id ? m('metricUnknownWithId', { id }) : m('metricUnknownGeneric'))
-      : m('metricNoReleasedVersionBody');
-    return <div className="p-6"><StateMessage tone="warning" icon={<Link2Off className="size-4" aria-hidden />}
-      title={metricInit.reason === 'unknown_metric' ? m('metricUnknownTitle') : m('metricNoReleasedVersionTitle')}
-      body={blockedBody}
-      action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); setGlobal({ metricId: null, metricVersion: null }, { replace: true }); }}>{m('metricClearPair')}</Button>} /></div>;
-  }
+  if (metricInit.phase === 'blocked') return <BlockedMetric reason={metricInit.reason} />;
   // Direct URL to a menu hidden by permission: the server check still answers (§17), distinct from "no data".
   const missing = missingAll[0];
   if (missing !== undefined) return <KernelStatePage title={tx(route.menu.label)}>
     <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
   </KernelStatePage>;
-  const Page = route.menu.component;
   const module = screenModuleFor(route.menu);
   const waitsForBar = module !== undefined && screenMode !== 'pane' && isValidElement(slots.contextBar)
     && slots.contextBar.type === GlobalContextBar && menuUsesContextBar(route.menu);
@@ -100,18 +90,54 @@ export function ScreenOutlet() {
   // swap (its revision count restarts at 0, even for the same user) remounts it and drops its local state; URL state survives because it comes from the URL.
   const instanceKey = `${route.menu.id}${JSON.stringify(route.params)}|${sessionKey}`;
   if (!isImplementedMenu(route.menu)) return <PlannedPage />;
-  const screen = route.menu.moduleScreen
-    ? <ModuleScreen key={instanceKey} entry={route.menu} params={route.params} />
-    : module ? <ManagedScreen key={instanceKey} module={module} params={route.params} waitsForBar={waitsForBar} />
-    : Page && <Page key={instanceKey} params={route.params} />;
+  return <AdmittedScreen instanceKey={instanceKey} entry={route.menu} params={route.params} waitsForBar={waitsForBar} />;
+});
+
+function UnmatchedAddress() {
+  const url = useHostPlatformSelector(platform => platform.url);
+  const { t } = useI18n();
+  return <KernelMessage heading={t('notFoundTitle')} icon={<FileQuestion className="size-4" aria-hidden />} title={t('notFound')} body={<span className="t-mono">{url}</span>} extra={<OpenPaletteButton />} />;
+}
+
+type MetricBlock = Extract<ReturnType<typeof useHostPlatformFields<'metricInit'>>['metricInit'], { phase: 'blocked' }>;
+
+function BlockedMetric({ reason }: { reason: MetricBlock['reason'] }) {
+  const { global: { metricId: id }, setGlobal } = useHostPlatform();
+  const m = useMessages(SHELL_MESSAGES);
+  const blockedBody = reason === 'unknown_metric'
+    ? (id ? m('metricUnknownWithId', { id }) : m('metricUnknownGeneric'))
+    : m('metricNoReleasedVersionBody');
+  return <div className="p-6"><StateMessage tone="warning" icon={<Link2Off className="size-4" aria-hidden />}
+    title={reason === 'unknown_metric' ? m('metricUnknownTitle') : m('metricNoReleasedVersionTitle')}
+    body={blockedBody}
+    action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); setGlobal({ metricId: null, metricVersion: null }, { replace: true }); }}>{m('metricClearPair')}</Button>} /></div>;
+}
+
+const AdmittedScreen = memo(function AdmittedScreen({ instanceKey, entry, params, waitsForBar }: {
+  instanceKey: string;
+  entry: MenuEntry;
+  params: Record<string, string>;
+  waitsForBar: boolean;
+}) {
+  const reportError = useHostPlatformSelector(platform => platform.reportError);
+  const wrapBody = useCallback((body: ReactNode) => <ScreenBodyBoundary body={body} instanceKey={instanceKey} />, [instanceKey]);
+  const Page = entry.component;
+  const module = screenModuleFor(entry);
+  const screen = entry.moduleScreen
+    ? <ModuleScreen key={instanceKey} entry={entry} params={params} />
+    : module ? <ManagedScreen key={instanceKey} module={module} params={params} waitsForBar={waitsForBar} />
+    : Page && <Page key={instanceKey} params={params} />;
   return <RouteErrorBoundary onError={error => {
     module?.clearFailure();
     return reportError(error);
   }} resetKey={instanceKey}>
-    <PlatformPageBodyBoundary.Provider value={body => <RouteErrorBoundary body onError={reportError} resetKey={instanceKey + url}>{body}</RouteErrorBoundary>}>
-      {screen}
-    </PlatformPageBodyBoundary.Provider>
+    <PlatformPageBodyBoundary.Provider value={wrapBody}>{screen}</PlatformPageBodyBoundary.Provider>
   </RouteErrorBoundary>;
+});
+
+function ScreenBodyBoundary({ body, instanceKey }: { body: ReactNode; instanceKey: string }) {
+  const { url, reportError } = useHostPlatformFields('url', 'reportError');
+  return <RouteErrorBoundary body onError={reportError} resetKey={instanceKey + url}>{body}</RouteErrorBoundary>;
 }
 
 function ManagedScreen({ module, params, waitsForBar }: {
@@ -131,7 +157,7 @@ function ManagedScreen({ module, params, waitsForBar }: {
 
 function ShareArrivalScreen() {
   const arrival = useShareArrival();
-  const { navigate } = useHostPlatform();
+  const { navigate } = useHostPlatformFields('navigate');
   const fallbackHref = arrival.kind === 'unavailable' ? arrival.fallbackHref : undefined;
   const home = useHomeHref();
   const { t } = useI18n();
@@ -156,7 +182,7 @@ function ShareArrivalScreen() {
 
 /** No menu chrome or Scope/query slots: these screens can have no route or no permission to mount menu content. */
 function KernelStatePage({ title, children }: { title: string; children: React.ReactNode }) {
-  const { screenMode } = useHostPlatform();
+  const { screenMode } = useHostPlatformFields('screenMode');
   const heading = useRef<HTMLHeadingElement>(null);
   // Explicit arrival only, including delayed dialog release; the board owns a pane's heading and automatic arrival focus (ADR-0049).
   useArrivalFocus(() => heading.current?.focus({ preventScroll: true }), { enabled: screenMode !== 'pane' });
@@ -175,7 +201,7 @@ function KernelMessage({ heading, icon, title, body, tone, extra }: { heading?: 
 /** `메뉴 검색 (⌘K)`: the way out of an address nothing answers to; it opens the same palette the rail and the shortcut open. */
 function OpenPaletteButton() {
   const { t } = useI18n();
-  const { setPaletteOpen } = useHostPlatform();
+  const { setPaletteOpen } = useHostPlatformFields('setPaletteOpen');
   return <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}>{t('paletteName')} ({shortcutLabel('K')})</Button>;
 }
 
@@ -188,7 +214,7 @@ function MenuUnavailable() {
 }
 
 function MenuPermissionBlocked({ permission, heading }: { permission: Permission; heading: string }) {
-  const { slots } = useHostPlatform();
+  const { slots } = useHostPlatformFields('slots');
   const Pending = slots.accessRequest?.Pending;
   const fallback = <MenuPermissionCard heading={heading} state={{ pending: null, statusHref: null }} />;
   if (!Pending) return fallback;
@@ -231,7 +257,7 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
 }
 
 function ContractErrorView() {
-  const { contractError, resetContext, url } = useHostPlatform();
+  const { contractError, resetContext, url } = useHostPlatformFields('contractError', 'resetContext', 'url');
   const { t, lang } = useI18n();
   if (contractError === null) throw new Error('ContractErrorView is shown only while a contract error is set');
   return <KernelStatePage title={t('contractError')}><StateMessage tone="danger" icon={<Link2Off className="size-4" aria-hidden />} title={t('contractError')}

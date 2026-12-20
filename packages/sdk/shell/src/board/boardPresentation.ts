@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { BOARD_PATH, useHostPlatform, type HostPlatform } from '@ap/kernel/host';
+import { BOARD_PATH, useHostPlatformFields, useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
 import { useHomeHref } from '../frame/HomeLink';
 
 /**
@@ -38,11 +38,14 @@ const chipFocus = new Set<string>();
 const displayFocus = new Map<string, 'window' | 'maximized'>();
 const windowFocus = new Map<string, () => void>();
 
-const read = (userId: string): Presentation => states.get(userId) ?? EMPTY;
+const read = (userId: string, displayOnly = false): Presentation => (displayOnly ? displays : states).get(userId) ?? EMPTY;
+const displays = new Map<string, Presentation>();
 const write = (userId: string, patch: Partial<Presentation>) => {
   const previous = read(userId);
   if ((Object.keys(patch) as (keyof Presentation)[]).every(key => previous[key] === patch[key])) return;
-  states.set(userId, { ...previous, ...patch });
+  const next = { ...previous, ...patch };
+  states.set(userId, next);
+  if (Object.keys(patch).some(key => key !== 'returnHref' && key !== 'returnVisible')) displays.set(userId, next);
   for (const listener of Array.from(listeners)) listener();
 };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -69,13 +72,14 @@ export const registerWindowFocus = (userId: string, focus: () => void): (() => v
 /** A user who is no longer the signed-in one keeps no live board, return path, chip label or remembered focus behind (893c2): the next sign-in starts closed. */
 const forget = (userId: string) => {
   const had = states.delete(userId);
+  displays.delete(userId);
   focusBefore.delete(userId);
   chipFocus.delete(userId);
   displayFocus.delete(userId);
   if (had) for (const listener of Array.from(listeners)) listener();
 };
 
-export function resetBoardPresentationForTests(): void { states.clear(); focusBefore.clear(); chipFocus.clear(); displayFocus.clear(); windowFocus.clear(); listeners.clear(); }
+export function resetBoardPresentationForTests(): void { states.clear(); displays.clear(); focusBefore.clear(); chipFocus.clear(); displayFocus.clear(); windowFocus.clear(); listeners.clear(); }
 
 /** A query key as the Kernel reads it: percent-decoded, so `%66ocus` is `focus`; a malformed escape keeps its raw spelling. */
 const keyOf = (part: string): string => {
@@ -111,8 +115,15 @@ function admitsReturn(href: string | null, registry: HostPlatform['registry'], c
  * every ordinary path that can be opened again is remembered as the place a minimize goes back to. Returns whether the board is mounted.
  */
 export function useBoardPresentationSync(): { mounted: boolean; maximized: boolean; floating: boolean } {
-  const { user, platformScreen, url, appliedUrl, registry, canOpen } = useHostPlatform();
-  const state = useSyncExternalStore(subscribe, () => read(user.id));
+  const { user, platformScreen, registry, canOpen } = useHostPlatformFields('user', 'platformScreen', 'registry', 'canOpen');
+  const url = useHostPlatformSelector(platform => withoutDetailKey(platform.url));
+  const appliedUrl = useHostPlatformSelector(platform => withoutDetailKey(platform.appliedUrl));
+  const state = useSyncExternalStore(subscribe, () => {
+    const { live, floating } = read(user.id);
+    return (live ? 1 : 0) | (floating ? 2 : 0);
+  });
+  const live = (state & 1) !== 0;
+  const windowed = (state & 2) !== 0;
   const maximized = platformScreen === 'board';
   // The mounted board of the previous user unmounts with this render (`mounted` is read per user); its stored state goes with it.
   const signedIn = useRef(user.id);
@@ -127,7 +138,7 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
     wasMaximized.current = maximized;
     if (maximized) write(user.id, { live: true, lastMode: 'maximized', ...(arrived ? { floating: false } : {}) });
     else if (admitsReturn(url, registry, canOpen)) {
-      write(user.id, { returnHref: withoutDetailKey(appliedUrl), returnVisible: withoutDetailKey(url) });
+      write(user.id, { returnHref: appliedUrl, returnVisible: url });
       return;
     }
     const { returnVisible } = read(user.id);
@@ -137,16 +148,16 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
   }, [maximized, url, appliedUrl, user.id, registry, canOpen]);
   // `lastMode` is always the last visible mode, so an automatic minimize (the address moved) restores to what was on screen.
   useLayoutEffect(() => {
-    if (!maximized && state.live && state.floating) write(user.id, { lastMode: 'floating' });
-  }, [maximized, state.live, state.floating, user.id]);
-  const floating = state.live && state.floating && !maximized;
-  return { mounted: state.live || maximized, maximized, floating };
+    if (!maximized && live && windowed) write(user.id, { lastMode: 'floating' });
+  }, [maximized, live, windowed, user.id]);
+  const floating = live && windowed && !maximized;
+  return { mounted: live || maximized, maximized, floating };
 }
 
 /** The board's presentation and its transitions. Every address change is a `replace`, so the history holds one entry however often the board comes and goes. */
 export function useBoardPresentation() {
-  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatform();
-  const state = useSyncExternalStore(subscribe, () => read(user.id));
+  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatformFields('user', 'platformScreen', 'navigate', 'registry', 'canOpen');
+  const state = useSyncExternalStore(subscribe, () => read(user.id, true));
   const home = useHomeHref();
   const maximized = state.live && platformScreen === 'board';
   const floating = state.live && state.floating && platformScreen !== 'board';

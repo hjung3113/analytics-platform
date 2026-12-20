@@ -1,6 +1,6 @@
 import { Component, type ReactNode } from 'react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { isChunkLoadFailure } from '@ap/kernel/host';
 import { reloadApp } from './reload';
@@ -17,7 +17,7 @@ type Props = {
  * reported through Kernel `reportShellError` (the `reportError` payload, but a healthy screen's pending arrival focus stays); a new session user or server revision clears it. Internal to the shell.
  */
 export function ShellBoundary({ fallback, children }: Props) {
-  const { reportShellError, session, revision } = useHostPlatform();
+  const { reportShellError, session, revision } = useHostPlatformFields('reportShellError', 'session', 'revision');
   return <ShellBoundaryInner onError={reportShellError} resetKey={`${session.user.id}|${revision}`} fallback={fallback}>{children}</ShellBoundaryInner>;
 }
 

@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import type { Column } from '@tanstack/react-table';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import type { PlatformColumn } from './PlatformDataTable';
 import { columnKind, columnValue } from './columnPresentation';
 import { columnGroupErrors, columnGroupLabel, columnGroupWidth, type ColumnGroups } from './columnGroups';
@@ -15,9 +16,11 @@ export function toColumnDef<T>(c: PlatformColumn<T>): ColumnDef<T> {
     enableHiding: c.hideable !== false,
     meta: { align: c.align ?? (columnKind(c) === 'number' ? 'right' : undefined) },
     accessorFn: row => columnValue(c, row),
-    cell: cell
-      ? ({ row }) => cell.call(c, row.original)
-      : ({ getValue }) => { const v = getValue(); return v == null ? '' : String(v); },
+    cell: memo(({ row, getValue }: CellContext<T, unknown>) => {
+      if (cell) return cell.call(c, row.original);
+      const value = getValue();
+      return value == null ? '' : String(value);
+    }),
   };
 }
 

@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { calendarPeriod, periodDates, periodFromDates } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import { Button, Input } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
 
@@ -20,7 +20,7 @@ export function PeriodFields({ dates, onChange, disabled, invalid, reasonId }: {
   invalid?: boolean;
   reasonId: string;
 }) {
-  const { defaultRangeTo } = useHostPlatform();
+  const { defaultRangeTo } = useHostPlatformFields('defaultRangeTo');
   const m = useMessages(SHELL_MESSAGES);
   const startInput = useRef<HTMLInputElement>(null);
   const reference = { start: dates.start, end: dates.start };

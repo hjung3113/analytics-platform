@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RowSelectionState } from '@tanstack/react-table';
 import type { ColumnFilter, ColumnFilterSpec, PageSort } from '@ap/contracts';
-import { useEquipmentAxes, useI18n, useMessages, usePlatform, useQueryContext } from '@ap/kernel';
+import { useEquipmentAxes, useI18n, useMessages, useQueryContext } from '@ap/kernel';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformColumn, TableExportOptions } from './PlatformDataTable';
 import type { ColumnGroups } from './columnGroups';
@@ -63,7 +64,7 @@ export function useTableTransfer<T>(input: TransferInput<T>) {
   const { columns, getRowId, canExport, selectedIds, selection, activeSorting, preferences, overlayOpen } = input;
   const { lang, t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const { global, route, toast } = usePlatform();
+  const { global, route, toast } = useHostPlatformFields('global', 'route', 'toast');
   const queryContext = useQueryContext();
   const axes = useEquipmentAxes();
   const [exporting, setExporting] = useState(false);

@@ -3,13 +3,13 @@ import { useCompactPageDensity } from '../pageDensity';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState } from '@tanstack/react-table';
 import type { VirtualRowsHandle } from './VirtualRows';
-import { CellSelection, TableBody, type CellTabStops } from './TableBody';
+import { ActiveRow, createActiveRow, CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
 import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
-import { useI18n, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatformFields } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -326,10 +326,12 @@ const ALL_COLUMNS_VISIBLE: Readonly<Record<string, boolean>> = {};
 const EMPTY_PAGE_DATA: GroupedPageResult<never> = { rows: [], total: 0, groups: undefined };
 
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
-export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTableProps<T>) {
-  return <CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
+export function PlatformDataTable<T>({ selectedCell, activeRowId, ...props }: PlatformDataTableProps<T>) {
+  const [activeRow] = useState(() => createActiveRow(activeRowId));
+  useLayoutEffect(() => { activeRow.set(activeRowId); }, [activeRow, activeRowId]);
+  return <ActiveRow.Provider value={activeRow}><CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
     <MemoizedDataTable {...props} />
-  </CellSelection.Provider>;
+  </CellSelection.Provider></ActiveRow.Provider>;
 }
 
 function DataTable<T>(props: PlatformDataTableProps<T>) {
@@ -364,8 +366,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const hasLead = canMerge && !descriptionByCount;
   const pageControlsOnRight = !!p.compact && titleShown;
   const hasLeftPageControls = !!p.pageControls && !pageControlsOnRight;
-  const { route, toast } = usePlatform();
-  const { screenMode } = useHostPlatform();
+  const { route, toast, screenMode } = useHostPlatformFields('route', 'toast', 'screenMode');
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
   const chainWheel = inPanel || screenMode === 'pane';
   // Registry declares export capability (§5); the table never offers Export on a menu that did not declare it.
@@ -795,13 +796,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   return hasOutputs ? <TableAnalysisOutputs columns={outputColumns}>{tableSection}</TableAnalysisOutputs> : tableSection;
 }
 
-// Controlled selection reaches the rows through context. A selection-only update skips the table layout.
-// Keep ordinary tables on their existing render path and read every changed prop on grid updates.
-const MemoizedDataTable = memo(DataTable, (previous, next) => {
-  if (!previous.onSelectCell || !next.onSelectCell) return false;
-  const keys = Object.keys(previous) as Array<keyof typeof previous>;
-  return keys.length === Object.keys(next).length && keys.every(key => Object.hasOwn(next, key) && Object.is(previous[key], next[key]));
-}) as typeof DataTable;
+// Controlled cell selection travels through its own context. For both table modes,
+// equal inputs can skip layout even when a surrounding page uses the whole platform snapshot.
+const MemoizedDataTable = memo(DataTable) as typeof DataTable;
 
 /** §6.1 page-key codecs. Value domains (allowed columns, tab ids) stay page-owned; these pin only the shared wire format. */
 export function parsePageIndex(raw: string | null): { ok: true; page: number } | { ok: false } {

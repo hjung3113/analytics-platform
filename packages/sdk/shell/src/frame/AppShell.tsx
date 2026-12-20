@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformFields, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -44,22 +44,30 @@ function bindMainScrollReset(main: HTMLElement | null) {
 
 /** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
-  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
+  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformFields('detailExpanded', 'setDetailExpanded', 'platformScreen');
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><DocumentTitle productName={productName} /><ShellLayout>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
-function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {
+function DocumentTitle({ productName }: { productName: string | undefined }) {
   useDocumentTitle(productName);
+  return null;
+}
+
+function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { route, registry, sidebarSpace, platformScreen, slots, global, page, absoluteUrl, appliedUrl, isCurrentGeneration, scope, session, canOpen } = useHostPlatform();
+  const { registry, sidebarSpace, platformScreen, slots, isCurrentGeneration, session, canOpen } = useHostPlatformFields('registry', 'sidebarSpace', 'platformScreen', 'slots', 'isCurrentGeneration', 'session', 'canOpen');
+  const route = useHostPlatformSelector(platform => platform.route);
+  const readPlatform = useReadHostPlatform();
   const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
   const openReview = useCallback((review: ApprovalReview) => {
-    if (isCurrentGeneration()) setActive({ review, entry: appliedUrl, generation: isCurrentGeneration, approved: false });
-  }, [appliedUrl, isCurrentGeneration]);
-  const review = active && active.entry === appliedUrl && active.generation === isCurrentGeneration && (!route?.menu.requiresScope || scope.status === 'valid') ? active.review : null;
+    const { appliedUrl, isCurrentGeneration: current } = readPlatform();
+    if (current()) setActive({ review, entry: appliedUrl, generation: current, approved: false });
+  }, [readPlatform]);
+  const review = useHostPlatformSelector(platform => active && active.entry === platform.appliedUrl
+    && active.generation === platform.isCurrentGeneration && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);
   if (active && !review) setActive(null);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = active?.approved ? review?.approved : review?.proposal;
@@ -82,7 +90,11 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const { collapsed, toggle: setCollapsed } = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
-  const voc = useVocDrawer(slots.vocCompose, () => ({ route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') }), detail.activation, session, canOpen);
+  const freezeVoc = useCallback(() => {
+    const { route, platformScreen, global, page, absoluteUrl, registry } = readPlatform();
+    return { route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') };
+  }, [readPlatform, lang, axes, t]);
+  const voc = useVocDrawer(slots.vocCompose, freezeVoc, detail.activation, session, canOpen);
   const detailShown = !review && detail.open && !voc?.visible;
   const surfaceOpen = detailShown || (!review && voc?.visible === true);
   const expanded = surfaceOpen && detail.expanded;
@@ -219,7 +231,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
  * is raised — a layout change or a dismissal announces nothing.
  */
 /** `bottom` clears the strip under main: the board's sheet strip (56px) or the minimized board's chip row (64px, so its focus ring is not clipped). */
-function Toasts({ bottom }: { bottom: ToastBottom }) {
+const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
   const toasts = useToastList();
   const heard = useRef<Set<number> | null>(null);
   const displacedFocus = useRef(false);
@@ -268,14 +280,14 @@ function Toasts({ bottom }: { bottom: ToastBottom }) {
     <div aria-live="polite" aria-atomic="false" className="sr-only">{polite.map(said)}</div>
     <div aria-live="assertive" aria-atomic="false" className="sr-only">{assertive.map(said)}</div>
   </div>;
-}
+});
 
 function focusToastMain() {
   document.getElementById('platform-main')?.focus({ preventScroll: true });
 }
 
-function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
-  const { dismissToast, holdToast } = useHostPlatform();
+const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
+  const { dismissToast, holdToast } = useHostPlatformFields('dismissToast', 'holdToast');
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const { id, action } = tst;
@@ -310,4 +322,4 @@ function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRe
     {action && <button type="button" onClick={() => { leave(); action.onAction(); dismissToast(id); }} className="font-medium text-accent-primary hover:underline">{action.label}</button>}
     <button type="button" aria-label={m('dismissToast')} onClick={() => { leave(); dismissToast(id); }} className="text-text-muted hover:text-text-primary"><X className="size-3.5" aria-hidden /></button>
   </div>;
-}
+});

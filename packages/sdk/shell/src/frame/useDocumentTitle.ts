@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import { SHELL_MESSAGES } from '../messages';
 
 /**
@@ -9,7 +9,7 @@ import { SHELL_MESSAGES } from '../messages';
  * and a host that passes no product name gets none. The document's initial `<title>` stays the fallback until the first route resolves.
  */
 export function useDocumentTitle(productName: string | undefined): void {
-  const { route, contractError, currentSpace, platformScreen, can, url } = useHostPlatform();
+  const { route, contractError, currentSpace, platformScreen, can, url } = useHostPlatformFields('route', 'contractError', 'currentSpace', 'platformScreen', 'can', 'url');
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   let title: string;

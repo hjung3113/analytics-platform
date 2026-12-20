@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
 import type { SpaceDef } from '@ap/contracts';
 import type { GroupDef, MenuEntry, UndeclaredMenu } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import { ShellBoundary } from './ShellBoundary';
 import { isSidebarMenu } from './sidebarVisibility';
 
@@ -15,7 +15,7 @@ const NoUndeclared = ({ children }: { children: UndeclaredRender }) => <>{childr
 /** The list read once by the shell (`UndeclaredProvider`); `null` outside it, where each region reads the slot itself (a bare `AppRail` or `AppSidebar`). */
 const UndeclaredContext = createContext<readonly UndeclaredMenu[] | null>(null);
 function UndeclaredHostSlot({ children }: { children: UndeclaredRender }) {
-  const { slots } = useHostPlatform();
+  const { slots } = useHostPlatformFields('slots');
   const Host: ComponentType<{ children: UndeclaredRender }> = slots.undeclaredMenus?.Read ?? NoUndeclared;
   return <Host>{children}</Host>;
 }

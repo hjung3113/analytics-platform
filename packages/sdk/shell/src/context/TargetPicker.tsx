@@ -1,7 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
-import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform } from '@ap/kernel/host';
+import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformFields } from '@ap/kernel/host';
 import type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from '@ap/components';
 import { Button, Input, Label, cn } from '@ap/ui';
 import { VisibilityOptionsPicker } from '@ap/components';
@@ -69,13 +69,13 @@ type Props = {
 };
 
 export function TargetPicker(props: Props) {
-  const { paneId, route, revision } = useHostPlatform();
+  const { paneId, route, revision } = useHostPlatformFields('paneId', 'route', 'revision');
   const sessionKey = useSessionKey();
   return <TargetPickerSession key={JSON.stringify([sessionKey, revision, paneId, route?.menu.id, props.global.scopeId, props.presetAxes])} {...props} />;
 }
 
 function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, groups, children }: Props) {
-  const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatform();
+  const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatformFields('adapter', 'route', 'queryDraft', 'savedViewStore', 'session', 'revision', 'scope', 'url');
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const axes = useEquipmentAxes();

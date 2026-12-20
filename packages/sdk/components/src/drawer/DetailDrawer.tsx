@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
-import { buildShareLink, useHostPlatformOptional } from '@ap/kernel/host';
+import { buildShareLink, useHostPlatformSelectorOptional } from '@ap/kernel/host';
 import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -87,7 +87,7 @@ function DrawerAdmission(props: DetailDrawerProps) {
 
 function AdmittedDrawer({ concealed, ...props }: DetailDrawerProps & { concealed: boolean }) {
   const { onClose } = props;
-  const paneId = useHostPlatformOptional()?.paneId ?? undefined;
+  const paneId = useHostPlatformSelectorOptional(platform => platform.paneId) ?? undefined;
   const closeLatest = useRef(onClose);
   useInsertionEffect(() => { closeLatest.current = onClose; });
   // Set while another detail holds the slot, so the outgoing content's cleanup and replays neither return focus nor auto-close.
@@ -127,8 +127,7 @@ function AdmittedDrawer({ concealed, ...props }: DetailDrawerProps & { concealed
  * Runs in the drawer itself, not its portaled content, so changes are noticed even before a host is attached.
  */
 function useCloseOnPaneChange(onClose: () => void) {
-  const platform = useHostPlatformOptional();
-  const identity = platform?.paneId == null ? null : `${platform.pathname}\0${buildQuery(platform.global)}`;
+  const identity = useHostPlatformSelectorOptional(({ paneId, pathname, global }) => paneId == null ? null : `${pathname}\0${buildQuery(global)}`);
   const openedAs = useRef(identity);
   const closeLatest = useRef(onClose);
   useLayoutEffect(() => { closeLatest.current = onClose; });
@@ -160,10 +159,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
   const movingTo = useRef<HTMLElement | null>(null);
   const id = useId();
-  const platform = useHostPlatformOptional();
+  const toast = useHostPlatformSelectorOptional(platform => platform.toast);
   const autoClosed = useRef(false);
   const listClosedMessage = m('drawerListClosed');
-  const pageNavigation = platform?.pageNavigation;
+  const pageNavigation = useHostPlatformSelectorOptional(platform => platform.pageNavigation);
   // Read live by the mount claim and the close cleanup: a covered surface's drawer must not move or restore focus on the screen in front.
   const pausedNow = useSurfacePaused();
   const paused = useRef(pausedNow);
@@ -181,14 +180,14 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   useInsertionEffect(() => { expandedNow.current = expandedValue; });
   const returnFocusLatest = useRef(returnFocus);
   useInsertionEffect(() => { returnFocusLatest.current = returnFocus; });
-  const paneId = platform?.paneId ?? null;
-  const paneLabel = platform?.paneLabel ?? null;
+  const paneId = useHostPlatformSelectorOptional(platform => platform.paneId);
+  const paneLabel = useHostPlatformSelectorOptional(platform => platform.paneLabel);
   useEffect(() => {
     if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
     autoClosed.current = true;
     const previousFocus = document.activeElement;
     onListLeave();
-    platform?.toast(listClosedMessage);
+    toast?.(listClosedMessage);
     // An expanded drawer's list is inert until the closing commit.
     setTimeout(() => {
       if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
@@ -197,7 +196,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         target?.focus({ preventScroll: true });
       }
     }, 0);
-  }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, concealed, platform, superseded]);
+  }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, concealed, toast, superseded]);
   // StrictMode replay and prop changes keep the same decision for this body lifetime.
   const receivedHandover = useRef<'unchecked' | 'received' | 'none'>('unchecked');
   const removed = useRef(false);
@@ -313,14 +312,14 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const heading = fullPageHref && title != null
     ? <PlatformLink href={fullPageHref} className={cn(titleLines === 1 && 'block truncate', 'rounded-sm hover:underline focus-visible:-outline-offset-2 [&>[data-equipment-selection-notice]]:block')}>{title}</PlatformLink>
     : title;
-  const shared = platform && !missing && copyPage !== null && (copyPage !== undefined || platform.pageParam('focus'))
+  const shared = useHostPlatformSelectorOptional(platform => !missing && copyPage !== null && (copyPage !== undefined || platform.pageParam('focus'))
     ? buildShareLink({ kind: 'conditions', route: platform.route, global: platform.global, page: platform.page, pageOverride: copyPage, absoluteUrl: platform.absoluteUrl })
-    : null;
+    : null, (a, b) => a === b || (a !== null && b !== null && (a.ok && b.ok ? a.href === b.href : !a.ok && !b.ok && a.reason === b.reason)));
   const copyError = shared && !shared.ok
     ? m(shared.reason === 'too-long' ? 'drawerShareTooLong' : 'drawerShareInvalid')
     : m('copyLinkFailed');
-  const copyAction = shared && platform && <DetailPanelHeaderActions copyUrl={shared.ok ? shared.href : null}
-    notify={{ success: message => platform.toast(message), error: message => platform.toast(message, { tone: 'warning' }) }}
+  const copyAction = shared && toast && <DetailPanelHeaderActions copyUrl={shared.ok ? shared.href : null}
+    notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }}
     messages={{ copy: m('drawerCopyLink'), success: m('drawerLinkCopied'), error: copyError }} />;
   const invalidTab = !missing && tabs.length > 0 && tab !== undefined && !tabs.some(candidate => candidate.id === tab);
   const onlyTab = !missing && tabs.length === 1 && !invalidTab ? itemAt(tabs, 0) : undefined;

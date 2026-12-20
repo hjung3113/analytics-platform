@@ -1,6 +1,6 @@
+import { sameGlobal } from '@ap/contracts';
+import { useHostPlatformFields, useHostPlatformSelector } from '../platform/subscriptions';
 import { CUSTOM_GROUP_AXIS, missingRequiredContext, narrowCondition, type Condition, type ConditionPreset, type ContextKey, type GlobalContext, type Pair } from '@ap/contracts';
-import { useMemo } from 'react';
-import { useHostPlatform } from '../platform/platform';
 import type { MenuEntry } from '../registry/registry';
 
 export const TARGET_CONTEXT_KEYS = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'] as const satisfies readonly ContextKey[];
@@ -56,7 +56,7 @@ export type ConditionPresetView = {
 
 /** Read-only view of the current screen's Condition presets for the shell; null when the menu declares none. Works per pane (each screen has its own page). */
 export function useConditionPreset(): ConditionPresetView | null {
-  const { route, page, global, queryDraft, equipmentAxes } = useHostPlatform();
+  const { route, page, global, queryDraft, equipmentAxes } = useHostPlatformFields('route', 'page', 'global', 'queryDraft', 'equipmentAxes');
   const menu = route?.menu;
   const holder = menu?.conditionPreset;
   const active = activeConditionPreset(menu, queryDraft.draft.page, queryDraft.draft.global.condition);
@@ -71,7 +71,5 @@ export function useConditionPreset(): ConditionPresetView | null {
  * For request identity and export headers; the global Condition, the URL and pane copies stay whole.
  */
 export function useQueryContext(): GlobalContext {
-  const { route, page, global } = useHostPlatform();
-  const menu = route?.menu;
-  return useMemo(() => narrowedGlobal(menu, page, global), [menu, page, global]);
+  return useHostPlatformSelector(({ route, page, global }) => narrowedGlobal(route?.menu, page, global), sameGlobal);
 }

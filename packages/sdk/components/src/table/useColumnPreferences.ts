@@ -72,9 +72,8 @@ export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) =
 export function useColumnPreferences(preferenceKey: string, initialLeft: string[] = []) {
   const preview = usePanelPreview();
   const fallback = initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults;
-  const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
+  const localKey = browserPreferenceKey('columns', usePlatformOptional('session')?.session.user.id, preferenceKey);
   const controller = usePreferenceController();
-  const controllerState = usePreferenceState(controller);
   const readSlot = () => openSlot(
     { controller, localKey, preview },
     controller ? fallback : readPreferences(localKey, preview ? undefined : preferenceKey, fallback),
@@ -82,6 +81,8 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
   const [slot, setSlot] = useState(readSlot);
   const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
+  const watchedKey = tableKey?.controller === controller && tableKey?.rawKey === preferenceKey ? tableKey.hash : null;
+  const controllerState = usePreferenceState(controller, watchedKey === null ? [] : [watchedKey]);
   // The controller and local key own the slot. The raw key identifies the server hash record.
   if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.preview !== preview) {
     setSlot(readSlot());

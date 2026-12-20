@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
-import { useI18n, useMessages, usePlatform, usePlatformOptional, type Text } from '@ap/kernel';
+import { useI18n, useMessages, usePageParams, usePlatformSelector, usePlatformOptional, type Text } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PageKeyRule } from '../table/tableUrlWarning';
 import type { AnalysisSelection, MenuChartFields, PanelInstance } from '@ap/contracts';
@@ -59,8 +59,8 @@ export function usePinnedPanels(pageKey: string, known: readonly string[]): {
   toggle: (id: string) => void;
   rules: PageKeyRule[];
 } {
-  const { pageParams, setPage } = usePlatform();
-  const raw = pageParams(pageKey);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const raw = usePageParams(pageKey);
   const knownKey = JSON.stringify(known);
   const rawKey = JSON.stringify(raw);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `rawKey`/`knownKey` are the value identities of `raw`/`known`

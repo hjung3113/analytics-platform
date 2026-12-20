@@ -171,19 +171,22 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   const onDirtyChange = useCallback((dirty: boolean) => { if (currentGen.current === gen) dispatch({ type: 'dirty', dirty }); }, [gen]);
   const onSubmitted = useCallback(() => { if (currentGen.current === gen) dispatch({ type: 'submitted' }); }, [gen]);
   const onCancel = useCallback(() => { if (currentGen.current === gen) dispatch({ type: 'requestClose' }); }, [gen]);
-  if (slot === undefined) return null;
-  return {
-    slot, panelId, visible, confirming: state.confirming && visible, context, railButton, heading, keepButton,
+  const draftHidden = !visible && session !== null && session.dirty;
+  const confirming = visible && state.confirming;
+  const submittedTraces = state.submittedTraces;
+  return useMemo(() => slot === undefined ? null : {
+    slot, panelId, visible, confirming, context, railButton, heading, keepButton,
     toggle: () => { opener.current = null; dispatch(visible ? { type: 'requestClose' } : { type: 'open', frozen: admittedContext(snapshot(), canOpen), activation }); },
     openError: (traceId: string, frozen: VocFreezeInput) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const error = { traceId, menuId: frozen.route?.menu.id ?? null, menuLabel: frozen.route?.menu.label[frozen.lang] ?? null };
       dispatch({ type: 'openError', activation, frozen: admittedContext({ ...frozen, error }, canOpen) });
     },
-    generation: state.gen, submittedTraces: state.submittedTraces, forgetTrace,
+    generation: gen, submittedTraces, forgetTrace,
     requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel,
-    draftHidden: !visible && session !== null && session.dirty,
-  };
+    draftHidden,
+  }, [slot, panelId, visible, confirming, context, snapshot, canOpen, activation, gen, submittedTraces,
+    forgetTrace, requestClose, drop, keepWriting, removeChip, onDirtyChange, onSubmitted, onCancel, draftHidden]);
 }
 
 /** The shell-owned right position for the VOC form: pushes the body, no overlay or scrim, and keeps the content mounted while hidden. */

@@ -2,7 +2,7 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { IdSet, PermissionRequestTarget } from '@ap/contracts';
 import { PlatformLink, useI18n, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { useHostPlatform, useHostPlatformOptional } from '@ap/kernel/host';
+import { useHostPlatformFields, useHostPlatformOptional } from '@ap/kernel/host';
 import { Button, StatusBadge } from '@ap/ui';
 import { pageFallbackTarget } from './pageFocus';
 import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequestState';
@@ -59,7 +59,7 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
   renderPendingAction?: (statusHref: string | null) => ReactNode;
   children?: (state: AccessRequestState, action: ReactNode, request: AccessRequestEntryRead) => ReactNode;
 }) {
-  const { url } = useHostPlatform();
+  const { url } = useHostPlatformFields('url');
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
   const holder = useRef<HTMLSpanElement>(null);

@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
@@ -183,7 +183,7 @@ function ComposedTableViewport({ children, owner, ...geometry }: TableHoldGeomet
 }
 
 type TableBodyProps<T> = {
-  p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
+  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
   onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
@@ -230,6 +230,32 @@ type TableBodyProps<T> = {
   droppedNote: ReturnType<typeof useDroppedNote>;
 };
 
+export function createActiveRow(initial: string | null | undefined) {
+  let active = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => active,
+    set(next: typeof active) {
+      if (next === active) return;
+      active = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+export const ActiveRow = createContext<ReturnType<typeof createActiveRow> | null>(null);
+const noActiveSubscription = () => () => {};
+
+function ActiveDataRow({ rowId, render }: { rowId: string; render: (active: boolean) => ReactNode }) {
+  const store = useContext(ActiveRow);
+  const active = useSyncExternalStore(store?.subscribe ?? noActiveSubscription, () => store?.get() === rowId);
+  return render(active);
+}
+
 export function TableBody<T>({
   p, table, onColumnSizingChange, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
   fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
@@ -267,8 +293,7 @@ export function TableBody<T>({
   const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined
     : cn(FADE_BASE, 'overflow-visible', side === 'right' ? 'before:right-[calc(100%+1px)] before:bg-linear-to-r' : 'before:left-full before:bg-linear-to-l',
       body ? cn(active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken');
-  function renderDataRow(row: Row<T>, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
-    const active = p.activeRowId === row.id;
+  function renderDataRow(row: Row<T>, active: boolean, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
     const cells = row.getVisibleCells();
     const firstDataCell = cells.findIndex(cell => cell.column.id !== '_select' && cell.column.id !== '_action');
     const muted = p.isRowMuted?.(row.original) === true;
@@ -293,11 +318,12 @@ export function TableBody<T>({
         const kind = declaration && columnKind(declaration);
         const isEmpty = declaration?.isCellEmpty?.(row.original) === true;
         const value = cell.getValue();
-        let content = flexRender(column.columnDef.cell, cell.getContext());
+        let content: ReactNode;
         // Render the action directly to preserve DOM identity across compact/full widths (#296).
         if (column.id === '_action') content = p.rowAction?.(row.original, { compact: actionCompact });
         else if (kind === 'longText' && !isEmpty && typeof value === 'string' && value) content = <TruncatedTableText text={value} />;
         else if (declaration && !isEmpty && uniformBadges?.has(column.id)) content = badgeText(declaration, row.original, value);
+        else content = flexRender(column.columnDef.cell, cell.getContext());
         const firstData = cells.indexOf(cell) === firstDataCell;
         const interaction = selectableCell ? cellNavigation.props(column.id, tabColumn === column.id) : undefined;
         const renderCell = (outputSelected?: boolean, handlers?: AnalysisCellHandlers) => {
@@ -332,9 +358,9 @@ export function TableBody<T>({
   }
 
   function dataRow(row: Row<T>, tabStops: CellTabStops | undefined, item?: VirtualItem, measure?: (node: Element | null) => void) {
-    if (!tabStops) return renderDataRow(row, item, measure);
-    return <SelectableDataRow key={row.id} rowId={row.id} tabStops={tabStops}
-      render={(selectedColumn, tabColumn) => renderDataRow(row, item, measure, selectedColumn, tabColumn)} />;
+    return <ActiveDataRow key={row.id} rowId={row.id} render={active => !tabStops ? renderDataRow(row, active, item, measure)
+      : <SelectableDataRow rowId={row.id} tabStops={tabStops}
+        render={(selectedColumn, tabColumn) => renderDataRow(row, active, item, measure, selectedColumn, tabColumn)} />} />;
   }
 
   const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {

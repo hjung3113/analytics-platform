@@ -47,7 +47,7 @@ function updateSectionSet(previous: CollapseState, key: string, id: string, { co
 }
 
 export function useCollapsePreference(storageKey: string, summaryText: string, { defaultCollapsed = false, expandOnMount = false, sections, persist = true }: CollapsePreferenceOptions = {}): CollapsePreference {
-  const userId = usePlatformOptional()?.session.user.id;
+  const userId = usePlatformOptional('session')?.session.user.id;
   const [, kind = '', ...rest] = storageKey.split(':');
   const key = browserPreferenceKey(kind, userId, rest.join(':'));
   const load = () => {
@@ -93,12 +93,12 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
   useLayoutEffect(() => {
     if (!collapsed) {
       announcedSummary.current = null;
-      setAnnouncement({ key, text: '' });
+      setAnnouncement(previous => previous.key === key && previous.text === '' ? previous : { key, text: '' });
       return;
     }
     if (announcedSummary.current?.key !== key) {
       // First collapse or new account: record its baseline, with no previous account's announcement.
-      setAnnouncement({ key, text: '' });
+      setAnnouncement(previous => previous.key === key && previous.text === '' ? previous : { key, text: '' });
       announcedSummary.current = { key, text: summaryText };
       return;
     }

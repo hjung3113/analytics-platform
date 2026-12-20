@@ -6,7 +6,7 @@ import { CalendarDays, ChevronDown, Ellipsis, RotateCcw, SlidersHorizontal, X } 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ContextBarLayout, useContextEditorState, useContextEditorFocusRecovery } from './ContextBarLayout';
 import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessages, useConditionPreset } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformFields } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { ShareControl, ShareControlSession, ShareFallback, ShareIssuingIcon, useShareIssuing } from './ShareControl';
@@ -34,7 +34,7 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
   /** Board only: drawn where the bar would collapse to nothing, so the row keeps its height. */
   whenEmpty?: ReactNode;
 } = {}) {
-  const { route, screenMode } = useHostPlatform();
+  const { route, screenMode } = useHostPlatformFields('route', 'screenMode');
   const hideViewSlot = screenMode === 'pane' && route?.menu.query?.mode === 'apply' && route.menu.query.autoApplyDefault === true;
   return route?.menu.query?.mode === 'apply' ? <QueryBar label={label} historySlot={<QueryHistoryControl />} viewSlot={hideViewSlot ? null : <SavedViewControl />} /> : <ShareControlSession>
     <WorkspaceQueryBarRow render={(_active, _pinText, live) =>
@@ -45,7 +45,7 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
 function LiveContextBar({ label, whenEmpty, line }: {
   label?: { visible: string; region: string }; whenEmpty: ReactNode; line?: { pinnedTarget: HTMLDivElement | null };
 }) {
-  const { route, global, setGlobal, resetContext, revision } = useHostPlatform();
+  const { route, global, setGlobal, resetContext, revision } = useHostPlatformFields('route', 'global', 'setGlobal', 'resetContext', 'revision');
   const { t, lang } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const axes = useEquipmentAxes();
@@ -200,7 +200,7 @@ function CapTag({ cap }: { cap: Capability }) {
 function CarriedChip({ k, cap, value, onRemove }: { k: ContextKey; cap: Capability; value: string; onRemove: () => void }) {
   const { tx, t, lang } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { global } = useHostPlatform();
+  const { global } = useHostPlatformFields('global');
   const fullValue = k === 'time' ? (global.from ? formatPeriod(global.from, global.to, lang) : t('selectPeriod')) : value;
   return <span role={k === 'time' ? 'group' : undefined} aria-label={k === 'time' ? `${tx(CONTEXT_LABELS[k])}: ${fullValue}${capStatus(cap, t)}` : undefined} className={cn('inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border pl-2.5 pr-1 whitespace-nowrap text-xs',
     cap === 'unsupported' ? 'border-dashed border-border-control text-text-muted' : 'border-border-control bg-surface-card on-canvas-band:bg-transparent')}
@@ -213,7 +213,7 @@ function CarriedChip({ k, cap, value, onRemove }: { k: ContextKey; cap: Capabili
 }
 
 function PeriodControl({ cap, compact = false }: { cap: Capability; compact?: boolean }) {
-  const { global } = useHostPlatform();
+  const { global } = useHostPlatformFields('global');
   const { t, lang } = useI18n();
   const [open, setOpen] = useContextEditorState('open', false);
   const preserveRelocationFocus = useContextEditorFocusRecovery();
@@ -237,7 +237,7 @@ function PeriodControl({ cap, compact = false }: { cap: Capability; compact?: bo
 }
 
 function CustomRange({ onDone }: { onDone(): void }) {
-  const { global, setGlobal, paneId, url } = useHostPlatform();
+  const { global, setGlobal, paneId, url } = useHostPlatformFields('global', 'setGlobal', 'paneId', 'url');
   const source = JSON.stringify([useSessionKey(), paneId, global.scopeId, url]);
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);

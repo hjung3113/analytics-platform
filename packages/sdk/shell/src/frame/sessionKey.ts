@@ -1,4 +1,4 @@
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformFields } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 
 const adapterIds = new WeakMap<PlatformAdapter, number>();
@@ -11,7 +11,7 @@ let nextAdapterId = 0;
  * is keyed or reset by it.
  */
 export function useSessionKey(): string {
-  const { adapter, revision, user } = useHostPlatform();
+  const { adapter, revision, user } = useHostPlatformFields('adapter', 'revision', 'user');
   let id = adapterIds.get(adapter);
   if (id === undefined) {
     id = ++nextAdapterId;

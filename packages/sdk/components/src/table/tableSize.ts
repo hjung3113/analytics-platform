@@ -53,12 +53,13 @@ function subscribeLocal(key: string, listener: () => void) {
  */
 export function useTableSize(): [TableSize, (next: TableSize) => void] {
   const controller = usePreferenceController();
-  usePreferenceState(controller);
-  const localKey = tableSizeLocalKey(usePlatformOptional()?.session.user.id);
+  const localKey = tableSizeLocalKey(usePlatformOptional('session')?.session.user.id);
   const subscribe = useCallback((listener: () => void) => subscribeLocal(localKey, listener), [localKey]);
   const local = useSyncExternalStore(subscribe, () => readLocal(localKey), () => 'normal' as TableSize);
   const [derived, setDerived] = useState<{ controller: PreferenceController; key: string | null } | null>(null);
   const [chosen, setChosen] = useState<{ controller: PreferenceController; size: TableSize } | null>(null);
+  const watchedKey = derived?.controller === controller ? derived.key : null;
+  usePreferenceState(controller, watchedKey === null ? [] : [watchedKey]);
   useEffect(() => {
     if (!controller) return;
     let live = true;

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Column, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, Columns3, GripVertical, Pin, PinOff } from 'lucide-react';
-import { useI18n, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
 import { Button, Checkbox, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, cn } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformColumn, PlatformDataTableProps } from './PlatformDataTable';
@@ -68,7 +68,7 @@ export function ColumnsPopover<T>({
 }: ColumnsPopoverProps<T>) {
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const { toast } = usePlatform();
+  const toast = usePlatformSelector(platform => platform.toast);
   const drag = useTableHandleDrag(preferenceKey);
   const state = useContext(ColumnsPopoverState);
   if (!state) throw new Error('ColumnsPopover requires ColumnsPopoverStateProvider');
