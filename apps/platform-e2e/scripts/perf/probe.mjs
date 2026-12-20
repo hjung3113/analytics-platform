@@ -96,7 +96,27 @@ export function installProbe() {
   const paints = [];
   const afterPaint = new MessageChannel();
   let epoch = 0; // a window's frames restart at 0: a late message of the window before must not write into this one
-  afterPaint.port1.onmessage = ({ data }) => { if (data.epoch === epoch) paints[data.index] = performance.now(); };
+  // Sizes and visibility are read here, after the frame was laid out and painted: the same reads in the rAF callback would force the
+  // app's layout early and add their own cost to every frame of the window.
+  afterPaint.port1.onmessage = ({ data }) => {
+    if (data.epoch !== epoch) return;
+    paints[data.index] = performance.now();
+    if (!armed) return;
+    const next = stamp();
+    const resized = next !== lastStamp;
+    lastStamp = next;
+    // An input that arrived after this frame's callback is not answered by this frame.
+    if (armed.t0 === null || armed.t0 > data.ran || armed.done !== null) return;
+    const frame = frames[data.index];
+    if (resized) {
+      armed.changes += 1;
+      if (armed.first === null && armed.firstSpec === undefined) armed.first = frame;
+      armed.lastChange = frame;
+    }
+    // With a named first observable (a screen's heading), the first answer is the first frame that shows it.
+    if (armed.first === null && armed.firstSpec !== undefined && present(armed.firstSpec)) armed.first = frame;
+    if (armed.doneSpec !== 'settle' && present(armed.doneSpec)) armed.done = frame;
+  };
   const idleGaps = [];
   let previousFrame = null;
   let pending = null; // a change seen since the previous frame: `{ at, inMain }`
@@ -119,13 +139,10 @@ export function installProbe() {
   observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   const tick = now => {
-    afterPaint.port2.postMessage({ epoch, index: frames.push(now) - 1 });
+    afterPaint.port2.postMessage({ epoch, index: frames.push(now) - 1, ran: performance.now() });
     if (!armed && previousFrame !== null) { idleGaps.push(now - previousFrame); if (idleGaps.length > 240) idleGaps.shift(); }
     previousFrame = now;
     if (armed) {
-      const next = stamp();
-      if (next !== lastStamp && (armed.t0 !== null || armed.nav)) pending = { ...(pending ?? { at: now }), inMain: armed.nav || pending?.inMain || false };
-      lastStamp = next;
       if (pending) {
         armed.changes += 1;
         // Outside a document load the first answer may be a dialog or a shell change, not necessarily inside `main`.
@@ -134,12 +151,9 @@ export function installProbe() {
         if (pending.inMain || !armed.nav) armed.lastChange = now;
         pending = null;
       }
-      // With a named first observable (a screen's heading), the first answer is the first frame that shows it.
-      if (armed && armed.first === null && armed.t0 !== null && armed.firstSpec !== undefined && present(armed.firstSpec)) armed.first = now;
       if (armed.t0 !== null && armed.done === null) {
         // A document load is quiet while its scripts download: the final state only counts once the screen's first answer is up.
-        if (armed.doneSpec === 'settle') { if (armed.first !== null && armed.lastChange !== null && now - armed.lastChange >= QUIET_MS) armed.done = armed.lastChange; }
-        else if (present(armed.doneSpec)) armed.done = now;
+        if (armed.doneSpec === 'settle' && armed.first !== null && armed.lastChange !== null && now - armed.lastChange >= QUIET_MS) armed.done = armed.lastChange;
       }
     }
     requestAnimationFrame(tick);
