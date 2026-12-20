@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadAppliedUrl, useReadHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -61,22 +61,44 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
+  const readAppliedUrl = useReadAppliedUrl();
   const [active, setActive] = useState<{ review: ApprovalReview; approved: boolean } | null>(null);
+  const activeRef = useRef(active);
+  useLayoutEffect(() => { activeRef.current = active; }, [active]);
+  const focusFrame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = null;
+  }, []);
   const openReview = useCallback((review: ApprovalReview) => {
-    if (originCurrent(review.origin, readPlatform())) {
-      setActive({ review, approved: false });
+    if (!review.origin.visit.isCurrent()) return false;
+    const platform = readPlatform();
+    if (originCurrent(review.origin, { visit: platform.visit, appliedUrl: readAppliedUrl() })) {
+      const next = { review, approved: false };
+      activeRef.current = next;
+      setActive(next);
       return true;
     }
     return false;
-  }, [readPlatform]);
+  }, [readPlatform, readAppliedUrl]);
   const review = useHostPlatformSelector(platform => active && originCurrent(active.review.origin, platform)
     && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);
   if (active && !review) setActive(null);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = active?.approved ? review?.approved : review?.proposal;
   const closeReview = () => {
-    setActive(current => current?.review === review ? null : current);
-    requestAnimationFrame(() => document.getElementById('platform-main')?.focus({ preventScroll: true }));
+    const owning = review;
+    if (!owning || activeRef.current?.review !== owning || !owning.origin.visit.isCurrent()) return;
+    const origin = owning.origin;
+    if (!originCurrent(origin, { visit: readPlatform().visit, appliedUrl: readAppliedUrl() })) return;
+    setActive(current => current?.review === owning ? null : current);
+    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = requestAnimationFrame(() => {
+      focusFrame.current = null;
+      if (!origin.visit.isCurrent()) return;
+      if (readPlatform().visit !== origin.visit || readAppliedUrl() !== origin.entry) return;
+      document.getElementById('platform-main')?.focus({ preventScroll: true });
+    });
   };
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);

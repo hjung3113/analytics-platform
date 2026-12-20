@@ -35,15 +35,21 @@ export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true,
   const scopeClipped = useIsTruncated(scopeRef);
   const scopeLabel = m('savedViewReviewScope', { scope });
   const reasonId = useId();
-  useLayoutEffect(() => { close.current?.focus(); }, []);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    close.current?.focus();
+    return () => { mounted.current = false; };
+  }, []);
   const run = async (action: ReviewAction, note?: string) => {
     if (busy) return;
     setSubmission({ busy: true });
     try {
       const result = note === undefined ? await onAction(action) : await onAction(action, note);
+      if (!mounted.current) return;
       if (result.ok) { setSubmission({ busy: false }); onClose(); }
       else setSubmission({ busy: false, error: failureText(result, tx) });
-    } catch { setSubmission({ busy: false, error: m('savedViewUnavailable') }); }
+    } catch { if (mounted.current) setSubmission({ busy: false, error: m('savedViewUnavailable') }); }
   };
   return <div className="shrink-0 border-b border-border-chrome bg-surface-card break-keep" role="region" aria-label={m('savedViewReview')}>
     <div className="flex min-h-toolbar items-center gap-3 px-4">

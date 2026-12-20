@@ -9,7 +9,7 @@ export type LiveRequester = {
   subscribe: (listener: () => void) => () => void;
 };
 export type ApprovalReviewOrigin = { visit: ScreenVisit; entry: string };
-export function originCurrent(origin: ApprovalReviewOrigin, platform: { visit: ScreenVisit; appliedUrl: string }): boolean {
+export function originCurrent(origin: ApprovalReviewOrigin, platform: { visit: ScreenVisit; appliedUrl: string | null }): boolean {
   return origin.visit === platform.visit && origin.entry === platform.appliedUrl && origin.visit.isCurrent();
 }
 export type ApprovalReview = {
