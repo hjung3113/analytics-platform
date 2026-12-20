@@ -132,8 +132,11 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const trendData = trend.response?.outcome === 'ok' ? trend.response.data : null;
   const cardTrend = (percentile: keyof CycleTrend) => trendData?.current[percentile].map(([, value]) => value) ?? [];
   const listFilter = useMemo(() => ({ tail: tailMode, granularity, bucket, bin }), [tailMode, granularity, bucket, bin]);
-  const exportRows = exportRowsWhenConfirmed(cycleVersion, (request: TableExportRequest, signal: AbortSignal) =>
-    exports.fetch(exportParams(listFilter, request), signal));
+  const fetchExportRows = useCallback(
+    (request: TableExportRequest, signal: AbortSignal) => exports.fetch(exportParams(listFilter, request), signal),
+    [exports, listFilter],
+  );
+  const exportRows = useMemo(() => exportRowsWhenConfirmed(cycleVersion, fetchExportRows), [cycleVersion, fetchExportRows]);
 
   const columns = useMemo<PlatformColumn<SlowRow>[]>(() => [
     { id: 'equipmentId', header: 'Equipment', analysisSelectionOutput: CYCLE_EQUIPMENT_OUTPUT, cell: row => <span className="t-mono">{row.equipmentId}</span> },
