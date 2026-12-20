@@ -17,6 +17,7 @@ function installAddressProbe() {
   let first = null;
   let before = null;
   let draftChange = null;
+  let lastCommit = performance.now();
   const address = () => location.href + JSON.stringify(history.state);
   window.__addressFanout = {
     arm(nextDraftChange) {
@@ -25,12 +26,14 @@ function installAddressProbe() {
       first = null;
     },
     first: () => first,
+    settled: () => performance.now() - lastCommit >= 400,
   };
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
     supportsFiber: true,
     inject: () => 1,
     onCommitFiberUnmount() {},
     onCommitFiberRoot(_renderer, root) {
+      lastCommit = performance.now();
       const next = new WeakSet();
       const recording = before !== null && first === null;
       let draftChanged = false;
@@ -83,6 +86,8 @@ try {
       await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
       await action.setup?.(page, action);
+      // Let deferred chart and popover setup commits finish before sampling the input.
+      await page.waitForFunction(() => window.__addressFanout.settled());
       await page.evaluate(change => window.__addressFanout.arm(change), draftChange);
       await action.input(page, action);
       await page.waitForFunction(() => window.__addressFanout.first() !== null, undefined, { timeout: 12_000 });
