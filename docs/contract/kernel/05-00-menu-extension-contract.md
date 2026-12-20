@@ -56,6 +56,3 @@ live에서 전환한 메뉴는 `query.applyPeriodOnLegacyEntry: true`를 `autoAp
 `savedViewSupport`를 선언한 메뉴는 화면을 불러오기 전부터 기본 뷰를 읽을 수 있다. `useSavedViewSupport`로 등록하는 메뉴는 화면 로딩이 끝날 때까지 기다린다. 별도 호스트는 이 경우 화면 Suspense의 fallback에 `ScreenContentLoading`을 둔다. 저장 뷰 컨트롤은 읽기를 공유한다. 컨트롤이 없으면 첫 진입에서 기본 ID와 해당 뷰만 읽는다. 같은 메뉴에서 경로 매개변수가 바뀌면 새 주소로 선택을 재판정하며 같은 경로의 쿼리 편집은 선택을 유지한다.
 
 보드 칸은 live 메뉴와 같은 경로로 기본 기간을 곧바로 반영한다. 개인 기본 뷰를 읽거나 편집을 잠그지 않는다. 필수 Scope 검증은 데이터 조회에 계속 적용한다.
-
-
-[화면 상태 구독](05-05-screen-subscriptions.md)에서 전체 스냅샷과 선택 구독의 동작을 설명한다.
