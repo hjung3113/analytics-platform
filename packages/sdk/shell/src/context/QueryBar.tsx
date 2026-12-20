@@ -34,12 +34,17 @@ function isQueryApplying({ route, global, queryDraft, queryPolicy }: ReturnType<
   return scopeChosen && (queryDraft.applying || queryPolicy.autoApplyingDefault === true);
 }
 
+/** The chosen Scope is being checked: nothing is asked of the user, and the check ends by itself. */
+function isScopeChecking({ route, scope }: ReturnType<typeof useHostPlatform>) {
+  return route?.menu.requiresScope === true && scope.status === 'validating' && scope.scopeId !== null;
+}
+
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
   const platform = useHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
   const pending = isQueryApplying(platform);
-  const applyingText = m('queryApplying');
+  const progress = pending ? m('queryApplying') : isScopeChecking(platform) ? m('queryScopeChecking') : '';
   const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
   const [announced, setAnnounced] = useState('');
@@ -48,11 +53,11 @@ export function QueryBar(props: QueryBarProps) {
     setAnnounced('');
   }
   useEffect(() => {
-    setAnnounced(pending ? applyingText : '');
-  }, [pending, applyingText, screenKey]);
+    setAnnounced(progress);
+  }, [progress, screenKey]);
   return <>
     <ShareControlSession><WorkspaceQueryBarRow render={(workspace, pinText) => <QueryBarSession key={screenKey} {...props} workspace={workspace} pinText={pinText} />} /></ShareControlSession>
-    {/* Persistent polite region: mounts empty before pending status arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
+    {/* Persistent polite region: mounts empty before the progress text arrives, stays mounted across remounts, and portals outside the root so modal hideOthers does not hide sibling test probes directly. */}
     {typeof document !== 'undefined' && createPortal(<div aria-live="polite" aria-atomic="false" className="sr-only">{announced}</div>, document.body)}
   </>;
 }
@@ -244,7 +249,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
   const applyingReason = isQueryApplying(platform) ? m('queryApplying') : null;
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
-  const checkingScope = scope.status === 'validating' && scope.scopeId !== null;
+  const checkingScope = isScopeChecking(platform);
   if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m(checkingScope ? 'queryScopeChecking' : 'queryScopeRequired') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });

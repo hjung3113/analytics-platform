@@ -36,6 +36,25 @@ async function selectPoint(page: Page, row: string, panelId = 'current') {
 }
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
+  test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
+    await page.addInitScript(() => {
+      const heights: number[] = [];
+      Object.assign(window, { foldedBarHeights: heights });
+      const sample = () => {
+        const bar = document.querySelector('[data-query-bar]');
+        // The condition line replaces this bar when the workspace is ready; that change of form is not measured here.
+        if (bar && !bar.querySelector('[data-context-chip-lane]')) heights.push(bar.getBoundingClientRect().height);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
+    await expect(workspace(page)).toBeVisible();
+    const heights = await page.evaluate(() => (window as unknown as { foldedBarHeights: number[] }).foldedBarHeights);
+    expect(heights.length).toBeGreaterThan(0);
+    expect([...new Set(heights)]).toHaveLength(1);
+  });
+
   test('HW Time 단계 패널: 맞춤으로 시작하고 첫 줄 패널 안이 넘치지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(TARGETED_SCREEN);
