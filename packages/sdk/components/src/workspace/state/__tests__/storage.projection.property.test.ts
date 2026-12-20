@@ -16,8 +16,8 @@ const raw = fc.oneof(fc.constant(''), fc.constant('{'), state.map(value => JSON.
 const index = fc.array(fc.oneof(fc.tuple(scope, raw), fc.constant(null), fc.tuple(scope, fc.integer()), fc.tuple(scope)), { maxLength: 10 });
 const rawIndex = fc.oneof(fc.constant(null), fc.constant(''), fc.constant('{'), index.map(value => JSON.stringify(value)));
 
-function copy(base: string | null, indexValue: string | null) {
-  const values = new Map<string, string | null>([[keys.current, base], [`${keys.current}:scopes`, indexValue]]);
+function copy(base: string | null, indexValue: string | null, targetKeys = keys) {
+  const values = new Map<string, string | null>([[targetKeys.current, base], [`${targetKeys.current}:scopes`, indexValue]]);
   return {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
@@ -74,18 +74,20 @@ it('does not evict a scoped preference when projecting an unscoped write', () =>
 });
 
 it('T1 projects the same preference as writing to a copy held under a storage refusal', () => {
+  const physKeys = standaloneWorkspaceKeys('projection-physical');
+  const projKeys = standaloneWorkspaceKeys('projection-projecting');
   fc.assert(fc.property(fc.option(raw, { nil: null }), rawIndex, targetScope, targetScope, state, fc.boolean(),
     (base, idx, from, to, value, refuses) => {
-      const projecting = copy(base, idx);
-      const physical = copy(base, idx);
+      const projecting = copy(base, idx, projKeys);
+      const physical = copy(base, idx, physKeys);
       if (refuses) physical.setItem.mockImplementation(() => { throw new Error('quota'); });
-      const physHolder = holdWorkspace(keys, physical, () => {});
-      const projHolder = holdWorkspace(keys, projecting, () => {});
+      const physHolder = holdWorkspace(physKeys, physical, () => {});
+      const projHolder = holdWorkspace(projKeys, projecting, () => {});
       try {
-        writeThroughStore(keys, value, from, physical);
-        stageOnHandle(projHolder, keys, value, from);
-        expect(readWorkspaceRecord(keys, projecting, to).input)
-          .toEqual(readWorkspaceRecord(keys, physical, to).input);
+        writeThroughStore(physKeys, value, from, physical);
+        const expected = readWorkspaceRecord(physKeys, physical, to).input;
+        stageOnHandle(projHolder, projKeys, value, from);
+        expect(readWorkspaceRecord(projKeys, projecting, to).input).toEqual(expected);
         expect(projecting.setItem).not.toHaveBeenCalled();
       } finally {
         projHolder.release();

@@ -1,5 +1,6 @@
-import { Profiler, StrictMode } from 'react';
+import { Profiler, StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -1373,6 +1374,9 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     fireEvent.keyDown(tabC, { key: 'Enter' });
     const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
     expect(preSettle?.layout.rows[0]?.px).toBe(300);
+    // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
+    act(() => vi.advanceTimersByTime(200));
+    expect(storage.setItem).not.toHaveBeenCalled();
     // Measure viewport so settleOpeningRows applies preferredHeight 500 and replaces the pending record.
     vi.stubGlobal('innerHeight', 900);
     clientHeightSpy.mockReturnValue(900);
@@ -1380,7 +1384,10 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
       observer.resize(1200, 900);
       window.dispatchEvent(new Event('resize'));
     });
-    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(299));
+    expect(storage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(storage.setItem.mock.calls[0]![1]) as { layout: { mode: string; rows: { px: number }[] } };
     expect(saved.layout.mode).toBe('stack');
@@ -1517,6 +1524,199 @@ it('P5: one key has one adapter — pending edits follow the newcomer adapter, r
     expect(readWorkspaceRecord(refusedKey, diskY, null).input).toEqual(storedOnY);
   } finally {
     holder.release();
+    restoreSize();
+  }
+});
+
+it('Medium 2: stale built-in panel Delete in the same batch as a sibling tab activation purges the panel placement', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'medium-2-stale-action-delete';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const customSplit = {
+    version: 2 as const,
+    preset: 'base',
+    layout: {
+      mode: 'fit' as const,
+      root: {
+        type: 'branch' as const,
+        dir: 'row' as const,
+        sizes: [500000, 500000],
+        children: [
+          { type: 'group' as const, panels: ['a', 'b'], active: 'a' },
+          { type: 'group' as const, panels: ['c'], active: 'c' },
+        ],
+      },
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', customSplit]]);
+
+  function Harness() {
+    const [bIds, setBIds] = useState(['a', 'b', 'c']);
+    const panelsFor = (ids: string[], onRemove?: () => void) => allPanels
+      .filter(p => ids.includes(p.id))
+      .map(p => (p.id === 'c' && onRemove ? { ...p, onRemove } : p));
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <PanelWorkspace
+            panels={panelsFor(['a', 'b', 'c'])}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'A workspace', en: 'A workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsFor(bIds, () => setBIds(current => current.filter(id => id !== 'c')))}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+
+    // Grab tab B before opening pane B's modal menu sets aria-hidden on sibling regions.
+    const tabB = paneA.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    // Open C's header action menu in pane B so the built-in Delete menuitem can be clicked in the same batch.
+    await userEvent.click(within(paneB).getByRole('button', { name: 'c 동작' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: '삭제' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      tabB.focus();
+      fireEvent.keyDown(tabB, { key: 'Enter' });
+      fireEvent.click(deleteItem);
+    });
+    act(() => vi.advanceTimersByTime(300));
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedRecord = JSON.parse(saved.find(([id]) => id === 'S')![1]) as {
+      layout: { root: { type: string; panels?: string[]; active?: string; children?: { panels?: string[]; active?: string }[] } };
+      panels?: Record<string, unknown>;
+    };
+    expect(savedRecord.panels?.c).toBeUndefined();
+    expect(JSON.stringify(savedRecord.layout)).not.toContain('"c"');
+    const serialized = JSON.stringify(savedRecord.layout);
+    expect(serialized).toContain('"active":"b"');
+
+    // Re-adding C in a fresh reopen must place it in the default group, not restore its old split placement.
+    view.unmount();
+    vi.useRealTimers();
+    const reopened = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" ids={['a', 'b', 'c']} name="Reopened" /></Providers>);
+    try {
+      const paneReopened = screen.getByRole('region', { name: 'Reopened' });
+      await within(paneReopened).findByRole('tab', { name: 'c' });
+      const groupsInReopened = [...paneReopened.querySelectorAll('[role=tablist]')].map(list =>
+        [...list.querySelectorAll<HTMLElement>('[data-tab-panel-id]')].map(tab => tab.dataset.tabPanelId).sort(),
+      );
+      expect(groupsInReopened).toEqual([['a', 'b', 'c']]);
+    } finally {
+      reopened.unmount();
+    }
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('uses incoming registry legacy keys when a scope switch flushes a pending edit', async () => {
+  const restoreSize = sizeScopedPanes();
+  const colonUser = testSession(['platform:view'], { user: { id: 'u1:x', name: 'Colon User' } });
+  const colonAdapter = testAdapter({ session: () => colonUser });
+  const baseGroup = { id: groupId('overview'), label: { ko: 'Overview', en: 'Overview' }, icon: House, space: spaceId('mars') };
+  const uniqueRegistry = createRegistry({
+    spaces: [testSpace()],
+    groups: [baseGroup],
+    menus: [testMenu()],
+  });
+  const ambiguousRegistry = Object.create(uniqueRegistry) as typeof uniqueRegistry;
+  Object.defineProperty(ambiguousRegistry, 'retiredMenuIds', {
+    value: [...(uniqueRegistry.retiredMenuIds ?? []), 'x:home'],
+    enumerable: true,
+  });
+  const persistKey = 'registry-change-departure';
+  const legacyIndexKey = `platform:workspace:v2:u1:x:home:${persistKey}:scopes`;
+  const currentKeys = workspaceStorageKeys('u1:x', 'home', persistKey, uniqueRegistry);
+  const indexKey = `${currentKeys.current}:scopes`;
+  localStorage.setItem(legacyIndexKey, JSON.stringify([['Z', JSON.stringify(editedFit('b'))]]));
+
+  const tree = (reg: typeof uniqueRegistry, scope: string) => (
+    <I18nProvider>
+      <PlatformProvider registry={reg} adapter={colonAdapter}>
+        <PanelWorkspace
+          panels={allPanels.slice(0, 2)}
+          presets={presets}
+          initialPreset="base"
+          initialMode="fit"
+          label={{ ko: 'Registry test', en: 'Registry test' }}
+          persistKey={persistKey}
+          persistenceScope={scope}
+        />
+      </PlatformProvider>
+    </I18nProvider>
+  );
+
+  const view = render(tree(uniqueRegistry, 'A'));
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    // Simultaneously swap registry (making legacy ownership ambiguous) and switch scope A -> B.
+    view.rerender(tree(ambiguousRegistry, 'B'));
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    expect(saved.map(([id]) => id)).toEqual(['A']);
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('H10: last release flushes pending bytes and leaves zero pending timers', async () => {
+  const restoreSize = sizeScopedPanes();
+  const storage = memoryStorage();
+  const persistKey = 'h10-last-release-timer-and-bytes';
+  const view = render(
+    <I18nProvider>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={presets}
+        initialPreset="base"
+        initialMode="fit"
+        label={{ ko: 'H10', en: 'H10' }}
+        persistKey={persistKey}
+        persistence={{ key: persistKey, storage }}
+      />
+    </I18nProvider>,
+  );
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    view.unmount();
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(storage.setItem.mock.calls[0]![1])).toMatchObject({ preset: 'edited' });
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
     restoreSize();
   }
 });
