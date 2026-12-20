@@ -223,7 +223,7 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
 }) {
   const slot = useRef<HTMLDivElement>(null);
   const [stripWidth, setStripWidth] = useState(0);
-  const [leftWidth, setLeftWidth] = useState<number>();
+  const [hostWidth, setHostWidth] = useState(0);
   const chart = useDockChartSlot(chartPanel, 'toolbar');
   const { publishStripWidth } = chart;
   const drawn = renderGroupActions !== undefined || chart.singleChart;
@@ -255,35 +255,53 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
     };
   }, [drawn, strip]);
   useLayoutEffect(() => {
-    const toolbar = slot.current?.querySelector(':scope > [data-dock-chart-toolbar-slot]');
-    const root = toolbar?.closest('[data-dock-layout]');
-    if (!toolbar || !root || !chart.singleChart || !hasHostActions) return;
-    // The toolbar slot grows from zero and never below it, so its width is what the host leaves, also when a host overflows the row.
+    const row = slot.current;
+    const root = row?.closest('[data-dock-layout]');
+    if (!row || !root || !chart.singleChart || !hasHostActions) return;
+    // Sum the host's own boxes, never a box the chart toolbar sits in: the toolbar's content cannot move its own budget,
+    // and a host that overflows the row still counts at its full width.
     let pending: number | undefined;
     const publish = () => {
       if (pending === undefined) return;
-      setLeftWidth(pending);
+      setHostWidth(pending);
       pending = undefined;
     };
-    const observer = new ResizeObserver(entries => {
-      const entry = entries.at(-1);
-      if (!entry) return;
-      pending = Math.round(entry.contentRect.width);
+    const hosts = () => [...row.children].filter((child): child is HTMLElement =>
+      child instanceof HTMLElement && !child.hasAttribute('data-dock-chart-toolbar-slot') && child.getClientRects().length > 0);
+    const measure = () => {
+      const view = row.ownerDocument.defaultView;
+      if (!view) return;
+      const gap = parseFloat(view.getComputedStyle(row).columnGap) || 0;
+      const items = hosts();
+      pending = Math.round(items.reduce((sum, item) => {
+        const style = view.getComputedStyle(item);
+        return sum + item.getBoundingClientRect().width + (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
+      }, gap * items.length));
       if (!root.hasAttribute('data-dock-resizing')) publish();
-    });
-    observer.observe(toolbar);
+    };
+    const sizes = new ResizeObserver(measure);
+    const watch = () => {
+      sizes.disconnect();
+      for (const item of row.children) if (item instanceof HTMLElement && !item.hasAttribute('data-dock-chart-toolbar-slot')) sizes.observe(item);
+    };
+    // A host element drawn, removed or restyled later changes the sum without resizing anything already observed.
+    const children = new MutationObserver(() => { watch(); measure(); });
+    children.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    watch();
+    measure();
     root.addEventListener(RESIZE_END, publish);
     return () => {
-      observer.disconnect();
+      sizes.disconnect();
+      children.disconnect();
       root.removeEventListener(RESIZE_END, publish);
-      setLeftWidth(undefined);
+      setHostWidth(0);
     };
   }, [chart.singleChart, hasHostActions]);
   useLayoutEffect(() => {
     if (!chart.singleChart) return;
-    publishStripWidth(hasHostActions ? leftWidth ?? stripWidth : stripWidth);
+    publishStripWidth(Math.max(0, stripWidth - (hasHostActions ? hostWidth : 0)));
     return () => { publishStripWidth(undefined); };
-  }, [chart.singleChart, stripWidth, leftWidth, publishStripWidth, hasHostActions]);
+  }, [chart.singleChart, stripWidth, hostWidth, publishStripWidth, hasHostActions]);
 
   if (!drawn) return null;
   // The host's elements stay direct children, beside the chart toolbar, so each one sets its own order and minimum width.
