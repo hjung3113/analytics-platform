@@ -8,7 +8,7 @@ import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
 import { useSavedViewPlatform } from '../mergePlatform';
 import { PaneScreenProvider, PlatformProvider, usePlatform } from '../platform';
-import { usePageParam, usePlatformSelector, useReadHostPlatform } from '../subscriptions';
+import { useHostPlatformSelector, usePageParam, usePlatformSelector, useReadHostPlatform } from '../subscriptions';
 
 const space = testSpace({ homeMenuId: 'commit' });
 const group = groupId('commit');
@@ -54,14 +54,20 @@ it.each(['main', 'pane'] as const)('commits one address for every %s reader and 
 });
 
 it('retires the outgoing writer before descendant layout cleanup on adapter replacement', () => {
+  const cleanupAuthority: boolean[] = [];
   function Writer() {
+    const authority = useHostPlatformSelector(platform => platform.isCurrentGeneration);
     const write = usePlatformSelector(platform => platform.setPage);
-    useLayoutEffect(() => () => write({ page: 'outgoing-cleanup' }), [write]);
+    useLayoutEffect(() => () => {
+      cleanupAuthority.push(authority());
+      write({ page: 'outgoing-cleanup' });
+    }, [authority, write]);
     return null;
   }
   const fixture = (hostAdapter: typeof adapter) => <I18nProvider><PlatformProvider adapter={hostAdapter} registry={registry}><Writer /></PlatformProvider></I18nProvider>;
   const ui = render(fixture(adapter));
   ui.rerender(fixture(deniedAdapter));
+  expect(cleanupAuthority).toEqual([false]);
   expect(new URLSearchParams(window.location.search).get('page')).toBe('2');
 });
 

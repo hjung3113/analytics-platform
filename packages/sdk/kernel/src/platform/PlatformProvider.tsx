@@ -124,6 +124,15 @@ function RecentVisits({ local, preferences, registry, recentRef, children }: {
   return <RecentContext.Provider value={recent}>{children}</RecentContext.Provider>;
 }
 
+function CommitGeneration({ authority, generation }: { authority: { current: string | null }; generation: string }) {
+  // Insertion effects survive layout replay and hiding.
+  useInsertionEffect(() => {
+    authority.current = generation;
+    return () => { authority.current = null; };
+  }, [authority, generation]);
+  return null;
+}
+
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
 export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, downloadAhead, children }: { addressMode?: AddressMode; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; /** The Host's runner for code downloaded ahead of need (#4380); without it a rest on a menu link downloads nothing. */ downloadAhead?: DownloadAhead; children: ReactNode }) {
@@ -387,12 +396,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     committedGen.current = gen;
   }, [gen]);
   useLayoutEffect(() => { writeAttempts.retainGeneration(gen); }, [writeAttempts, gen]);
-  // Insertion effects survive layout replay and hiding. Screen action bindings hand off before the screen's mutation work.
   const [generationAuthority] = useState(() => ({ current: null as null | string }));
-  useInsertionEffect(() => {
-    generationAuthority.current = gen;
-    return () => { generationAuthority.current = null; };
-  }, [generationAuthority, gen]);
   const isCurrentGeneration = useCallback(() => generationAuthority.current === gen && revisions.get() === revision
     && adapter.session() === session, [generationAuthority, revisions, revision, gen, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
@@ -542,6 +546,8 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>
+      {/* Replace the session authority before layout cleanups in its subtree. */}
+      <CommitGeneration authority={generationAuthority} generation={gen} />
       <ToastsContext.Provider value={toasts}>
         <OverlayContext.Provider value={overlay}>
           <RecentVisits local={localRecent} preferences={preferences} registry={registry} recentRef={recentRef}>
