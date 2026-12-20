@@ -223,7 +223,7 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
 }) {
   const slot = useRef<HTMLDivElement>(null);
   const [stripWidth, setStripWidth] = useState(0);
-  const [hostWidth, setHostWidth] = useState(0);
+  const [leftWidth, setLeftWidth] = useState<number>();
   const chart = useDockChartSlot(chartPanel, 'toolbar');
   const { publishStripWidth } = chart;
   const drawn = renderGroupActions !== undefined || chart.singleChart;
@@ -255,26 +255,35 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
     };
   }, [drawn, strip]);
   useLayoutEffect(() => {
-    const head = slot.current;
-    const toolbar = head?.querySelector(':scope > [data-dock-chart-toolbar-slot]');
-    if (!head || !toolbar || !chart.singleChart || !hasHostActions) return;
-    // The toolbar slot takes what the host leaves, so the difference holds every host element, gap and margin, also one drawn later.
-    const widths = new Map<Element, number>();
+    const toolbar = slot.current?.querySelector(':scope > [data-dock-chart-toolbar-slot]');
+    const root = toolbar?.closest('[data-dock-layout]');
+    if (!toolbar || !root || !chart.singleChart || !hasHostActions) return;
+    // The toolbar slot grows from zero and never below it, so its width is what the host leaves, also when a host overflows the row.
+    let pending: number | undefined;
+    const publish = () => {
+      if (pending === undefined) return;
+      setLeftWidth(pending);
+      pending = undefined;
+    };
     const observer = new ResizeObserver(entries => {
-      for (const entry of entries) widths.set(entry.target, entry.contentRect.width);
-      const whole = widths.get(head);
-      const left = widths.get(toolbar);
-      if (whole !== undefined && left !== undefined) setHostWidth(Math.round(whole - left));
+      const entry = entries.at(-1);
+      if (!entry) return;
+      pending = Math.round(entry.contentRect.width);
+      if (!root.hasAttribute('data-dock-resizing')) publish();
     });
-    observer.observe(head);
     observer.observe(toolbar);
-    return () => observer.disconnect();
+    root.addEventListener(RESIZE_END, publish);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener(RESIZE_END, publish);
+      setLeftWidth(undefined);
+    };
   }, [chart.singleChart, hasHostActions]);
   useLayoutEffect(() => {
     if (!chart.singleChart) return;
-    publishStripWidth(Math.max(0, stripWidth - (hasHostActions ? hostWidth : 0)));
+    publishStripWidth(hasHostActions ? leftWidth ?? stripWidth : stripWidth);
     return () => { publishStripWidth(undefined); };
-  }, [chart.singleChart, stripWidth, hostWidth, publishStripWidth, hasHostActions]);
+  }, [chart.singleChart, stripWidth, leftWidth, publishStripWidth, hasHostActions]);
 
   if (!drawn) return null;
   // The host's elements stay direct children, beside the chart toolbar, so each one sets its own order and minimum width.

@@ -12,6 +12,7 @@ import { group, installResizeObserver, mountDock } from './harness';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import { itemAt } from '../../itemAt';
+import { RESIZE_END } from '../panelGeometry';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
@@ -201,7 +202,7 @@ it('refits the mounted chart options when the owning strip crosses 480px in both
   expect(mounts).toHaveBeenCalledTimes(mountedAtDesktopWidth);
 });
 
-it('leaves room for host actions drawn after the head was first measured', async () => {
+it('fits the chart options to the room the host actions leave, also when drawn late or overflowing', async () => {
   let show!: (shown: boolean) => void;
   function Host() {
     const [shown, setShown] = useState(false);
@@ -215,15 +216,29 @@ it('leaves room for host actions drawn after the head was first measured', async
         values={{ stack: true }} onChange={vi.fn()} />} /> });
   const strip = (await screen.findByRole('tab', { name: '패널 a' })).closest('.dv-tabs-and-actions-container')!;
   const options = () => strip.querySelector('[data-panel-options]');
-  observer.touch(target => target === strip, 500);
-  observer.touch(target => target.matches('[data-dock-group-actions], [data-dock-chart-toolbar-slot]'), 300);
+  const toolbar = (width: number) => { observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), width); };
+  observer.touch(target => target === strip, 600);
+  // The toolbar slot gets what the host leaves: all of the row while the host draws nothing.
+  toolbar(500);
   expect(options()).toHaveAttribute('data-panel-options', 'inline');
   act(() => { show(true); });
-  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 228);
+  toolbar(428);
   expect(options()).toHaveAttribute('data-panel-options', 'folded');
   act(() => { show(false); });
-  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 300);
+  toolbar(500);
   expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  // A host wider than the row leaves the toolbar nothing, however far it overflows.
+  toolbar(0);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  // During a boundary drag the options keep their fit and refit once, at its end.
+  toolbar(500);
+  const root = strip.closest('[data-dock-layout]')!;
+  root.setAttribute('data-dock-resizing', '');
+  toolbar(300);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  root.removeAttribute('data-dock-resizing');
+  act(() => { root.dispatchEvent(new Event(RESIZE_END)); });
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
 });
 
 it('keeps the table toggle accessible and focused as its docked slot switches between icon and text', async () => {
