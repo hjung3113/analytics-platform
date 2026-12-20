@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
-import { DockviewApi } from 'dockview-react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DockLayout } from '../DockLayout';
 import type { DockNode } from '../schema';
+import { drawnBounds } from './drawnBounds';
 import { group, installResizeObserver, row } from './harness';
 
 const observer = installResizeObserver();
@@ -18,8 +18,12 @@ function pointer(type: 'pointerdown' | 'pointermove' | 'pointerup', target: Even
   act(() => { target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }), { pointerId: 1 })); });
 }
 
-describe('Item 2: sash resize commit skips fromJSON and preserves saved layout', () => {
-  it('calls fromJSON 0 additional times on sash resize commit and saves the exact split shares', async () => {
+function groupElements() {
+  return [...document.querySelectorAll<HTMLElement>('[data-dock-group]')];
+}
+
+describe('sash resize keeps the same groups and preserves saved layout', () => {
+  it('moves the frames before release without replacing the groups and saves the exact split shares', async () => {
     const initial = row([30, 70], group(['a']), group(['b']));
     const saved: DockNode[] = [];
     const panels = ['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }));
@@ -38,34 +42,28 @@ describe('Item 2: sash resize commit skips fromJSON and preserves saved layout',
       );
     }
 
-    const fromJSON = vi.spyOn(DockviewApi.prototype, 'fromJSON');
     render(<I18nProvider><Controlled /></I18nProvider>);
-    await waitFor(() => expect(fromJSON).toHaveBeenCalledTimes(1));
-    const api = fromJSON.mock.contexts[0] as DockviewApi;
-    await waitFor(() => expect(api.groups.length).toBe(2));
-    const liveGroups = api.groups.slice();
+    const sash = await screen.findByRole('separator');
+    const liveGroups = groupElements();
+    expect(liveGroups).toHaveLength(2);
 
-    // Drag the sash +60px to the right.
-    const sash = document.querySelector<HTMLElement>('.dv-sash')!;
-    const beforeA = api.getPanel('a')!.group.width;
-    const beforeB = api.getPanel('b')!.group.width;
-    pointer('pointerdown', sash, beforeA);
-    pointer('pointermove', document, beforeA + 60);
-    pointer('pointerup', document, beforeA + 60);
+    pointer('pointerdown', sash, 270);
+    pointer('pointermove', document, 330);
+    await flush();
+    expect(liveGroups.map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
+    expect(drawnBounds(sash, 900, 600).x + 6).toBe(330);
+    expect(saved).toEqual([]);
+    pointer('pointerup', document, 330);
     await flush();
 
     expect(saved).toEqual([row([36.6667, 63.3333], group(['a']), group(['b']))]);
 
-    // Pinned count: 0 additional fromJSON calls (still 1 from initial mount).
-    expect(fromJSON).toHaveBeenCalledTimes(1);
-    // Live groups were never torn down and recreated.
-    expect(api.groups[0]).toBe(liveGroups[0]);
-    expect(api.groups[1]).toBe(liveGroups[1]);
-    expect(api.getPanel('a')!.group.width).toBeGreaterThan(beforeA);
-    expect(api.getPanel('b')!.group.width).toBeLessThan(beforeB);
+    groupElements().forEach((group, index) => expect(group).toBe(liveGroups[index]));
+    expect(sash).toHaveAttribute('aria-valuenow', '37');
+    expect(groupElements().map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
   });
 
-  it('calls fromJSON 0 additional times on keyboard separator resize', async () => {
+  it('updates the keyboard separator value without replacing the groups', async () => {
     const initial = row([40, 60], group(['a']), group(['b']));
     const saved: DockNode[] = [];
     const panels = ['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }));
@@ -84,18 +82,16 @@ describe('Item 2: sash resize commit skips fromJSON and preserves saved layout',
       );
     }
 
-    const fromJSON = vi.spyOn(DockviewApi.prototype, 'fromJSON');
     render(<I18nProvider><Controlled /></I18nProvider>);
-    await waitFor(() => expect(fromJSON).toHaveBeenCalledTimes(1));
-    const api = fromJSON.mock.contexts[0] as DockviewApi;
-    await waitFor(() => expect(screen.getByRole('separator')).toBeInTheDocument());
-
-    const beforeA = api.getPanel('a')!.group.width;
-    fireEvent.keyDown(screen.getByRole('separator'), { key: 'ArrowRight' });
+    const sash = await screen.findByRole('separator');
+    const groups = groupElements();
+    expect(sash).toHaveAttribute('aria-valuenow', '40');
+    fireEvent.keyDown(sash, { key: 'ArrowRight' });
     await flush();
 
     expect(saved).toEqual([row([45, 55], group(['a']), group(['b']))]);
-    expect(fromJSON).toHaveBeenCalledTimes(1);
-    expect(api.getPanel('a')!.group.width).toBeGreaterThan(beforeA);
+    groupElements().forEach((group, index) => expect(group).toBe(groups[index]));
+    expect(sash).toHaveAttribute('aria-valuenow', '45');
+    expect(groupElements().map(group => drawnBounds(group, 900, 600).width)).toEqual([401, 491]);
   });
 });

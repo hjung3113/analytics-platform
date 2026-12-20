@@ -136,10 +136,11 @@ export function WorkspaceQueryBarRow({ render, line }: {
   if (!workspace) return null;
   if (!workspace.line?.active) {
     if (line || workspace.legacyFolded === false) return null;
-    return <div data-workspace-query-row className={compact ? 'px-4 pb-2' : 'px-3 pb-2'}>
+    // With no status and no page parameters the row draws nothing, so it must not push the page down either.
+    return <div data-workspace-query-row className={cn(compact ? 'px-4' : 'px-3', 'pb-2', !workspace.status && 'has-[[data-page-parameters]:empty]:pb-0')}>
       <div className="flex min-w-0 items-center gap-2 break-keep">
         {workspace.status}
-        <div ref={workspace.setParameterTarget} className="min-w-0" />
+        <div ref={workspace.setParameterTarget} data-page-parameters className="min-w-0" />
       </div>
     </div>;
   }

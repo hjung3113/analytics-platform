@@ -115,6 +115,43 @@ const maxHeight = () => viewportEl().style.maxHeight;
 const expected = () => geo.containerHeight - (geo.stickyHeight + PAD_TOP + geo.upstream + CHROME) - (PAGER + GAP + geo.trailing + PAD_BOTTOM);
 
 describe('page-fit row area cap (ADR-0037)', () => {
+  it('keeps the virtual row model across CSS sizing updates and replaces it for new rows', async () => {
+    const virtualRows = await import('../VirtualRows');
+    const draws = vi.spyOn(virtualRows, 'VirtualRows');
+    try {
+      const view = render(<Page fill />);
+      await screen.findByText('s0');
+      const initial = draws.mock.lastCall![0].getKey;
+      expect(initial(0)).toBe('r1');
+
+      geo.viewportWidth = 400;
+      const before = draws.mock.calls.length;
+      fireObservers(el => el === viewportEl());
+      expect(draws.mock.calls.length).toBeGreaterThan(before);
+      expect(draws.mock.lastCall![0].getKey).toBe(initial);
+
+      const loadPage = async () => ({
+        ...await okPage(1)(),
+        data: { rows: [{ id: 'next', status: 'next page row' }], total: 1 },
+      });
+      view.rerender(<Page fill filterKey="other" loadPage={loadPage} />);
+      await screen.findByText('next page row');
+      expect(draws.mock.lastCall![0].getKey(0)).toBe('next');
+    } finally {
+      draws.mockRestore();
+    }
+  });
+
+  it.each([{ height: 200 }, { fill: true }])('skips page-flow measurement with caller sizing %j', async sizing => {
+    const rects = vi.mocked(Element.prototype.getBoundingClientRect);
+    rects.mockClear();
+    const view = render(<Page {...sizing} />);
+    await screen.findByText('s0');
+    expect(rects.mock.contexts).not.toContain(view.container.querySelector('[data-platform-page-content]'));
+    view.rerender(<Page />);
+    expect(maxHeight()).toBe(`${expected()}px`);
+  });
+
   it('uses the explicit height prop as the cap', async () => {
     render(<Page height={200} />);
     await screen.findByText('s0');

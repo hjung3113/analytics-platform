@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -198,6 +199,26 @@ const standalone = (storage: PanelWorkspaceStorage) => <I18nProvider>
     label={{ ko: 'Workspace', en: 'Workspace' }} persistKey="preference-effects"
     persistence={{ key: 'preference-effects', storage }} />
 </I18nProvider>;
+
+it('opens a replacement workspace with the choice that the replaced one has not stored yet', async () => {
+  const restoreSize = sizeScopedPanes();
+  const stored = new Map<string, string>();
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: vi.fn((key: string, value: string) => { stored.set(key, value); }) };
+  const view = render(<Fragment key="first">{standalone(storage)}</Fragment>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    chooseEdited();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    view.rerender(<Fragment key="second">{standalone(storage)}</Fragment>);
+    await screen.findByRole('tab', { name: 'a' });
+    expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    restoreSize();
+    vi.restoreAllMocks();
+  }
+});
 
 it('uses a standalone Web Storage adapter carrying its own scope metadata', async () => {
   const restoreSize = sizeScopedPanes();

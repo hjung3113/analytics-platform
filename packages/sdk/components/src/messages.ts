@@ -1000,6 +1000,7 @@ export const COMPONENTS_MESSAGES = {
   workspaceSelectionWithSource: { ko: '{chip} ({source})', en: '{chip} ({source})' },
   workspaceNoSelectionToHold: { ko: '분석 선택이 없습니다.', en: 'There is no analysis selection.' },
   workspaceSelectionNotAccepted: { ko: '분석 선택을 받을 수 없는 패널', en: 'This panel cannot receive analysis selections' },
+  dockMoreTabs: { ko: '탭 더 보기', en: 'More tabs' },
   dockMoveLanding: { ko: '{title} · {direction}', en: '{title} · {direction}' },
   dockMoveLeft: { ko: '왼쪽', en: 'Left' },
   dockMoveRight: { ko: '오른쪽', en: 'Right' },

@@ -26,12 +26,14 @@ vi.mock('@ap/components/dock', async importActual => {
 // The engine's api, taken from its ready event: the shell has no dependency on the engine, so the test reaches it through the components engine seam.
 const engine = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).probeDockEngine());
 
-// jsdom has no ResizeObserver and no geometry: every observed element reports the shared size, and `resize` re-reports it.
+// jsdom has no layout. Report the shared viewport size, plus any width set explicitly for a group strip.
 function installResizeObserver() {
   const size = { width: 900, height: 600 };
   const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
   const report = (observer: { callback: ResizeObserverCallback }, target: Element) => {
-    const rect = { width: size.width, height: size.height, top: 0, left: 0, right: size.width, bottom: size.height, x: 0, y: 0 };
+    const stripWidth = target.classList.contains('dv-tabs-and-actions-container') ? target.getBoundingClientRect().width : 0;
+    const width = stripWidth || size.width;
+    const rect = { width, height: size.height, top: 0, left: 0, right: width, bottom: size.height, x: 0, y: 0 };
     observer.callback([{ target, contentRect: rect } as ResizeObserverEntry], observer as unknown as ResizeObserver);
   };
   class FakeResizeObserver {
@@ -108,13 +110,12 @@ function mount(url = '/board', permissions: Session['user']['permissions'] = ['p
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 30)));
 const openMenu = (trigger: HTMLElement) => { act(() => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); }); };
 
-// The engine positions its content overlays a frame after mounting; until then the visible panels are still `visibility: hidden`.
 const ready = async (tailSettle = true) => {
   await waitFor(() => { expect(paneTabs().length).toBeGreaterThan(0); });
   await waitFor(() => {
     const visible = Array.from(document.querySelectorAll<HTMLElement>('[data-dock-visible="true"]'));
     expect(visible.length).toBeGreaterThan(0);
-    visible.forEach(element => { expect(element.closest<HTMLElement>('.dv-render-overlay')?.style.visibility).not.toBe('hidden'); });
+    visible.forEach(element => { expect(element).toBeVisible(); });
   });
   if (tailSettle) await settle();
 };
@@ -480,14 +481,12 @@ describe('dock renderer: group commands', () => {
         for (let j = 0; j < 8; j += 1) await Promise.resolve();
       }
     };
-    // jsdom has no layout parent, and the engine ignores a resize of an element without one.
-    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentNode; } });
-    onTestFinished(() => { delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent; });
+    const sash = () => screen.getByRole('separator', { name: /칸 1.*칸 2/ });
     const first = mount('/board?sheet=a');
     await ready();
     const written = vi.spyOn(localStorage, 'setItem');
     const boardWrites = () => written.mock.calls.filter(([key]) => key === V2_KEY).length;
-    sashEvent('pointerdown', document.querySelector<HTMLElement>('.dv-sash')!, 350);
+    sashEvent('pointerdown', sash(), 350);
     await frames(350);
     expect(boardWrites()).toBe(0);
     sashEvent('pointerup', document, 410);
@@ -496,10 +495,10 @@ describe('dock renderer: group commands', () => {
     written.mockClear();
     const before = localStorage.getItem(V2_KEY);
     // A second drag, then unmount with the pointer down: nothing more is written.
-    sashEvent('pointerdown', document.querySelector<HTMLElement>('.dv-sash')!, 510);
+    sashEvent('pointerdown', sash(), 510);
     await frames(510);
     first.unmount();
-    // The engine's own document listeners outlive the unmounted board; end its drag so it does not move the next mount's splitview.
+    // A late release from the detached board cannot write or affect the next mount.
     sashEvent('pointerup', document, 0);
     await settle();
     expect(written.mock.calls.filter(([key]) => key === V2_KEY)).toHaveLength(0);
@@ -509,7 +508,7 @@ describe('dock renderer: group commands', () => {
     await ready();
     expect(paneTabs().length).toBeGreaterThan(0);
     written.mockClear();
-    sashEvent('pointerdown', document.querySelector<HTMLElement>('.dv-sash')!, 450);
+    sashEvent('pointerdown', sash(), 450);
     await frames(450);
     expect(boardWrites()).toBe(0);
     sashEvent('pointerup', document, 510);

@@ -675,8 +675,15 @@ export function resizeLayout(
   const { row, path: branch } = address;
   let rebased = false;
   const next = updateLayout(layout, row, (root) => replaceNode(root, branch, (node) => {
-    if (node.type !== 'branch' || node.sizes.length !== px.length || px.some((value) => !Number.isInteger(value) || value < 1)) return node;
-    const edit = resizeWeights(node.sizes, sumWeights(px), limits, px, { index });
+    if (node.type !== 'branch' || node.sizes.length !== px.length || px.some(value => !Number.isFinite(value) || value < 1)) return node;
+    // Round cumulative edges, so the integer track vector keeps the rounded total.
+    let edge = 0;
+    const whole = px.map(track => {
+      const start = Math.round(edge);
+      edge += track;
+      return Math.round(edge) - start;
+    });
+    const edit = resizeWeights(node.sizes, Math.round(edge), limits, whole, { index });
     rebased = edit.rebased;
     return edit.sizes === node.sizes ? node : { ...node, sizes: edit.sizes };
   }));

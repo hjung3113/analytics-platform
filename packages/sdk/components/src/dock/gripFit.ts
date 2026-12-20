@@ -30,18 +30,23 @@ export function watchGripFit(group: HTMLElement, resizeEnd: string): () => void 
     else if (strip.getAttribute('data-dock-grip-fit') !== fit) strip.setAttribute('data-dock-grip-fit', fit);
     strip.removeAttribute('data-dock-grips-measuring');
   };
-  measure();
+  let frame: number | undefined;
+  const schedule = () => {
+    if (frame !== undefined) return;
+    frame = requestAnimationFrame(() => { frame = undefined; measure(); });
+  };
   // The strip grows while the hidden handles keep the row its old width; the row shrinks when the actions beside it grow.
-  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
   resize?.observe(strip);
   resize?.observe(scrollable);
-  const changes = new MutationObserver(measure);
+  const changes = new MutationObserver(schedule);
   changes.observe(tabs, { subtree: true, childList: true, characterData: true, attributeFilter: ['aria-selected'] });
-  root?.addEventListener(resizeEnd, measure);
+  root?.addEventListener(resizeEnd, schedule);
   return () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
     resize?.disconnect();
     changes.disconnect();
-    root?.removeEventListener(resizeEnd, measure);
+    root?.removeEventListener(resizeEnd, schedule);
     strip.removeAttribute('data-dock-grip-fit');
     strip.style.removeProperty(chartTitleBasis);
   };

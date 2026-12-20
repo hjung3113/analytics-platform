@@ -36,6 +36,42 @@ async function selectPoint(page: Page, row: string, panelId = 'current') {
 }
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
+  test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
+    // The in-process mock has no hook that holds its replies. Hold the Scope check and the screen's reads in this test's served module,
+    // so the folded bar is measured in both Scope states however fast the screen loads.
+    await page.route('**/mock-server/src/server.ts*', async route => {
+      const response = await route.fetch();
+      let body = await response.text();
+      for (const [original, gate] of [['await sleep(defaultDelay(350), signal);', 'scope'], ['await sleep(queryDelay(o.latency, s), o.signal);', 'reads']]) {
+        expect(body.split(original)).toHaveLength(2);
+        body = body.replace(original, `${original} await window.heldReplies.${gate}.promise;`);
+      }
+      await route.fulfill({ response, body });
+    });
+    await page.addInitScript(() => {
+      const gate = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
+      Object.assign(window, { heldReplies: { scope: gate(), reads: gate() } });
+    });
+    const release = (gate: 'scope' | 'reads') => page.evaluate(name =>
+      (window as unknown as { heldReplies: Record<string, { release(): void }> }).heldReplies[name].release(), gate);
+    const bar = queryBar(page);
+    const height = () => bar.evaluate(element => element.getBoundingClientRect().height);
+    const checking = bar.getByText('Scope 권한을 확인하고 있습니다.', { exact: true });
+
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
+    await expect(bar.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+    await expect(checking.first()).toBeAttached();
+    const during = await height();
+
+    await release('scope');
+    await expect(checking).toHaveCount(0);
+    await expect(workspace(page)).toHaveCount(0);
+    expect(await height()).toBe(during);
+
+    await release('reads');
+    await expect(workspace(page)).toBeVisible();
+  });
+
   test('HW Time 단계 패널: 맞춤으로 시작하고 첫 줄 패널 안이 넘치지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(TARGETED_SCREEN);
@@ -962,23 +998,7 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
 
       const drawn = () => Promise.all(rows.map(([id]) => workspace(page).locator(`[data-tab-panel-id="${id}"]`)
         .evaluate((tab) => tab.closest('.dv-groupview')!.getBoundingClientRect().height)));
-      if (count < 3) {
-        await expect.poll(drawn).toEqual(px);
-      } else if (count === 3) {
-        // Two 8px gaps span three tracks. The first track gets the remainder pixel before
-        // Dockview subtracts the equally divided gaps. Allow for browser subpixel rounding.
-        const tenths = (height: number) => Math.round(height * 10) / 10;
-        await expect.poll(async () => (await drawn()).map(tenths))
-          .toEqual(px.map((height, index) => tenths(height + Number(index === 0) - 1 / count)));
-      } else {
-        // Dockview rounds fractional tracks at these row counts. Record the gaps for the issue.
-        const height = await drawn();
-        expect(height.every((value) => value > 0)).toBe(true);
-        await testInfo.attach('stack-row-px', {
-          body: JSON.stringify({ stored: px, drawn: height, difference: height.map((value, index) => value - px[index]!) }),
-          contentType: 'application/json',
-        });
-      }
+      await expect.poll(drawn).toEqual(px);
       await evidence(page, testInfo, `workspace-stack-track-gaps-${count}-rows`);
     });
   }

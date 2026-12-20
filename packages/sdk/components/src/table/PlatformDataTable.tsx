@@ -440,7 +440,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     if (tableContext.getScopeChange() === 'context') view.scrollToTop();
   });
   const showOutcome = shown !== null && shown.outcome !== 'ok';
-  const fit = useTableFit(section, grid || !showOutcome);
+  const fit = useTableFit(section, grid || !showOutcome, p.height === undefined && !p.fill);
   const bindViewport = fit.viewportRef;
   // The fade follows the scrollport's geometry, not the table's renders: it is read on scroll, when the scrollport or its content
   // is resized (#4443: a menu, dialog or drawer that re-renders the page must not pay a forced layout of the whole table), and
@@ -613,7 +613,8 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     ? buildGroupedItems(rows, data.groups, row => groupKeyOf(groupColumn.value ? groupColumn.value(row.original) : (row.original as Record<string, unknown>)[groupColumn.id]), collapsed)
     : null, [groupColumn, rows, data.groups, collapsed]);
   const pinnedRow = groupedItems || p.pinnedRowId == null ? undefined : rows.find(row => row.id === p.pinnedRowId);
-  const items = groupedItems ?? rows.filter(row => row !== pinnedRow).map(row => ({ kind: 'row' as const, key: row.id, row }));
+  const items = useMemo(() => groupedItems ?? rows.filter(row => row !== pinnedRow).map(row => ({ kind: 'row' as const, key: row.id, row })),
+    [groupedItems, rows, pinnedRow]);
   // The virtualizer reconciles grid focus once the keyboard target mounts, without publishing its range back to the table.
   const rowsHandle = useRef<VirtualRowsHandle>(null);
   // Selected rows of this page that a collapsed group hides: the page selection still covers them, and the count says so.

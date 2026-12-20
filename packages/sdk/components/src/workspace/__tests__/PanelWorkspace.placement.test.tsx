@@ -1,36 +1,15 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { DockviewApi, DockviewReadyEvent, DockviewWillDropEvent } from 'dockview-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
-import { dropDockGroup, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { dropDockGroup, group as dockGroup, groupsOnScreen, installResizeObserver, mountDock } from '../../dock/__tests__/harness';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 import { PanelWorkspace, type PanelWorkspaceLayout } from '../PanelWorkspace';
 import type { Command, WorkspaceState } from '../state/types';
 
-const engine = vi.hoisted(() => ({
-  api: null as DockviewApi | null,
-  willDrop: null as ((event: DockviewWillDropEvent) => void) | null,
-  panelData: null as { viewId: string; groupId: string; panelId: string | null } | null,
-}));
-
-vi.mock('dockview-react', async importOriginal => {
-  const actual = await importOriginal<typeof import('dockview-react')>();
-  return {
-    ...actual,
-    getPanelData: () => engine.panelData ?? actual.getPanelData(),
-    DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => {
-      engine.willDrop = props.onWillDrop as typeof engine.willDrop;
-      const onReady = (event: DockviewReadyEvent) => {
-        engine.api = event.api;
-        props.onReady(event);
-      };
-      return <actual.DockviewReact {...props} onReady={onReady} />;
-    },
-  };
-});
+import { nativeAt } from '../../dock/__tests__/nativeDragHarness';
 
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(1200, 600); });
@@ -49,11 +28,8 @@ const receivers = (state: WorkspaceState | null) => Object.fromEntries(
 );
 beforeEach(() => {
   storage = memoryStorage();
-  engine.api = null;
-  engine.willDrop = null;
-  engine.panelData = null;
 });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const group = (panels: string[]): PanelWorkspaceLayout => ({ type: 'group', panels });
 const trend = { id: 'trend', primary: true, title: { ko: '추세', en: 'Trend' }, render: () => <div>trend</div> };
@@ -77,33 +53,32 @@ const floatDistribution: Command = {
 const groups = () => groupsOnScreen().map(list => [...list].sort());
 const ready = async () => {
   await screen.findAllByRole('tab');
-  await waitFor(() => expect(engine.api?.getPanel('trend')).toBeDefined());
+  await waitFor(() => expect(tab('trend')).toBeInTheDocument());
 };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 
-function fireWillDrop(options: {
-  sourceGroupId: string;
-  panelId: string | null;
-  targetGroupId?: string;
-  position: 'left' | 'right' | 'top' | 'bottom' | 'center';
-  kind?: 'content' | 'edge';
-  viewId?: string;
-}) {
-  const api = engine.api!;
-  const targetGroup = options.targetGroupId ? api.getGroup(options.targetGroupId) : undefined;
-  const data = { viewId: options.viewId ?? api.id, groupId: options.sourceGroupId, panelId: options.panelId };
-  let prevented = false;
-  const event = {
-    kind: options.kind ?? 'content',
-    position: options.position,
-    group: targetGroup,
-    api,
-    getData: () => data,
-    get defaultPrevented() { return prevented; },
-    preventDefault: vi.fn(() => { prevented = true; }),
-  } as unknown as DockviewWillDropEvent;
-  engine.willDrop!(event);
-  return event;
+const tab = (id: string) => document.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"]`)!;
+const frame = (id: string) => tab(id).closest<HTMLElement>('[data-dock-group]')!;
+const float = () => document.querySelector<HTMLElement>('[data-dock-floating="distribution"]')!;
+
+function resizeFloat(width: number, height: number) {
+  const current = float();
+  const root = current.closest<HTMLElement>('[data-panel-workspace-renderer]')!;
+  vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 600));
+  vi.spyOn(current, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 400, 300));
+  const pointer = (type: string, target: HTMLElement | Document, clientX: number, clientY: number) =>
+    fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY }), { pointerId: 1 }));
+  pointer('pointerdown', current.querySelector<HTMLElement>('[data-dock-float-resize="se"]')!, 408, 308);
+  pointer('pointermove', document, width + 8, height + 8);
+  pointer('pointerup', document, width + 8, height + 8);
+}
+
+function dropOn(source: Element, target: HTMLElement, x: number) {
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 300));
+  fireEvent.dragStart(source);
+  const accepted = nativeAt(target, 'drop', x, 150);
+  fireEvent.dragEnd(source);
+  return accepted;
 }
 
 function StageHarness({ initialMode, startFloating = false, wholeGroup = false }: { initialMode: 'fit' | 'stack'; startFloating?: boolean; wholeGroup?: boolean }) {
@@ -130,13 +105,10 @@ it('F4-R saves a whole-group grid drop in the same preference as a floating resi
   }, { mode: 'fit', commands: [floatDistribution] }, { key: KEY, storage });
   const view = render(<StageHarness initialMode="fit" wholeGroup />);
   await ready();
-  await waitFor(() => expect(engine.api?.getPanel('distribution')?.api.location.type).toBe('floating'));
-  const api = engine.api!;
-  const sourceGroup = api.getPanel('detail')!.group;
-  const targetGroup = api.getPanel('trend')!.group;
-  await dropDockGroup(sourceGroup.element, targetGroup.element, {
+  await waitFor(() => expect(float()).toBeInTheDocument());
+  await dropDockGroup(frame('detail'), frame('trend'), {
     position: 'bottom',
-    beforeDrop: () => { api.getPanel('distribution')!.group.api.setSize({ width: 360, height: 300 }); },
+    beforeDrop: () => resizeFloat(360, 300),
   });
   await waitFor(() => {
     const saved = preference();
@@ -155,10 +127,7 @@ describe('#3451 F4: native engine placement edits', () => {
     await ready();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['detail', 'distribution']]));
 
-    const api = engine.api!;
-    const sourceGroup = api.getPanel('distribution')!.group;
-    const targetGroup = api.getPanel('trend')!.group;
-    await dropDockGroup(sourceGroup.element, targetGroup.element, { position: 'bottom' });
+    await dropDockGroup(frame('distribution'), frame('trend'), { position: 'bottom' });
     await flush();
 
     await waitFor(() => expect(receivers(preference())).toEqual({ distribution: 'trend', detail: 'trend' }));
@@ -173,25 +142,22 @@ describe('#3451 F4: native engine placement edits', () => {
   it.each(['fit', 'stack'] as const)('%s: persistent float re-docked into the grid marks placement while float-only geometry changes do not', async mode => {
     const view = render(<StageHarness initialMode={mode} startFloating />);
     await ready();
-    await waitFor(() => expect(engine.api?.getPanel('distribution')?.api.location.type).toBe('floating'));
+    await waitFor(() => expect(float()).toBeInTheDocument());
 
     // Float-only geometry change must NOT mark distribution.
-    act(() => { engine.api!.getPanel('distribution')!.group.api.setSize({ width: 360, height: 240 }); });
+    resizeFloat(360, 240);
     await flush();
     view.unmount();
     expect(receivers(preference())).not.toHaveProperty('distribution');
+    expect(preference()?.panels?.distribution?.place).toMatchObject({ at: 'float', box: { width: 360, height: 240 } });
 
     // Remount and re-dock the persistent float into the grid through the real engine.
     const returned = render(<StageHarness initialMode={mode} />);
     await ready();
-    await waitFor(() => expect(engine.api?.getPanel('distribution')?.api.location.type).toBe('floating'));
+    await waitFor(() => expect(float()).toBeInTheDocument());
 
-    const api = engine.api!;
-    const floatPanel = api.getPanel('distribution')!;
-    const targetGroup = api.getPanel('trend')!.group;
-    act(() => {
-      fireWillDrop({ sourceGroupId: floatPanel.group.id, panelId: 'distribution', targetGroupId: targetGroup.id, position: 'right' });
-    });
+    const target = frame('trend').querySelector<HTMLElement>(':scope > .dv-content-container')!;
+    expect(dropOn(tab('distribution'), target, 570)).toBe(true);
     await flush();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
 
@@ -209,35 +175,41 @@ describe('#3451 F4: native engine placement edits', () => {
     await ready();
     await waitFor(() => expect(groups()).toEqual([['chart', 'trend'], ['distribution']]));
 
-    const api = engine.api!;
-    const distGroup = api.getPanel('distribution')!.group;
-    const trendGroup = api.getPanel('trend')!.group;
+    const target = frame('trend').querySelector<HTMLElement>(':scope > .dv-content-container')!;
+    expect(dropOn(document.body, target, 20)).toBe(false);
 
-    // Foreign viewId is refused.
-    act(() => {
-      const refused = fireWillDrop({ sourceGroupId: distGroup.id, panelId: 'distribution', targetGroupId: trendGroup.id, position: 'left', viewId: 'foreign' });
-      expect(refused.defaultPrevented).toBe(true);
-    });
-    // Activation in the source group may change the active tab while its placement stays the same.
-    act(() => {
-      fireWillDrop({ sourceGroupId: trendGroup.id, panelId: 'chart', targetGroupId: trendGroup.id, position: 'center' });
-      api.getPanel('chart')!.api.setActive();
-    });
+    // The foreign dock owns a live source even though this workspace also has a tab with the same ID.
+    const foreign = mountDock({ layout: dockGroup(['distribution']), ids: ['distribution'] });
+    const foreignTab = await screen.findByRole('tab', { name: '패널 distribution' });
+    const transfer = { effectAllowed: 'uninitialized', dropEffect: 'none', setData: vi.fn() };
+    const foreignDrag = (type: string, element: HTMLElement) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 150 });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      fireEvent(element, event);
+      return event.defaultPrevented;
+    };
+    foreignDrag('dragstart', foreignTab);
+    expect(transfer.setData).toHaveBeenCalledExactlyOnceWith('text/plain', '');
+    expect(foreignDrag('dragover', target)).toBe(false);
+    expect(view.container.querySelector('[data-dock-native-target]')).not.toBeVisible();
+    expect(foreignDrag('drop', target)).toBe(false);
+    foreignDrag('dragend', foreignTab);
+    expect(foreign.calls.layout).toEqual([]);
+    foreign.unmount();
+    expect(groups()).toEqual([['chart', 'trend'], ['distribution']]);
+
+    expect(dropOn(tab('chart'), target, 300)).toBe(false);
+    fireEvent.click(tab('chart'));
     await flush();
 
-    // Bottom strip stays tab-only: dragging a whole group (panelId: null) must not show the drop-below strip.
-    const layoutRoot = document.querySelector<HTMLElement>('[data-dock-layout]')!;
-    engine.panelData = { viewId: api.id, groupId: distGroup.id, panelId: null };
-    act(() => { fireEvent.dragStart(layoutRoot); });
-    expect(document.querySelector('[data-dock-drop-below]')).toBeNull();
-    act(() => { fireEvent.dragEnd(window); });
+    const strip = () => document.querySelector('[data-dock-drop-below]');
+    fireEvent.dragStart(frame('distribution').querySelector('.dv-void-container')!);
+    expect(strip()).toBeNull();
+    fireEvent.dragEnd(window);
 
-    // Single tab drag DOES open the bottom strip.
-    engine.panelData = { viewId: api.id, groupId: distGroup.id, panelId: 'distribution' };
-    act(() => { fireEvent.dragStart(layoutRoot); });
-    expect(document.querySelector('[data-dock-drop-below]')).not.toBeNull();
-    act(() => { fireEvent.dragEnd(window); });
-    engine.panelData = null;
+    fireEvent.dragStart(tab('distribution'));
+    expect(strip()).toBeInTheDocument();
+    fireEvent.dragEnd(window);
 
     view.unmount();
     expect(receivers(preference())).toEqual({});

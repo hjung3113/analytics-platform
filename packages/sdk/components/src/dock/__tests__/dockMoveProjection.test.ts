@@ -1,24 +1,25 @@
 // @vitest-environment jsdom
-import { createDockview } from 'dockview-react';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, afterEach, expect, it } from 'vitest';
+import { cleanup, screen } from '@testing-library/react';
 import { applyWorkspaceCommands } from '../../workspace/state/scope';
 import { projectFitDrop } from '../../workspace/fitDrop';
 import type { Ctx, WorkspaceState } from '../../workspace/state/types';
 import drops from '../../workspace/state/__tests__/main-drop.fixtures.json';
 import type { DockEdit } from '../dockTypes';
-import { dockTheme } from '../dockPresentation';
-import { drawEngineLayout, toEngineLayout } from '../engineModel';
+import { dockGeometry, measureDock } from '../layoutGeometry';
 import { decodeV1Tree, encodeV1Tree } from '../percent';
 import { panelOrder } from '../engine/tree';
-import { installResizeObserver } from './harness';
+import { drawnBounds } from './drawnBounds';
+import { installResizeObserver, mountDock } from './harness';
 
 const observer = installResizeObserver();
-afterAll(() => observer.restore());
+afterEach(cleanup);
+afterAll(observer.restore);
 
 const fitMoves = drops.filter(fixture => fixture.kind !== 'panel-add' && fixture.kind !== 'new stack row'
   && !('rows' in fixture) && (!('root' in fixture.target) || ('docked' in fixture && fixture.docked)));
 
-it.each(fitMoves)('T1 projects the engine boxes for $name', ({ before, target, tabIndex }) => {
+it.each(fitMoves)('T1 projects the engine boxes for $name', async ({ before, target, tabIndex }) => {
   const root = decodeV1Tree(before)!;
   const previous = { state: { version: 2, preset: 'base', layout: { mode: 'fit', root } } satisfies WorkspaceState, caps: null };
   const panelIds = panelOrder(root);
@@ -30,19 +31,19 @@ it.each(fitMoves)('T1 projects the engine boxes for $name', ({ before, target, t
   const panels = panelIds.map(id => ({ id, title: id, minWidth: id === 'x' ? 290 : undefined }));
   const minimum = { width: 240, height: 160 };
   const bounds = { width: 1125.5, height: 675.25 };
-  const host = document.body.appendChild(document.createElement('div'));
-  const api = createDockview(host, { disableAutoResizing: true, theme: dockTheme, defaultRenderer: 'always',
-    createComponent: () => ({ element: document.createElement('div'), init() {} }) });
-  try {
-    api.layout(bounds.width, bounds.height);
-    api.fromJSON(toEngineLayout(committed, panels, minimum, bounds, [], dockTheme.gap) as ReturnType<typeof api.toJSON>);
-    api.layout(bounds.width, bounds.height);
-    const projected = drawEngineLayout(preview, panels, minimum, bounds, dockTheme.gap).groups;
-    expect(projected.map(({ group, box }) => ({ panels: group.panels, active: group.active, width: box.width, height: box.height })))
-      .toEqual(api.groups.map(group => ({ panels: group.panels.map(panel => panel.id), active: group.activePanel?.id,
-        width: group.api.width, height: group.api.height })));
-  } finally {
-    api.dispose();
-    host.remove();
-  }
+  const projected = measureDock(dockGeometry(preview, new Map(panels.map(panel => [panel.id, { ...panel, render: () => null }])), minimum), bounds).groups;
+  if (committed.mode !== 'fit') throw new Error('Expected a fitted layout');
+  const { container } = mountDock({ layout: encodeV1Tree(committed.root), ids: panelIds,
+    props: { minPanelSize: minimum, panels: panels.map(panel => ({ ...panel, render: () => null })) } });
+  await screen.findAllByRole('tab');
+  const actual = [...container.querySelectorAll<HTMLElement>('[data-dock-group]')];
+  expect(actual).toHaveLength(projected.length);
+  projected.forEach(({ group, box }, index) => {
+    const frame = actual[index]!;
+    expect([...frame.querySelectorAll<HTMLElement>('[role=tab]')].map(tab => tab.dataset.tabPanelId)).toEqual(group.panels);
+    expect(frame.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.dataset.tabPanelId).toBe(group.active);
+    expect(drawnBounds(frame, bounds.width, bounds.height)).toEqual({
+      x: expect.closeTo(box.x), y: expect.closeTo(box.y), width: expect.closeTo(box.width), height: expect.closeTo(box.height),
+    });
+  });
 });

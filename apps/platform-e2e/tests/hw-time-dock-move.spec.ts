@@ -317,7 +317,7 @@ test.describe('fit workspace dock move', () => {
       await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible();
       await expect(chart).toBeVisible();
       await page.evaluate(() => document.fonts.ready.then(() => {}));
-      const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+      const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
       const tree = (await group(page, 'tree').boundingBox())!;
       const treeTab = (await tab(page, 'tree').boundingBox())!;
       const probe = await dock(page).evaluateHandle(root => {
@@ -575,7 +575,7 @@ test.describe('fit workspace dock move', () => {
     test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {
       await pickUp(page);
       const outer = position.startsWith('outer ');
-      const target = (await (outer ? dock(page).locator('.dv-grid-view').first() : group(page, 'tree')).boundingBox())!;
+      const target = (await (outer ? dock(page).locator('[data-panel-workspace-renderer]').first() : group(page, 'tree')).boundingBox())!;
       const [x, y] = {
         center: [0.5, 0.6],
         left: [0.14, 0.6],
@@ -635,7 +635,7 @@ test.describe('fit workspace dock move', () => {
     await tab(page, 'current').click();
 
     const from = (await tab(page, 'current').boundingBox())!;
-    const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
@@ -649,7 +649,7 @@ test.describe('fit workspace dock move', () => {
 
   test('T6 renders a live, unscaled chart through the settle', async ({ page }) => {
     await pickUp(page);
-    const target = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const target = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(target.x + target.width * 0.5, target.y + 4, { steps: 10 });
     await expect(landing(page)).toBeVisible();
 
@@ -766,5 +766,76 @@ test.describe('unselected compact dock titles', () => {
       expect(compact.grabWidth).toBeGreaterThanOrEqual(8);
       await testInfo.attach(`evidence:unselected-compact-title-${lang}`, { body: await strip.screenshot({ scale: 'device' }), contentType: 'image/png' });
     });
+  }
+});
+
+test('a fractional sash keeps its hit lane and chart body aligned through a live container resize', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await openTabbedFitWorkspace(page);
+  const region = dock(page);
+  const frames = region.locator('[data-dock-group]:not([data-dock-floating])');
+  await expect(frames).toHaveCount(5);
+  const sash = region.locator('[data-dock-separator][aria-orientation="vertical"]').first();
+  await expect(sash).toBeVisible();
+  await region.evaluate(element => { element.style.width = 'calc(100% - 0.375px)'; });
+  await nextFrames(page);
+  const first = frames.first();
+  const body = first.locator('[data-dock-visible="true"] [data-dock-panel-content]');
+  const initial = (await first.boundingBox())!;
+  const bodyWidth = (await body.boundingBox())!.width;
+  const lane = (await sash.boundingBox())!;
+  const x = lane.x + lane.width / 2;
+  const y = lane.y + lane.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 48, y, { steps: 6 });
+    await expect.poll(async () => (await first.boundingBox())!.width).toBeGreaterThan(initial.width + 20);
+    await region.evaluate(element => { element.style.width = 'calc(100% - 60.375px)'; });
+    await nextFrames(page);
+    const gap = async () => {
+      const [a, b, handle] = await Promise.all([first.boundingBox(), frames.nth(1).boundingBox(), sash.boundingBox()]);
+      return Math.abs(handle!.x + handle!.width / 2 - (a!.x + a!.width + b!.x) / 2);
+    };
+    expect(await gap()).toBeLessThanOrEqual(1);
+    expect((await body.boundingBox())!.width).toBeCloseTo(bodyWidth, 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(region).not.toHaveAttribute('data-dock-resizing', '');
+  await expect.poll(async () => (await body.boundingBox())!.width).toBeGreaterThan(bodyWidth);
+});
+
+test('a native tab drag accents the bottom-row target and a whole-group drag clears it', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await page.goto('/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
+  const workspace = page.locator('[data-panel-workspace][data-workspace-mode="stack"]');
+  const rows = workspace.locator('[data-dock-row-separator]');
+  const tab = workspace.getByRole('tab', { name: '사이클타임 추세' });
+  await expect(tab).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await workspace.getByRole('button', { name: '사이클타임 요약 동작' }).click();
+  await page.getByRole('menuitem', { name: '아래 새 줄로 옮기기' }).click();
+  await expect(rows).toHaveCount(4);
+  const rowBoxes = await rows.evaluateAll(separators => separators.map(separator => separator.getBoundingClientRect().top));
+  expect(rowBoxes.every((top, index) => index === 0 || top > rowBoxes[index - 1]!)).toBe(true);
+  const grip = workspace.locator('.dv-void-container[draggable="true"]').first();
+  const strip = workspace.locator('[data-dock-drop-below]');
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  try {
+    await tab.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await expect(strip).toBeVisible();
+    const idle = await strip.evaluate(element => getComputedStyle(element).borderTopColor);
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect.poll(() => strip.evaluate(element => getComputedStyle(element).borderTopColor)).not.toBe(idle);
+    await grip.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect(strip).toHaveCSS('border-top-color', idle);
+    await strip.dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(rows).toHaveCount(4);
+    await expect(strip).toBeHidden();
+  } finally {
+    await tab.dispatchEvent('dragend', { dataTransfer: transfer });
+    await transfer.dispose();
   }
 });

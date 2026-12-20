@@ -18,7 +18,7 @@ import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { ChartLegendLabel } from './analysisChartFrameParts';
 import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, scatterReferenceMarks, type ChartReferenceMark } from './referenceMarks';
-import { valueAxisLabel } from './valueAxis';
+import { axisEnds, valueAxisLabel } from './valueAxis';
 import type { FittedSplit } from './valueAxisTicks';
 
 export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
@@ -192,10 +192,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
         }),
         xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
-          ...(yReferences.length ? {
-            min: (extent: { min: number }) => Math.min(0, extent.min, ...yReferences),
-            max: (extent: { max: number }) => Math.max(0, extent.max, ...yReferences),
-          } : {}),
+          ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [
           { type: 'boxplot', boxWidth: [24, 24], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },

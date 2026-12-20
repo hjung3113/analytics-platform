@@ -96,10 +96,14 @@ export function dockBoundaries(layout: DockNode, min: { width: number; height: n
 export type PairBounds = { min: number; max: number; now: number };
 
 /** `aria-valuenow/min/max` of a boundary: the first side's share of the pair, in percent. Unmeasured pairs fall back to 10–90. */
-export function pairBounds(boundary: DockBoundary, pairPx: number): PairBounds {
-  const now = Math.round((boundary.beforePercent / boundary.pairPercent) * 100);
+export function pairBounds(boundary: DockBoundary, pairPx: number, beforePx?: number): PairBounds {
+  const now = Math.round((beforePx === undefined || !(pairPx > 0) ? boundary.beforePercent / boundary.pairPercent : beforePx / pairPx) * 100);
   if (!(pairPx > 0)) return { min: 10, max: 90, now };
-  const min = Math.min(100, Math.ceil((boundary.minBefore / pairPx) * 100));
-  const max = Math.max(0, 100 - Math.ceil((boundary.minAfter / pairPx) * 100));
-  return min <= max ? { min, max, now } : { min: now, max: now, now };
+  return measuredPairBounds(pairPx, now, boundary.minBefore, boundary.minAfter);
+}
+
+export function measuredPairBounds(pairPx: number, now: number, minBefore: number, minAfter: number): PairBounds {
+  const min = Math.min(100, Math.ceil((minBefore / pairPx) * 100));
+  const max = Math.max(0, 100 - Math.ceil((minAfter / pairPx) * 100));
+  return min <= max ? { min, max, now: Math.max(min, Math.min(max, now)) } : { min: now, max: now, now };
 }
