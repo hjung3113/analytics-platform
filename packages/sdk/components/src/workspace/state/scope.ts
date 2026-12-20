@@ -2,7 +2,6 @@ import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
-import type { PreferenceWrite } from './storage';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
@@ -56,43 +55,13 @@ export function applyWorkspaceCommands(
   return { state, caps };
 }
 
-// A local command creates the first token for an opening. Declaration changes
-// that alter its preference renew the token. A save and departure share it.
-export type LocalEdit = { consumed: boolean };
-type DepartureWrite = PreferenceWrite & { edit: LocalEdit };
-
-export type ScopeSession = Readonly<{
-  scope: string | undefined;
-  opened: ScopeOpening;
-  viewportSettled?: true;
-  departure: DepartureWrite | null;
-}>;
-
-export type ScopeDeparture = Readonly<{
-  session: ScopeSession;
-  state: WorkspaceState;
-  declaredIds: readonly string[];
-  writable: boolean;
-  edit: LocalEdit | null;
-}>;
-
-export function owedPreference({ session, state, declaredIds, writable, edit }: ScopeDeparture): WorkspaceState | null {
-  if (!writable || !edit || edit.consumed) return null;
-  if (session.scope === undefined) return state;
+export function filterScopedPreferredSeen(state: WorkspaceState, declaredIds: readonly string[]): WorkspaceState {
   const { preferredSeen, ...rest } = state;
   const visiblePrefs = preferredSeen && Object.fromEntries(Object.entries(preferredSeen).filter(([id]) => declaredIds.includes(id)));
   return { ...rest, ...(visiblePrefs && Object.keys(visiblePrefs).length ? { preferredSeen: visiblePrefs } : {}) };
 }
 
-/** Plans the departing write and opens the incoming scope over its projected result. */
-export function openScope(
-  scope: string | undefined,
-  ctx: Ctx,
-  read: (after: PreferenceWrite | null) => unknown,
-  departing: ScopeDeparture | null,
-): ScopeSession {
-  const owed = departing && owedPreference(departing);
-  const departure = departing?.edit && owed ? { scope: departing.session.scope, state: owed, edit: departing.edit } : null;
-  const opened = restoreWorkspace(read(departure), ctx);
-  return { scope, opened, departure };
+/** Opens the incoming scope over the provided stored input. */
+export function openScope(ctx: Ctx, input: unknown): ScopeOpening {
+  return restoreWorkspace(input, ctx);
 }
