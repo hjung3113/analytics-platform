@@ -18,7 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, refreshReducedPaint, repaintText } from './chartMotion';
+import { gatePaint, redrawText, refreshReducedPaint } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -541,19 +541,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
   }, []);
   const motionRefresh = useRef(false);
-  /** A font arrived while the chart was hidden. The engine stays untouched until the chart is shown. */
+  /** A font arrived after the text was drawn. The next draw that may paint takes it, together with any option, size or dock fit it waits for. */
   const lateText = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
   // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
   // Until then it paints the text where it stands in the arrived font (#4442).
   const fontGeneration = useChartFontGeneration({ enabled: true });
-  useEffect(() => {
-    if (!ready.current || !chart.current) return;
-    if (!latest.current.visible) { lateText.current = true; return; }
-    repaintText(chart.current.instance);
-    columnAxis.current?.repaintText();
-  }, [fontGeneration]);
+  useEffect(() => { if (ready.current) lateText.current = true; }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
@@ -609,6 +604,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const host = axisHost.current;
       if (host && visible && axisViewport !== null) pendingLayout.current = () => columnAxis.current?.layout(instance, host, resolved);
     };
+    let textRedrawn = false;
+    // Ahead of the option, so one paint covers both. The pinned axis comes first: the main engine's render events follow its paint.
+    const takeLateText = () => {
+      if (!lateText.current || !visible) return;
+      lateText.current = false;
+      textRedrawn = true;
+      columnAxis.current?.repaintText();
+      redrawText(instance);
+    };
     let changed = false;
     const retained = { current: false };
     if (previous?.input !== option || previous.themeRevision !== themeRevision) {
@@ -647,6 +651,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           // setOption can synchronously emit its first rendered event. Publish the new axis
           // after the main painter succeeds and before ZRender sends that event.
           reportLayout(next);
+          takeLateText();
           if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
             pendingLayout.current = null;
             chart.current = null;
@@ -668,6 +673,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     if (!changed) {
       if (previous) reportLayout(previous.resolved);
+      if (!pendingOption.current) takeLateText();
       if (resize) resize();
       else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
     }
@@ -693,12 +699,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       motionRefresh.current = false;
       if (!changed && !resize) refreshReducedPaint(instance);
     }
-    if (lateText.current && visible) {
-      lateText.current = false;
-      repaintText(instance);
-    }
     paint.resume();
-    if (capture || resizing) instance.getZr?.().flush();
+    // The engine paints a lazy option and the text together in its own frame.
+    if (capture || resizing || (textRedrawn && !hasPendingOption(instance))) instance.getZr?.().flush();
     // A viewport-only resize can change overflow without an engine repaint.
     completeLayout();
     const wasReady = ready.current;
@@ -890,6 +893,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (shown && dockPanelRevealDeferred(el.current)) return;
     draw({ flush: shown });
   }, [draw, visible, settled]);
+
+  // After the draw above, which already took the font if it ran. A size, an option or a dock reveal that waits has its own draw.
+  useEffect(() => {
+    if (!lateText.current || pendingSize.current || pendingOption.current || dockPanelRevealDeferred(el.current)) return;
+    latest.current.draw();
+  }, [fontGeneration]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

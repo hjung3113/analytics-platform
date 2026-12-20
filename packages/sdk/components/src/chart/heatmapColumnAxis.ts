@@ -2,7 +2,7 @@ import { init, type ECharts, type EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
 import { sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
-import { repaintText } from './chartMotion';
+import { redrawText } from './chartMotion';
 import { chartGridRect } from './heatmapGridContext';
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
@@ -82,5 +82,11 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
     plot.style.clipPath = `inset(0 0 ${gutter}px)`;
   }
 
-  return { layout, clear, repaintText: () => { if (strip) repaintText(strip.engine); } };
+  function repaintText() {
+    if (!strip) return;
+    redrawText(strip.engine);
+    strip.engine.getZr().flush();
+  }
+
+  return { layout, clear, repaintText };
 }

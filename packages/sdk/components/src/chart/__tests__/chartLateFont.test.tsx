@@ -3,6 +3,7 @@ import { getInstanceByDom, type ECharts, type EChartsCoreOption } from 'echarts/
 import { I18nProvider } from '@ap/kernel';
 import { applyMotionPreference } from '@ap/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import { EChart } from '../EChart';
@@ -15,10 +16,16 @@ const VIEWPORT = 210;
 const painted = new Map<HTMLCanvasElement, string[]>();
 let arrive: () => Promise<void>;
 let face: { status: string };
+const resized = new Set<(width: number) => void>();
 
 beforeEach(() => {
   applyMotionPreference('reduce');
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resized.add(width => callback([{ contentRect: { width, height: HEIGHT } } as ResizeObserverEntry], this as unknown as ResizeObserver));
+    }
+    observe() {} unobserve() {} disconnect() {}
+  });
   const height = (element: HTMLElement) => (element.getAttribute('role') === 'img'
     ? Number.parseFloat(element.parentElement?.parentElement?.style.height || String(HEIGHT)) : VIEWPORT);
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(WIDTH);
@@ -48,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   painted.clear();
+  resized.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(document, 'fonts');
@@ -147,6 +155,61 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(text(instance)).toEqual(first);
   });
 
+  describe('while the chart still has to draw its latest scene', () => {
+    const latest: EChartsCoreOption = { ...option, xAxis: { type: 'category', data: ['Latest A', 'Latest B'] } };
+    const panel = (visible: boolean, next: EChartsCoreOption) => (
+      <I18nProvider><div data-dock-panel=""><WorkspacePanelVisibleContext value={visible}><EChart option={next} ariaLabel="scene" /></WorkspacePanelVisibleContext></div></I18nProvider>
+    );
+    async function hidden() {
+      const view = await open(<div data-dock-panel=""><WorkspacePanelVisibleContext value><EChart option={option} ariaLabel="scene" /></WorkspacePanelVisibleContext></div>);
+      view.rerender(panel(false, option));
+      await frames();
+      painted.clear();
+      const seen: string[][] = [];
+      for (const event of ['rendered', 'finished']) view.instance.on(event, () => { seen.push(text(view.instance)); });
+      return { ...view, seen };
+    }
+
+    it('publishes only the latest option when the panel is shown as the font arrives', async () => {
+      const { rerender, seen } = await hidden();
+      await act(async () => {
+        rerender(panel(true, latest));
+        await arrive();
+      });
+      await frames();
+      expect(seen[0]).toContain('Latest A');
+      expect(seen.flat()).not.toContain('a');
+    });
+
+    it('waits for a dock panel whose reveal is held until its box is measured', async () => {
+      const { container, rerender, instance, seen } = await hidden();
+      const dock = container.querySelector('[data-dock-panel]')!;
+      deferDockPanelReveal(dock, true);
+      rerender(panel(true, latest));
+      await arrive();
+      await frames();
+      expect(text(instance)).toEqual([]);
+
+      deferDockPanelReveal(dock, false);
+      act(() => commitDockPanelGeometry([dock]));
+      await frames();
+      expect(seen[0]).toContain('Latest A');
+      expect(seen.flat()).not.toContain('a');
+    });
+
+    it('paints at the new width when a resize waits for its frame', async () => {
+      const { instance } = await open(<EChart option={option} ariaLabel="resizing" />);
+      const widths: number[] = [];
+      instance.on('rendered', () => { widths.push(instance.getWidth()); });
+      painted.clear();
+      act(() => { for (const resize of resized) resize(720); });
+      await arrive();
+      await frames();
+      expect(widths[0]).toBe(720);
+      expect(text(instance)).toContain('◆');
+    });
+  });
+
   it('reaches a hidden chart when it is shown, also after an export through the engine', async () => {
     const panel = (visible: boolean) => (
       <I18nProvider><WorkspacePanelVisibleContext value={visible}><EChart option={option} ariaLabel="sibling" /></WorkspacePanelVisibleContext></I18nProvider>
@@ -192,9 +255,13 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     });
     const first = painted.get(canvas);
     painted.clear();
+    // A consumer that reads the chart in its own render event sees both canvases in the same state.
+    const strips: (string[] | undefined)[] = [];
+    getInstanceByDom(container.querySelector<HTMLElement>('[role="img"]')!)!.on('rendered', () => { strips.push(painted.get(canvas)); });
 
     await arrive();
     await frames();
     expect(painted.get(canvas)).toEqual(first);
+    expect(strips[0]).toEqual(first);
   });
 });
