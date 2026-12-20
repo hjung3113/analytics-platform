@@ -3,7 +3,7 @@ import { useCompactPageDensity } from '../pageDensity';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState } from '@tanstack/react-table';
 import type { VirtualRowsHandle } from './VirtualRows';
-import { ActiveRow, createActiveRow, CellSelection, TableBody, type CellTabStops } from './TableBody';
+import { ActiveRow, CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
 import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
@@ -327,9 +327,7 @@ const EMPTY_PAGE_DATA: GroupedPageResult<never> = { rows: [], total: 0, groups: 
 
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
 export function PlatformDataTable<T>({ selectedCell, activeRowId, ...props }: PlatformDataTableProps<T>) {
-  const [activeRow] = useState(() => createActiveRow(activeRowId));
-  useLayoutEffect(() => { activeRow.set(activeRowId); }, [activeRow, activeRowId]);
-  return <ActiveRow.Provider value={activeRow}><CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
+  return <ActiveRow.Provider value={activeRowId ?? null}><CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
     <MemoizedDataTable {...props} />
   </CellSelection.Provider></ActiveRow.Provider>;
 }
@@ -445,24 +443,34 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // The fade follows the scrollport's geometry, not the table's renders: it is read on scroll, when the scrollport or its content
   // is resized (#4443: a menu, dialog or drawer that re-renders the page must not pay a forced layout of the whole table), and
   // when an input that can change the content's width is replaced.
-  const fadeObserver = useRef<ResizeObserver | null>(null);
-  const fadeResize = useCallback((node: HTMLDivElement | null) => {
-    fadeObserver.current?.disconnect();
-    fadeObserver.current = null;
-    if (!node || typeof ResizeObserver === 'undefined') return;
-    fadeObserver.current = new ResizeObserver(() => updateFade());
-    fadeObserver.current.observe(node);
-    for (const child of node.children) fadeObserver.current.observe(child);
-  }, [updateFade]);
   const fadeInputs = useRef<readonly unknown[] | null>(null);
+  const fadeTarget = useRef<{ port: HTMLDivElement; child: Element | null; observer: ResizeObserver } | null>(null);
   useLayoutEffect(() => {
-    const inputs = [p.columns, preferences, widthScale, tableSize, data.rows, shown, grid, preview, p.height, p.fill, fit.cap, contextKey];
+    const port = viewport.current;
+    const child = port?.firstElementChild ?? null;
+    const previousTarget = fadeTarget.current;
+    if (port !== previousTarget?.port || child !== previousTarget?.child) {
+      previousTarget?.observer.disconnect();
+      fadeTarget.current = null;
+      if (port && typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => updateFade());
+        fadeTarget.current = { port, child, observer };
+        observer.observe(port);
+        if (child) observer.observe(child);
+      }
+    }
+    const inputs = [port, child, p.columns, preferences, widthScale, tableSize, data.rows, shown, grid, preview, p.height, p.fill, fit.cap, tableContext.contextIdentity];
     const previous = fadeInputs.current;
     if (previous !== null && inputs.every((value, index) => value === previous[index])) return;
     fadeInputs.current = inputs;
     updateFade(fade);
   });
-  const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); fadeResize(node); }, [bindViewport, fadeResize]);
+  useLayoutEffect(() => () => {
+    fadeTarget.current?.observer.disconnect();
+    fadeTarget.current = null;
+    fadeInputs.current = null;
+  }, []);
+  const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); }, [bindViewport]);
   const onPageReadyChange = preview ? undefined : p.onPageReadyChange;
   const pageReady = !loading && success && !outOfRange;
   const completeResult = pageReady && shownPage === 0 && !p.externalPagination && data.total === data.rows.length;

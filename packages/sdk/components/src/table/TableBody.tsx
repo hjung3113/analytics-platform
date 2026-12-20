@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, memo, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
@@ -230,30 +230,14 @@ type TableBodyProps<T> = {
   droppedNote: ReturnType<typeof useDroppedNote>;
 };
 
-export function createActiveRow(initial: string | null | undefined) {
-  let active = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => active,
-    set(next: typeof active) {
-      if (next === active) return;
-      active = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-  };
-}
+export const ActiveRow = createContext<string | null>(null);
 
-export const ActiveRow = createContext<ReturnType<typeof createActiveRow> | null>(null);
-const noActiveSubscription = () => () => {};
+const DataRowContents = memo(function DataRowContents({ active, render }: { active: boolean; render: (active: boolean) => ReactNode }) {
+  return render(active);
+});
 
 function ActiveDataRow({ rowId, render }: { rowId: string; render: (active: boolean) => ReactNode }) {
-  const store = useContext(ActiveRow);
-  const active = useSyncExternalStore(store?.subscribe ?? noActiveSubscription, () => store?.get() === rowId);
-  return render(active);
+  return <DataRowContents active={useContext(ActiveRow) === rowId} render={render} />;
 }
 
 export function TableBody<T>({

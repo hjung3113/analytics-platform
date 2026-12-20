@@ -16,8 +16,7 @@ export function toColumnDef<T>(c: PlatformColumn<T>): ColumnDef<T> {
     enableHiding: c.hideable !== false,
     meta: { align: c.align ?? (columnKind(c) === 'number' ? 'right' : undefined) },
     accessorFn: row => columnValue(c, row),
-    cell: memo(({ row, getValue }: CellContext<T, unknown>) => {
-      if (cell) return cell.call(c, row.original);
+    cell: cell ? ({ row }) => cell.call(c, row.original) : memo(({ getValue }: CellContext<T, unknown>) => {
       const value = getValue();
       return value == null ? '' : String(value);
     }),
