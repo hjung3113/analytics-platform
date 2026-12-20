@@ -48,10 +48,11 @@ it('opens and flushes like the physically ordered transition across a full index
     let r = readWorkspaceRecord(keys, actual, scope);
     let state = restoreWorkspace(r.input, ctx).state;
     let edit = null as { consumed: boolean } | null;
-    handle.enter(scope, r.at, true);
+    handle.enter(scope, r.at);
     handle.show({ state, caps: null, edit });
     const lastWritten = new Map<string, WorkspaceState>(ids.slice(0, 8).map(id => [id, saved]));
     let pending: WorkspaceState | null = null;
+    let released = false;
     try {
       for (const s of steps) {
         if (s.kind === 'edit') {
@@ -68,7 +69,7 @@ it('opens and flushes like the physically ordered transition across a full index
           const prevPending = pending;
           const nextRec = readWorkspaceRecord(keys, actual, s.scope);
           const opened = restoreWorkspace(nextRec.input, ctx).state;
-          handle.enter(s.scope, nextRec.at, true);
+          handle.enter(s.scope, nextRec.at);
           if (prevPending) {
             lastWritten.set(prevScope, prevPending);
             pending = null;
@@ -93,13 +94,14 @@ it('opens and flushes like the physically ordered transition across a full index
           }
         }
       }
-      handle.leave();
       if (pending) lastWritten.set(scope, pending);
+      handle.release();
+      released = true;
       for (const [id, serialized] of JSON.parse(actual.getItem(indexKey)!) as [string, string][]) {
         expect(JSON.parse(serialized)).toEqual(lastWritten.get(id));
       }
     } finally {
-      handle.release();
+      if (!released) handle.release();
     }
   }), {
     seed: 3548,

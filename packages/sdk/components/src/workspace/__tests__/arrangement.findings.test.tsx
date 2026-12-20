@@ -9,8 +9,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { PanelWorkspace } from '../PanelWorkspace';
 import { writeRawBaseRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import { standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage } from '../state/storage';
+import * as storeModule from '../state/store';
+import { holdWorkspace, readWorkspaceRecord } from '../state/store';
 import { allPanels, fit, presets } from './test-support';
 import { editedFit, sizeScopedPanes } from './scope-concurrent/test-support';
+import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
+import { drawnBounds } from '../../dock/__tests__/drawnBounds';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -795,60 +799,7 @@ it('High 1b: an unattempted unscoped edit carries across storage recovery into a
   }
 });
 
-it('High 2a: a follower swapping off an adapter as its last holder flushes the pending edit once to the old adapter and leaves no timer', async () => {
-  const restoreSize = sizeScopedPanes();
-  const oldStorage = memoryStorage();
-  const newStorage = memoryStorage();
-  const add = vi.spyOn(window, 'addEventListener');
-  const remove = vi.spyOn(window, 'removeEventListener');
-  const pane = (name: string, storage: PanelWorkspaceStorage) => (
-    <section key={name} aria-label={name}>
-      <PanelWorkspace
-        panels={allPanels.slice(0, 2)}
-        presets={presets}
-        initialPreset="base"
-        initialMode="fit"
-        label={{ ko: `${name} workspace`, en: `${name} workspace` }}
-        persistKey="high-2a-follower-swap"
-        persistence={{ key: 'high-2a-follower-swap', storage }}
-      />
-    </section>
-  );
-  const view = render(
-    <I18nProvider>
-      {pane('Editor', oldStorage)}
-      {pane('Follower', oldStorage)}
-    </I18nProvider>,
-  );
-  try {
-    const editor = screen.getByRole('region', { name: 'Editor' });
-    const follower = screen.getByRole('region', { name: 'Follower' });
-    await within(follower).findByRole('tab', { name: 'a' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    choosePreset('Edited', editor);
-    expect(checkedPreset('Edited', follower)).toBeChecked();
-    // Editor leaves while Follower remains on oldStorage (D5: still owed, not written yet).
-    view.rerender(<I18nProvider>{pane('Follower', oldStorage)}</I18nProvider>);
-    expect(oldStorage.setItem).not.toHaveBeenCalled();
-    const oldPagehideAdded = add.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
-    // Follower swaps from oldStorage to newStorage as last holder.
-    view.rerender(<I18nProvider>{pane('Follower', newStorage)}</I18nProvider>);
-    expect(oldStorage.setItem).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(oldStorage.setItem.mock.calls[0]![1])).toMatchObject({ preset: 'edited' });
-    expect(newStorage.setItem).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-    const removed = remove.mock.calls.filter(([t]) => t === 'pagehide').map(([, fn]) => fn);
-    for (const fn of oldPagehideAdded) expect(removed).toContain(fn);
-    act(() => vi.advanceTimersByTime(300));
-    expect(oldStorage.setItem).toHaveBeenCalledTimes(1);
-    expect(newStorage.setItem).not.toHaveBeenCalled();
-  } finally {
-    view.unmount();
-    restoreSize();
-  }
-});
-
-it('High 2b: a follower recovering from refused storage as the last holder flushes once to recovered storage and leaves no timer', async () => {
+it('High 2b: a follower recovering from refused storage as the last holder flushes once to recovered storage at the edit deadline and leaves no timer', async () => {
   const restoreSize = sizeScopedPanes();
   const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
   const backing = originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value as Storage;
@@ -888,10 +839,13 @@ it('High 2b: a follower recovering from refused storage as the last holder flush
         <ScopedWorkspace key="Follower" persistKey={persistKey} name="Follower" />
       </Providers>,
     );
+    // Single browser adapter (D6): no immediate flush on re-render; lands at the original 300ms deadline.
+    expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(300));
     expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(1);
     expect(JSON.parse(backing.getItem(keys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
-    // Flush jsdom's 0ms StorageEvent broadcast timer; no 300ms workspace timer may remain.
-    act(() => vi.advanceTimersByTime(0));
+    // Flush jsdom's StorageEvent broadcast timer (clamped to 1ms from inside a timer); no workspace timer may remain.
+    act(() => vi.advanceTimersByTime(1));
     expect(vi.getTimerCount()).toBe(0);
     act(() => vi.advanceTimersByTime(300));
     expect(setItem.mock.calls.filter(([k]) => k === keys.current)).toHaveLength(1);
@@ -952,6 +906,617 @@ it('Medium 1: a sibling reopen in the same batch as a permanent removal purges t
     }
   } finally {
     view.unmount();
+    restoreSize();
+  }
+});
+
+// R1–R5 directed cases (ARRANGE5 design §5.4)
+const stackPresetsForR = [
+  {
+    id: 'base',
+    label: { ko: 'Base', en: 'Base' },
+    layout: {
+      type: 'branch' as const,
+      dir: 'column' as const,
+      sizes: [1, 1],
+      children: [
+        { type: 'group' as const, panels: ['a'] },
+        { type: 'group' as const, panels: ['b'] },
+      ],
+    },
+  },
+  {
+    id: 'edited',
+    label: { ko: 'Edited', en: 'Edited' },
+    layout: {
+      type: 'branch' as const,
+      dir: 'column' as const,
+      sizes: [1, 1],
+      children: [
+        { type: 'group' as const, panels: ['b'] },
+        { type: 'group' as const, panels: ['a'] },
+      ],
+    },
+  },
+];
+
+function stubLocalStorageAccess() {
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  const backing = originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value as Storage;
+  let blocked = true;
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      if (blocked) throw new Error('denied');
+      return backing;
+    },
+  });
+  return {
+    backing,
+    allow() { blocked = false; },
+    restore() {
+      if (originalLocalStorage) Object.defineProperty(window, 'localStorage', originalLocalStorage);
+      backing.clear();
+    },
+  };
+}
+
+it('R1: wide stack edit survives storage recovery combined with a scope switch to a stack', async () => {
+  const restoreSize = sizeScopedPanes();
+  const ls = stubLocalStorageAccess();
+  const persistKey = 'r1-stack-recovery-scope-switch';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const tree = (scope: string) => (
+    <Providers>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={stackPresetsForR}
+        initialPreset="base"
+        initialMode="stack"
+        label={{ ko: 'R1 stack', en: 'R1 stack' }}
+        persistKey={persistKey}
+        persistenceScope={scope}
+      />
+    </Providers>
+  );
+  const view = render(tree('A'));
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    await waitFor(() => { expect(document.querySelectorAll('[data-dock-row-separator]')).toHaveLength(2); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited');
+    expect(checkedPreset('Edited')).toBeChecked();
+    ls.allow();
+    view.rerender(tree('B'));
+    act(() => vi.advanceTimersByTime(300));
+    fireEvent(window, new Event('pagehide'));
+    const saved = JSON.parse(ls.backing.getItem(indexKey) ?? '[]') as [string, string][];
+    const entryA = saved.find(([id]) => id === 'A');
+    expect(entryA).toBeDefined();
+    expect(JSON.parse(entryA![1])).toMatchObject({ preset: 'edited' });
+    view.rerender(tree('A'));
+    expect(checkedPreset('Edited')).toBeChecked();
+  } finally {
+    view.unmount();
+    ls.restore();
+    restoreSize();
+  }
+});
+
+it('R2: deferred follower recovery shows the edit in the new scope and writes the base when the last unscoped reader leaves', async () => {
+  const restoreSize = sizeScopedPanes();
+  const ls = stubLocalStorageAccess();
+  const persistKey = 'r2-deferred-follower-recovery';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const view = render(
+    <Providers>
+      <ScopedWorkspace key="A" persistKey={persistKey} name="A" />
+      <ScopedWorkspace key="F" persistKey={persistKey} name="F" />
+      <ScopedWorkspace key="G" persistKey={persistKey} name="G" />
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'A' });
+    const paneF = screen.getByRole('region', { name: 'F' });
+    await within(paneF).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', paneA);
+    expect(checkedPreset('Edited', paneF)).toBeChecked();
+    // Unmount A; F and G stay unscoped.
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="F" persistKey={persistKey} name="F" />
+        <ScopedWorkspace key="G" persistKey={persistKey} name="G" />
+      </Providers>,
+    );
+    ls.allow();
+    // Re-render only F into empty scope B while G stays un-rerendered.
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="F" persistKey={persistKey} scope="B" name="F" />
+        <ScopedWorkspace key="G" persistKey={persistKey} name="G" />
+      </Providers>,
+    );
+    expect(checkedPreset('Edited', screen.getByRole('region', { name: 'F' }))).toBeChecked();
+    // Unmount G (last unscoped reader).
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="F" persistKey={persistKey} scope="B" name="F" />
+      </Providers>,
+    );
+    act(() => vi.advanceTimersByTime(0));
+    expect(JSON.parse(ls.backing.getItem(keys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    view.unmount();
+    ls.restore();
+    restoreSize();
+  }
+});
+
+it('R2b: follower recovering alone into empty scope B sees the pending unscoped edit', async () => {
+  const restoreSize = sizeScopedPanes();
+  const ls = stubLocalStorageAccess();
+  const persistKey = 'r2b-solo-follower-recovery';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const view = render(
+    <Providers>
+      <ScopedWorkspace key="A" persistKey={persistKey} name="A" />
+      <ScopedWorkspace key="F" persistKey={persistKey} name="F" />
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'A' });
+    const paneF = screen.getByRole('region', { name: 'F' });
+    await within(paneF).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', paneA);
+    expect(checkedPreset('Edited', paneF)).toBeChecked();
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="F" persistKey={persistKey} name="F" />
+      </Providers>,
+    );
+    ls.allow();
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="F" persistKey={persistKey} scope="B" name="F" />
+      </Providers>,
+    );
+    expect(checkedPreset('Edited', screen.getByRole('region', { name: 'F' }))).toBeChecked();
+    act(() => vi.advanceTimersByTime(0));
+    expect(JSON.parse(ls.backing.getItem(keys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    view.unmount();
+    ls.restore();
+    restoreSize();
+  }
+});
+
+it('R3: a first write refused after storage recovery stays held and lands with the next accepted scoped write', async () => {
+  const restoreSize = sizeScopedPanes();
+  const ls = stubLocalStorageAccess();
+  const persistKey = 'r3-refusal-after-recovery';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const view = render(
+    <Providers>
+      <ScopedWorkspace key="Author" persistKey={persistKey} scope="B" name="Author" />
+      <ScopedWorkspace key="Follower" persistKey={persistKey} scope="B" name="Follower" />
+    </Providers>,
+  );
+  try {
+    const author = screen.getByRole('region', { name: 'Author' });
+    const follower = screen.getByRole('region', { name: 'Follower' });
+    await within(follower).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', author);
+    expect(checkedPreset('Edited', follower)).toBeChecked();
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="Follower" persistKey={persistKey} scope="B" name="Follower" />
+      </Providers>,
+    );
+    ls.allow();
+    const originalSetItem = Storage.prototype.setItem;
+    let rejectOnce = true;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (rejectOnce && k === indexKey) {
+        rejectOnce = false;
+        throw new Error('quota');
+      }
+      return originalSetItem.call(this, k, v);
+    });
+    // Re-render only follower; advance 300ms so B's write is attempted and refused once.
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="Follower" persistKey={persistKey} scope="B" name="Follower" />
+      </Providers>,
+    );
+    act(() => vi.advanceTimersByTime(300));
+    expect(ls.backing.getItem(indexKey)).toBeNull();
+    // Follower switches to C and edits; next accepted scoped write must carry B as well.
+    view.rerender(
+      <Providers>
+        <ScopedWorkspace key="Follower" persistKey={persistKey} scope="C" name="Follower" />
+      </Providers>,
+    );
+    choosePreset('Edited', screen.getByRole('region', { name: 'Follower' }));
+    act(() => vi.advanceTimersByTime(300));
+    const saved = JSON.parse(ls.backing.getItem(indexKey) ?? '[]') as [string, string][];
+    expect(saved.map(([id]) => id).sort()).toEqual(['B', 'C']);
+    expect(JSON.parse(saved.find(([id]) => id === 'B')![1])).toMatchObject({ preset: 'edited' });
+    expect(JSON.parse(saved.find(([id]) => id === 'C')![1])).toMatchObject({ preset: 'edited' });
+  } finally {
+    view.unmount();
+    ls.restore();
+    restoreSize();
+  }
+});
+
+it('R4: swapping standalone storage mid-drag preserves the column sash gesture and writes to the new adapter', async () => {
+  const restoreSize = sizeScopedPanes();
+  const splitPresets = [{ id: 'base', label: { ko: 'Base', en: 'Base' }, layout: row([50, 50], group(['a']), group(['b'])) }];
+  const oldStorage = memoryStorage();
+  const newStorage = memoryStorage();
+  const tree = (storage: PanelWorkspaceStorage) => (
+    <I18nProvider>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={splitPresets}
+        initialPreset="base"
+        initialMode="fit"
+        label={{ ko: 'R4 sash', en: 'R4 sash' }}
+        persistKey="r4-sash-swap"
+        persistence={{ key: 'r4-sash-swap', storage }}
+      />
+    </I18nProvider>
+  );
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1 }));
+  };
+  const panelWidth = (root: Element) => {
+    const frame = root.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const view = render(tree(oldStorage));
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const sash = () => document.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const dock = sash().closest('[data-dock-layout]')!;
+    const start = panelWidth(dock);
+    act(() => pointer('pointerdown', sash(), start, 0));
+    view.rerender(tree(newStorage));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    act(() => pointer('pointerup', document, start + 60, 0));
+    expect(panelWidth(dock)).not.toBe(start);
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(299));
+    expect(newStorage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    expect(newStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(newStorage.setItem.mock.calls[0]![1]).layout).toMatchObject({ root: { sizes: [550000, 450000] } });
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('R5: a follower swapping X to Y delivers the departed author edit to Y at the original deadline', async () => {
+  const restoreSize = sizeScopedPanes();
+  const oldStorage = memoryStorage();
+  const newStorage = memoryStorage();
+  const pane = (name: string, storage: PanelWorkspaceStorage) => (
+    <section key={name} aria-label={name}>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={presets}
+        initialPreset="base"
+        initialMode="fit"
+        label={{ ko: `${name} workspace`, en: `${name} workspace` }}
+        persistKey="r5-follower-swap"
+        persistence={{ key: 'r5-follower-swap', storage }}
+      />
+    </section>
+  );
+  const view = render(
+    <I18nProvider>
+      {pane('Editor', oldStorage)}
+      {pane('Follower', oldStorage)}
+    </I18nProvider>,
+  );
+  try {
+    const editor = screen.getByRole('region', { name: 'Editor' });
+    const follower = screen.getByRole('region', { name: 'Follower' });
+    await within(follower).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', editor);
+    expect(checkedPreset('Edited', follower)).toBeChecked();
+    view.rerender(<I18nProvider>{pane('Follower', oldStorage)}</I18nProvider>);
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(200));
+    view.rerender(<I18nProvider>{pane('Follower', newStorage)}</I18nProvider>);
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    expect(newStorage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(99));
+    expect(newStorage.setItem).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(oldStorage.setItem).not.toHaveBeenCalled();
+    expect(newStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(newStorage.setItem.mock.calls[0]![1])).toMatchObject({ preset: 'edited' });
+    expect(vi.getTimerCount()).toBe(0);
+    view.unmount();
+    vi.useRealTimers();
+    const reopened = render(<I18nProvider>{pane('Reopened', newStorage)}</I18nProvider>);
+    try {
+      await within(screen.getByRole('region', { name: 'Reopened' })).findByRole('tab', { name: 'a' });
+      expect(checkedPreset('Edited', screen.getByRole('region', { name: 'Reopened' }))).toBeChecked();
+    } finally {
+      reopened.unmount();
+    }
+  } finally {
+    restoreSize();
+  }
+});
+
+// P1–P5 post-code tests (ARRANGE5 design §5.4)
+it('P1: throwing localStorage accessor matches throwing adapter methods including RECHECK High 3a (D6)', () => {
+  vi.useFakeTimers();
+  const keys = standaloneWorkspaceKeys('p1-denial-equals-refusal');
+  const indexKey = `${keys.current}:scopes`;
+  const editA = editedFit();
+  const newerA = fit();
+  const editB = editedFit('b');
+
+  const runSequence = (mode: 'accessor' | 'methods') => {
+    const ls = stubLocalStorageAccess();
+    const map = new Map<string, string>();
+    let denied = true;
+    const adapterStorage: PanelWorkspaceStorage = {
+      getItem: k => {
+        if (denied) throw new Error('denied');
+        return map.get(k) ?? null;
+      },
+      setItem: (k, v) => {
+        if (denied) throw new Error('denied');
+        map.set(k, v);
+      },
+    };
+    const storageArg = mode === 'accessor' ? undefined : adapterStorage;
+    const reads: Record<string, unknown> = {};
+    const hA = holdWorkspace(keys, storageArg, () => {});
+    const hB = holdWorkspace(keys, storageArg, () => {});
+    try {
+      hA.enter('A', 0);
+      hA.commit({ state: editA, caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
+      vi.advanceTimersByTime(300);
+      reads.aAfterRefusal = readWorkspaceRecord(keys, storageArg, 'A').input;
+
+      // Allow access; another tab writes a newer A to the backing store.
+      denied = false;
+      ls.allow();
+      const otherTab = JSON.stringify([['A', JSON.stringify(newerA)]]);
+      if (mode === 'accessor') ls.backing.setItem(indexKey, otherTab);
+      else map.set(indexKey, otherTab);
+
+      reads.aAfterOtherTab = readWorkspaceRecord(keys, storageArg, 'A').input;
+
+      // Accepted scoped write for B carries held A over the other tab's value.
+      hB.enter('B', 0);
+      hB.commit({ state: editB, caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
+      vi.advanceTimersByTime(300);
+      reads.aAfterBWrite = readWorkspaceRecord(keys, storageArg, 'A').input;
+      reads.bAfterBWrite = readWorkspaceRecord(keys, storageArg, 'B').input;
+
+      const raw = mode === 'accessor' ? ls.backing.getItem(indexKey) : map.get(indexKey) ?? null;
+      return { reads, raw: JSON.parse(raw ?? '[]') as [string, string][] };
+    } finally {
+      hB.release();
+      hA.release();
+      ls.restore();
+    }
+  };
+
+  const accessorResult = runSequence('accessor');
+  const methodsResult = runSequence('methods');
+  expect(accessorResult.reads).toEqual(methodsResult.reads);
+  expect(accessorResult.raw).toEqual(methodsResult.raw);
+  expect(JSON.parse(accessorResult.raw.find(([id]) => id === 'A')![1])).toMatchObject({ preset: 'edited' });
+});
+
+it('P2: viewport settle replaces pending stack row heights before the deadline', async () => {
+  const observer = installResizeObserver();
+  observer.resize(1200, 0);
+  const clientHeightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+  const storage = memoryStorage();
+  const keys = standaloneWorkspaceKeys('p2-settle-replaces-pending');
+  writeRawBaseRecord(storage, keys, {
+    version: 2,
+    preset: 'base',
+    layout: {
+      mode: 'stack',
+      rows: [
+        { node: { type: 'group', panels: ['a', 'c'], active: 'a' }, px: 300 },
+        { node: { type: 'group', panels: ['b'], active: 'b' }, px: 300 },
+      ],
+    },
+  });
+  storage.setItem.mockClear();
+  vi.stubGlobal('innerHeight', 0);
+  const panelsWithPref = allPanels.map(p => (p.id === 'a' ? { ...p, preferredHeight: 500 } : p));
+  const view = render(
+    <I18nProvider>
+      <PanelWorkspace
+        panels={panelsWithPref}
+        presets={stackPresetsForR}
+        initialPreset="base"
+        initialMode="stack"
+        compactBelow={0}
+        label={{ ko: 'P2 stack', en: 'P2 stack' }}
+        persistKey="p2-settle-replaces-pending"
+        persistence={{ key: 'p2-settle-replaces-pending', storage }}
+      />
+    </I18nProvider>,
+  );
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Height 0 kept viewport null; activate 'c' while viewport is still unsettled (preferredHeight 500 not applied yet).
+    const tabC = screen.getByRole('tab', { name: 'c' });
+    tabC.focus();
+    fireEvent.keyDown(tabC, { key: 'Enter' });
+    const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
+    expect(preSettle?.layout.rows[0]?.px).toBe(300);
+    // Measure viewport so settleOpeningRows applies preferredHeight 500 and replaces the pending record.
+    vi.stubGlobal('innerHeight', 900);
+    clientHeightSpy.mockReturnValue(900);
+    act(() => {
+      observer.resize(1200, 900);
+      window.dispatchEvent(new Event('resize'));
+    });
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(storage.setItem.mock.calls[0]![1]) as { layout: { mode: string; rows: { px: number }[] } };
+    expect(saved.layout.mode).toBe('stack');
+    // 500px preferred body height + 40px tab-group chrome = 540px settled row height.
+    expect(saved.layout.rows[0]!.px).toBe(540);
+    expect(saved.layout.rows.map(r => r.px)).not.toEqual(preSettle!.layout.rows.map(r => r.px));
+  } finally {
+    view.unmount();
+    clientHeightSpy.mockRestore();
+    vi.unstubAllGlobals();
+    observer.restore();
+  }
+});
+
+it('P3: swapping adapters drops refused puts held for the previous adapter', () => {
+  vi.useFakeTimers();
+  const keys = standaloneWorkspaceKeys('p3-swap-drops-refused');
+  const X: PanelWorkspaceStorage = {
+    getItem: () => null,
+    setItem: vi.fn(() => { throw new Error('quota'); }),
+  };
+  const recordY = fit(['a', 'b'], 'b');
+  const Y: PanelWorkspaceStorage = {
+    getItem: k => (k === keys.current ? JSON.stringify(recordY) : null),
+    setItem: vi.fn(),
+  };
+  const holder = holdWorkspace(keys, X, () => {});
+  try {
+    holder.enter(null, 0);
+    holder.commit({ state: editedFit('a'), caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
+    vi.advanceTimersByTime(300);
+    expect(readWorkspaceRecord(keys, X, null).input).toEqual(editedFit('a'));
+    holder.retarget(Y);
+    expect(readWorkspaceRecord(keys, Y, null).input).toEqual(recordY);
+    expect(readWorkspaceRecord(keys, X, null).input).toBeNull();
+  } finally {
+    holder.release();
+  }
+});
+
+it('P4: a standalone adapter swap produces no body state update', async () => {
+  const restoreSize = sizeScopedPanes();
+  const s1 = memoryStorage();
+  const s2 = memoryStorage();
+  const enterSpy = vi.fn();
+  const origHold = storeModule.holdWorkspace;
+  vi.spyOn(storeModule, 'holdWorkspace').mockImplementation((...args) => {
+    const h = origHold(...args);
+    return { ...h, enter: (sc, at) => { enterSpy(sc, at); return h.enter(sc, at); } };
+  });
+  const phases: string[] = [];
+  const tree = (storage: PanelWorkspaceStorage) => (
+    <Profiler id="p4-swap" onRender={(_id, phase) => { phases.push(phase); }}>
+      <I18nProvider>
+        <PanelWorkspace
+          panels={allPanels.slice(0, 2)}
+          presets={presets}
+          initialPreset="base"
+          initialMode="fit"
+          label={{ ko: 'P4', en: 'P4' }}
+          persistKey="p4-swap-no-state-update"
+          persistence={{ key: 'p4-swap-no-state-update', storage }}
+        />
+      </I18nProvider>
+    </Profiler>
+  );
+  const view = render(tree(s1));
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    phases.length = 0;
+    view.rerender(tree(s1));
+    const baselinePhases = [...phases];
+    phases.length = 0;
+    enterSpy.mockClear();
+    view.rerender(tree(s2));
+    // Swapping the storage adapter adds no body state update beyond a same-prop rerender and does not re-enter opening.
+    expect(phases).toEqual(baselinePhases);
+    expect(enterSpy).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('P5: one key has one adapter — pending edits follow the newcomer adapter, refused puts stay with the refusing target (D8)', async () => {
+  const restoreSize = sizeScopedPanes();
+  // First half: body on X edits, second body mounts on Y before deadline -> shows Edited, Y gets the write, X gets none.
+  const X = memoryStorage();
+  const Y = memoryStorage();
+  const pane = (name: string, storage: PanelWorkspaceStorage, key = 'p5-one-key-one-adapter') => (
+    <section key={name} aria-label={`Pane-${name}`}>
+      <PanelWorkspace
+        panels={allPanels.slice(0, 2)}
+        presets={presets}
+        initialPreset="base"
+        initialMode="fit"
+        label={{ ko: name, en: name }}
+        persistKey={key}
+        persistence={{ key, storage }}
+      />
+    </section>
+  );
+  const view = render(<I18nProvider>{pane('First', X)}</I18nProvider>);
+  try {
+    await within(screen.getByRole('region', { name: 'Pane-First' })).findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    choosePreset('Edited', screen.getByRole('region', { name: 'Pane-First' }));
+    view.rerender(<I18nProvider>{pane('First', X)}{pane('Second', Y)}</I18nProvider>);
+    expect(checkedPreset('Edited', screen.getByRole('region', { name: 'Pane-Second' }))).toBeChecked();
+    act(() => vi.advanceTimersByTime(300));
+    expect(X.setItem).not.toHaveBeenCalled();
+    expect(Y.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(Y.setItem.mock.calls[0]![1])).toMatchObject({ preset: 'edited' });
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+
+  // Second half: X refuses a put, then a newcomer reading Y sees Y's stored record, not X's refused bytes.
+  const refusedKey = standaloneWorkspaceKeys('p5-refused-target-isolation');
+  const refusingX: PanelWorkspaceStorage = {
+    getItem: () => null,
+    setItem: vi.fn(() => { throw new Error('quota'); }),
+  };
+  const storedOnY = fit(['a', 'b'], 'b');
+  const diskY = memoryStorage([[refusedKey.current, JSON.stringify(storedOnY)]]);
+  const holder = holdWorkspace(refusedKey, refusingX, () => {});
+  try {
+    vi.useFakeTimers();
+    holder.enter(null, 0);
+    holder.commit({ state: editedFit('a'), caps: null, edit: { consumed: false } }, ['a', 'b'], refusedKey);
+    vi.advanceTimersByTime(300);
+    expect(readWorkspaceRecord(refusedKey, refusingX, null).input).toEqual(editedFit('a'));
+    expect(readWorkspaceRecord(refusedKey, diskY, null).input).toEqual(storedOnY);
+  } finally {
+    holder.release();
     restoreSize();
   }
 });

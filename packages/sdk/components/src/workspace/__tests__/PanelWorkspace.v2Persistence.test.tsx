@@ -113,7 +113,6 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
     expect(handle.dispatch([{ type: 'preset', id: 'saved' }], ctx, local, {
       declaredIds: ['a'], mint: true, writable: true, keys,
     })).toMatchObject({ state: saved });
-    handle.leave();
   } finally {
     handle.release();
   }

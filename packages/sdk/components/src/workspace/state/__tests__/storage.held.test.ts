@@ -107,7 +107,6 @@ it('tolerates denial of access to the browser storage object itself', () => {
     expect(readWorkspaceRecord(keys, undefined, null).input).toBeNull();
     stageOnHandle(holder, keys, state, 'A');
     expect(readWorkspaceRecord(keys, undefined, 'A').input).toEqual(state);
-    expect(() => holder.leave()).not.toThrow();
     expect(() => holder.release()).not.toThrow();
   } finally {
     getter.mockRestore();

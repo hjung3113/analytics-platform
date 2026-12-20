@@ -139,7 +139,7 @@ it.each(['base', 'scoped'] as const)('does not retry refused %s bytes on a subse
   };
   const holder = holdWorkspace(keys, storage, () => {});
   try {
-    holder.enter(scope, 0, true);
+    holder.enter(scope, 0);
     holder.commit({ state: state('refused'), caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
     window.dispatchEvent(new Event('pagehide'));
     expect(attempts).toBe(1);

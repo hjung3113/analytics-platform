@@ -39,7 +39,6 @@ it('projects the same preference as writing to a copy, with zero writes during t
         expect(actual).toEqual(expected);
         expect(projecting.setItem).not.toHaveBeenCalled();
       } finally {
-        holder.withdraw();
         holder.release();
       }
     }), { seed: 3548, numRuns: 500 });
@@ -70,7 +69,6 @@ it('does not evict a scoped preference when projecting an unscoped write', () =>
     expect(readWorkspaceRecord(keys, storage, 'H').input).toEqual(previous);
     expect(storage.setItem).not.toHaveBeenCalled();
   } finally {
-    holder.withdraw();
     holder.release();
   }
 });
@@ -90,7 +88,6 @@ it('T1 projects the same preference as writing to a copy held under a storage re
           .toEqual(readWorkspaceRecord(keys, physical, to).input);
         expect(projecting.setItem).not.toHaveBeenCalled();
       } finally {
-        projHolder.withdraw();
         projHolder.release();
         physHolder.release();
       }

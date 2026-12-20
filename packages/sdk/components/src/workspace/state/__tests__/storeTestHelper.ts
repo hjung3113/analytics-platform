@@ -18,10 +18,9 @@ export function writeThroughStore(
 ): void {
   const handle = holdWorkspace(keys, storage, () => {});
   try {
-    handle.enter(scope, 0, true);
+    handle.enter(scope, 0);
     handle.show({ state: dummyBase, caps: null, edit: null });
     handle.commit({ state, caps: null, edit: { consumed: false } }, declaredIds, keys);
-    handle.leave();
   } finally {
     handle.release();
   }
@@ -35,7 +34,7 @@ export function stageOnHandle(
   scope: Scope,
   declaredIds: readonly string[] = ['a', 'b', 'c'],
 ): void {
-  handle.enter(scope, 0, true);
+  handle.enter(scope, 0);
   handle.show({ state: dummyBase, caps: null, edit: null });
   handle.commit({ state, caps: null, edit: { consumed: false } }, declaredIds, keys);
 }

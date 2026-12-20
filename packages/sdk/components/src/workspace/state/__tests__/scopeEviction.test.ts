@@ -64,10 +64,9 @@ it('reopens an evicted scope that was mounted as the base record', () => {
   const { read, write, target } = setup();
   const holder = holdWorkspace(keys, target, () => {});
   try {
-    holder.enter('old', 0, true);
+    holder.enter('old', 0);
     expect(read('old')).toEqual(saved);
     for (let i = 0; i < 8; i++) write(`new-${i}`);
-    holder.leave();
     expect(read('old')).toEqual(base);
   } finally {
     holder.release();

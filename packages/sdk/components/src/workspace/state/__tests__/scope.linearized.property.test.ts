@@ -47,11 +47,11 @@ function fixture() {
   const pane = (initialScope: string) => {
     let scope = initialScope;
     let stale = false;
-    const h = holdWorkspace(keys, storage, () => { stale = true; });
+    let h = holdWorkspace(keys, storage, () => { stale = true; });
     const initial = readWorkspaceRecord(keys, storage, scope);
     let state = restoreWorkspace(initial.input, ctx).state;
     let localEdit = null as { consumed: boolean } | null;
-    h.enter(scope, initial.at, true);
+    h.enter(scope, initial.at);
     h.show({ state, caps: null, edit: localEdit });
     return {
       syncIfStale() {
@@ -76,7 +76,7 @@ function fixture() {
       switchTo(to: string) {
         const r = readWorkspaceRecord(keys, storage, to);
         const opened = restoreWorkspace(r.input, ctx).state;
-        h.enter(to, r.at, true);
+        h.enter(to, r.at);
         scope = to;
         state = opened;
         localEdit = null;
@@ -84,12 +84,12 @@ function fixture() {
         return opened;
       },
       tick() {
-        h.leave();
-        h.enter(scope, readWorkspaceRecord(keys, storage, scope).at, true);
+        h.release();
+        h = holdWorkspace(keys, storage, () => { stale = true; });
+        h.enter(scope, readWorkspaceRecord(keys, storage, scope).at);
         h.show({ state, caps: null, edit: localEdit });
       },
       release() {
-        h.leave();
         h.release();
       },
     };
