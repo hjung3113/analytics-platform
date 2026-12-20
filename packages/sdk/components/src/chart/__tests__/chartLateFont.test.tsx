@@ -108,6 +108,45 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(text(instance)).toEqual(first);
   });
 
+  // Each of these drops or delays paint work that still waits for a frame, so the text must be on screen before them.
+  it.each<[string, (chart: ECharts) => void]>([
+    ['a copied image', chart => { chart.getDataURL({ type: 'png', pixelRatio: 2 }); }],
+    ['an export through the engine', chart => { chart.renderToCanvas({ pixelRatio: 2 }); }],
+    ['an immediate hover refresh', chart => { chart.getZr().refreshHoverImmediately(); }],
+  ])('is on the screen before %s in the same frame', async (_, next) => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    const { instance } = await open(<EChart option={option} ariaLabel="same-frame" />);
+    const first = text(instance);
+    painted.clear();
+
+    await arrive();
+    next(instance);
+    await frames();
+    expect(text(instance)).toEqual(first);
+  });
+
+  it('leaves nothing to paint for an export when the panel hides in the same frame', async () => {
+    const panel = (visible: boolean) => (
+      <I18nProvider><WorkspacePanelVisibleContext value={visible}><EChart option={option} ariaLabel="hiding" /></WorkspacePanelVisibleContext></I18nProvider>
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    const { instance, rerender } = await open(<WorkspacePanelVisibleContext value><EChart option={option} ariaLabel="hiding" /></WorkspacePanelVisibleContext>);
+    const first = text(instance);
+    painted.clear();
+
+    await arrive();
+    rerender(panel(false));
+    await frames();
+    const rendered = vi.fn();
+    instance.on('rendered', rendered);
+    instance.getDataURL({ type: 'png', pixelRatio: 2 });
+    expect(rendered).not.toHaveBeenCalled();
+
+    rerender(panel(true));
+    await frames();
+    expect(text(instance)).toEqual(first);
+  });
+
   it('reaches a hidden chart when it is shown, also after an export through the engine', async () => {
     const panel = (visible: boolean) => (
       <I18nProvider><WorkspacePanelVisibleContext value={visible}><EChart option={option} ariaLabel="sibling" /></WorkspacePanelVisibleContext></I18nProvider>

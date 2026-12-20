@@ -97,7 +97,12 @@ export function refreshReducedPaint(instance: ECharts) {
   if (!instance.isDisposed?.() && prefersReducedMotion()) instance.getZr?.()?.refresh?.();
 }
 
-/** Paints the drawn text again where it stands, for a font that arrived after it was drawn. No option, layout, Brush or zoom changes. */
+/**
+ * Paints the drawn text again where it stands, for a font that arrived after it was drawn. No option, layout, Brush or zoom changes.
+ * It paints now: an export or a hover refresh before the next frame would drop the request and leave the old glyphs on screen.
+ */
 export function repaintText(instance: ECharts) {
-  for (const mark of instance.getZr?.()?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
+  const zr = instance.getZr?.();
+  for (const mark of zr?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
+  zr?.flush?.();
 }
