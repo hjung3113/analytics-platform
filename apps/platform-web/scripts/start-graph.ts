@@ -20,6 +20,8 @@ const FORBIDDEN: { label: string; test: (id: string) => boolean }[] = [
   { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/(QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx$/.test(id) },
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/SavedViewControl\.tsx$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/(ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/ModuleScreen\.tsx$/.test(id) },
+  { label: 'board destination dialog', test: id => /\/packages\/sdk\/shell\/src\/board\/OpenInBoardDialog\.tsx$/.test(id) },
+  { label: 'board storage', test: id => /\/packages\/sdk\/shell\/src\/board\/board(Model|Session|Store)\.ts$/.test(id) },
 ];
 
 export type StartModule = { id: string; renderedBytes: number };
