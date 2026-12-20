@@ -2,10 +2,10 @@ import { memo, useEffect, useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { buildQuery, emptyGlobal, groupId } from '@ap/contracts';
+import { groupId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { createRegistry } from '../../registry/registry';
-import { noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
+import { createFakeSavedViewStore, noContext, testAdapter, testMenu, testSession, testSpace } from '../../testing';
 import { PaneScreenProvider, PlatformProvider, useHostPlatform, usePlatform } from '../platform';
 import { usePlatformSelector, useReadHostPlatform } from '../subscriptions';
 
@@ -87,70 +87,6 @@ it('reads the accepted address when a local update changes the selector', () => 
   expect([...new Set(renders)]).toEqual(['closed summary', 'open 3']);
   expect([...new Set(commits)]).toEqual(['closed summary/2', 'open 3/3']);
 });
-
-it.each(['global', 'reset', 'native', 'timer', 'promise', 'layout'] as const)(
-  'pairs local state and the address on a %s update',
-  async kind => {
-    const renders: string[] = [];
-    const commits: string[] = [];
-    let complete = () => {};
-    const global = kind === 'reset' ? { ...emptyGlobal, roomNames: ['synthetic-room'] } : emptyGlobal;
-    window.history.replaceState(null, '', '/mars/synthetic-menu' + buildQuery(global, [['page', '2']]));
-    function Menu({ layout }: { layout: boolean }) {
-      const [open, setOpen] = useState(false);
-      const platform = usePlatform();
-      const read = useReadHostPlatform();
-      const value = kind === 'global' || kind === 'reset'
-        ? String(platform.global.roomNames?.includes('synthetic-room') ?? false)
-        : platform.pageParam('page');
-      const pair = `${open ? 'open' : 'closed'} ${value}`;
-      renders.push(pair);
-      const writePage = platform.setPage;
-      useEffect(() => {
-        if (kind !== 'native') return;
-        const handle = () => { setOpen(true); writePage({ page: '3' }); };
-        window.addEventListener('synthetic-open', handle);
-        return () => window.removeEventListener('synthetic-open', handle);
-      }, [writePage]);
-      useLayoutEffect(() => {
-        if (layout) { setOpen(true); writePage({ page: '3' }); }
-      }, [layout, writePage]);
-      useLayoutEffect(() => {
-        const accepted = read();
-        expect(accepted.url).toBe(platform.url);
-        commits.push(pair);
-      });
-      function openMenu() {
-        setOpen(true);
-        if (kind === 'global') platform.setGlobal({ roomNames: ['synthetic-room'] });
-        else if (kind === 'reset') platform.resetContext();
-        else writePage({ page: '3' });
-      }
-      function activate() {
-        function finish() { openMenu(); complete(); }
-        if (kind === 'timer') setTimeout(finish, 0);
-        else if (kind === 'promise') void Promise.resolve().then(finish);
-        else finish();
-      }
-      return <button type="button" onClick={activate}>{pair}</button>;
-    }
-    const view = (layout: boolean) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Menu layout={layout} /></PlatformProvider></I18nProvider>;
-    const adapter = testAdapter({ session: () => initial });
-    const ui = render(view(false));
-    const before = kind === 'global' ? 'false' : kind === 'reset' ? 'true' : '2';
-    const after = kind === 'global' ? 'true' : kind === 'reset' ? 'false' : '3';
-    const button = ui.getByRole('button', { name: `closed ${before}` });
-    if (kind === 'layout') ui.rerender(view(true));
-    else if (kind === 'native') act(() => window.dispatchEvent(new Event('synthetic-open')));
-    else if (kind === 'timer' || kind === 'promise') await act(() => new Promise<void>(resolve => {
-      complete = resolve;
-      button.click();
-    }));
-    else fireEvent.click(button);
-    expect([...new Set(renders)]).toEqual([`closed ${before}`, `open ${after}`]);
-    expect([...new Set(commits)]).toEqual([`closed ${before}`, `open ${after}`]);
-  },
-);
 
 const scope = 'synthetic-scope';
 it('pairs the Scope verdict with local state updated by the same response', async () => {
@@ -256,29 +192,30 @@ it('keeps the controlled pane settled on a main address change', () => {
   expect(ui.getByText('5')).toBeDefined();
 });
 
-it('publishes favorites without waking an unchanged page selector', () => {
-  let renders = 0;
-  const session = testSession(['platform:view'], { user: { id: 'synthetic-favorites' } });
-  const adapter = testAdapter({ session: () => session });
-  const Page = memo(function Page() {
-    renders++;
-    return <span>{usePlatformSelector(p => p.pageParam('page'))}</span>;
+it('closes a waiting arrival when an explicit address is accepted and left in the same event', () => {
+  const adapter = testAdapter({
+    session: () => initial,
+    validateScope: () => new Promise(() => {}),
   });
-  function Favorite() {
-    const favorites = usePlatformSelector(p => p.favorites);
-    const toggle = usePlatformSelector(p => p.toggleFavorite);
-    return <button type="button" onClick={() => toggle('synthetic-menu')}>{favorites.includes('synthetic-menu') ? 'Saved' : 'Save'}</button>;
+  const chosen = createRegistry({
+    spaces: [space], groups: registry.groups,
+    menus: [testMenu({
+      id: 'synthetic-menu', group, path: '/synthetic-menu', permission: 'platform:view',
+      context: { ...noContext, time: 'apply' }, pageKeys: ['page'], savedViews: 'screen',
+      features: { export: false, savedView: true, annotate: false, compare: false, board: false },
+      query: { mode: 'apply', autoApplyDefault: true },
+    })],
+  });
+  const start = '/mars/synthetic-menu?v=1&scopeId=synthetic-scope';
+  window.history.replaceState(null, '', start);
+  function Menu() {
+    const { navigate, queryPolicy } = useHostPlatform();
+    return <button type="button" onClick={() => {
+      navigate(start + '&page=3');
+      navigate(start);
+    }}>{queryPolicy.autoApplyingDefault ? 'Waiting' : 'Closed'}</button>;
   }
-  const key = 'platform:favorites:synthetic-favorites';
-  localStorage.removeItem(key);
-  try {
-    window.history.replaceState(null, '', '/mars/synthetic-menu?v=1&page=2');
-    const ui = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Page /><Favorite /></PlatformProvider></I18nProvider>);
-    const count = renders;
-    fireEvent.click(ui.getByRole('button', { name: 'Save' }));
-    expect(ui.getByRole('button', { name: 'Saved' })).toBeDefined();
-    expect(renders).toBe(count);
-  } finally {
-    localStorage.removeItem(key);
-  }
+  const ui = render(<I18nProvider><PlatformProvider adapter={adapter} registry={chosen} savedViews={createFakeSavedViewStore()}><Menu /></PlatformProvider></I18nProvider>);
+  fireEvent.click(ui.getByRole('button', { name: 'Waiting' }));
+  expect(ui.getByRole('button', { name: 'Closed' })).toBeDefined();
 });

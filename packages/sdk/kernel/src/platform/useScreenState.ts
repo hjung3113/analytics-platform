@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
@@ -17,20 +17,22 @@ import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
-import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, menuPermissions, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
+import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
 import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
-import { type AppValue, type CommitOptions, type PageWriteOptions, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
+import { type AppValue, type CommitOptions, type PageWriteOptions, type MainBound, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
 import { useUsageTracking } from './useUsageTracking';
 import { nextDerivation, type Derivation } from '../stable-derivation';
+import { mergePlatform } from './mergePlatform';
+import { useScreenSubscription, type ChartInput } from './subscriptions';
 import { knownShortAddressGlobal } from './equipment-selection-notice';
 
 function samePairs(a: readonly Pair[], b: readonly Pair[]) {
   return a.length === b.length && a.every(([key, value], index) => key === b[index]?.[0] && value === b[index]?.[1]);
 }
 
+const EMPTY_PAIRS: Pair[] = [];
 const noSelectionChannels = { panels: [] };
-const noChartChannels = () => undefined;
 let lastScopeValidationId = 0;
 
 // Hidden pairs are parsed with the public query, then split again by the main screen's commit (ADR-0105).
@@ -76,39 +78,63 @@ function registered(link: SelectionLinkResolution, menuId: string): RegisteredLi
   throw new RegistryError(`Unknown menu ${menuId}`);
 }
 
-/** Runtime inputs shared by address acceptance and the screen's React lifecycle. */
-export function useScreenRuntime(app: AppValue, mode: ScreenSource['mode']) {
+type ScopeCheck = { adapter: HostPlatform['adapter']; generation: HostPlatform['scopeGeneration']; validationId: number; retry: number; scope: ScopeState };
+type BasisNotice = { revision: number; url: string; paneId: string | null; notice: NonNullable<ScreenState['rejectedBasis']> };
+
+type ScreenReducerState = {
+  scopeCheck: ScopeCheck | null;
+  scopeRetry: number;
+  basisNotice: BasisNotice | null;
+  traversal: number;
+  lastTraversal: symbol | undefined;
+  arrived: ArrivalState | null;
+  settling: EntryKey | null;
+};
+const initialState: ScreenReducerState = {
+  scopeCheck: null, scopeRetry: 0, basisNotice: null, traversal: 0, lastTraversal: undefined, arrived: null, settling: null,
+};
+export type ScreenEvent = { kind: 'scope'; check: ScopeCheck | null }
+  | { kind: 'retryScope' }
+  | { kind: 'basisNotice'; notice: BasisNotice };
+
+export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
   const i18n = useI18n();
-  const [scopeCheck, setScopeCheck] = useState<{ adapter: HostPlatform['adapter']; generation: HostPlatform['scopeGeneration']; validationId: number; retry: number; scope: ScopeState } | null>(null);
-  const [scopeRetry, setScopeRetry] = useState(0);
-  const retryScope = useCallback(() => setScopeRetry(n => n + 1), []);
-  const [basisNotice, setBasisNotice] = useState<{ revision: number; url: string; paneId: string | null; notice: NonNullable<ScreenState['rejectedBasis']> } | null>(null);
-  const [traversal, setTraversal] = useState(0);
-  const traversalCount = useRef(0);
-  const { guard } = app.internal;
-  useEffect(() => mode === 'main' ? guard.onTraversal(() => {
-    traversalCount.current++;
-    setTraversal(traversalCount.current);
-  }) : undefined, [guard, mode]);
   const [entry] = useState(() => createEntryRunner(app.internal.currentRevision));
-  const [draftStore] = useState(createDraftStore);
+  const [localDraft] = useState(createDraftStore);
   const active = useRef(true);
-  const committed = useRef<{ cells: Derivation; arrivalState: ArrivalState } | null>(null);
-  return { i18n, scopeCheck, setScopeCheck, scopeRetry, retryScope, basisNotice, setBasisNotice,
-    traversal, traversalCount, entry, draftStore, active, committed };
+  const draftStore = paneDraft ?? localDraft;
+  return useMemo(() => ({
+    i18n, entry, draftStore, active,
+    inputs: [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }] as const,
+  }), [i18n, entry, draftStore, active]);
 }
 
 type ScreenRuntime = ReturnType<typeof useScreenRuntime>;
+type RuntimeInputs = [ReturnType<ScreenRuntime['draftStore']['get']>,
+  ReturnType<ScreenRuntime['draftStore']['history']['get']>, ReturnType<ScreenRuntime['entry']['settled']>];
 
-/** Derive the immutable screen state from a single accepted address. */
-export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: ScreenRuntime, previous?: Derivation) {
-  const memo = nextDerivation(previous);
+export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: ScreenRuntime,
+  [draftInput, historyInput, settledKey]: readonly [...RuntimeInputs],
+  previous: { cells: Derivation; reducer: ScreenReducerState } | undefined,
+  event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, traversed?: symbol,
+) {
+  let reducer = previous?.reducer ?? initialState;
+  switch (event?.kind) {
+    case 'scope': reducer = { ...reducer, scopeCheck: event.check }; break;
+    case 'retryScope': reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 }; break;
+    case 'basisNotice': reducer = { ...reducer, basisNotice: event.notice }; break;
+    case undefined: break;
+  }
+  if (traversed !== undefined && traversed !== reducer.lastTraversal) {
+    reducer = { ...reducer, lastTraversal: traversed, traversal: reducer.traversal + 1 };
+  }
+  const memo = nextDerivation(previous?.cells);
   const { derive, retain } = memo;
   const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration, addressStateMode } = app.pub;
   const { usageNav } = app.internal;
   const { matchRoute, menuById, safeReturnTo } = registry;
   const { url: visibleUrl, hidden, readAddress, navigation: pageNavigation, commit, go, mode, paneId, origin, mintCarry } = source;
-  const url = derive('url', [visibleUrl, hidden], () => fullAddress({ url: visibleUrl, hidden }));
+  const url = fullAddress({ url: visibleUrl, hidden });
   const paneLabel = source.paneLabel ?? null;
   const { t, lang } = runtime.i18n;
   const userId = user.id;
@@ -119,7 +145,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const current = readAddress();
     return current && pathOf(current.url) === pathname ? current : null;
   });
-  const appliedUrl = derive('appliedUrl', [url], () => stripDetailExpansion(url));
+  const appliedUrl = stripDetailExpansion(url);
   const search = appliedUrl.includes('?') ? appliedUrl.slice(appliedUrl.indexOf('?')) : '';
   const outsideDeployment = url === '';
 
@@ -177,7 +203,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const channels = analysisSelectionAvailability.graph()?.chartChannels;
     return channels?.size ? channels : undefined;
   });
-  const chartChannels = readChartChannels();
+  const chartChannels = chart.owner === analysisSelectionAvailability ? chart.channels : readChartChannels();
   const chartKeys = derive('chartKeys', [routeMenu, chartChannels], () => routeMenu && chartChannels ? {
     all: [...routeMenu.pageKeys, ...chartChannels.keys()],
     // Runtime instance keys are user-made: parse all of them as repeated so a duplicate range key is rejected by parseAnalysisSelection rather than triggering a ContractError unmount loop.
@@ -190,8 +216,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const routeContractError = derive('routeContractError', [contractError, routeMenu, global.metricId, global.metricVersion],
     () => contractError ?? incompleteMetricPair(routeMenu, global.metricId, global.metricVersion));
   const metricInit = retain('metricInit', classifyMetricInit(adapter.publishedMetrics(), route?.menu.initializesMetric === true, global.metricId, global.metricVersion), sameMetricInit);
-  const rawPage = derive('rawPage', [parsed], () => parsed?.page ?? []);
-  const extras = derive('extras', [parsed], () => parsed?.extras ?? []);
+  const rawPage = parsed?.page ?? EMPTY_PAIRS;
+  const extras = parsed?.extras ?? EMPTY_PAIRS;
   const drill = routeMenu?.drill;
   const drillProblem = derive('drillProblem', [drill, rawPage, global, can], () => firstDrillProblem(drill, rawPage, global, can));
   const badDrillFormat = drillProblem?.kind === 'format';
@@ -203,8 +229,10 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const removed = new Set([...drill.levels.slice(rejectedLevel).flatMap(drillLevelKeys), ...drill.resetKeys ?? []]);
     return rawPage.filter(([key]) => !removed.has(key));
   }), samePairs);
-  const { basisNotice, setBasisNotice } = runtime;
+  const { basisNotice } = reducer;
   const settledNotice = basisNotice?.url === url && basisNotice.revision === revision && basisNotice.paneId === paneId ? basisNotice.notice : null;
+  if (basisNotice && !settledNotice && rejectedLevelKey === undefined) reducer = { ...reducer, basisNotice: null };
+  const setBasisNotice = derive('setBasisNotice', [dispatch], () => (notice: BasisNotice) => dispatch({ kind: 'basisNotice', notice }));
   const rejectedBasis = derive('rejectedBasis', [rejectedLevelKey, settledNotice], () => rejectedLevelKey === undefined ? settledNotice : { levelKey: rejectedLevelKey });
   const readWriteBase = derive('readWriteBase', [readSameScreen, appliedUrl, parsed, parseScreenQuery, rejectedLevel, chartKeys, scopeId], () => () => {
     const current = readSameScreen();
@@ -359,16 +387,17 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const resolveEntryLink = derive('resolveEntryLink', [resolveWith], () => (menuId: string, options: LinkOptions = {}): RegisteredLink => registered(resolveWith(menuId, options, 'none'), menuId));
   const linkTo = derive('linkTo', [resolveWith], () => (menuId: string, options: LinkOptions = {}): string => registered(resolveWith(menuId, options, 'page'), menuId).href);
 
-  const currentSpace = derive('currentSpace', [registry, route], () => (route ? registry.spaceOf(route.menu) : null));
+  const currentSpace = route ? registry.spaceOf(route.menu) : null;
   const ownSidebarSpace = source.sidebarSpace;
-  const sidebarSpace = derive('sidebarSpace', [ownSidebarSpace, currentSpace, accessibleSpaces, registry], (): SpaceDef | null => {
+  const sidebarSpace = ((): SpaceDef | null => {
     if (ownSidebarSpace !== undefined) return ownSidebarSpace;
     if (registry.spaces.length === 0) throw new Error('registry declares no spaces');
     if (currentSpace !== null && accessibleSpaces.some(s => s.id === currentSpace.id)) return currentSpace;
     return accessibleSpaces[0] ?? null;
-  });
+  })();
 
-  const { scopeCheck, scopeRetry, retryScope } = runtime;
+  const { scopeCheck, scopeRetry, traversal } = reducer;
+  const retryScope = derive('retryScope', [dispatch], () => () => dispatch({ kind: 'retryScope' }));
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session
     && scopeCheck.scope.scopeId === global.scopeId && scopeCheck.retry === scopeRetry ? scopeCheck : null;
@@ -390,7 +419,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     if (!explicitSavedViewEntry) candidate = 'bare';
     else if (query?.mode === 'apply' && query.applyPeriodOnLegacyEntry === true) candidate = 'legacy';
   }
-  const { entry, traversal } = runtime;
+  const { entry } = runtime;
   const arrival = derive('arrival', [autoApplyRoute, appliedUrl, session], () => ({ autoApplyRoute, appliedUrl, session }));
   const savedViewStore = app.pub.savedViewStore;
   const key = derive<EntryKey>('key', [pathname, autoApplyRoute, paneId, appliedUrl, session, revision, scopeView, savedViewStore], () => ({ path: pathname, route: autoApplyRoute, pane: paneId, address: appliedUrl, session, revision, scope: scopeView, store: savedViewStore }));
@@ -401,15 +430,21 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   else if (scopeReady && scopeView.status !== 'validating') verdict = 'ready';
   const savedViews = routeMenu?.features.savedView === true && savedViewStore !== undefined && !source.myMenuArrival ? 'requested' : 'bypassed';
   const pathStatus = route?.viaAlias ? 'alias' : 'canonical';
-  const settledKey = entry.settled();
   const input: ArrivalInput = {
     route: autoApplyRoute, pane: paneId, arrival, candidate, mode, admission, scope: verdict,
     savedViews, pathStatus, traversal, settled: settledKey === key,
   };
-  const arrived = runtime.committed.current?.arrivalState ?? {
+  const priorArrival = reducer.arrived;
+  const arrived = priorArrival && reducer.settling !== null && reducer.settling === committedEntry
+    ? { ...priorArrival, waited: false } : priorArrival ?? {
     route: autoApplyRoute, pane: paneId, kind: candidate, waited: false, traversal, failed: null,
   };
   const { state: arrivalState, stage } = classifyArrival(arrived, input);
+
+  // A legacy edit accepted while the bare entry is settling may still apply its
+  // period. The window ends when readers commit the settled entry or the address moves.
+  const settling = stage === 'settled' && arrived.waited ? key : null;
+  reducer = { ...reducer, settling, arrived: settling ? { ...arrivalState, waited: true } : arrivalState };
 
   const waitingForSavedView = stage === 'held' || stage === 'deciding';
   const defaultPeriod = defaultQueryPeriod(route?.menu ?? null, defaultRangeTo);
@@ -423,7 +458,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const hiddenKeys = hiddenKeysOf(routeMenu, { mode, addressStateMode });
   const draft = deriveScreenDraft(memo, { hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
-    commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.draftStore, runtime.active);
+    commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.draftStore, runtime.active, draftInput, historyInput);
   const { queryDraft, queryHistory } = draft;
   const materializeDefault = derive('materializeDefault', [commitState], () => (href: string) => commitState(href, 'replace', { kind: 'materialize' }));
 
@@ -502,25 +537,22 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
   }));
-  return { cells: memo.cells, arrivalState, settledKey, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
-    reconciliation: { source, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
+  return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
+    reconciliation: { setBasisNotice, source, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
       url, search, rejectedLevelKey, rejectedBasis, settledNotice, canAutoApply, write } };
 }
 
-export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: ReturnType<typeof deriveScreenState>) {
+export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: ReturnType<typeof deriveScreenState>, dispatch: (event: ScreenEvent) => void) {
   const { screen, reconciliation, draft, materializeDefault } = state;
-  const { source, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
-    url, search, rejectedLevelKey, rejectedBasis, settledNotice, canAutoApply, write } = reconciliation;
+  const { setBasisNotice, source, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
+    url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } = reconciliation;
   const { analysisSelectionAvailability, appliedUrl, pathname, global, route, contractError: routeContractError, page, metricInit, platformScreen } = screen;
   const { mode, paneId, myMenuVisit, commit, navigation: pageNavigation } = source;
-  const { registry, adapter, session, user, can, isCurrentGeneration, defaultRangeTo, revision } = app.pub;
-  const { enters, usageSessionId, userIdRef, usageNav } = app.internal;
-  const { scopeRetry, setScopeCheck, basisNotice, setBasisNotice, entry, active, committed } = runtime;
+  const { registry, adapter, session, user, canOpen, isCurrentGeneration, defaultRangeTo, revision } = app.pub;
+  const { usageSessionId, userIdRef, usageNav } = app.internal;
+  const { scopeRetry } = state.reducer;
+  const { active } = runtime;
   const userId = user.id;
-  useInsertionEffect(() => { committed.current = state; }, [committed, state]);
-  useSyncExternalStore(analysisSelectionAvailability.subscribe, readChartChannels, noChartChannels);
-  useSyncExternalStore(entry.subscribe, entry.settled);
-  if (basisNotice && !settledNotice && rejectedLevelKey === undefined) setBasisNotice(null);
   // The screen validates its own requested Scope. Capture the board copy generation at request start
   // without making a same-session adapter notice restart the screen's check.
   const copyGeneration = useRef(isCurrentGeneration);
@@ -530,12 +562,12 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
   useLayoutEffect(() => { rememberScope.current = onScopeValid; }, [onScopeValid]);
   useEffect(() => {
     const scopeId = global.scopeId;
-    if (scopeId === null) { setScopeCheck(null); return; }
+    if (scopeId === null) { dispatch({ kind: 'scope', check: null }); return; }
     const controller = new AbortController();
     const generation = copyGeneration.current;
     const validationId = ++lastScopeValidationId;
     const setVerdict = (status: ScopeState['status'], grantedRooms: string[] = []) => {
-      setScopeCheck({ adapter, generation, validationId, retry: scopeRetry, scope: { scopeId, status, validatedFor: session, grantedRooms } });
+      dispatch({ kind: 'scope', check: { adapter, generation, validationId, retry: scopeRetry, scope: { scopeId, status, validatedFor: session, grantedRooms } } });
     };
     setVerdict('validating');
     adapter.validateScope(scopeId, controller.signal).then(result => {
@@ -549,7 +581,7 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
       setVerdict('error');
     });
     return () => controller.abort();
-  }, [global.scopeId, session, adapter, scopeRetry, setScopeCheck]);
+  }, [global.scopeId, session, adapter, scopeRetry, dispatch]);
 
   const previousCharts = useRef({ chartChannels, analysisSelectionAvailability, appliedUrl });
   useLayoutEffect(() => {
@@ -599,17 +631,27 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
     // A platform screen owns its arrival; an alias keeps the same request until its canonical screen mounts (ADR-0093).
     if (platformScreen !== null || route?.viaAlias) return;
     // A mounted blocked main screen subscribes for page arrival too; a dialog may still be holding its focus gate (#1893).
-    if (!route || routeContractError || !menuPermissions(route.menu).every(can) || !enters(route.menu)) pageNavigation.cancel(mode === 'main');
+    if (!route || routeContractError || !canOpen(route.menu.id)) pageNavigation.cancel(mode === 'main');
     else if (metricInit.phase === 'blocked') pageNavigation.cancel();
-  }, [route, routeContractError, can, enters, metricInit.phase, pageNavigation, platformScreen, mode]);
+  }, [route, routeContractError, canOpen, metricInit.phase, pageNavigation, platformScreen, mode]);
 
-  useUsageTracking({ countsUsage: source.countsUsage !== false, route, routeContractError, pathname, userId, can, enters,
+  useUsageTracking({ countsUsage: source.countsUsage !== false, route, routeContractError, pathname, userId, canOpen,
     registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit });
 }
 
-export function useScreenState(app: AppValue, source: ScreenSource) {
-  const runtime = useScreenRuntime(app, source.mode);
-  const state = deriveScreenState(app, source, runtime, runtime.committed.current?.cells);
-  useScreenEffects(app, runtime, state);
-  return state;
+export function useControlledScreen(app: AppValue, source: ScreenSource, main: MainBound, receiving?: ScreenState | null, onCommit?: () => void) {
+  const runtime = useScreenRuntime(app, source.draftStore);
+  const definition = useMemo(() => ({
+    inputs: runtime.inputs,
+    chart: (publication: { state: ReturnType<typeof deriveScreenState> }) => publication.state.screen.analysisSelectionAvailability,
+    derive(values: readonly [...RuntimeInputs], previous: { state: ReturnType<typeof deriveScreenState>; screen: ScreenState; snapshot: ReturnType<typeof mergePlatform> } | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput) {
+      const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart);
+      const screen = receiving ?? state.screen;
+      return { snapshot: mergePlatform(app.pub, main, screen), screen, state, dispatch, onCommit, settledEntry: state.reducer.settling ?? undefined };
+    },
+  }), [app, source, main, receiving, onCommit, runtime]);
+  const subscription = useScreenSubscription(definition);
+  const { state, dispatch } = useSyncExternalStore(subscription.store.subscribe, subscription.readDerived, subscription.readDerived);
+  useScreenEffects(app, runtime, state, dispatch);
+  return { subscription, screen: state.screen };
 }

@@ -216,11 +216,6 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const can = useCallback((p: Permission | ModuleScopedId) => user.permissions.includes(p), [user]);
   // Space entry gate (06 §9.1): a space without permission is open to every signed-in user.
   const canEnter = useCallback((space: SpaceDef) => !space.permission || can(space.permission), [can]);
-  // A global utility menu skips space entry; a space menu still has to pass it.
-  const enters = useCallback((menu: MenuEntry) => {
-    const space = registry.spaceOf(menu);
-    return space === null || canEnter(space);
-  }, [registry, canEnter]);
   // An unregistered id is not openable (06 §22, ADR-0158): `false`, never a throw.
   const canOpen = useCallback((menuId: string) => {
     if (!registry.has(menuId)) return false;
@@ -548,9 +543,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
       session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { downloadAhead, favorites, sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { downloadAhead, favorites, sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>

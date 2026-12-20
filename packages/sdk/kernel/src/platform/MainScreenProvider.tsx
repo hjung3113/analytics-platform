@@ -1,28 +1,28 @@
 import { mergePlatform } from './mergePlatform';
-import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication } from './subscriptions';
-import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication, type ChartInput } from './subscriptions';
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useSyncExternalStore, type ReactNode } from 'react';
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
-import { addressStateId, isAddressStateHref, menuPermissions, isShareSnapshotHref, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
+import { addressStateId, isAddressStateHref, isShareSnapshotHref, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
 import { type AppValue, type MainBound, type ScreenSource } from './contexts';
-import { deriveScreenState, useScreenEffects, useScreenRuntime } from './useScreenState';
+import { deriveScreenState, useScreenEffects, useScreenRuntime, type ScreenEvent } from './useScreenState';
 import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
+import type { EntryKey } from '../saved-view/entry-decision';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
-import { shallowEqual } from '../stable';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
-  const { location, registry, can, canOpen, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
-  const { enters, mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine } = app.internal;
+  const { location, registry, canOpen, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
+  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine } = app.internal;
   const { matchRoute } = registry;
   const { gen } = queryEngine;
   const userId = user.id;
@@ -42,8 +42,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const resolved = pendingAddressFor(href) === null ? from : undefined;
     return { departureMenuId: resolved?.route.menu.id ?? null, departureScopeId: resolved?.scopeId ?? null, owner: traversalOwner };
   }, [pendingAddressFor, traversalOwner]);
-  const [mainAddress, { arrival }] = useMainAddress({ location, initialUrl, addressState, addressPolicy, arrive });
-  const { url } = arrival;
+  const [mainAddress, addressInput] = useMainAddress({ location, initialUrl, addressState, addressPolicy, arrive });
   const readAddress = useCallback(
     () => addressState && !addressState.isCurrent(addressPolicy) ? null : mainAddress.get().arrival,
     [addressState, addressPolicy, mainAddress],
@@ -56,15 +55,11 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const route = matchRoute(path);
     return route?.menu.id === menuId && !route.viaAlias;
   }, [matchRoute, readAddress]);
-  const { pick, visit: myMenuVisit, read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
+  const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
   useInsertionEffect(() => {
     mainAddress.bind({ location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
   });
-
-  useEffect(() => {
-    if (arrival.rewrite) mainAddress.dispatch({ kind: 'rewrite-arrival', arrival });
-  }, [arrival, mainAddress]);
 
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
     readAddress() !== null && mainAddress.dispatch({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
@@ -73,42 +68,30 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     keepFragment: options?.keepFragment,
   }), [commit]);
 
-  const runtime = useScreenRuntime(app, 'main');
-  const inputs = useMemo(() => ({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick, myMenuVisit }),
-    [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick, myMenuVisit]);
-  const latest = useRef<MainScreenState | null>(null);
-  const rendered = deriveMainScreen(inputs, arrival, pick, runtime, latest.current);
-  const { screen } = rendered.state;
-  const { pathname, route, contractError } = screen;
-  const source = useScreenSubscription(rendered.publication);
-
-  useInsertionEffect(() => {
-    latest.current = rendered;
-    function publish() {
-      const next = deriveMainScreen(inputs, mainAddress.get().arrival, readPick(), {
-        ...runtime, traversal: runtime.traversalCount.current,
-      }, latest.current);
-      latest.current = next;
-      source.publish(next.publication);
-    }
-    const releaseAddress = mainAddress.subscribe(publish);
-    const releaseGuard = guard.subscribe(publish);
-    const releasePick = subscribePick(publish);
-    const releaseDraft = rendered.state.draft.store.subscribe(publish);
-    const releaseHistory = rendered.state.draft.store.history.subscribe(publish);
-    const releaseEntry = runtime.entry.subscribe(publish);
-    // Chart graphs are replaced by descendant layout effects. The screen's graph
-    // subscription reads the settled replacement instead of publishing its cleanup.
-    return () => {
-      releaseAddress();
-      releaseGuard();
-      releasePick();
-      releaseDraft();
-      releaseHistory();
-      releaseEntry();
-    };
+  const runtime = useScreenRuntime(app);
+  const definition = useMemo(() => ({
+    inputs: [addressInput, { get: guard.getSnapshot, subscribe: guard.subscribe },
+      { get: readPick, subscribe: subscribePick }, ...runtime.inputs] as const,
+    derive: (values: MainValues, previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput) =>
+      deriveMainScreen({ app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick },
+        values, runtime, previous, event, dispatch, committedEntry, chart),
+  }), [app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick,
+    addressInput, guard, readPick, subscribePick, runtime]);
+  const source = useScreenSubscription(definition);
+  const rendered = useSyncExternalStore(source.store.subscribe, source.readDerived, source.readDerived);
+  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  useLayoutEffect(() => {
+    // A child's first layout write can be accepted before React installs the store subscription.
+    if (source.readDerived() !== rendered) refresh();
   });
-  useScreenEffects(app, runtime, rendered.state);
+  const { screen } = rendered.state;
+  const { arrival } = rendered;
+  const { url } = arrival;
+  const { pathname, route, contractError } = screen;
+  useScreenEffects(app, runtime, rendered.state, rendered.dispatch);
+  useEffect(() => {
+    if (arrival.rewrite) mainAddress.dispatch({ kind: 'rewrite-arrival', arrival });
+  }, [arrival, mainAddress]);
   useEffect(() => {
     if (!addressState || !route || route.viaAlias || contractError || mainAddress.get().arrival !== arrival) return;
     const legacy = addressState.legacyHref(url);
@@ -133,16 +116,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
 
   // Recent visits (the main screen's own history; a pane never writes them).
   useEffect(() => {
-    if (!route || route.viaAlias || contractError || !menuPermissions(route.menu).every(can)) return;
-    if (!enters(route.menu)) return;
+    if (!route || route.viaAlias || contractError || !canOpen(route.menu.id)) return;
     // A registered menu with no screen yet is a place to look at, not one to come back to: no 이어서, no recent visit (#1944).
     if (!isImplementedMenu(route.menu)) return;
     const space = registry.spaceOf(route.menu);
     if (space !== null) writeSpaceLast(userId, space.id, url, spaceIdMigrations);
     recordVisit(route.menu.id, url);
-  }, [url, route, contractError, userId, can, enters, registry, recordVisit, spaceIdMigrations]);
+  }, [url, route, contractError, userId, canOpen, registry, recordVisit, spaceIdMigrations]);
 
-  return <PlatformSubscriptionSource mode="main" source={source} snapshot={rendered.publication.snapshot}>
+  return <PlatformSubscriptionSource mode="main" source={source} snapshot={rendered.snapshot}>
     <MainScreenSavedViews>{children}</MainScreenSavedViews>
   </PlatformSubscriptionSource>;
 });
@@ -157,47 +139,36 @@ type MainInputs = {
   go: ScreenSource['go'];
   readAddress: ScreenSource['readAddress'];
   openPick: ReturnType<typeof useMyMenuPick>['open'];
-  myMenuVisit: number;
 };
-type Arrival = ReturnType<typeof useMainAddress>[1]['arrival'];
+type Address = ReturnType<ReturnType<typeof useMainAddress>[1]['get']>;
 type Runtime = ReturnType<typeof useScreenRuntime>;
-type MainScreenState = {
+type MainValues = readonly [Address, ReturnType<AppValue['internal']['guard']['getSnapshot']>,
+  readonly [MyMenuPick | undefined, number], ...Parameters<typeof deriveScreenState>[3]];
+type MainScreenState = ScreenPublication & {
   cells: Derivation;
-  inputs: MainInputs;
-  arrival: Arrival;
-  pick: MyMenuPick | undefined;
-  runtime: Runtime;
-  leave: ReturnType<AppValue['internal']['guard']['getSnapshot']>;
+  arrival: Address['arrival'];
   state: ReturnType<typeof deriveScreenState>;
-  publication: ScreenPublication;
+  dispatch: (event: ScreenEvent) => void;
 };
 
-function deriveMainScreen(inputs: MainInputs, arrival: Arrival, pick: MyMenuPick | undefined, runtime: Runtime, previous: MainScreenState | null): MainScreenState {
-  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick, myMenuVisit } = inputs;
-  const leave = app.internal.guard.getSnapshot();
-  // The render consumes the result the writer already published. React-owned inputs or an
-  // external update before its subscription was attached require a derivation of their own.
-  if (previous?.inputs === inputs && previous.arrival === arrival && previous.pick === pick
-    && previous.leave === leave && shallowEqual(previous.runtime, runtime)) {
-    const { draft, reconciliation, settledKey } = previous.state;
-    if (draft.store.get() === draft.snapshot && draft.store.history.get() === draft.historyState.snapshot
-      && reconciliation.readChartChannels() === reconciliation.chartChannels && runtime.entry.settled() === settledKey) return previous;
-  }
+function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [pick, myMenuVisit], ...values]: MainValues, runtime: Runtime,
+  previous: MainScreenState | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput): MainScreenState {
+  const { app, mainAddress, originProofs, traversalOwner, pendingAddressFor, commit, go, readAddress, openPick } = inputs;
   const { registry, location, isCurrentGeneration, canOpen, accessibleSpaces, menusInSpace, user, shareSnapshotStore: store } = app.pub;
   const { addressState, addressPolicy, spaceIdMigrations, queryEngine, guard, mainNavigation: pageNavigation, rememberScope } = app.internal;
   const { gen } = queryEngine;
   const { matchRoute } = registry;
   const { url, hidden } = arrival;
   const userId = user.id;
-  const { cells, derive } = nextDerivation(previous?.cells);
+  const { cells, derive, retain } = nextDerivation(previous?.cells);
   const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const mintCarry = derive<NonNullable<ScreenSource['mintCarry']>>('mintCarry', [originProofs, arrival], () => (href, carried, scopeId) =>
     originProofs.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried));
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
-  const pendingAddress = derive('pendingAddress', [pendingAddressFor, url], () => pendingAddressFor(url));
+  const pendingAddress = retain('pendingAddress', pendingAddressFor(url), (a, b) => a?.id === b?.id && a?.path === b?.path);
   const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
-  const state = deriveScreenState(app, source, runtime, previous?.state.cells);
+  const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, traversed);
   const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = state;
   const { pathname, route, contractError, navigate, currentSpace } = screen;
   const shareArrival = derive('shareArrival', [screen.platformScreen, pendingAddress, addressState, addressPolicy, pathname, store, gen, isCurrentGeneration, arrival, location, matchRoute, canOpen, commit, mainAddress], () => {
@@ -294,6 +265,5 @@ function deriveMainScreen(inputs: MainInputs, arrival: Arrival, pick: MyMenuPick
   const savedViewEntry = derive('savedViewEntry', [entry, entryKey, materializeDefault], () => ({ entry, entryKey, materialize: materializeDefault }));
   const isCurrentArrival = derive('isCurrentArrival', [mainAddress, arrival, guard, leave], () => () => mainAddress.get().arrival === arrival && guard.getSnapshot() === leave);
   const main = derive('main', [traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry], () => ({ traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry }));
-  const publication = derive('publication', [snapshot, screen, main], () => ({ snapshot, screen, main }));
-  return { cells, inputs, arrival, pick, runtime, leave, state, publication };
+  return { cells, arrival, state, dispatch, snapshot, screen, main, settledEntry: state.reducer.settling ?? undefined };
 }

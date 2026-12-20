@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect } from 'react';
 import { buildQuery, compareHistoryText, compareQueryHistory, emptyGlobal, parseQuery, RETURN_TO_KEY, withoutReturnTo, type GlobalContext, type Pair, type QueryHistoryEntry, type QueryHistoryKey, type QueryHistoryStore, type Session } from '@ap/contracts';
 import { useHostPlatform } from '../platform/platform';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
@@ -69,9 +69,8 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
 }
 function base(entry: Pick<QueryHistoryEntry, 'id' | 'lastAppliedAt' | 'count'>) { return { id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
-export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void) {
+export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
-  const snapshot = history.get();
   const scopeKey = JSON.stringify(input.global.scopeId);
   const tag = derive<Tag>('query-history/tag', [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
   const checks = derive('query-history/checks', [tag], () => new Set<AbortController>());
@@ -204,7 +203,6 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
 }
 
 export function useScreenHistoryEffects({ history, checks, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
-  useSyncExternalStore(history.subscribe, history.get);
   useLayoutEffect(() => history.retain(), [history]);
   useLayoutEffect(() => () => { checks.forEach(controller => controller.abort()); checks.clear(); }, [checks]);
   useLayoutEffect(refresh);

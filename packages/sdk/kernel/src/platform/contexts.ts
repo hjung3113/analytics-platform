@@ -3,7 +3,6 @@ import type { createHierarchyRefresh } from './hierarchy-refresh';
 import type { PaletteSession } from '../context/paletteFocus';
 import type { PageFocus, createPageNavigation } from '../context/pageNavigation';
 import type { PortCache } from '../scope/selection-port-cache';
-import type { MenuEntry } from '../registry/registry';
 import type { DraftStore } from '../query/draft-state';
 import type { createQueryClient, QueryEngine } from '../query/query-engine';
 import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@ap/contracts';
@@ -46,7 +45,6 @@ export type AppInternal = {
   hierarchyRefresh: ReturnType<typeof createHierarchyRefresh>;
   screenSessionGeneration: string;
   currentRevision: () => number;
-  enters: (menu: MenuEntry) => boolean;
   usageSessionId: string;
   /** Saved View support the screens declare (`useSavedViewSupport`), read by the host hook `useSavedViews`. */
   savedViewChanges: ReturnType<typeof createSavedViewChanges>;

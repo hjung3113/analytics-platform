@@ -1,5 +1,4 @@
-import { mergePlatform } from './mergePlatform';
-import { ControlledScreenSubscriptions, useMainBound } from './subscriptions';
+import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
 import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
@@ -8,7 +7,7 @@ import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
 import { AppContext, type CommitOptions, type ScreenSource } from './contexts';
-import { useScreenState } from './useScreenState';
+import { useControlledScreen } from './useScreenState';
 
 /** One analysis-board pane's screen (ADR-0049). `query` is `buildQuery(global, page, extras)` of that pane, with its leading `?` (or empty). */
 export type PaneScreen = { menuId: string; params: Record<string, string>; query: string };
@@ -139,12 +138,14 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
-  const source: ScreenSource = { draftStore: stores?.draft, availability: stores?.availability, mode: 'pane', paneId, paneLabel, url, readAddress, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage };
-  const state = useScreenState(app, source);
+  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, availability: stores?.availability, mode: 'pane', paneId, paneLabel, url,
+    readAddress, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
+  [stores, paneId, paneLabel, url, readAddress, navigation, commit, go, main.sidebarSpace, countUsage]);
+  const { subscription, screen: rendered } = useControlledScreen(app, source, main, null, commitAddress);
   useLayoutEffect(() => {
-    reportRef.current = state.screen.reportError;
-    for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) state.screen.reportError(error);
+    reportRef.current = rendered.reportError;
+    for (let error = pendingRef.current.shift(); error !== undefined; error = pendingRef.current.shift()) rendered.reportError(error);
   });
-  const snapshot = useMemo(() => mergePlatform(app.pub, main, state.screen), [app.pub, main, state.screen]);
-  return <ControlledScreenSubscriptions mode="pane" snapshot={snapshot} screen={state.screen} onCommit={commitAddress}>{children}</ControlledScreenSubscriptions>;
+  return <PlatformSubscriptionSource mode="pane" source={subscription} snapshot={subscription.store.get().publication.snapshot}
+    repeatedKeys={rendered.route?.menu.repeatedPageKeys}>{children}</PlatformSubscriptionSource>;
 }

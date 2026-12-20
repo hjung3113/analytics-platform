@@ -1,6 +1,6 @@
 import { decodePageConditions, PageConditionError } from './page-conditions';
 import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
@@ -167,11 +167,10 @@ function dirtyFields(applied: Values, draft: Values): string[] {
   const valuesOf = (page: Pair[], key: string) => JSON.stringify(page.filter(([k, v]) => k === key && v !== '').map(([, v]) => v));
   return [...changed, ...keys.filter(key => valuesOf(applied.page, key) !== valuesOf(draft.page, key))];
 }
-export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDerivation>, rawInput: DraftInputs, local: DraftStore, active: { current: boolean }) {
+export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDerivation>, rawInput: DraftInputs, local: DraftStore, active: { current: boolean }, snapshot: ReturnType<DraftStore['get']>, historySnapshot: ReturnType<DraftStore['history']['get']>) {
   // The screen state rebuilds this object every render; one identity per distinct content keeps `queryDraft` and `queryHistory` stable (#824).
   const input = retain('draftInput', rawInput, shallowEqual);
   const store = input.store ?? local;
-  const snapshot = store.get();
   const mode = input.menu?.query?.mode ?? 'live';
   function reconcileAddress() {
     if (mode !== 'apply') return;
@@ -198,13 +197,12 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
     store.put({ ...previous, draft: next, pageBasis: next.global, lastRestoreRevision: previous.editRevision + 1, editRevision: previous.editRevision + 1, historyInitialized: true });
   });
   const normalizeFor = derive('draft-state/normalizeFor', [input], () => (values: Values) => normalize(input, values));
-  const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace);
+  const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace, historySnapshot);
   const queryDraft = derive('draft-state/queryDraft', [input, store, snapshot, active], (): QueryDraft => draftApi(input, store, reconcile(snapshot, input), active));
   return { store, snapshot, historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
 }
-export function useScreenDraftEffects({ store, historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
+export function useScreenDraftEffects({ historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, [active]);
-  useSyncExternalStore(store.subscribe, store.get);
   useLayoutEffect(reconcileAddress);
   useScreenHistoryEffects(historyState);
 }

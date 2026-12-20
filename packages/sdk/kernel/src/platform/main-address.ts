@@ -1,4 +1,4 @@
-import { useInsertionEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { useInsertionEffect, useMemo, useState } from 'react';
 import { scrollMain } from './main-scroll';
 import type { Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
@@ -23,7 +23,7 @@ export type Arrival = ReadArrival & {
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null };
+export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -100,7 +100,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       env.guard.dropRequest();
     }
     applyMemos(plan.memos, env.originProofs);
-    entry = plan.entry;
+    entry = plan.visit.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
     switch (plan.visit.kind) {
       case 'traversal':
         env.dropPick();
@@ -302,7 +302,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
 
   return {
     get,
-    getSnapshot: get,
     preparePolicyRead({ location, addressState, addressPolicy, arrive }: Omit<AddressOptions, 'initialUrl'>) {
       if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
       const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
@@ -359,15 +358,10 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const seg = idx === null ? null : readHistorySeg(state);
     return createMainAddress({ arrival: { ...arrive(raw), generation: Symbol() }, idx, seg }, { addressState, addressPolicy });
   });
-  const policyRead = store.preparePolicyRead({ location, addressState, addressPolicy, arrive });
-  const getSnapshot = policyRead?.getSnapshot ?? store.getSnapshot;
-  const snapshot = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
-  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
+    [store, location, addressState, addressPolicy, arrive]);
   // Adopt the policy's read before descendants can write in layout.
   useInsertionEffect(() => { policyRead?.adopt(); }, [policyRead]);
-  useLayoutEffect(() => {
-    // A child's first layout write can publish before React has subscribed to the store.
-    if (snapshot !== store.getSnapshot()) refresh();
-  });
-  return [store, snapshot] as const;
+  const input = useMemo(() => ({ get: policyRead?.getSnapshot ?? store.get, subscribe: store.subscribe }), [policyRead, store]);
+  return [store, input] as const;
 }

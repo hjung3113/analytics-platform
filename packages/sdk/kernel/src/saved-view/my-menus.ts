@@ -1,8 +1,7 @@
 import { useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
 import { incompleteMetricPair, parseQuery, type MenuView } from '@ap/contracts';
 import { AppContext, type UsageNavTrail } from '../platform/contexts';
-import { useMainScreenMetadata } from '../platform/subscriptions';
-import { useHostPlatform } from '../platform/hooks';
+import { useHostPlatformSelector, useMainScreenMetadata } from '../platform/subscriptions';
 import { compareEquipmentSelection } from '../platform/equipment-selection-notice';
 import { classifyMetricInit } from '../registry/metric-init';
 import { siteBoundDropped } from './restore';
@@ -53,25 +52,23 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
   /** Whether the latest accepted address is on this menu (no alias). Read after each accepted write or traversal. */
   isOnMenu: (menuId: string) => boolean;
 }) {
-  // `active` is read by writes and async callbacks before React renders; `stored` is what the screen renders with.
-  const active = useRef<MyMenuPick | undefined>(undefined);
-  const [stored, setStored] = useState<MyMenuPick | undefined>(undefined);
+  const active = useRef<readonly [MyMenuPick | undefined, number]>([undefined, 0]);
+  const withoutPick = useRef<readonly [undefined, number]>([undefined, 0]);
+  const setPick = useCallback((pick: MyMenuPick | undefined) => {
+    if (active.current[0] !== pick) active.current = pick ? [pick, active.current[1]] : withoutPick.current;
+  }, []);
   const [listeners] = useState(() => new Set<() => void>());
   const subscribe = useCallback((listener: () => void) => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, [listeners]);
-  const read = useCallback(() => active.current?.generation === isCurrentGeneration ? active.current : undefined, [isCurrentGeneration]);
-  // Counts accepted same-menu picks, so the screen records one usage entry per pick.
-  const [visit, setVisit] = useState(0);
+  const read = useCallback(() => active.current[0]?.generation === isCurrentGeneration ? active.current : withoutPick.current, [isCurrentGeneration]);
   // The same-menu pick whose focus callbacks may still move focus. Its focus ends at the first accepted address off its menu and never
   // comes back, even when a later write returns to that menu before a deferred dialog close runs (#3249). A newer pick replaces it.
   const focusOwner = useRef<MyMenuPick | undefined>(undefined);
   const retireFocus = useCallback(() => {
     if (focusOwner.current && !isOnMenu(focusOwner.current.menuId)) focusOwner.current = undefined;
   }, [isOnMenu]);
-  // A pick made before a sign-out or registry change never reaches the next generation's screen.
-  const pick = stored?.generation === isCurrentGeneration ? stored : undefined;
 
   /** The host's own step of a write: a pick whose session or permission ended is refused, and the write with it. */
   const admits = useCallback((request: MyMenuPick | undefined) => {
@@ -85,17 +82,15 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
    * (`keeps`: materialize, redirect or presentation-only replace, within the same Scope) keeps the live pick; any other write drops it.
    */
   const settle = useCallback((request: MyMenuPick | undefined, keeps: boolean) => {
-    if (request || !keeps) active.current = request;
+    if (request || !keeps) setPick(request);
     retireFocus();
-    setStored(active.current);
-  }, [retireFocus]);
+  }, [retireFocus, setPick]);
 
   /** Back/Forward ends any pick. */
   const drop = useCallback(() => {
-    active.current = undefined;
+    setPick(undefined);
     retireFocus();
-    setStored(undefined);
-  }, [retireFocus]);
+  }, [retireFocus, setPick]);
 
   /**
    * The sidebar's open action, for the route on screen and the screen's commit. A pick on the menu on screen applies there; a pick
@@ -111,29 +106,31 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
     });
     const request: MyMenuPick = createMyMenuPick({
       menuId, viewId, kind: sameMenu ? 'current' : 'arrival', generation: isCurrentGeneration,
-      isCurrent: () => active.current === request && isCurrentGeneration() && canOpen(menuId),
+      isCurrent: () => active.current[0] === request && isCurrentGeneration() && canOpen(menuId),
       ...(sameMenu ? {
         ...ownFocus(options),
         accept: () => {
           if (!isCurrentGeneration() || !canOpen(menuId)) return;
           usageNav.current.via = 'my-menus';
-          setVisit(current => current + 1);
+          const revision = active.current[1] + 1;
+          withoutPick.current = [undefined, revision];
+          active.current = active.current[0] ? [active.current[0], revision] : withoutPick.current;
+          for (const listener of listeners) listener();
         },
       } : { onOutcome: options?.onOutcome }),
     });
     if (sameMenu) {
-      active.current = request;
+      setPick(request);
       focusOwner.current = request;
-      setStored(request);
       for (const listener of listeners) listener();
       return;
     }
     const prior = usageNav.current.via;
     usageNav.current.via = 'my-menus';
     if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
-  }, [isCurrentGeneration, canOpen, usageNav, listeners]);
+  }, [isCurrentGeneration, canOpen, usageNav, listeners, setPick]);
 
-  return { pick, visit, read, subscribe, admits, settle, drop, open };
+  return { get pick() { return read()[0]; }, read, subscribe, admits, settle, drop, open };
 }
 
 export function createSavedViewChanges() {
@@ -155,7 +152,9 @@ const noSubscribe = () => () => {};
 /** Forecast what the ordinary sidebar activation can apply. The native href only opens the menu. */
 export function useMyMenuSelectionChange(view: MenuView, href: string) {
   const supports = useContext(AppContext)?.internal.savedViewSupports;
-  const { adapter, registry, canOpen, session, scope, global, defaultRangeTo, platformScreen, contractError } = useHostPlatform();
+  const { adapter, registry, canOpen, session, scope, selection, defaultRangeTo, platformScreen, contractError } = useHostPlatformSelector(
+    ({ adapter, registry, canOpen, session, scope, global, defaultRangeTo, platformScreen, contractError }) =>
+      ({ adapter, registry, canOpen, session, scope, selection: global.selection, defaultRangeTo, platformScreen, contractError }), 'shallow');
   const menu = registry.menuById(view.menuId);
   const support = useSyncExternalStore(supports?.subscribe ?? noSubscribe, () => resolveSavedViewSupport(menu, supports));
   if (!menu.features.savedView || !canOpen(view.menuId) || (view.context.relativePeriod && defaultRangeTo === null)) return null;
@@ -178,7 +177,7 @@ export function useMyMenuSelectionChange(view: MenuView, href: string) {
   } else if (menu.savedViews !== 'screen' || menu.context.selection !== 'apply') return null;
   // Screen-owned support may only register after arrival, and the pick always rechecks the listed view with the store.
   const restored = siteBoundDropped(view, arrival.scopeId).includes('selection') ? null : view.context.selection ?? null;
-  return compareEquipmentSelection(global.selection, restored);
+  return compareEquipmentSelection(selection, restored);
 }
 
 /** Host-only sidebar connection to committed navigation and saved-view writes. */

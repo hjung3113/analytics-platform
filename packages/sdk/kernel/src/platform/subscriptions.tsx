@@ -1,8 +1,9 @@
-import { createContext, use, useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, use, useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sameGlobal } from '@ap/contracts';
 import { sameItems, shallowEqual, useStable } from '../stable';
-import { AppContext, type AppInternal, type MainBound, type SavedViewTraversal, type ScreenState } from './contexts';
+import { AppContext, LentPanelPlatformContext, type AppInternal, type MainBound, type SavedViewTraversal, type ScreenState } from './contexts';
 import type { MyMenuPick, OpenMyMenu } from '../saved-view/my-menus';
+import type { EntryKey } from '../saved-view/entry-decision';
 import type { ScreenSavedViewEntry } from '../saved-view/useSavedViews';
 import type { ShareArrivalSource } from './useShareArrival';
 import type { HostPlatform, MenuPlatform } from './types';
@@ -19,10 +20,10 @@ type MainMetadata = {
   myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
 };
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
-export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; onCommit?: () => void };
+export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
 type CommittedScreen = { current: Snapshot | null };
-type Source = ReturnType<typeof createSource>;
+type Source = ScreenConnection;
 type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
 
 const MainStore = createContext<Source | null>(null);
@@ -70,52 +71,155 @@ function prepare(publication: ScreenPublication, favorites: string[], mainReads:
   };
 }
 
-function createSource(publication: ScreenPublication, favorites: AppInternal['favorites'], committed: CommittedScreen, active: { readonly current: { store: { get: () => Snapshot } } | null }, previous?: Snapshot) {
-  // Space destinations are shared by main and pane and resolve against the accepted main address.
-  const prior = previous?.publication.snapshot;
-  const current = publication.snapshot;
-  const sameAccess = prior?.canOpen === current.canOpen && prior.location === current.location;
-  const mainReads: MainReads | undefined = publication.main ? (sameAccess && previous?.mainReads) || {
-    spaceResume: id => readMain().spaceResume(id),
-    spaceEntry: id => readMain().spaceEntry(id),
-    recentHref: visit => readMain().recentHref(visit),
-  } : undefined;
-  let snapshot = prepare(publication, favorites.get(), mainReads, previous);
-  function readMain() {
-    const live = active.current?.store.get();
-    return live?.mainReads === mainReads && live ? live.publication.snapshot : snapshot.publication.snapshot;
-  }
+type ScreenInput = { get: () => unknown; subscribe: (listener: () => void) => () => void };
+type InputValues<I extends readonly ScreenInput[]> = { [K in keyof I]: ReturnType<I[K]['get']> };
+
+type Availability = ScreenState['analysisSelectionAvailability'];
+type ChartChannels = NonNullable<ReturnType<Availability['graph']>>['chartChannels'];
+export type ChartInput = { owner: Availability | undefined; channels: ChartChannels };
+type ScreenDefinition<I extends readonly ScreenInput[], P extends ScreenPublication, E> = {
+  inputs: I;
+  chart?: (publication: P) => Availability;
+  derive: (values: InputValues<I>, previous: P | undefined, event: E | undefined, dispatch: (event: E) => void, committedEntry: EntryKey | undefined, chart: ChartInput) => P;
+};
+
+type ScreenConnection = { store: { get: () => Snapshot; getPlatform: () => HostPlatform; subscribe: ScreenInput['subscribe'] }; committed: CommittedScreen };
+
+function createSource<I extends readonly ScreenInput[], P extends ScreenPublication, E>(
+  definition: ScreenDefinition<I, P, E>, favorites: AppInternal['favorites'], committed: CommittedScreen,
+  active: { readonly current: ScreenConnection | null }, dispatch: (event: E) => void, prior?: { derived: P; snapshot: Snapshot },
+) {
   const listeners = new Set<() => void>();
-  const store = {
-    get: () => snapshot,
+  let current = prior;
+  let chart: Availability | undefined;
+  let channels: ChartChannels;
+  let disconnectChart: (() => void) | undefined;
+  let connected = false;
+  let lastInputs: readonly unknown[] | undefined;
+  let lastScreenInputs: readonly unknown[] | undefined;
+  const pending: { values: InputValues<I>; favorites: string[]; event?: E; chart: ChartInput; channelsChanged: boolean }[] = [];
+  function readChannels() {
+    const current = chart?.graph()?.chartChannels;
+    return current?.size ? current : undefined;
+  }
+  const chartInput = {
+    get: readChannels,
     subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      chartListener = listener;
+      disconnectChart = chart?.subscribe(chartChanged);
+      return () => { chartListener = undefined; disconnectChart?.(); };
     },
   };
-  function publish(next: ScreenPublication) {
-    const list = favorites.get();
-    if (snapshot.publication === next && snapshot.platform.favorites === list) return;
-    snapshot = prepare(next, list, mainReads, snapshot);
+  let chartListener: (() => void) | undefined;
+  const sources = [...definition.inputs, favorites, chartInput];
+  function capture(event?: E) {
+    const values = sources.map(input => input.get());
+    if (event === undefined && lastInputs && sameItems(lastInputs, values)) return;
+    lastInputs = values;
+    const nextChannels = values.at(-1) as ChartChannels;
+    pending.push({
+      values: values.slice(0, -2) as InputValues<I>, favorites: values.at(-2) as string[], event,
+      chart: { owner: chart, channels: nextChannels }, channelsChanged: channels !== nextChannels,
+    });
+    channels = nextChannels;
+  }
+  function notify() {
     for (const listener of listeners) listener();
   }
-  return { store, committed, favorites, publish, refreshFavorites: () => publish(snapshot.publication) };
+  function invalidate() {
+    capture();
+    notify();
+  }
+  function chartChanged() {
+    const next = chartInput.get();
+    if (channels === next) return;
+    if (next !== undefined) {
+      chartListener?.();
+      return;
+    }
+    // Unregistering the old graph in layout can be followed by its replacement in the same commit.
+    queueMicrotask(() => {
+      if (channels !== chartInput.get()) chartListener?.();
+    });
+  }
+  function watch(next: typeof chart) {
+    if (chart === next) return;
+    disconnectChart?.();
+    chart = next;
+    channels = readChannels();
+    if (lastInputs) lastInputs = [...lastInputs.slice(0, -1), channels];
+    disconnectChart = chartListener ? chart?.subscribe(chartChanged) : undefined;
+  }
+  function read() {
+    if (!connected) capture();
+    for (const input of pending.splice(0)) {
+      const previous = current?.snapshot;
+      const derived = current && lastScreenInputs && sameItems(lastScreenInputs, input.values) && input.event === undefined && !input.channelsChanged
+        ? current.derived : definition.derive(input.values, current?.derived, input.event, dispatch, committed.current?.publication.settledEntry, input.chart);
+      lastScreenInputs = input.values;
+      const sameAccess = previous?.publication.snapshot.canOpen === derived.snapshot.canOpen
+        && previous.publication.snapshot.location === derived.snapshot.location;
+      const mainReads: MainReads | undefined = derived.main ? (sameAccess && previous?.mainReads) || {
+        spaceResume: id => readMain(mainReads).spaceResume(id),
+        spaceEntry: id => readMain(mainReads).spaceEntry(id),
+        recentHref: visit => readMain(mainReads).recentHref(visit),
+      } : undefined;
+      const snapshot = previous?.publication === derived && previous.platform.favorites === input.favorites
+        ? previous : prepare(derived, input.favorites, mainReads, previous);
+      current = { derived, snapshot };
+      watch(definition.chart?.(derived) ?? derived.screen?.analysisSelectionAvailability);
+    }
+    if (!current) throw new Error('Screen inputs have not been read');
+    return current;
+  }
+  function readMain(mainReads: MainReads | undefined) {
+    const live = active.current?.store.get();
+    return live?.mainReads === mainReads && live ? live.publication.snapshot : read().snapshot.publication.snapshot;
+  }
+
+  return {
+    definition, favorites, committed, read, readDerived: () => read().derived,
+    store: {
+      get: () => read().snapshot,
+      getPlatform: () => read().snapshot.platform,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    },
+    connect() {
+      connected = true;
+      const releases = sources.map(input => input.subscribe(invalidate));
+      capture();
+      return () => {
+        connected = false;
+        for (const release of releases) release();
+      };
+    },
+    send(event: E) {
+      capture(event);
+      notify();
+    },
+  };
 }
 
-export function useScreenSubscription(publication: ScreenPublication) {
+export function useScreenSubscription<I extends readonly ScreenInput[], P extends ScreenPublication, E>(definition: ScreenDefinition<I, P, E>) {
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
   const [committed] = useState<CommittedScreen>(() => ({ current: null }));
-  const active = useRef<Source | null>(null);
-  const previous = active.current?.store.get();
-  // React-owned application state and controlled addresses arrive as render inputs.
-  const source = active.current?.favorites === favorites && previous?.publication === publication
-    ? active.current
-    : createSource(publication, favorites, committed, active, previous);
+  const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
+  const dispatch = useCallback((event: E) => active.current?.send(event), []);
+  const previous = active.current;
+  const source = previous?.favorites === favorites && previous.definition === definition
+    ? previous : createSource(definition, favorites, committed, active, dispatch, previous?.read());
   useInsertionEffect(() => {
     active.current = source;
-    return favorites.subscribe(source.refreshFavorites);
-  }, [source, favorites]);
+    const disconnect = source.connect();
+    return () => {
+      disconnect();
+      active.current = null;
+    };
+  }, [source]);
   return source;
 }
 
@@ -161,7 +265,8 @@ export function ControlledScreenSubscriptions({ mode, snapshot, screen, onCommit
   mode: 'main' | 'pane' | 'lent'; snapshot: ScreenPlatform; screen?: ScreenState | null; onCommit?: () => void; children: ReactNode;
 }) {
   const publication = useMemo(() => ({ snapshot, screen, onCommit }), [snapshot, screen, onCommit]);
-  const source = useScreenSubscription(publication);
+  const definition = useMemo(() => ({ inputs: [], derive: () => publication }), [publication]);
+  const source = useScreenSubscription(definition);
   const repeatedKeys = mode === 'pane' ? screen?.route?.menu.repeatedPageKeys : undefined;
   return <PlatformSubscriptionSource mode={mode} source={source} snapshot={snapshot} repeatedKeys={repeatedKeys}>{children}</PlatformSubscriptionSource>;
 }
@@ -185,9 +290,8 @@ export function usePanePresent() {
 export function useWholePlatform(fallbackLent: HostPlatform | null) {
   const source = use(LentStore) ?? (fallbackLent ? null : use(PaneStore) ?? use(MainStore));
   const store = source?.store;
-  const get = store?.get ?? noSnapshot;
-  const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, get, get);
-  return snapshot?.platform ?? fallbackLent;
+  const get = store?.getPlatform ?? noSnapshot;
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, get, get) ?? fallbackLent;
 }
 
 function useSelected<T>(selector: (snapshot: Snapshot) => T, equal: (a: T, b: T) => boolean, receiving = false): { value: T } | null {
@@ -224,24 +328,33 @@ function shallowSelection(a: unknown, b: unknown) {
   return Object.is(a, b) || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && shallowEqual(a, b));
 }
 
+function usePlatformSelection<T>(selector: (platform: HostPlatform) => T, equal: (a: T, b: T) => boolean): { value: T } | null {
+  const fallback = use(LentPanelPlatformContext);
+  const source = use(LentStore) ?? (fallback ? null : use(PaneStore) ?? use(MainStore));
+  const selection = useStoreSelection(source?.store, snapshot => selector(snapshot.platform), equal);
+  const fallbackSelection = useStable(!source && fallback ? { value: selector(fallback) } : null,
+    (a, b) => a === b || (a !== null && b !== null && equal(a.value, b.value)));
+  return selection ?? fallbackSelection;
+}
+
 /** Host counterpart to usePlatformSelector. */
 export function useHostPlatformSelector<T extends object>(selector: (snapshot: HostPlatform) => T, equal: 'shallow'): T;
 export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal?: (a: T, b: T) => boolean): T;
 export function useHostPlatformSelector<T>(selector: (snapshot: HostPlatform) => T, equal: ((a: T, b: T) => boolean) | 'shallow' = Object.is): T {
-  const selection = useSelected(snapshot => selector(snapshot.platform), equal === 'shallow' ? shallowSelection : equal);
+  const selection = usePlatformSelection(selector, equal === 'shallow' ? shallowSelection : equal);
   if (!selection) throw new Error('usePlatformSelector outside PlatformProvider');
   return selection.value;
 }
 
 /** Select from the platform when the component can also be used outside the platform. */
 export function useHostPlatformSelectorOptional<T>(selector: (snapshot: HostPlatform) => T, equal: (a: T, b: T) => boolean = Object.is): T | null {
-  const selection = useSelected(snapshot => selector(snapshot.platform), equal);
+  const selection = usePlatformSelection(selector, equal);
   return selection ? selection.value : null;
 }
 
 /** Kernel-only metadata owned by the receiving screen, including when a panel is lent. */
-export function useScreenMetadata<T>(selector: (screen: ScreenState | null) => T): T | null {
-  return useSelected(snapshot => selector(snapshot.screen), Object.is, true)?.value ?? null;
+export function useScreenMetadata<T>(selector: (screen: ScreenState | null) => T, equal: (a: T, b: T) => boolean = Object.is): T | null {
+  return useSelected(snapshot => selector(snapshot.screen), equal, true)?.value ?? null;
 }
 
 export function useMainMetadata<T>(selector: (main: MainMetadata | null) => T): T | null {
