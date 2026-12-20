@@ -247,5 +247,5 @@ export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDec
   return assembly.configureDeclarations?.(base) ?? base;
 }
 
-/** Full Registry for tests and mock consumers that build outside the Host. */
-export const registry = createRegistry(declarations);
+/** Full Registry for tests and mock consumers that build outside the Host. The Host builds its own configured Registry. */
+export const registry = /*#__PURE__*/ createRegistry(declarations);
