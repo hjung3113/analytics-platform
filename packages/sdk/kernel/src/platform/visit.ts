@@ -4,7 +4,20 @@ import type { Registry } from '../registry/registry';
 import { originAddress, type OriginAddress } from './return-origin';
 
 /** One arrival at one screen. Compare with ===; never rebuild one from fields. */
-export type ScreenVisit = { readonly isCurrent: () => boolean };
+export type ScreenVisit = {
+  readonly isCurrent: () => boolean;
+  /** Event time: this visit is current and its address owner's accepted applied address equals `appliedUrl`. Never a proposal. */
+  readonly isCurrentAt: (appliedUrl: string) => boolean;
+};
+
+/** One accepted address of one controlled screen in one session generation. */
+export type AddressEntry = {
+  readonly instance: symbol;
+  readonly visitKey: symbol;
+  readonly accepted: string;
+  /** Write base: `accepted` plus proposals the parent has not answered yet. */
+  url: string;
+};
 
 function pathnameOf(url: string): string {
   const q = url.indexOf('?');
@@ -22,17 +35,26 @@ export function continuesVisit(from: OriginAddress | null, to: OriginAddress | n
   return false;
 }
 
-/** Controlled screens (pane, preview): a key that changes when the rendered address stops continuing the previous one. */
-export function useControlledVisitKey(registry: Registry, paneId: string | null, url: string): symbol {
-  const [state, setState] = useState<{ registry: Registry; paneId: string | null; url: string; key: symbol }>(() => ({
-    registry, paneId, url, key: Symbol('visit'),
+/** Controlled screens (pane, preview): one entry per accepted address in one session generation. */
+export function useControlledEntry(generation: unknown, registry: Registry, instanceId: string | null, url: string): AddressEntry {
+  const [state, setState] = useState<{ generation: unknown; registry: Registry; instanceId: string | null; url: string; entry: AddressEntry }>(() => ({
+    generation, registry, instanceId, url,
+    entry: { instance: Symbol(instanceId === null ? 'preview' : 'pane'), visitKey: Symbol('visit'), accepted: url, url },
   }));
-  if (state.registry !== registry || state.paneId !== paneId || state.url !== url) {
-    const continues = state.registry === registry && state.paneId === paneId
+  if (state.generation !== generation || state.registry !== registry || state.instanceId !== instanceId || state.url !== url) {
+    const sameInstance = state.instanceId === instanceId;
+    const sameGen = state.generation === generation;
+    const sameRegistry = state.registry === registry;
+    const continues = sameGen && sameRegistry && sameInstance
       && continuesVisit(originAddress(registry, state.url), originAddress(registry, url), state.url, url);
-    const key = continues ? state.key : Symbol('visit');
-    setState({ registry, paneId, url, key });
-    return key;
+    const entry: AddressEntry = {
+      instance: sameInstance ? state.entry.instance : Symbol(instanceId === null ? 'preview' : 'pane'),
+      visitKey: continues ? state.entry.visitKey : Symbol('visit'),
+      accepted: url,
+      url,
+    };
+    setState({ generation, registry, instanceId, url, entry });
+    return entry;
   }
-  return state.key;
+  return state.entry;
 }

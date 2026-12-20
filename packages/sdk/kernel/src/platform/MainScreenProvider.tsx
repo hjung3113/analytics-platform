@@ -67,7 +67,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     readAddress() !== null && mainAddress.dispatch({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-    keepFragment: options?.keepFragment,
+    keepFragment: options?.keepFragment, onWritten: options?.onWritten,
   }), [commit]);
 
   const runtime = useScreenRuntime(app);
@@ -170,7 +170,7 @@ function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [p
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = retain('pendingAddress', pendingAddressFor(url), (a, b) => a?.id === b?.id && a?.path === b?.path);
-  const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const source: ScreenSource = { pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, readAccepted: readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published, traversed);
   const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = state;
   const { pathname, route, contractError, navigate, currentSpace } = screen;
@@ -268,5 +268,5 @@ function deriveMainScreen(inputs: MainInputs, [{ arrival, traversed }, leave, [p
   const savedViewEntry = derive('savedViewEntry', [entry, entryKey, materializeDefault], () => ({ entry, entryKey, materialize: materializeDefault }));
   const isCurrentArrival = derive('isCurrentArrival', [mainAddress, arrival, guard, leave], () => () => mainAddress.get().arrival === arrival && guard.getSnapshot() === leave);
   const main = derive('main', [traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry], () => ({ traversal, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry }));
-  return { cells, arrival, state, dispatch, snapshot, screen, main, readAppliedUrl: state.reconciliation.readAppliedUrl, settledEntry: state.reducer.settling ?? undefined };
+  return { cells, arrival, state, dispatch, snapshot, screen, main, settledEntry: state.reducer.settling ?? undefined };
 }

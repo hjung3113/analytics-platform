@@ -98,9 +98,18 @@ type ScreenReducerState = {
 const initialState: ScreenReducerState = {
   scopeCheck: null, scopeRetry: 0, basisNotice: null, traversal: 0, lastTraversal: undefined, arrived: null, settling: null,
 };
-export type ScreenEvent = { kind: 'scope'; check: ScopeCheck | null }
-  | { kind: 'retryScope'; visit: ScreenVisit }
-  | { kind: 'basisNotice'; visit: ScreenVisit; url: string; notice: NonNullable<ScreenState['rejectedBasis']> };
+const visitToken = Symbol('visit-event');
+export type VisitEventBody =
+  | { kind: 'retryScope' }
+  | { kind: 'basisNotice'; url: string; notice: NonNullable<ScreenState['rejectedBasis']> };
+type TaggedVisitEvent = VisitEventBody & { readonly visit: ScreenVisit; readonly [visitToken]: true };
+export type ScreenEvent = { kind: 'scope'; check: ScopeCheck | null } | TaggedVisitEvent;
+
+function tagVisitEvent(body: VisitEventBody, visit: ScreenVisit): TaggedVisitEvent {
+  return body.kind === 'retryScope'
+    ? { kind: 'retryScope', visit, [visitToken]: true }
+    : { kind: 'basisNotice', url: body.url, notice: body.notice, visit, [visitToken]: true };
+}
 
 export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
   const i18n = useI18n();
@@ -127,23 +136,35 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const memo = nextDerivation(previous?.cells);
   const { derive, retain } = memo;
   const { registry, location, adapter, session, user, can, canOpen, toast, accessibleSpaces, defaultRangeTo, equipmentAxes, isCurrentGeneration, addressStateMode } = app.pub;
-  const visit = derive<ScreenVisit>('visit', [source.visitKey, source.readVisitKey, isCurrentGeneration, registry, published], () => {
+  const visit = derive<ScreenVisit>('visit', [source.visitKey, source.readVisitKey, source.readAccepted, isCurrentGeneration, registry, published], () => {
     const current: ScreenVisit = {
       isCurrent: () => published() === current && isCurrentGeneration() && source.readVisitKey() === source.visitKey,
+      isCurrentAt: (applied: string) => {
+        if (!current.isCurrent()) return false;
+        const accepted = source.readAccepted();
+        return accepted !== null && appliedUrlOf(accepted) === applied;
+      },
     };
     return current;
   });
   let reducer = previous?.reducer ?? initialState;
-  switch (event?.kind) {
-    case 'scope': reducer = { ...reducer, scopeCheck: event.check }; break;
-    case 'basisNotice':
-      if (event.visit === visit) reducer = { ...reducer, basisNotice: { visit: event.visit, url: event.url, notice: event.notice } };
-      break;
-    case 'retryScope':
-      if (event.visit === visit && event.visit.isCurrent()) reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 };
-      break;
-    case undefined: break;
+  if (event && 'visit' in event && event.visit !== visit) {
+    // Floor for an event reduced after the inputs moved; authoritative admission runs in `post`.
+  } else {
+    switch (event?.kind) {
+      case 'scope': reducer = { ...reducer, scopeCheck: event.check }; break;
+      case 'basisNotice':
+        reducer = { ...reducer, basisNotice: { visit: event.visit, url: event.url, notice: event.notice } };
+        break;
+      case 'retryScope':
+        reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 };
+        break;
+      case undefined: break;
+    }
   }
+  const post = derive('post', [dispatch, visit], () => (body: VisitEventBody) => {
+    if (visit.isCurrent()) dispatch(tagVisitEvent(body, visit));
+  });
   if (traversed !== undefined && traversed !== reducer.lastTraversal) {
     reducer = { ...reducer, lastTraversal: traversed, traversal: reducer.traversal + 1 };
   }
@@ -167,10 +188,6 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return current && pathOf(current.url) === pathname ? current : null;
   });
   const appliedUrl = stripDetailExpansion(url);
-  const readAppliedUrl = derive('readAppliedUrl', [readAddress], () => () => {
-    const current = readAddress();
-    return current ? appliedUrlOf(current) : null;
-  });
   const search = appliedUrl.includes('?') ? appliedUrl.slice(appliedUrl.indexOf('?')) : '';
   const outsideDeployment = url === '';
 
@@ -257,7 +274,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const { basisNotice } = reducer;
   const settledNotice = basisNotice?.visit === visit && basisNotice.url === url ? basisNotice.notice : null;
   if (basisNotice && !settledNotice && rejectedLevelKey === undefined) reducer = { ...reducer, basisNotice: null };
-  const setBasisNotice = derive('setBasisNotice', [dispatch, visit], () => (targetUrl: string, notice: NonNullable<ScreenState['rejectedBasis']>) => dispatch({ kind: 'basisNotice', visit, url: targetUrl, notice }));
+  const setBasisNotice = derive('setBasisNotice', [post], () => (targetUrl: string, notice: NonNullable<ScreenState['rejectedBasis']>) => post({ kind: 'basisNotice', url: targetUrl, notice }));
   const rejectedBasis = derive('rejectedBasis', [rejectedLevelKey, settledNotice], () => rejectedLevelKey === undefined ? settledNotice : { levelKey: rejectedLevelKey });
   const readWriteBase = derive('readWriteBase', [readSameScreen, appliedUrl, parsed, parseScreenQuery, rejectedLevel, chartKeys, scopeId], () => () => {
     const current = readSameScreen();
@@ -286,15 +303,26 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const before = trail.via;
     if (mode === 'main') trail.via = options?.via ?? null;
     let restoreHidden: readonly Pair[] | undefined;
+    let onWritten: (() => void) | undefined;
     if (mode === 'main' && !addressStateMode) {
       // The return link names only the visible address (ADR-0105): leaving with this screen as the origin parks its hidden pairs in the session, following the return link takes them back.
       const q = next.indexOf('?');
-      if (q !== -1 && new URLSearchParams(next.slice(q + 1)).get(RETURN_TO_KEY) === stripDetailExpansion(visibleUrl)) { const owner = returnOwner(visibleUrl); if (owner !== null) rememberReturnHidden(stripDetailExpansion(visibleUrl), hidden ?? [], owner); }
+      if (q !== -1 && new URLSearchParams(next.slice(q + 1)).get(RETURN_TO_KEY) === stripDetailExpansion(visibleUrl)) {
+        const owner = returnOwner(visibleUrl);
+        if (owner !== null) {
+          const slotUrl = stripDetailExpansion(visibleUrl);
+          const slotHidden = hidden ?? [];
+          onWritten = () => rememberReturnHidden(slotUrl, slotHidden, owner);
+        }
+      }
       const origin = safeReturnTo(page.find(([k]) => k === RETURN_TO_KEY)?.[1] ?? null);
       if (origin !== null && origin === next) { const owner = returnOwner(origin); if (owner !== null) restoreHidden = readReturnHidden(origin, owner); }
     }
     if (next.split('?')[0] !== readAddress()?.url.split('?')[0]) next = stripDetailExpansion(next);
-    const moved = go(next, restoreHidden && restoreHidden.length > 0 ? { ...options, restoreHidden } : options);
+    const goOptions = restoreHidden && restoreHidden.length > 0
+      ? { ...options, restoreHidden, ...(onWritten ? { onWritten } : {}) }
+      : onWritten ? { ...options, onWritten } : options;
+    const moved = go(next, goOptions);
     if (mode === 'main' && !moved) trail.via = before;
     return moved;
   });
@@ -422,9 +450,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   })();
 
   const { scopeCheck, scopeRetry, traversal } = reducer;
-  const retryScope = derive('retryScope', [dispatch, visit], () => () => {
-    if (visit.isCurrent()) dispatch({ kind: 'retryScope', visit });
-  });
+  const retryScope = derive('retryScope', [post], () => () => { post({ kind: 'retryScope' }); });
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session
     && scopeCheck.scope.scopeId === global.scopeId && scopeCheck.retry === scopeRetry ? scopeCheck : null;
@@ -565,7 +591,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
   }));
   return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
-    reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, readAppliedUrl, parsed, extras, rawPage,
+    reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
       url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }
 
@@ -674,7 +700,7 @@ export function useControlledScreen(app: AppValue, source: ScreenSource, main: M
     derive(values: readonly [...RuntimeInputs], previous: { state: ReturnType<typeof deriveScreenState>; screen: ScreenState; snapshot: ReturnType<typeof mergePlatform> } | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) {
       const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published);
       const { screen } = state;
-      return { snapshot: mergePlatform(app.pub, main, screen), screen, state, dispatch, onCommit, readAppliedUrl: state.reconciliation.readAppliedUrl, settledEntry: state.reducer.settling ?? undefined };
+      return { snapshot: mergePlatform(app.pub, main, screen), screen, state, dispatch, onCommit, settledEntry: state.reducer.settling ?? undefined };
     },
   }), [app, source, main, onCommit, runtime]);
   const subscription = useScreenSubscription(definition);

@@ -21,7 +21,7 @@ type MainMetadata = {
   myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
 };
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
-export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void; readAppliedUrl?: () => string | null };
+export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
 type CommittedScreen = { current: Snapshot | null; visible: boolean };
 type Source = ScreenConnection;
@@ -422,16 +422,5 @@ export function useReadHostPlatform(): () => HostPlatform {
   return useMemo(() => () => {
     if (!committed.current) throw new Error('Platform screen is no longer mounted');
     return committed.current.platform;
-  }, [committed]);
-}
-
-/** Event-time read of the address owner's current applied address (including uncommitted writes), or null if unavailable. */
-export function useReadAppliedUrl(): () => string | null {
-  const committed = useSource()?.committed;
-  if (!committed) throw new Error('useReadAppliedUrl outside PlatformProvider');
-  return useMemo(() => () => {
-    if (!committed.current) return null;
-    const read = committed.current.publication.readAppliedUrl;
-    return read ? read() : committed.current.platform.appliedUrl;
   }, [committed]);
 }

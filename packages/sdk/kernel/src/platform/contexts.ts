@@ -102,6 +102,7 @@ export const RecentContext = createContext<readonly Recent[] | null>(null);
 export type AddressTransition = { from: string; to: string };
 export type ScreenNavigationOptions = NonNullable<Parameters<HostPlatform['navigate']>[1]> & {
   restoreHidden?: readonly Pair[];
+  onWritten?: () => void;
 };
 export type CommitOptions = {
   /** Defaults to navigation. Scope changes and arrival rewrites bypass the leave guard. */
@@ -149,6 +150,8 @@ export type ScreenSource = ScreenAddress & {
   readVisitKey: () => symbol | null;
   /** Event-time write base, including any pane proposal since the rendered address. */
   readAddress: () => ScreenAddress | null;
+  /** Event-time accepted address from the owner. Never includes an unanswered pane proposal. */
+  readAccepted: () => ScreenAddress | null;
   navigation: ReturnType<typeof createPageNavigation>;
   /** Writes this screen's own address (history for main, `onChange` for a pane). Stable identity. False when nothing was written. */
   commit: (next: string, how: 'push' | 'replace', options?: CommitOptions) => boolean;

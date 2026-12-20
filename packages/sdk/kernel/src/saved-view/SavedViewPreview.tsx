@@ -7,7 +7,7 @@ import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
 import type { HostPlatform } from '../platform/types';
 import { useControlledScreen } from '../platform/useScreenState';
-import { useControlledVisitKey } from '../platform/visit';
+import { useControlledEntry, type AddressEntry } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
 import { restoreSavedView, type RestoreFailure } from './restore';
 import { createViewSlotStore } from './table-slots';
@@ -86,12 +86,10 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const preferences = useContext(PreferenceContext);
   if (!app || !main) throw new Error('SavedViewPreview requires PlatformProvider');
   const [url, setUrl] = useState(href);
-  const visitKey = useControlledVisitKey(app.pub.registry, null, url);
-  const latest = useRef<{ visitKey: symbol; url: string } | null>(null);
-  const commitAddress = useCallback(() => {
-    latest.current = { visitKey, url };
-  }, [visitKey, url]);
-  useInsertionEffect(() => () => { latest.current = null; }, []);
+  const entry = useControlledEntry(app.pub.isCurrentGeneration, app.pub.registry, null, url);
+  const committedEntry = useRef<AddressEntry | null>(null);
+  const onCommit = useCallback(() => { committedEntry.current = entry; }, [entry]);
+  useInsertionEffect(() => () => { committedEntry.current = null; }, []);
   const [slots] = useState(createViewSlotStore);
   const [interactions] = useState(() => ({
     gestures: new WeakMap<Element, PreviewGestureHandler>(),
@@ -118,16 +116,19 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
   }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
-  const readAddress = useCallback(() => latest.current ? { url: latest.current.url } : null, []);
-  const readVisitKey = useCallback(() => latest.current?.visitKey ?? null, []);
+  const readAddress = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current : null, [entry.instance]);
+  const readVisitKey = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current.visitKey : null, [entry.instance]);
+  const readAccepted = useCallback(() => committedEntry.current?.instance === entry.instance ? { url: committedEntry.current.accepted } : null, [entry.instance]);
   const commit = useCallback<ScreenSource['commit']>((next, _how, options) => {
-    if (options?.kind !== 'materialize' || !latest.current || next === latest.current.url) return false;
-    latest.current = { ...latest.current, url: next }; setUrl(next);
+    const current = readAddress();
+    if (options?.kind !== 'materialize' || !current || next === current.url) return false;
+    current.url = next;
+    setUrl(next);
     return true;
-  }, []);
-  const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, visitKey, readVisitKey, countsUsage: false, go: refuse, readAddress, commit }),
-    [url, navigation, visitKey, readVisitKey, readAddress, commit]);
-  const { screen, subscription } = useControlledScreen(preview, source, main, commitAddress);
+  }, [readAddress]);
+  const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, visitKey: entry.visitKey, readVisitKey, countsUsage: false, go: refuse, readAddress, readAccepted, commit }),
+    [url, navigation, entry.visitKey, readVisitKey, readAddress, readAccepted, commit]);
+  const { screen, subscription } = useControlledScreen(preview, source, main, onCommit);
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
     slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });

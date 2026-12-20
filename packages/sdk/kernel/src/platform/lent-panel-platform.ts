@@ -21,6 +21,10 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
   return {
     ...receiver,
     global, page, url, pathname, appliedUrl: url,
+    visit: {
+      isCurrent: () => receiver.visit.isCurrent(),
+      isCurrentAt: applied => receiver.visit.isCurrent() && applied === url,
+    },
     route: null, platformScreen: null, extras: [], contractError: null, metricInit: { phase: 'skip' }, currentSpace: null,
     scope: global.scopeId === null
       ? { scopeId: null, status: 'none', validatedFor: null, grantedRooms: [] }
