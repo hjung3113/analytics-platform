@@ -58,7 +58,12 @@ function mountReplay() {
       });
     }
   }
-  return { replay, finish() { rendered.unmount(); expect(errors).toEqual([]); } };
+  return { replay, finish() {
+    // One role query for the last fixture: the drawn tabs are exposed to assistive technology.
+    expect(rendered.getAllByRole('tab')).toHaveLength(rendered.container.querySelectorAll('[role="tab"]').length);
+    rendered.unmount();
+    expect(errors).toEqual([]);
+  } };
 }
 
 it('replays the recorded workspace groups through the model and the mounted renderer', async () => {

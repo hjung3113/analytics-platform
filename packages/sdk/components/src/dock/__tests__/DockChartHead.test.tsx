@@ -201,6 +201,31 @@ it('refits the mounted chart options when the owning strip crosses 480px in both
   expect(mounts).toHaveBeenCalledTimes(mountedAtDesktopWidth);
 });
 
+it('leaves room for host actions drawn after the head was first measured', async () => {
+  let show!: (shown: boolean) => void;
+  function Host() {
+    const [shown, setShown] = useState(false);
+    useEffect(() => { show = setShown; }, []);
+    return shown ? <button>Host action</button> : null;
+  }
+  mountDock({ layout: group(['a']), mergeChartHead: true, props: { renderGroupActions: () => <Host /> },
+    inner: () => <AnalysisChartFrame chartId="first" title="Trend" unit="s" series={[]} xType="category"
+      toolbarStart={<PanelOptions options={[{ id: 'stack', pageKey: 'stack', kind: 'toggle',
+        label: { ko: '쌓기', en: 'Stack' }, on: { ko: '켬', en: 'On' }, off: { ko: '끔', en: 'Off' } }]}
+        values={{ stack: true }} onChange={vi.fn()} />} /> });
+  const strip = (await screen.findByRole('tab', { name: '패널 a' })).closest('.dv-tabs-and-actions-container')!;
+  const options = () => strip.querySelector('[data-panel-options]');
+  observer.touch(target => target === strip, 500);
+  observer.touch(target => target.matches('[data-dock-group-actions], [data-dock-chart-toolbar-slot]'), 300);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  act(() => { show(true); });
+  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 228);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  act(() => { show(false); });
+  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 300);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+});
+
 it('keeps the table toggle accessible and focused as its docked slot switches between icon and text', async () => {
   mount();
   const tab = await screen.findByRole('tab', { name: '패널 a' });
@@ -209,7 +234,6 @@ it('keeps the table toggle accessible and focused as its docked slot switches be
   const tableSlot = (target: Element) => target.matches('[data-dock-chart-table-slot]');
   const textProbe = (target: Element) => target.matches('[data-dock-chart-table-probe]');
 
-  observer.touch(target => target.matches('[data-workspace-group-actions]'), 0);
   observer.touch(target => target === strip, 194);
   observer.touch(textProbe, 86);
   observer.touch(tableSlot, 28);

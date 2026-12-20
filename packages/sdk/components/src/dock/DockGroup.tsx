@@ -256,17 +256,20 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
   }, [drawn, strip]);
   useLayoutEffect(() => {
     const head = slot.current;
-    if (!head || !chart.singleChart || !hasHostActions) return;
+    const toolbar = head?.querySelector(':scope > [data-dock-chart-toolbar-slot]');
+    if (!head || !toolbar || !chart.singleChart || !hasHostActions) return;
+    // The toolbar slot takes what the host leaves, so the difference holds every host element, gap and margin, also one drawn later.
     const widths = new Map<Element, number>();
     const observer = new ResizeObserver(entries => {
-      for (const entry of entries) widths.set(entry.target, entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width);
-      setHostWidth(Math.round([...widths.values()].reduce((sum, width) => sum + width, 0)));
+      for (const entry of entries) widths.set(entry.target, entry.contentRect.width);
+      const whole = widths.get(head);
+      const left = widths.get(toolbar);
+      if (whole !== undefined && left !== undefined) setHostWidth(Math.round(whole - left));
     });
-    const host = [...head.children].filter(child => !child.hasAttribute('data-dock-chart-toolbar-slot'));
-    if (host.length === 0) setHostWidth(0);
-    for (const child of host) observer.observe(child);
+    observer.observe(head);
+    observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [chart.singleChart, hasHostActions, actions]);
+  }, [chart.singleChart, hasHostActions]);
   useLayoutEffect(() => {
     if (!chart.singleChart) return;
     publishStripWidth(Math.max(0, stripWidth - (hasHostActions ? hostWidth : 0)));
