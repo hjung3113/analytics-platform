@@ -10,6 +10,7 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
+import { axisEnds } from './valueAxis';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
 import { itemAt } from '../itemAt';
 
@@ -67,8 +68,8 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
       return {
         grid: { ...GRID, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
-        xAxis: { type: 'value', min: Math.min(0, ...xReferences),
-          ...(xReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...xReferences) } : {}),
+        xAxis: { type: 'value', min: 0,
+          ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
         yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),

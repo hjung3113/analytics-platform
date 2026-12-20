@@ -31,7 +31,7 @@ import { measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
-import { valueAxisLabel } from './valueAxis';
+import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxisTicks';
 
 /** The plot's horizontal margin (grid left 52 + right 20). */
@@ -74,7 +74,8 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
-  const automaticMax = yReferences.length ? (extent: { max: number }) => Math.max(extent.max, ...yReferences) : undefined;
+  const yMin = Math.min(0, ...yReferences);
+  const ends = axisEnds(() => yMin, extent => Math.max(extent.max, ...yReferences));
   const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;
@@ -95,8 +96,8 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     }),
     xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
-    yAxis: { type: 'value', min: Math.min(0, ...yReferences),
-            ...(fixedMax !== undefined || automaticMax ? { max: fixedMax ?? automaticMax } : {}),
+    yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
+            ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
       ...(continuity ? { animation: false } : {}),
       minInterval: 1, name: countLabel,
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.
@@ -528,8 +529,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   }
   // A signed raw fallback must leave room for the negative side of the stack.
   const valueMin = i.negativeShares || signedBars ? undefined : 0;
-  const horizontalMin = markMin < 0 || valueReferences.length
-    ? (extent: { min: number }) => Math.min(extent.min, markMin, ...valueReferences) : valueMin;
+  const horizontalEnds = axisEnds(extent => Math.min(extent.min, markMin, ...valueReferences), extent => Math.max(extent.max, ...valueReferences));
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
@@ -784,8 +784,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
   const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, name: valueAxisName, nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
     ...(boundExtent || valueReferences.length ? {
-      min: (extent: { min: number }) => Math.min(fitY ? extent.min : 0, extent.min, boundExtent?.min ?? Infinity, ...valueReferences),
-      max: (extent: { max: number }) => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences),
+      ...axisEnds(extent => Math.min(fitY ? extent.min : 0, extent.min, boundExtent?.min ?? Infinity, ...valueReferences),
+        extent => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences)),
     } : {}),
   };
   const option = {
@@ -806,8 +806,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
     xAxis: lanes ? { type: 'value', min: 0, max: lanes.span || undefined, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
-      : horizontal ? { type: 'value', min: horizontalMin,
-        ...(valueReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...valueReferences) } : {}),
+      : horizontal ? { type: 'value', min: markMin < 0 || valueReferences.length ? horizontalEnds.min : valueMin,
+        ...(valueReferences.length ? { max: horizontalEnds.max } : {}),
         ...shareAxis, name: valueAxisName,
         // Keep the horizontal end name inside the canvas without moving the ticks or row gutters.
         ...(i.rowPitch === undefined ? {
