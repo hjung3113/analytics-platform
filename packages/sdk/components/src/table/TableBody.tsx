@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
@@ -245,6 +245,7 @@ export function TableBody<T>({
   const m = useMessages(COMPONENTS_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
+  const rowKey = useCallback((index: number) => itemAt(items, index).key, [items]);
   const resize = useColumnResize(widthOf, onColumnSizingChange, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
   const sized = tableSize !== 'normal';
   const headerSegments = hasColumnGroups ? [
@@ -403,7 +404,7 @@ export function TableBody<T>({
         {showOutcome ? outcomeContent :
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
         <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={rowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
-          <VirtualRows count={items.length} getKey={index => itemAt(items, index).key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle} bodyRef={hold ? bodyRef : undefined}
+          <VirtualRows count={items.length} getKey={rowKey} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle} bodyRef={hold ? bodyRef : undefined}
             onLayout={onGridLayout}
             renderHeader={mounted => <div ref={hold ? headerRef : undefined} role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}
