@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { ApprovalRequestInfo, SavedView } from '@ap/contracts';
-import type { ScreenVisit } from '@ap/kernel/host';
+import type { HostPlatform, ScreenVisit } from '@ap/kernel/host';
 import type { ApprovalReviewFrameProps } from './ApprovalReviewFrame';
 
 export type ReviewCopy = { view: Extract<SavedView, { kind: 'menu-view' }>; href: string };
@@ -9,9 +9,15 @@ export type LiveRequester = {
   subscribe: (listener: () => void) => () => void;
 };
 export type ApprovalReviewOrigin = { visit: ScreenVisit; entry: string };
-export function originCurrent(origin: ApprovalReviewOrigin, platform: { visit: ScreenVisit; appliedUrl: string | null }): boolean {
-  return origin.visit === platform.visit && origin.entry === platform.appliedUrl && origin.visit.isCurrent();
-}
+/** Event-time check: the origin visit is live and its address owner accepted `origin.entry`. */
+export const originLive = (origin: ApprovalReviewOrigin): boolean => origin.visit.isCurrentAt(origin.entry);
+/** Render-time check: compare the rendered snapshot by identity and value only (no liveness). */
+export const originShown = (origin: ApprovalReviewOrigin, platform: { visit: ScreenVisit; appliedUrl: string }): boolean =>
+  origin.visit === platform.visit && origin.entry === platform.appliedUrl;
+/** Shared admission and render check: a required Scope must be valid. */
+export const reviewShowable = (platform: Pick<HostPlatform, 'route' | 'scope'>): boolean =>
+  !platform.route?.menu.requiresScope || platform.scope.status === 'valid';
+export type ReviewHandle = { isOpen: () => boolean };
 export type ApprovalReview = {
   proposal: ReviewCopy | { view: ReviewCopy['view']; reason: string };
   approved?: ReviewCopy;
@@ -20,4 +26,4 @@ export type ApprovalReview = {
   origin: ApprovalReviewOrigin;
   frame: Pick<ApprovalReviewFrameProps, 'scope' | 'canDecide' | 'canApprove' | 'canWithdraw' | 'onAction'>;
 };
-export const OpenApprovalReview = createContext<((review: ApprovalReview) => boolean) | null>(null);
+export const OpenApprovalReview = createContext<((review: ApprovalReview) => ReviewHandle | null) | null>(null);

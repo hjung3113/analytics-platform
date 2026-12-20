@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadAppliedUrl, useReadHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -21,7 +21,7 @@ import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
 import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
 import { ScreenOutlet } from '../routing/RouteOutlet';
-import { OpenApprovalReview, originCurrent, type ApprovalReview } from '../saved-view/approvalReview';
+import { OpenApprovalReview, originLive, originShown, reviewShowable, type ApprovalReview, type ReviewHandle } from '../saved-view/approvalReview';
 import type { ToastBottom } from '../board/windowLayout';
 
 const TOAST_TONE_TEXT: Record<Toast['tone'], Text> = {
@@ -61,43 +61,42 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
-  const readAppliedUrl = useReadAppliedUrl();
-  const [active, setActive] = useState<{ review: ApprovalReview; approved: boolean } | null>(null);
-  const activeRef = useRef(active);
-  useLayoutEffect(() => { activeRef.current = active; }, [active]);
+  type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number } | null;
+  const [slot, setSlot] = useState<ReviewSlot>(null);
+  const slotRef = useRef<ReviewSlot>(slot);
+  const slotSeq = useRef(0);
   const focusFrame = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
-    focusFrame.current = null;
-  }, []);
-  const openReview = useCallback((review: ApprovalReview) => {
-    if (!review.origin.visit.isCurrent()) return false;
-    const platform = readPlatform();
-    if (originCurrent(review.origin, { visit: platform.visit, appliedUrl: readAppliedUrl() })) {
-      const next = { review, approved: false };
-      activeRef.current = next;
-      setActive(next);
-      return true;
+  const cancelFocusFrame = useCallback(() => {
+    if (focusFrame.current !== null) {
+      cancelAnimationFrame(focusFrame.current);
+      focusFrame.current = null;
     }
-    return false;
-  }, [readPlatform, readAppliedUrl]);
-  const review = useHostPlatformSelector(platform => active && originCurrent(active.review.origin, platform)
-    && (!platform.route?.menu.requiresScope || platform.scope.status === 'valid') ? active.review : null);
-  if (active && !review) setActive(null);
+  }, []);
+  const changeSlot = useCallback((next: ReviewSlot) => {
+    cancelFocusFrame();
+    slotRef.current = next;
+    setSlot(next);
+  }, [cancelFocusFrame]);
+  useLayoutEffect(() => { slotRef.current = slot; }, [slot]);
+  useLayoutEffect(() => cancelFocusFrame, [cancelFocusFrame]);
+  const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => {
+    if (!originLive(review.origin) || !reviewShowable(readPlatform())) return null;
+    changeSlot({ review, approved: false, id: ++slotSeq.current });
+    return { isOpen: () => slotRef.current?.review === review && originLive(review.origin) };
+  }, [readPlatform, changeSlot]);
+  const review = useHostPlatformSelector(platform =>
+    slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
+  if (slot && !review) setSlot(null);
   const reviewRequester = useReviewRequester(review?.requester);
-  const copy = active?.approved ? review?.approved : review?.proposal;
+  const copy = slot?.approved ? review?.approved : review?.proposal;
   const closeReview = () => {
     const owning = review;
-    if (!owning || activeRef.current?.review !== owning || !owning.origin.visit.isCurrent()) return;
-    const origin = owning.origin;
-    if (!originCurrent(origin, { visit: readPlatform().visit, appliedUrl: readAppliedUrl() })) return;
-    setActive(current => current?.review === owning ? null : current);
-    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+    if (!owning || slotRef.current?.review !== owning) return;
+    changeSlot(null);
+    if (!originLive(owning.origin)) return;
     focusFrame.current = requestAnimationFrame(() => {
       focusFrame.current = null;
-      if (!origin.visit.isCurrent()) return;
-      if (readPlatform().visit !== origin.visit || readAppliedUrl() !== origin.entry) return;
-      document.getElementById('platform-main')?.focus({ preventScroll: true });
+      if (originLive(owning.origin)) document.getElementById('platform-main')?.focus({ preventScroll: true });
     });
   };
   const approverSpaceId = review?.request?.approverSpace;
@@ -170,8 +169,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
     {navigation}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
-    {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
-      activeCopy={copy && 'href' in copy ? (active?.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
+    {review && slot && <ApprovalReviewFrame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
+      activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
@@ -203,7 +202,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
-        approved={review.approved && { shown: active?.approved === true, toggle: () => setActive(current => current && { ...current, approved: !current.approved }) }} />
+        approved={review.approved && { shown: slot?.approved === true, toggle: () => { const current = slotRef.current; if (current) changeSlot({ ...current, approved: !current.approved }); } }} />
     </aside>}
     {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
     </div>

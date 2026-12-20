@@ -7,7 +7,7 @@ import { DirtyConfirmation } from '@ap/ui';
 import { failureText, useWriteAttempts, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
 import { QueryBarTools } from '../context/queryBarTools';
-import { OpenApprovalReview } from './approvalReview';
+import { OpenApprovalReview, type ReviewHandle } from './approvalReview';
 import { savedViewDeleteResponse } from './saved-view-delete-response';
 import { isSaveShareAttempt, reduceSaveShare, type SaveShareAttempt, type SaveShareState } from './save-share-flow';
 
@@ -213,15 +213,15 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const attempt = ++reviewAttempt.current;
     const origin = { visit: host.visit, entry: host.appliedUrl };
     const unavailable = { ok: false, reason: 'unavailable' } as const;
-    const current = () => alive.current && reviewAttempt.current === attempt && origin.visit.isCurrent();
+    const pending = () => alive.current && reviewAttempt.current === attempt && origin.visit.isCurrent();
     try {
       const item = await readPending(id);
-      if (!current()) return;
+      if (!pending()) return;
       if (!item) { pickFailed(unavailable); return; }
       const ownRequest = item.view.ownerId === userId;
       // Owners can review from the view read alone. Any queue metadata already loaded for them is display-only.
       const metadata = ownRequest ? requests[id] : (await store.listApprovalRequests({ userId, menuId: support.menuId })).find(info => info.viewId === id);
-      if (!current()) return;
+      if (!pending()) return;
       const request = metadata?.targetVersion === item.view.version && metadata.requestedBy === item.view.ownerId ? metadata : undefined;
       if (ownRequest ? !item.capabilities.canWithdraw : !request || !item.capabilities.canApprove) { pickFailed(unavailable); return; }
       const proposal = prepareSavedViewPreview(item.view, support, host);
@@ -230,7 +230,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const previous = copy?.id === id && copy.approval === 'approved' ? prepareSavedViewPreview(copy, support, host) : null;
       const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
       const requesterId = item.view.ownerId;
-      if (openReview({ origin, proposal: canApprove
+      let handle: ReviewHandle | null = null;
+      handle = openReview({ origin, proposal: canApprove
         ? { view: item.view, href: proposal.href }
         : { view: item.view, reason: pickFailureText(proposal.reason) },
         ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),
@@ -244,22 +245,24 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
           },
         },
         frame: { scope, canDecide: !ownRequest, canApprove, canWithdraw: ownRequest, onAction: async (action, reason) => {
-          if (!current()) return unavailable;
+          const isOpen = () => handle?.isOpen() === true;
+          if (!isOpen()) return unavailable;
           let result: Result<unknown>;
           if (action === 'withdraw') {
             if (!ownRequest) return unavailable;
             const latest = await readPending(id).catch(() => null);
-            if (!current() || !latest || latest.view.ownerId !== userId || !latest.capabilities.canWithdraw) return unavailable;
+            if (!isOpen() || !latest || latest.view.ownerId !== userId || !latest.capabilities.canWithdraw) return unavailable;
             result = await views.withdraw(id, { expectedVersion: latest.view.version });
           } else {
             if (ownRequest || !request || (action === 'approve' && !canApprove)) return unavailable;
             result = await views.decide(id, action, reason, { expectedVersion: request.targetVersion });
           }
-          if (result.ok && current()) toast(m('savedViewReviewDone'));
+          if (result.ok && isOpen()) toast(m('savedViewReviewDone'));
           return result;
         } },
-      })) setManageOpen(false);
-    } catch { if (current()) pickFailed(unavailable); }
+      });
+      if (handle) setManageOpen(false);
+    } catch { if (pending()) pickFailed(unavailable); }
   };
   const staleIds = useMemo(() => new Set(Object.entries(diagnoses).flatMap(([id, found]) => (found.status === 'stale' ? [id] : []))), [diagnoses]);
   const state: ViewSelectorState = modified ? 'modified' : unsaved ? 'unsaved' : unapplied ? 'unapplied' : 'clean';
