@@ -398,6 +398,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     if (committed && matches(committed)) return;
     setFade(previous => matches(previous) ? previous : next);
   }, []);
+  useLayoutEffect(() => { updateFade(fade); });
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = !preview && outputColumns.length > 0;
   const grid = !preview && (!!p.onSelectCell || hasOutputs);
@@ -441,27 +442,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const showOutcome = shown !== null && shown.outcome !== 'ok';
   const fit = useTableFit(section, grid || !showOutcome);
   const bindViewport = fit.viewportRef;
-  // The fade follows the scrollport's geometry, not the table's renders: it is read on scroll, when the scrollport or its content
-  // is resized (#4443: a menu, dialog or drawer that re-renders the page must not pay a forced layout of the whole table), and
-  // when an input that can change the content's width is replaced.
-  const fadeObserver = useRef<ResizeObserver | null>(null);
-  const fadeResize = useCallback((node: HTMLDivElement | null) => {
-    fadeObserver.current?.disconnect();
-    fadeObserver.current = null;
-    if (!node || typeof ResizeObserver === 'undefined') return;
-    fadeObserver.current = new ResizeObserver(() => updateFade());
-    fadeObserver.current.observe(node);
-    for (const child of node.children) fadeObserver.current.observe(child);
-  }, [updateFade]);
-  const fadeInputs = useRef<readonly unknown[] | null>(null);
-  useLayoutEffect(() => {
-    const inputs = [p.columns, preferences, widthScale, tableSize, data.rows, shown, grid, preview, p.height, p.fill, fit.cap, contextKey];
-    const previous = fadeInputs.current;
-    if (previous !== null && inputs.every((value, index) => value === previous[index])) return;
-    fadeInputs.current = inputs;
-    updateFade(fade);
-  });
-  const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); fadeResize(node); }, [bindViewport, fadeResize]);
+  const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); }, [bindViewport]);
   const onPageReadyChange = preview ? undefined : p.onPageReadyChange;
   const pageReady = !loading && success && !outOfRange;
   const completeResult = pageReady && shownPage === 0 && !p.externalPagination && data.total === data.rows.length;
