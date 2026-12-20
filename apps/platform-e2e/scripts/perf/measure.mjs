@@ -253,21 +253,10 @@ function subtract(spans, cuts) {
 }
 
 /**
- * The mock adapter's own waits inside the window: the union of the timers shaped like its defaults, less the part of each
- * during which the main thread was busy anyway (`busy`, from the profiler). A timer that fires while the thread works delays nothing.
+ * The time inside the window during which the main thread had nothing to do (`busy`, from the profiler): the screen waited for a timer, a
+ * reply or a file. It is not split by cause and never subtracted: React's own 300 ms hold of a suspended screen looks like any other timer.
  */
-function mockWait(timers, from, to, busy) {
-  const isMock = ms => ms === 80 || ms === 350 || (ms >= 120 && ms < 180);
-  const spans = [], delays = [];
-  for (const timer of timers) {
-    if (!isMock(timer.ms)) continue;
-    delays.push(timer.ms);
-    if (timer.fire !== null) spans.push([Math.max(timer.start, from), Math.min(timer.fire, to)]);
-  }
-  const idleSpans = subtract(spans, busy);
-  const others = timers.filter(timer => !isMock(timer.ms)).map(timer => timer.ms);
-  return { ms: round1(union(idleSpans)), timerMs: round1(union(spans)), delays: delays.slice().sort((a, b) => a - b), otherTimers: others };
-}
+const waitOf = (from, to, busy) => round1(union(subtract([[from, to]], busy)));
 
 /**
  * Runs one action once and returns its record. `action.start` is loaded and settled outside the window; the window opens at `arm`,
@@ -295,10 +284,13 @@ async function runAction(site, action, { round, repeat, trace }) {
       await page.goto(`${site.url}/__perf-blank`);
       await page.unroute(blank);
       if (action.warm) {
-        // A repeat visit: the same address was loaded once in this browser, so its files are cached.
-        await page.goto(site.url + action.start, { waitUntil: 'load', timeout: 120_000 });
-        await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: 30_000 });
-        await settle(page);
+        // A repeat visit: the same address was loaded twice in this browser, so its files are cached and so is their compiled code
+        // (the browser writes the compiled code on the second load and reads it from the third).
+        for (let load = 0; load < 2; load += 1) {
+          await page.goto(site.url + action.start, { waitUntil: 'load', timeout: 120_000 });
+          await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: 30_000 });
+          await settle(page);
+        }
         await networkOff(session);
       }
       await page.evaluate(spec => { sessionStorage.setItem('ap-perf-nav', JSON.stringify(spec)); window.name = 'ap-perf-nav'; }, spec);
@@ -354,12 +346,11 @@ async function runAction(site, action, { round, repeat, trace }) {
     const gaps = gapStats(frames, await page.evaluate(() => window.__perfProbe.idleGap ?? 16.7));
     const span = await network(page, snapshot.t0, end);
     const script = splitScript(profile, session, snapshot.t0, end, site.reactRegion);
-    const wait = mockWait(snapshot.timers, snapshot.t0, end, script.busy);
     Object.assign(record, { status: 'ok',
       t0: round1(t0), input: snapshot.inputType, first: snapshot.first === null || action.kind === 'window' ? null : round1(paintedAt(snapshot.first) - t0), seen: snapshot.done === null ? null : round1(paintedAt(snapshot.done) - t0),
       done: round1(end - snapshot.t0), changes: snapshot.changes, longest: round1(gaps.longest), frameMedian: round1(gaps.median), frameP95: round1(gaps.p95), frames: gaps.n,
       cpu: script.cpuMs, react: script.react, chartEngine: script.chartEngine, otherScript: script.other,
-      mockWait: wait.ms, mockTimerMs: wait.timerMs, mockTimers: wait.delays, otherTimers: wait.otherTimers, doneNet: round1(end - snapshot.t0 - wait.ms),
+      wait: waitOf(snapshot.t0, end, script.busy), timers: snapshot.timers.map(timer => ({ ms: round1(timer.ms), start: round1(timer.start - t0), fire: timer.fire === null ? null : round1(timer.fire - t0) })),
       kb: round1(span.bytes / 1024), requests: span.requests, download: span.activeMs, top: script.top, clockErrorMs: round1(session.offsetError) });
     if (site.options.trace) {
       const events = await session.stopTrace();
@@ -431,8 +422,8 @@ function summarize(records, { repeat }) {
       median: round1(median(values)), min: round1(Math.min(...values)), max: round1(Math.max(...values)),
       unstable: spread === null ? null : spread > 0.15, medians: medians.map(round1),
       first: round1(pick('first')), longest: round1(pick('longest')), frameMedian: round1(pick('frameMedian')), cpu: round1(pick('cpu')),
-      mockWait: round1(pick('mockWait')), doneNet: round1(pick('doneNet')), kb: round1(pick('kb')), requests: pick('requests'), download: round1(pick('download')),
-      load: round1(median(ok.map(record => record.loadavg[0]))), timers: [...new Set(ok.flatMap(record => record.mockTimers ?? []))].sort((a, b) => a - b) };
+      wait: round1(pick('wait')), kb: round1(pick('kb')), requests: pick('requests'), download: round1(pick('download')),
+      load: round1(median(ok.map(record => record.loadavg[0]))) };
   });
 }
 
@@ -442,15 +433,15 @@ function markdown(summary, records, { rounds, repeat, cpu, sites }) {
   const lines = ['# Action timing', '', `Sites: ${sites.map(site => `${site.name} = ${site.target}`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${VIEWPORT.width}×${VIEWPORT.height}, ko-KR, CPU ${cpu}×; first visits also 40 ms latency and 10 Mbit/s.`, '',
     '- `done` (ms): input → painted final state, the last painted change before 300 ms of quiet, anchored on a page observable that was absent before the input and is present after it. `first`: input → first painted change that answers. Continuous gestures (drag, scroll, hover, zoom) show the 95th percentile frame time instead of `done`.',
     '- `longest`: the longest main-thread stop between input and done (largest gap between two frames minus the idle frame interval). `cpu`: main-thread script time in the window (JS profiler samples).',
-    '- `mock`: the artificial wait of the mock adapter inside `done`: the part of its timers (80, 120–180 and 350 ms) during which the main thread was idle, so it really delayed the screen. It is included in `first` and `done` and absent from `longest` and `cpu`. `net` = done − mock, the time without the artificial wait (an estimate). A row with a `mock` value contains an artificial wait; `results.json` also has `mockTimerMs`, the full length of those timers.',
+    '- `wait`: the part of `done` during which the main thread was idle: it waited for a timer, a reply or a file. Work shrinks on a faster machine and a wait does not: compare a run at `--cpu 1` with one at `--cpu 6`. The mock adapter answers after 80 to 350 ms of its own, which is part of this.',
     '- `unstable`: the medians of the two whole-set repeats differ by more than 15 %.',
     '', '## Ranked table', '',
-    '| # | action | area | role | ok | done med (min–max) | first | longest | cpu | mock | net | kb / req | load | unstable | notes |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
+    '| # | action | area | role | ok | done med (min–max) | first | longest | cpu | wait | kb / req | load | unstable | notes |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
   sorted.forEach((row, i) => {
     const numbers = row.runs === row.failed ? `**failed ${row.failed}/${row.runs}**: ${row.reasons.join('; ').slice(0, 200)}` : `${cell(row.median)} (${cell(row.min)}–${cell(row.max)})`;
     const kind = row.kind === 'continuous' ? ' (p95 frame)' : row.kind === 'window' ? ' (fixed window)' : '';
     const notes = [row.absent ? '!absent (observable already on screen before the input)' : '', row.retried ? `${row.retried} retried` : ''].filter(Boolean).join('; ');
-    lines.push(`| ${i + 1} | \`${row.site}/${row.id}\` | ${row.area} | ${row.role} | ${row.runs - row.failed}/${row.runs} | ${numbers}${kind} | ${cell(row.first)} | ${cell(row.longest)} | ${cell(row.cpu)} | ${cell(row.mockWait)} | ${row.kind === 'continuous' ? '–' : cell(row.doneNet)} | ${cell(row.kb)} / ${cell(row.requests)} | ${cell(row.load)} | ${row.unstable ? '**unstable**' : ''} | ${notes} |`);
+    lines.push(`| ${i + 1} | \`${row.site}/${row.id}\` | ${row.area} | ${row.role} | ${row.runs - row.failed}/${row.runs} | ${numbers}${kind} | ${cell(row.first)} | ${cell(row.longest)} | ${cell(row.cpu)} | ${cell(row.wait)} | ${cell(row.kb)} / ${cell(row.requests)} | ${cell(row.load)} | ${row.unstable ? '**unstable**' : ''} | ${notes} |`);
   });
   const perArea = {};
   for (const row of summary) perArea[row.area] = (perArea[row.area] ?? 0) + 1;
@@ -506,7 +497,7 @@ async function main() {
             if (record.status === 'failed' && /^locator\./.test(record.reason)) record = { ...await runAction(site, action, { round, repeat: iteration, trace: options.trace }), retried: true };
             record.loadEnd = loadavg().map(round1);
             records.push(record);
-            console.error(`[${iteration}.${round}] ${site.name} ${action.id}: ${record.status === 'ok' ? `done ${record.done} first ${record.first} longest ${record.longest} cpu ${record.cpu} mock ${record.mockWait}` : `FAILED ${record.reason}`}`);
+            console.error(`[${iteration}.${round}] ${site.name} ${action.id}: ${record.status === 'ok' ? `done ${record.done} first ${record.first} longest ${record.longest} cpu ${record.cpu} wait ${record.wait}` : `FAILED ${record.reason}`}`);
             await writeFile(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
           }
           console.error(`[${iteration}.${round}] ${site.name} round done, load ${loadStart.map(round1)} → ${loadavg().map(round1)}`);
@@ -526,16 +517,15 @@ async function main() {
         const run = records.filter(record => record.site === row.site && record.id === row.id && record.status === 'ok').sort((a, b) => Math.abs(metricOf(a, row) - row.median) - Math.abs(metricOf(b, row) - row.median))[0];
         const split = {
           window: round1(run.done), download: run.download, scriptStart: run.scriptStart,
-          dataWait: { mockAdapter: run.mockWait, otherTimers: run.otherTimers?.length ?? 0 },
           script: { react: run.react, chartEngine: run.chartEngine, other: run.otherScript, total: run.cpu },
-          layoutAndPaint: run.layoutPaint, idle: round1(run.done - run.cpu - run.mockWait), longestStop: run.longest,
+          layoutAndPaint: run.layoutPaint, wait: run.wait, longestStop: run.longest,
         };
         await writeFile(`${options.out}/profiles/${row.site}--${row.id}.json`, JSON.stringify({ action: `${row.site}/${row.id}`, split, topSelfTime: run.top, run }, null, 1));
-        lines.push(`| ${row.site}/${row.id} | ${split.window} | ${split.download} | ${split.scriptStart} | ${split.dataWait.mockAdapter} | ${split.script.react} | ${split.script.chartEngine} | ${split.script.other} | ${split.layoutAndPaint} | ${split.idle} |`);
+        lines.push(`| ${row.site}/${row.id} | ${split.window} | ${split.download} | ${split.scriptStart} | ${split.script.react} | ${split.script.chartEngine} | ${split.script.other} | ${split.layoutAndPaint} | ${split.wait} |`);
       }
       if (slowest.length) await writeFile(`${options.out}/profiles.md`, ['# CPU profile split of the slowest actions (ms, the run closest to its median)', '',
-        'Columns overlap: script time runs inside the window while the mock wait and a download are idle time for the main thread. `dataWait` is the mock adapter\'s own timer. Trace events exist only when `--profile` was given.', '',
-        '| action | window | download | script start | data wait (mock) | React | chart engine | other script | layout + paint | idle |', '|---|---|---|---|---|---|---|---|---|---|', ...lines, ''].join('\n'));
+        'Columns overlap: script time runs inside the window while `wait` and a download are idle time for the main thread. Trace events exist only when `--profile` was given.', '',
+        '| action | window | download | script start | React | chart engine | other script | layout + paint | wait |', '|---|---|---|---|---|---|---|---|---|', ...lines, ''].join('\n'));
     }
     for (const site of opened) await site.close();
     await browser.close();
