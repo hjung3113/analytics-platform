@@ -63,6 +63,44 @@ describe('sash resize keeps the same groups and preserves saved layout', () => {
     expect(groupElements().map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
   });
 
+  it('shows the new track sizes in the same task as the release settle, outside act', async () => {
+    const initial = row([30, 70], group(['a']), group(['b']));
+    const panels = ['a', 'b'].map(id => ({ id, title: id, render: () => <div>{id}</div> }));
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = env.IS_REACT_ACT_ENVIRONMENT;
+
+    function Controlled() {
+      const [layout, setLayout] = useState<DockNode>(initial);
+      return (
+        <DockLayout
+          label="Sash settle"
+          panels={panels}
+          layout={layout}
+          onLayoutChange={setLayout}
+          separatorLabel={({ before, after }) => `${before.join(',')}|${after.join(',')}`}
+          minPanelSize={{ width: 80, height: 80 }}
+        />
+      );
+    }
+
+    render(<I18nProvider><Controlled /></I18nProvider>);
+    const sash = await screen.findByRole('separator');
+    const liveGroups = groupElements();
+    pointer('pointerdown', sash, 270);
+    pointer('pointermove', document, 330);
+    await flush();
+    expect(liveGroups.map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
+
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      document.dispatchEvent(Object.assign(new MouseEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 330 }), { pointerId: 1 }));
+      await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+      expect(liveGroups.map(group => drawnBounds(group, 900, 600).width)).toEqual([326, 566]);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  });
+
   it('updates the keyboard separator value without replacing the groups', async () => {
     const initial = row([40, 60], group(['a']), group(['b']));
     const saved: DockNode[] = [];

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import { layoutAddress } from './engineModel';
@@ -157,7 +158,7 @@ export function useDockSash(settings: Settings) {
       // A resize-end handler can synchronously change scope or layout.
       if (scope !== live.current.scope || gestureScope !== live.current.gestureScope || generation !== live.current.generation || !live.current.enabled) return;
       if (tracks.some((value, index) => split.tracks[index] !== value)) {
-        live.current.onEdit({ kind: 'resize', path: address, px: tracks, index: boundary.index, limits: split.minimums.map(minimum => ({ minimum, maximum: Infinity })) });
+        flushSync(() => live.current.onEdit({ kind: 'resize', path: address, px: tracks, index: boundary.index, limits: split.minimums.map(minimum => ({ minimum, maximum: Infinity })) }));
       }
     };
     const started = start(press, {
