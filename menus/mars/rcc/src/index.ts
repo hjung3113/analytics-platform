@@ -1,8 +1,7 @@
 /** @ap/menu-rcc — MARS process time comparison prototype. */
-import { lazy } from 'react';
 import { Workflow } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId, menuPermission, type SavedViewSupport } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { RCC_LABELS as M } from './manifestLabels';
 import { RCC_DRILL, RCC_FACET_KEYS } from './pageKeys';
 
@@ -38,6 +37,6 @@ export const manifests: MenuEntry[] = [
     repeatedPageKeys: prototypeEnabled ? facetKeys : undefined,
     contextResetKeys: prototypeEnabled ? [...drillKeys, 'structure', 'baseline', ...RCC_DRILL.resetKeys] : undefined,
     drill: prototypeEnabled ? RCC_DRILL : undefined,
-    component: prototypeEnabled ? lazy(() => import('./pages/RccTimeCompare')) : undefined,
+    component: prototypeEnabled ? screenModule(() => import('./pages/RccTimeCompare')) : undefined,
   },
 ];

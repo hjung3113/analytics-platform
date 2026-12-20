@@ -9,6 +9,7 @@ import { addressPath, addressStateReference, createAddressStateLocation, type Ad
 import { createBrowserLocation, type PlatformLocation } from '../context/location';
 import { createPaletteFocus, useFocusGate } from '../context/paletteFocus';
 import { createPageNavigation } from '../context/pageNavigation';
+import { menuAccess } from '../registry/menu-access';
 import type { MenuEntry, Registry } from '../registry/registry';
 import { stripReturnToFromUrl } from '../links/return-to';
 import { createSavedViewChanges } from '../saved-view/my-menus';
@@ -164,8 +165,8 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const canOpen = useCallback((menuId: string) => {
     if (!registry.has(menuId)) return false;
     const menu = menuById(menuId);
-    return menuPermissions(menu).every(can) && enters(menu);
-  }, [registry, menuById, can, enters]);
+    return menuAccess(registry.spaceOf(menu), menu, can).missing?.length === 0;
+  }, [registry, menuById, can]);
 
   const addressPolicy = useMemo<AddressStatePolicy>(() => ({
     userId,

@@ -15,8 +15,15 @@ export type PageProps = { params: Record<string, string> };
 
 export type PlatformMenuEntry = MenuMeta & {
   icon: LucideIcon;
+  /** Use `screenModule` for a shared screen import, or React `lazy` for a Suspense-backed component. */
   component?: LazyExoticComponent<ComponentType<PageProps>>;
-  /** Downloads the screen's code ahead of its first render. The Host calls it for the address the app starts on. The Kernel asks for it when a person rests the pointer on or focuses an in-app link to the menu (`PlatformLink`, #4380: after about 50 ms), and the Host's `downloadAhead` runs it. Both share one attempt per menu while it is downloading or has downloaded; after a failure a later rest tries again. Code only: no data request, no navigation. Return each download's own promise: the Host keeps quiet about exactly the errors they reject with (§5). */
+  /**
+   * Starts optional code imports for this menu. On the startup address, a legacy preload runs during session assembly.
+   * With `screenModule`, startup fetch-only hints may run during assembly, and this supplemental callback runs only
+   * after the Host checks the current session, address and permission. A permitted `PlatformLink` rest starts the
+   * managed import and this callback after about 50 ms. The Host suppresses failures of the returned download promises
+   * until the code is needed. Keep these callbacks free of data requests and navigation (Kernel contract §5).
+   */
   preload?: () => readonly Promise<unknown>[];
   /** Stable support for an auto-Apply Saved View menu, available before its screen mounts. */
   savedViewSupport?: SavedViewSupport;

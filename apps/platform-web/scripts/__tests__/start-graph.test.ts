@@ -79,6 +79,9 @@ describe('findStartOffenders (#4380)', () => {
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ViewSelector.tsx'],
     ['saved views', '/repo/packages/sdk/components/src/saved-view/ShareTargetPicker.tsx'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/ModuleScreen.tsx'],
+    ['board destination dialog', '/repo/packages/sdk/shell/src/board/OpenInBoardDialog.tsx'],
+    ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
+    ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
   ])('names a forbidden module with its rule: %s', (rule, id) => {
     expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
   });
