@@ -12,6 +12,7 @@ import { group, installResizeObserver, mountDock } from './harness';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import { itemAt } from '../../itemAt';
+import { RESIZE_END } from '../panelGeometry';
 
 vi.mock('../../chart/EChartImpl', () => ({ default: () => <div role="img" aria-label="plot" /> }));
 
@@ -201,6 +202,68 @@ it('refits the mounted chart options when the owning strip crosses 480px in both
   expect(mounts).toHaveBeenCalledTimes(mountedAtDesktopWidth);
 });
 
+it('fits the chart options to the room the host actions take, also when drawn late, overflowing or resized mid-drag', async () => {
+  let show!: (shown: boolean) => void;
+  function Host() {
+    const [shown, setShown] = useState(false);
+    useEffect(() => { show = setShown; }, []);
+    return shown ? <button data-host-action>Host action</button> : null;
+  }
+  mountDock({ layout: group(['a']), mergeChartHead: true, props: { renderGroupActions: () => <Host /> },
+    inner: () => <AnalysisChartFrame chartId="first" title="Trend" unit="s" series={[]} xType="category"
+      toolbarStart={<PanelOptions options={[{ id: 'stack', pageKey: 'stack', kind: 'toggle',
+        label: { ko: '쌓기', en: 'Stack' }, on: { ko: '켬', en: 'On' }, off: { ko: '끔', en: 'Off' } }]}
+        values={{ stack: true }} onChange={vi.fn()} />} /> });
+  const strip = (await screen.findByRole('tab', { name: '패널 a' })).closest('.dv-tabs-and-actions-container')!;
+  const options = () => strip.querySelector('[data-panel-options]');
+  // jsdom has no layout: give the host button a drawn box of `width`, then let its observer report it.
+  let hostBox = 0;
+  const drawHost = async (width: number) => {
+    // The row's mutation observer starts watching a newly drawn host in a microtask.
+    await act(async () => {});
+    hostBox = width;
+    const button = strip.querySelector<HTMLElement>('[data-host-action]');
+    if (!button) return;
+    button.getBoundingClientRect = () => ({ width: hostBox } as DOMRect);
+    button.getClientRects = () => [{}] as unknown as DOMRectList;
+    observer.touch(target => target === button, width);
+  };
+  observer.touch(target => target === strip, 600);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  act(() => { show(true); });
+  await drawHost(72);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  // A margin counts: 600 − 110 = 490 would stay inline, 600 − (110 + 24) = 466 folds.
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = '24px'; });
+  await drawHost(110);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = ''; });
+  await drawHost(110);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  // The row and the toolbar slot never move the budget. A host overflowing a 116px row that leaves the slot 0px
+  // still counts in full (600 − 134 = 466), where row minus slot would give 600 − 116 = 484.
+  act(() => { strip.querySelector<HTMLElement>('[data-host-action]')!.style.marginRight = '24px'; });
+  await drawHost(110);
+  observer.touch(target => target.matches('[data-dock-group-actions]'), 116);
+  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot]'), 0);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  observer.touch(target => target.matches('[data-dock-chart-toolbar-slot], [data-dock-group-actions]'), 900);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  act(() => { show(false); });
+  await waitFor(() => { expect(options()).toHaveAttribute('data-panel-options', 'inline'); });
+  // During a boundary drag the options keep their fit and refit once, at its end.
+  act(() => { show(true); });
+  await drawHost(40);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  const root = strip.closest('[data-dock-layout]')!;
+  root.setAttribute('data-dock-resizing', '');
+  await drawHost(200);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  root.removeAttribute('data-dock-resizing');
+  act(() => { root.dispatchEvent(new Event(RESIZE_END)); });
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+});
+
 it('keeps the table toggle accessible and focused as its docked slot switches between icon and text', async () => {
   mount();
   const tab = await screen.findByRole('tab', { name: '패널 a' });
@@ -209,7 +272,6 @@ it('keeps the table toggle accessible and focused as its docked slot switches be
   const tableSlot = (target: Element) => target.matches('[data-dock-chart-table-slot]');
   const textProbe = (target: Element) => target.matches('[data-dock-chart-table-probe]');
 
-  observer.touch(target => target.matches('[data-dock-group-host-actions]'), 0);
   observer.touch(target => target === strip, 194);
   observer.touch(textProbe, 86);
   observer.touch(tableSlot, 28);

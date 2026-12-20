@@ -26,7 +26,8 @@ export function installResizeObserver(options: { deferred?: boolean } = {}) {
   class FakeResizeObserver {
     private entry = { callback: undefined as unknown as ResizeObserverCallback, targets: new Set<Element>() };
     constructor(callback: ResizeObserverCallback) { this.entry.callback = callback; observers.add(this.entry); }
-    observe(target: Element) { this.entry.targets.add(target); if (options.deferred) pending.push({ entry: this.entry, target }); else report(this.entry, target); }
+    // A real observer can observe again after `disconnect`.
+    observe(target: Element) { observers.add(this.entry); this.entry.targets.add(target); if (options.deferred) pending.push({ entry: this.entry, target }); else report(this.entry, target); }
     unobserve(target: Element) { this.entry.targets.delete(target); unobserved.push(target); }
     disconnect() { this.entry.targets.clear(); observers.delete(this.entry); }
   }
