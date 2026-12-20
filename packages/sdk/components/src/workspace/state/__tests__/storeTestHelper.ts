@@ -1,5 +1,5 @@
 import { type PanelWorkspaceStorage, type WorkspaceKeys } from '../storage';
-import { holdWorkspace, readWorkspaceRecord, type Scope, type WorkspaceHandle } from '../store';
+import { holdWorkspace, type Scope, type WorkspaceHandle } from '../store';
 import type { WorkspaceState } from '../types';
 
 const dummyBase: WorkspaceState = {
@@ -38,13 +38,4 @@ export function stageOnHandle(
   handle.enter(scope, 0, true);
   handle.show({ state: dummyBase, caps: null, edit: null });
   handle.commit({ state, caps: null, edit: { consumed: false } }, declaredIds, keys);
-}
-
-/** Reads the record directly through the store's pure read rule. */
-export function readThroughStore(
-  keys: WorkspaceKeys,
-  scope: Scope,
-  storage: PanelWorkspaceStorage | undefined,
-): unknown {
-  return readWorkspaceRecord(keys, storage, scope).input;
 }

@@ -272,5 +272,3 @@ export function writeWorkspacePreference(
     }
   }
 }
-
-/** True when a stored v2 preference record still holds layout, intent, or memory entries for any non-primary deleted ID. */
