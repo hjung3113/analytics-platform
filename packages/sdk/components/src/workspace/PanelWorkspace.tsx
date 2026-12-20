@@ -2,7 +2,7 @@ import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
@@ -29,13 +29,13 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
+import { resolveWorkspaceStorage, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type WorkspaceStorageTarget } from './state/storage';
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay, type RowCaps } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
+import { createWorkspaceStore, getWorkspaceStore, parseStoreEntry, type StoreEntry, type WorkspaceSlot } from './state/store';
 import { projectFitDrop } from './fitDrop';
-import { useWorkspacePreference } from './useWorkspacePreference';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
@@ -407,15 +407,23 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const ctx: Ctx = { spec, viewport };
-  const read = (after: PreferenceWrite | null) => keys ? readWorkspacePreference(keys, storageTarget, after) : null;
-  const [session, setSession] = useState(() => openScope(persistenceScope, ctx, read, null));
-  const [local, setLocal] = useState<{ state: WorkspaceState; edit: LocalEdit | null; caps: RowCaps | null }>(
-    () => ({ state: session.opened.state, edit: null, caps: null }),
+  const scopeKey = persistenceScope ?? null;
+  const { storage } = resolveWorkspaceStorage(storageTarget);
+  const store = useMemo(
+    () => readOnly ? createWorkspaceStore(null, null) : getWorkspaceStore(keys, storage),
+    [keys, storage, readOnly],
   );
-  const { state: storedState, edit, caps } = local;
+  const readOnlySource = useMemo(
+    () => readOnly && keys ? getWorkspaceStore(keys, storage) : null,
+    [readOnly, keys, storage],
+  );
+  const subscribeStore = useCallback((listener: () => void) => store.subscribe(scopeKey, listener), [store, scopeKey]);
+  const getStoreSnapshot = useCallback(() => store.read(scopeKey), [store, scopeKey]);
+  const entry = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSnapshot);
+  const rawEntry = readOnlySource && entry.kind === 'empty' ? readOnlySource.read(scopeKey) : entry;
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
+  const declaration = { scope: scopeKey, identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const [seenPanels, setSeenPanels] = useState(declaration);
   const removedSeq = validRemovedSeq(removedPanels);
   const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
@@ -450,69 +458,173 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
-  const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
-  if (session.scope !== persistenceScope) {
-    const next = openScope(persistenceScope, ctx, read, {
-      session, state: storedState, edit, declaredIds: seenPanels.ids,
-      writable: keys !== null && !readOnly,
-    });
-    setSession(next);
-    setLocal({ state: next.opened.state, edit: null, caps: null });
-    setSeenPanels(declaration);
-    setSeenRemovedSeq(removedSeq);
-    setCompactEdit(null);
-    setMaximized(null);
-    setPeek(null);
-  } else if (removing || seenPanels.identity !== panelIdentity) {
-    const declarationChanged = seenPanels.identity !== panelIdentity;
-    if (removing) setSeenRemovedSeq(removedSeq);
-    if (declarationChanged) setSeenPanels(declaration);
-    const deleteIds = removing && removedPanels
-      ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
-      : [];
-    if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
-    if (peek !== null && !spec.panelIds.includes(peek.panelId)) setPeek(null);
-    const [firstDeleted, ...remainingDeleted] = deleteIds;
-    const deleteCommand: Command | null = firstDeleted !== undefined
-      ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
-      : null;
-    const afterDeletes = deleteCommand
-      ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
-      : { state: storedState, caps };
-    const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
-      && !session.opened.hasStoredState && edit === null;
-    let reconciled = afterDeletes;
-    if (followDefault) {
-      const state = readWorkspace(null, spec, ctx);
-      reconciled = { state, caps: null };
-      setSession({ ...session, opened: { ...session.opened, state } });
-    } else if (declarationChanged) {
-      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
+  const scopeChanged = seenPanels.scope !== scopeKey;
+  const removing = !scopeChanged && removedSeq !== null && removedSeq !== seenRemovedSeq;
+  const declarationChanged = !scopeChanged && seenPanels.identity !== panelIdentity;
+  const deleteIds = removing && removedPanels
+    ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
+    : [];
+  const [firstDeleted, ...remainingDeleted] = deleteIds;
+  const deleteCommand: Command | null = firstDeleted !== undefined
+    ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
+    : null;
+
+  const [openingView, setOpeningView] = useState<{ scope: string | null; caps: RowCaps | null; viewportSettled: boolean; edited: boolean; opened: boolean }>(
+    () => ({ scope: scopeKey, caps: null, viewportSettled: false, edited: false, opened: false }),
+  );
+  const currentCaps = openingView.scope === scopeKey ? openingView.caps : null;
+  const currentSettled = openingView.scope === scopeKey && openingView.viewportSettled;
+  const currentEdited = openingView.scope === scopeKey && openingView.edited;
+  const currentOpened = openingView.scope === scopeKey && openingView.opened;
+
+  let baseSlot: WorkspaceSlot;
+  let baseCaps: RowCaps | null = currentCaps;
+  let needsCommit = false;
+  let shouldPersistCommit = false;
+  if (rawEntry.kind !== 'slot' || ((scopeChanged || !currentOpened) && !rawEntry.slot.edited)) {
+    const input = rawEntry.kind === 'slot'
+      ? parseStoreEntry(rawEntry.serialized === null ? { kind: 'empty' } : { kind: 'raw', serialized: rawEntry.serialized })
+      : parseStoreEntry(rawEntry);
+    const opened = openScope(ctx, input);
+    baseSlot = {
+      state: opened.state,
+      edited: false,
+      hasStoredState: opened.hasStoredState,
+      openingState: opened.state,
+    };
+    baseCaps = null;
+    needsCommit = true;
+  } else {
+    baseSlot = rawEntry.slot;
+    if (scopeChanged || !currentOpened) {
+      const reconciled = reconcileWorkspaceDeclaration({ state: baseSlot.state, caps: baseCaps }, ctx, baseSlot.seen ?? baseSlot.state.layout);
+      if (reconciled.state !== baseSlot.state || reconciled.caps !== baseCaps) {
+        baseSlot = { ...baseSlot, state: reconciled.state, seen: baseSlot.state.layout };
+        baseCaps = reconciled.caps;
+        needsCommit = true;
+      }
     }
-    const deletedChange = afterDeletes.state !== storedState;
-    const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
-    const pendingDeparture = session.departure && !session.departure.edit.consumed ? session.departure : null;
-    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && keys !== null && !readOnly
-      && storedWorkspaceDeletesPanels(read(pendingDeparture), deleteIds, ctx);
-    const shouldWrite = memoryDeleteWrite || storedDeleteWrite
-      || (edit !== null && reconciled.state !== storedState);
-    // Even a consumed token marks this opening as edited.
-    const nextEdit = shouldWrite ? { consumed: false } : edit;
-    if (reconciled.state !== storedState || reconciled.caps !== caps || nextEdit !== edit) {
-      setLocal({ ...reconciled, edit: nextEdit });
-    }
-    if (compactKey !== null && compactState !== null) {
-      const compactDeleted = deleteCommand
-        ? applyCommand(compactState, deleteCommand, compactCtx)
-        : compactState;
-      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx, 'live', compactState.layout) : compactDeleted;
-      if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
-    }
-  } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    const { state, opened, caps } = settleOpeningRows(storedState, session.opened, { spec, viewport });
-    setSession({ ...session, viewportSettled: true, opened });
-    setLocal({ state, edit, caps });
   }
+
+  let presentedSlot = baseSlot;
+  let nextCaps = baseCaps;
+  let nextSettled = currentSettled;
+  let nextEditedFlag = currentEdited;
+  if (removing || declarationChanged) {
+    const afterDeletes = deleteCommand
+      ? applyWorkspaceCommands({ state: baseSlot.state, caps: baseCaps }, [deleteCommand], ctx)
+      : { state: baseSlot.state, caps: baseCaps };
+    const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
+      && !baseSlot.hasStoredState && !currentEdited;
+    let reconciled = afterDeletes;
+    let openingState = baseSlot.openingState;
+    if (followDefault) {
+      const nextState = readWorkspace(null, spec, ctx);
+      reconciled = { state: nextState, caps: null };
+      openingState = nextState;
+    } else if (declarationChanged) {
+      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, baseSlot.seen ?? baseSlot.state.layout);
+    }
+    nextCaps = reconciled.caps;
+    const deletedChange = afterDeletes.state !== baseSlot.state;
+    const memoryDeleteWrite = deletedChange && (currentEdited || baseSlot.hasStoredState);
+    const persistedRaw = rawEntry.kind === 'slot' ? rawEntry.serialized : rawEntry.kind === 'raw' ? rawEntry.serialized : null;
+    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && keys !== null && !readOnly
+      && persistedRaw !== null && storedWorkspaceDeletesPanels(parseStoreEntry({ kind: 'raw', serialized: persistedRaw }), deleteIds, ctx);
+    shouldPersistCommit = memoryDeleteWrite || storedDeleteWrite
+      || (currentEdited && reconciled.state !== baseSlot.state);
+    nextEditedFlag = shouldPersistCommit || currentEdited;
+    const nextSlotEdited = shouldPersistCommit || baseSlot.edited;
+    if (reconciled.state !== baseSlot.state || nextSlotEdited !== baseSlot.edited || openingState !== baseSlot.openingState) {
+      presentedSlot = {
+        ...baseSlot,
+        state: reconciled.state,
+        edited: nextSlotEdited,
+        openingState,
+        seen: deleteCommand ? baseSlot.state.layout : undefined,
+      };
+      needsCommit = true;
+    } else if (shouldPersistCommit) {
+      needsCommit = true;
+    }
+  } else if (!currentSettled && presentedSlot.state.layout.mode === 'stack' && !narrow && viewport !== null) {
+    const settled = settleOpeningRows(presentedSlot.state, { state: presentedSlot.openingState, hasStoredState: presentedSlot.hasStoredState }, { spec, viewport });
+    presentedSlot = {
+      ...presentedSlot,
+      state: settled.state,
+      openingState: settled.opened.state,
+    };
+    nextCaps = settled.caps;
+    nextSettled = true;
+    needsCommit = true;
+  }
+
+  const storedState = presentedSlot.state;
+  const caps = nextCaps;
+
+  // Flush the departing scope on scope switch and any pending edit on unmount.
+  const previousScope = useRef(scopeKey);
+  const syncRef = useRef({
+    panelIds: spec.panelIds, deleteIds, deleteCommand, compactCtx, compactState,
+  });
+  useLayoutEffect(() => {
+    syncRef.current = { panelIds: spec.panelIds, deleteIds, deleteCommand, compactCtx, compactState };
+  });
+  useLayoutEffect(() => {
+    const { panelIds: currentIds, deleteIds: currentDeleteIds, deleteCommand: currentDelete, compactCtx: currentCompactCtx, compactState: currentCompactState } = syncRef.current;
+    if (previousScope.current !== scopeKey) {
+      previousScope.current = scopeKey;
+      store.flush();
+      setSeenPanels({ scope: scopeKey, identity: panelIdentity, ids: currentIds, defaultLayoutRevision });
+      setSeenRemovedSeq(removedSeq);
+      setOpeningView({ scope: scopeKey, caps: nextCaps, viewportSettled: nextSettled, edited: nextEditedFlag, opened: true });
+      setCompactEdit(null);
+      setMaximized(null);
+      setPeek(null);
+      return;
+    }
+    if (openingView.scope !== scopeKey || openingView.caps !== nextCaps || openingView.viewportSettled !== nextSettled || openingView.edited !== nextEditedFlag || !openingView.opened) {
+      setOpeningView({ scope: scopeKey, caps: nextCaps, viewportSettled: nextSettled, edited: nextEditedFlag, opened: true });
+    }
+    if (removing) setSeenRemovedSeq(removedSeq);
+    if (declarationChanged) setSeenPanels({ scope: scopeKey, identity: panelIdentity, ids: currentIds, defaultLayoutRevision });
+    if (removing && maximized !== null && currentDeleteIds.includes(maximized)) setMaximized(null);
+    if (removing && peek !== null && !currentIds.includes(peek.panelId)) setPeek(null);
+    if ((removing || declarationChanged) && compactKey !== null && currentCompactState !== null) {
+      const compactDeleted = currentDelete
+        ? applyCommand(currentCompactState, currentDelete, currentCompactCtx)
+        : currentCompactState;
+      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, currentCompactCtx, 'live', currentCompactState.layout) : compactDeleted;
+      if (nextCompact !== currentCompactState) setCompactEdit({ key: compactKey, state: nextCompact });
+    }
+  }, [
+    scopeKey,
+    openingView.scope,
+    openingView.caps,
+    openingView.viewportSettled,
+    openingView.edited,
+    openingView.opened,
+    nextCaps,
+    nextSettled,
+    nextEditedFlag,
+    removing,
+    removedSeq,
+    declarationChanged,
+    panelIdentity,
+    defaultLayoutRevision,
+    maximized,
+    peek,
+    compactKey,
+    store,
+  ]);
+  useLayoutEffect(() => {
+    if (!needsCommit) return;
+    store.commit(scopeKey, entry, presentedSlot, {
+      persist: shouldPersistCommit && !readOnly,
+      declaredIds: spec.panelIds,
+    });
+  });
+  useLayoutEffect(() => () => { store.flush(); }, [store]);
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
     { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
@@ -525,7 +637,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   });
 
   const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
-  const maximizedId = maximized !== null && shown.includes(maximized) ? maximized : null;
+  const maximizedId = !scopeChanged && maximized !== null && shown.includes(maximized) ? maximized : null;
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<number | null>(null);
@@ -541,8 +653,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const live = useRef({ compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: session.opened.hasStoredState });
-  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: session.opened.hasStoredState }; });
+  const live = useRef({ store, scopeKey, entry, presentedSlot, caps, viewportSettled: nextSettled, edited: nextEditedFlag, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, readOnly });
+  useLayoutEffect(() => { live.current = { store, scopeKey, entry, presentedSlot, caps, viewportSettled: nextSettled, edited: nextEditedFlag, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, readOnly }; });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -563,7 +675,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     oneRow: oneRowHeight(),
   }), [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
-    const { compactKey, derived, ctx, compactCtx } = live.current;
+    const { store, scopeKey, entry, presentedSlot, compactKey, derived, ctx, compactCtx, narrow, readOnly } = live.current;
     if (compactKey !== null) {
       setCompactEdit(previous => ({
         key: compactKey,
@@ -573,19 +685,36 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     } else {
       const fitDrop = derived.layout.mode === 'fit' && commands.length === 1
         && commands[0]?.type === 'engineEdit' && commands[0].edit.kind === 'drop' && !('below' in commands[0].edit.target);
-      const context = { ...ctx, viewport: live.current.narrow || fitDrop ? null : readViewport() };
-      const edit: LocalEdit = { consumed: false };
-      setLocal(previous => {
-        const next = applyWorkspaceCommands(previous, commands, context);
-        if (next === previous) return previous;
-        return { ...next, edit: next.state === previous.state ? previous.edit : edit };
+      const context = { ...ctx, viewport: narrow || fitDrop ? null : readViewport() };
+      const current: StoreEntry = store.read(scopeKey);
+      const baseSlot = current.kind === 'slot' ? current.slot
+        : current === entry ? presentedSlot : null;
+      if (!baseSlot) return;
+      const accepted = store.dispatch(scopeKey, commands, context, baseSlot.state, {
+        declaredIds: ctx.spec.panelIds,
+        persist: !readOnly,
+        caps: live.current.caps,
+        onCaps: updated => {
+          live.current.caps = updated;
+          setOpeningView(previous => previous.scope === scopeKey && previous.caps !== updated
+            ? { ...previous, caps: updated } : previous);
+        },
+        ...(current.kind === 'slot' ? {} : { expected: current, seed: baseSlot }),
       });
+      if (accepted && !readOnly) {
+        const after = store.read(scopeKey);
+        if (after.kind === 'slot' && after.slot.state !== baseSlot.state) {
+          live.current.edited = true;
+          setOpeningView(previous => previous.scope === scopeKey && !previous.edited
+            ? { ...previous, edited: true } : previous);
+        }
+      }
     }
   }, [readViewport]);
-  const projectMove = (edit: MoveEdit) => projectFitDrop(local, { spec, viewport: null }, edit);
-  const moveScope = useMemo(() => ({ dragScope, session, panelIdentity }), [dragScope, session, panelIdentity]);
+  const projectMove = (edit: MoveEdit) => projectFitDrop({ state: storedState, caps }, { spec, viewport: null }, edit);
+  const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
-    const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
+    const { store, scopeKey, entry, presentedSlot, edited: liveEdited, compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, readOnly } = live.current;
     if (id === livePrimary) return;
     const panel = livePanels.find(candidate => candidate.id === id);
     if (panel?.keep) return;
@@ -597,13 +726,31 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     // The callback removes the declaration. Purge the record here so its hidden intent cannot survive as a step absence.
     const spec = { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(panelId => panelId !== id) };
     const context = { spec, viewport: narrow ? null : readViewport() };
-    const edit: LocalEdit = { consumed: false };
-    setLocal(previous => {
-      const next = applyWorkspaceCommands(previous, [command], context);
-      if (next === previous) return previous;
-      const shouldWrite = next.state !== previous.state && (previous.edit !== null || hasStoredState);
-      return { ...next, edit: shouldWrite ? edit : previous.edit };
-    });
+    const current = store.read(scopeKey);
+    const baseSlot = current.kind === 'slot' ? current.slot
+      : current === entry ? presentedSlot : null;
+    if (baseSlot) {
+      const shouldPersist = !readOnly && (liveEdited || baseSlot.hasStoredState);
+      const accepted = store.dispatch(scopeKey, [command], context, baseSlot.state, {
+        declaredIds: spec.panelIds,
+        persist: shouldPersist,
+        caps: live.current.caps,
+        onCaps: updated => {
+          live.current.caps = updated;
+          setOpeningView(previous => previous.scope === scopeKey && previous.caps !== updated
+            ? { ...previous, caps: updated } : previous);
+        },
+        ...(current.kind === 'slot' ? {} : { expected: current, seed: baseSlot }),
+      });
+      if (accepted && shouldPersist) {
+        const after = store.read(scopeKey);
+        if (after.kind === 'slot' && after.slot.state !== baseSlot.state) {
+          live.current.edited = true;
+          setOpeningView(previous => previous.scope === scopeKey && !previous.edited
+            ? { ...previous, edited: true } : previous);
+        }
+      }
+    }
     if (compactKey !== null) {
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: spec.panelIds } };
       setCompactEdit(previous => ({
@@ -779,11 +926,6 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [shape, dispatch, revealPanel, focusReveal, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
 
-  useWorkspacePreference({
-    keys, storageTarget, session, stored, edit, declaredIds: seenPanels.ids,
-    readOnly,
-  });
-
   const edgeButtons = useRef(new Map<string, HTMLButtonElement>());
   const hiddenTrigger = useRef<HTMLButtonElement>(null);
   const hiddenMenu = useRef<HTMLDivElement>(null);
@@ -794,7 +936,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
-  const activePeek = peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
+  const activePeek = !scopeChanged && peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
   const dismissPeek = useCallback(() => {
     setPeek(null);
     if (peek) focusEdge(peek.panelId);
