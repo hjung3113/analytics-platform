@@ -104,3 +104,13 @@ export function refreshReducedPaint(instance: ECharts) {
 export function redrawText(instance: ECharts) {
   for (const mark of instance.getZr?.()?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
 }
+
+/** Paints that text now, on a chart with nothing else to draw. Consumers get render events only if another paint was already waiting. */
+export function repaintText(instance: ECharts) {
+  const zr = instance.getZr?.();
+  // zrender 6.1 has no public way to ask whether a paint is waiting.
+  const waiting = (zr as unknown as { _needsRefresh?: boolean } | undefined)?._needsRefresh;
+  redrawText(instance);
+  if (waiting) zr?.flush?.();
+  else zr?.refreshImmediately?.(true);
+}

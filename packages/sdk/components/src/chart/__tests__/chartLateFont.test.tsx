@@ -82,11 +82,14 @@ async function open(chart: React.ReactNode) {
 
 describe('a font that arrives after a chart drew its text (#4442)', () => {
   it('paints the same text again without applying the option or moving anything', async () => {
-    const { instance } = await open(<EChart option={option} ariaLabel="late" />);
+    // The engine tells consumers about a changed chart. New glyphs on an idle chart change nothing they read.
+    const notified = vi.fn();
+    const { instance } = await open(<EChart option={option} ariaLabel="late" onEvents={{ rendered: notified, finished: notified }} />);
     const first = text(instance);
     expect(first).toContain('◆');
     const setOption = vi.spyOn(instance, 'setOption');
     const resize = vi.spyOn(instance, 'resize');
+    notified.mockClear();
     painted.clear();
 
     await arrive();
@@ -95,6 +98,17 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(text(instance)).toEqual(first);
     expect(setOption).not.toHaveBeenCalled();
     expect(resize).not.toHaveBeenCalled();
+    expect(notified).not.toHaveBeenCalled();
+  });
+
+  it('keeps the render events of a paint that was already waiting', async () => {
+    const { instance } = await open(<EChart option={option} ariaLabel="waiting" />);
+    const rendered = vi.fn();
+    instance.on('rendered', rendered);
+    instance.getZr().refresh();
+    await arrive();
+    await frames();
+    expect(rendered).toHaveBeenCalled();
   });
 
   it('waits until a hidden panel is shown', async () => {
@@ -257,7 +271,9 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     painted.clear();
     // A consumer that reads the chart in its own render event sees both canvases in the same state.
     const strips: (string[] | undefined)[] = [];
-    getInstanceByDom(container.querySelector<HTMLElement>('[role="img"]')!)!.on('rendered', () => { strips.push(painted.get(canvas)); });
+    const main = getInstanceByDom(container.querySelector<HTMLElement>('[role="img"]')!)!;
+    main.on('rendered', () => { strips.push(painted.get(canvas)); });
+    main.getZr().refresh();
 
     await arrive();
     await frames();

@@ -18,7 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, redrawText, refreshReducedPaint } from './chartMotion';
+import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -604,14 +604,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const host = axisHost.current;
       if (host && visible && axisViewport !== null) pendingLayout.current = () => columnAxis.current?.layout(instance, host, resolved);
     };
-    let textRedrawn = false;
-    // Ahead of the option, so one paint covers both. The pinned axis comes first: the main engine's render events follow its paint.
-    const takeLateText = () => {
+    // The pinned axis comes first: the main engine's render events follow its paint.
+    const takeLateText = (paintText: (chart: ECharts) => void) => {
       if (!lateText.current || !visible) return;
       lateText.current = false;
-      textRedrawn = true;
       columnAxis.current?.repaintText();
-      redrawText(instance);
+      paintText(instance);
     };
     let changed = false;
     const retained = { current: false };
@@ -651,7 +649,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           // setOption can synchronously emit its first rendered event. Publish the new axis
           // after the main painter succeeds and before ZRender sends that event.
           reportLayout(next);
-          takeLateText();
+          // Ahead of the option, so one paint covers both.
+          takeLateText(redrawText);
           if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
             pendingLayout.current = null;
             chart.current = null;
@@ -673,7 +672,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     if (!changed) {
       if (previous) reportLayout(previous.resolved);
-      if (!pendingOption.current) takeLateText();
+      if (resize || capture) takeLateText(redrawText);
       if (resize) resize();
       else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
     }
@@ -700,8 +699,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (!changed && !resize) refreshReducedPaint(instance);
     }
     paint.resume();
+    if (capture || resizing) instance.getZr?.().flush();
     // The engine paints a lazy option and the text together in its own frame.
-    if (capture || resizing || (textRedrawn && !hasPendingOption(instance))) instance.getZr?.().flush();
+    if (!pendingOption.current) takeLateText(hasPendingOption(instance) ? redrawText : repaintText);
     // A viewport-only resize can change overflow without an engine repaint.
     completeLayout();
     const wasReady = ready.current;
