@@ -42,5 +42,5 @@ export { RowActionLinkNoticeLayout } from './platform/equipment-selection-notice
 export type { WriteAttemptStore } from './platform/write-attempts';
 export { createScreenModule, preloadScreenFile, screenModuleFor, useScreenModule } from './platform/screen-module';
 export { menuAccess } from './registry/menu-access';
-export { useHostPlatformSelector, useHostPlatformSelectorOptional, useReadHostPlatform } from './platform/subscriptions';
+export { useHostPlatformSelector, useHostPlatformSelectorOptional, useReadAppliedUrl, useReadHostPlatform } from './platform/subscriptions';
 export type { ScreenVisit } from './platform/visit';

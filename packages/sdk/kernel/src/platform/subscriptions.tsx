@@ -1,4 +1,4 @@
-import { createContext, use, useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, use, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sameGlobal } from '@ap/contracts';
 import { sameItems, shallowEqual, useStable } from '../stable';
 import { AppContext, LentPanelPlatformContext, type AppInternal, type MainBound, type SavedViewTraversal, type ScreenState } from './contexts';
@@ -21,9 +21,9 @@ type MainMetadata = {
   myMenus: { pick?: MyMenuPick; open: OpenMyMenu };
 };
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
-export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
+export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void; readAppliedUrl?: () => string | null };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
-type CommittedScreen = { current: Snapshot | null };
+type CommittedScreen = { current: Snapshot | null; visible: boolean };
 type Source = ScreenConnection;
 type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
 
@@ -200,8 +200,8 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
 export function useScreenSubscription<I extends readonly ScreenInput[], P extends ScreenPublication, E>(definition: ScreenDefinition<I, P, E>) {
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
-  const [committed] = useState<CommittedScreen>(() => ({ current: null }));
-  const [published] = useState(() => () => committed.current?.publication.snapshot.visit ?? null);
+  const [committed] = useState<CommittedScreen>(() => ({ current: null, visible: false }));
+  const [published] = useState(() => () => (committed.visible ? committed.current?.publication.snapshot.visit ?? null : null));
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
   const previous = active.current;
@@ -228,6 +228,11 @@ function CommitScreen({ source }: { source: Source }) {
     actions.bind(publication.snapshot);
   }, [committed, value, actions, publication]);
   useInsertionEffect(() => { publication.onCommit?.(); }, [publication.onCommit]);
+  // Activity hiding cleans up layout effects without unmounting; refuse visits while hidden and restore the same identity on reveal.
+  useLayoutEffect(() => {
+    committed.visible = true;
+    return () => { committed.visible = false; };
+  }, [committed]);
   return null;
 }
 
@@ -417,5 +422,16 @@ export function useReadHostPlatform(): () => HostPlatform {
   return useMemo(() => () => {
     if (!committed.current) throw new Error('Platform screen is no longer mounted');
     return committed.current.platform;
+  }, [committed]);
+}
+
+/** Event-time read of the address owner's current applied address (including uncommitted writes), or null if unavailable. */
+export function useReadAppliedUrl(): () => string | null {
+  const committed = useSource()?.committed;
+  if (!committed) throw new Error('useReadAppliedUrl outside PlatformProvider');
+  return useMemo(() => () => {
+    if (!committed.current) return null;
+    const read = committed.current.publication.readAppliedUrl;
+    return read ? read() : committed.current.platform.appliedUrl;
   }, [committed]);
 }

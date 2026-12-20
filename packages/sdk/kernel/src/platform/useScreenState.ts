@@ -42,6 +42,10 @@ function fullAddress({ url, hidden }: ScreenAddress): string {
   return url + (url.includes('?') ? '&' : '?') + new URLSearchParams([...hidden]).toString();
 }
 
+function appliedUrlOf(address: ScreenAddress): string {
+  return stripDetailExpansion(fullAddress(address));
+}
+
 function hasDetailExpansion(url: string): boolean {
   return new URLSearchParams(url.split('?')[1] ?? '').get(DETAIL_EXPAND_KEY) === '1';
 }
@@ -136,7 +140,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       if (event.visit === visit) reducer = { ...reducer, basisNotice: { visit: event.visit, url: event.url, notice: event.notice } };
       break;
     case 'retryScope':
-      if (event.visit === visit) reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 };
+      if (event.visit === visit && event.visit.isCurrent()) reducer = { ...reducer, scopeRetry: reducer.scopeRetry + 1 };
       break;
     case undefined: break;
   }
@@ -163,6 +167,10 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return current && pathOf(current.url) === pathname ? current : null;
   });
   const appliedUrl = stripDetailExpansion(url);
+  const readAppliedUrl = derive('readAppliedUrl', [readAddress], () => () => {
+    const current = readAddress();
+    return current ? appliedUrlOf(current) : null;
+  });
   const search = appliedUrl.includes('?') ? appliedUrl.slice(appliedUrl.indexOf('?')) : '';
   const outsideDeployment = url === '';
 
@@ -415,7 +423,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
 
   const { scopeCheck, scopeRetry, traversal } = reducer;
   const retryScope = derive('retryScope', [dispatch, visit], () => () => {
-    dispatch({ kind: 'retryScope', visit });
+    if (visit.isCurrent()) dispatch({ kind: 'retryScope', visit });
   });
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session
@@ -557,7 +565,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
   }));
   return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
-    reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
+    reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, readAppliedUrl, parsed, extras, rawPage,
       url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }
 
@@ -666,7 +674,7 @@ export function useControlledScreen(app: AppValue, source: ScreenSource, main: M
     derive(values: readonly [...RuntimeInputs], previous: { state: ReturnType<typeof deriveScreenState>; screen: ScreenState; snapshot: ReturnType<typeof mergePlatform> } | undefined, event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) {
       const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published);
       const { screen } = state;
-      return { snapshot: mergePlatform(app.pub, main, screen), screen, state, dispatch, onCommit, settledEntry: state.reducer.settling ?? undefined };
+      return { snapshot: mergePlatform(app.pub, main, screen), screen, state, dispatch, onCommit, readAppliedUrl: state.reconciliation.readAppliedUrl, settledEntry: state.reducer.settling ?? undefined };
     },
   }), [app, source, main, onCommit, runtime]);
   const subscription = useScreenSubscription(definition);

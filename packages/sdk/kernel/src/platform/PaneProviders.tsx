@@ -68,14 +68,27 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   const { registry, canOpen } = app.pub;
   const url = paneHref(registry, screen);
   const visitKey = useControlledVisitKey(registry, paneId, url);
-  const address = useRef<{ visitKey: symbol; renderedUrl: string; url: string } | null>(null);
+  // One pane-instance identity across visits within a pane; retired on pane replacement.
+  const [paneState, setPaneState] = useState(() => ({ paneId, instance: Symbol('pane') }));
+  let paneInstance = paneState.instance;
+  if (paneState.paneId !== paneId) {
+    paneInstance = Symbol('pane');
+    setPaneState({ paneId, instance: paneInstance });
+  }
+  const address = useRef<{ paneInstance: symbol; visitKey: symbol; renderedUrl: string; url: string } | null>(null);
   // Reset on a new controlled address before any descendant layout writer can run.
   const commitAddress = useCallback(() => {
-    address.current = { visitKey, renderedUrl: url, url };
-  }, [visitKey, url]);
+    address.current = { paneInstance, visitKey, renderedUrl: url, url };
+  }, [paneInstance, visitKey, url]);
   useInsertionEffect(() => () => { address.current = null; }, []);
-  const readAddress = useCallback(() => address.current, []);
-  const readVisitKey = useCallback(() => address.current?.visitKey ?? null, []);
+  const readAddress = useCallback(
+    () => address.current?.paneInstance === paneInstance ? address.current : null,
+    [paneInstance],
+  );
+  const readVisitKey = useCallback(
+    () => address.current?.paneInstance === paneInstance ? address.current.visitKey : null,
+    [paneInstance],
+  );
   const [navigation] = useState(() => createPageNavigation(url, undefined, registry.canonicalHref));
   const latest = useRef({ onChange, onLeave });
   useInsertionEffect(() => { latest.current = { onChange, onLeave }; }, [onChange, onLeave]);
@@ -110,10 +123,10 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   const reportRef = useRef<((error: unknown) => string) | null>(null);
   const pendingRef = useRef<unknown[]>([]);
   const go = useCallback((href: string, options?: { replace?: boolean; focus?: PageFocus }) => {
-    // Path-only check, as on the main screen (#1875): a refused destination is reported, a same-address one is a quiet no-op.
-    if (!isAppPath(href)) { navigation.cancel(); const error = new Error('NavTargetRefused'); error.name = 'NavTargetRefused'; if (reportRef.current) reportRef.current(error); else pendingRef.current.push(error); return false; }
     const current = readAddress();
     if (!current) return false;
+    // Path-only check, as on the main screen (#1875): a refused destination is reported, a same-address one is a quiet no-op.
+    if (!isAppPath(href)) { navigation.cancel(); const error = new Error('NavTargetRefused'); error.name = 'NavTargetRefused'; if (reportRef.current) reportRef.current(error); else pendingRef.current.push(error); return false; }
     if (href === current.renderedUrl) { navigation.cancel(); return false; }
     const how = options?.replace ? 'replace' : 'push';
     const q = href.indexOf('?');
