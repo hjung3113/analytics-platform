@@ -21,17 +21,25 @@ export type LocalState = Readonly<{
   edit: LocalEdit | null;
 }>;
 
-export type WorkspaceRecord = Readonly<{
+type WorkspaceRecord = Readonly<{
   input: unknown;
   at: number;
 }>;
 
-export type HandleDispatchOptions = {
+type HandleDispatchOptions = {
   declaredIds: readonly string[];
   mint: boolean;
   writable: boolean;
   keys: WorkspaceKeys | null;
 };
+
+export type PendingDeparture = Readonly<{
+  scope: Scope;
+  state: WorkspaceState;
+  declaredIds: readonly string[];
+  edit: LocalEdit;
+  keys: WorkspaceKeys;
+}>;
 
 export interface WorkspaceHandle {
   enter(scope: Scope, at: number, skipStaleCheck?: boolean): boolean;
@@ -43,9 +51,10 @@ export interface WorkspaceHandle {
     options: HandleDispatchOptions,
   ): LocalState | null;
   commit(current: LocalState, declaredIds: readonly string[], keys: WorkspaceKeys): void;
+  flushDeparture(departure: PendingDeparture): void;
   withdraw(): void;
   leave(): void;
-  release(): void;
+  release(recoveredStorage?: PanelWorkspaceStorage): void;
 }
 
 type Pending = {
@@ -120,17 +129,17 @@ function notifySiblings(entry: Entry, scope: Scope, author: HandleState): void {
   }
 }
 
-function flushPending(entry: Entry, scope: Scope, disk: PanelWorkspaceStorage): void {
-  const pending = entry.pending.get(scope);
-  if (!pending) return;
-  entry.pending.delete(scope);
-  clearTimeout(pending.timer);
-  pending.token.consumed = true;
-
-  const serialized = serializePreference(pending.state);
+function writeRecord(
+  entry: Entry,
+  scope: Scope,
+  state: WorkspaceState,
+  keys: WorkspaceKeys,
+  disk: PanelWorkspaceStorage,
+): void {
+  const serialized = serializePreference(state);
   if (scope !== null) {
-    const key = `${pending.keys.current}:scopes`;
-    const index = currentIndex(disk, pending.keys, entry, true);
+    const key = `${keys.current}:scopes`;
+    const index = currentIndex(disk, keys, entry, true);
     const next = putScope(index, scope, serialized);
     if (next === index && entry.refusedScopes.size === 0) return;
     try {
@@ -147,14 +156,23 @@ function flushPending(entry: Entry, scope: Scope, disk: PanelWorkspaceStorage): 
       }
     }
   } else {
-    if (entry.refusedBase === undefined && currentBase(disk, pending.keys, entry) === serialized) return;
+    if (entry.refusedBase === undefined && currentBase(disk, keys, entry) === serialized) return;
     try {
-      disk.setItem(pending.keys.current, serialized);
+      disk.setItem(keys.current, serialized);
       delete entry.refusedBase;
     } catch {
       entry.refusedBase = serialized;
     }
   }
+}
+
+function flushPending(entry: Entry, scope: Scope, disk: PanelWorkspaceStorage): void {
+  const pending = entry.pending.get(scope);
+  if (!pending) return;
+  entry.pending.delete(scope);
+  clearTimeout(pending.timer);
+  pending.token.consumed = true;
+  writeRecord(entry, scope, pending.state, pending.keys, disk);
 }
 
 function schedulePending(
@@ -201,6 +219,7 @@ export function readWorkspaceRecord(
   keys: WorkspaceKeys | null,
   storage: PanelWorkspaceStorage | undefined,
   scope: Scope,
+  after?: PendingDeparture,
 ): WorkspaceRecord {
   const at = clock;
   if (!keys) return { input: null, at };
@@ -217,10 +236,19 @@ export function readWorkspaceRecord(
           }
         }
       }
+      if (after && after.scope !== null) {
+        const afterOwed = owedPreference(after.state, after.scope, after.declaredIds);
+        index = putScope(index, after.scope, serializePreference(afterOwed));
+      }
       scopedValue = index.get(scope);
     }
     const basePending = entry?.pending.get(null);
-    const value = scopedValue ?? (basePending ? serializePreference(basePending.state) : currentBase(disk, keys, entry));
+    const afterBase = after && after.scope === null
+      ? serializePreference(owedPreference(after.state, null, after.declaredIds))
+      : null;
+    const value = scopedValue
+      ?? afterBase
+      ?? (basePending ? serializePreference(basePending.state) : currentBase(disk, keys, entry));
     return { input: value === null ? null : JSON.parse(value) as unknown, at };
   } catch {
     return { input: null, at };
@@ -248,6 +276,7 @@ export function createMemoryHandle(): WorkspaceHandle {
       return result;
     },
     commit: () => {},
+    flushDeparture: () => {},
     withdraw: () => {},
     leave: () => {},
     release: () => {},
@@ -350,6 +379,12 @@ export function holdWorkspace(
       }
       announce(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, disk, state);
     },
+    flushDeparture(departure) {
+      if (departure.edit.consumed) return;
+      departure.edit.consumed = true;
+      const owed = owedPreference(departure.state, departure.scope, departure.declaredIds);
+      writeRecord(heldEntry, departure.scope, owed, departure.keys, disk);
+    },
     withdraw() {
       if (state.scope === NOT_ENTERED || !state.localEdit) return;
       const existing = heldEntry.pending.get(state.scope);
@@ -366,13 +401,22 @@ export function holdWorkspace(
         flushPending(heldEntry, departingScope, disk);
       }
     },
-    release() {
+    release(recoveredStorage) {
+      const flushTarget = disk === NO_STORAGE && recoveredStorage && recoveredStorage !== NO_STORAGE
+        ? recoveredStorage
+        : disk;
       if (state.scope !== NOT_ENTERED) {
-        removeReader(heldEntry, state.scope, state);
+        const departingScope = state.scope;
         state.scope = NOT_ENTERED;
+        if (removeReader(heldEntry, departingScope, state)) {
+          flushPending(heldEntry, departingScope, flushTarget);
+        }
       }
       heldEntry.holders--;
       if (heldEntry.holders === 0) {
+        for (const pendingScope of [...heldEntry.pending.keys()]) {
+          flushPending(heldEntry, pendingScope, flushTarget);
+        }
         if (typeof window !== 'undefined') {
           window.removeEventListener('pagehide', heldEntry.onPagehide);
         }

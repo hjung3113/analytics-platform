@@ -4,6 +4,7 @@ import {
   createMemoryHandle,
   holdWorkspace,
   type LocalState,
+  type PendingDeparture,
   type Scope,
   type WorkspaceHandle,
 } from './state/store';
@@ -21,7 +22,7 @@ export function useWorkspacePreference({
   keys: WorkspaceKeys | null;
   storage: PanelWorkspaceStorage | undefined;
   scope: Scope;
-  opening: { at: number };
+  opening: { at: number; departure?: PendingDeparture | null };
   local: LocalState;
   declaredIds: readonly string[];
   writable: boolean;
@@ -29,7 +30,9 @@ export function useWorkspacePreference({
 }) {
   const keyId = keys?.current ?? null;
   const legacy = keys?.legacy;
+  const departure = opening.departure ?? null;
   const handleRef = useRef<WorkspaceHandle | null>(null);
+  const retiringRef = useRef<{ keyId: string | null; handle: WorkspaceHandle } | null>(null);
   const unmountingRef = useRef(false);
   const heldKeyRef = useRef<string | null>(keyId);
   const heldStorageRef = useRef<PanelWorkspaceStorage | undefined>(storage);
@@ -41,12 +44,22 @@ export function useWorkspacePreference({
     unmountingRef.current = false;
     return () => {
       unmountingRef.current = true;
+      if (retiringRef.current) {
+        const retiring = retiringRef.current;
+        retiringRef.current = null;
+        retiring.handle.release();
+      }
       handleRef.current?.leave();
     };
   }, []);
 
   // 2. H: hold the entry while mounted; withdraw unflushed edit on storage swap.
   useLayoutEffect(() => {
+    const retiring = retiringRef.current;
+    retiringRef.current = null;
+    if (retiring) {
+      retiring.handle.release(retiring.keyId === keyId ? storage : undefined);
+    }
     const handle = keys ? holdWorkspace(keys, storage, onSiblingEdit) : createMemoryHandle();
     handleRef.current = handle;
     const wasSwap = keyId !== null && heldKeyRef.current === keyId && heldStorageRef.current !== storage && heldScopeRef.current === scope;
@@ -55,11 +68,21 @@ export function useWorkspacePreference({
     heldScopeRef.current = scope;
     swappedRef.current = wasSwap;
     return () => {
-      if (!unmountingRef.current) handle.withdraw();
-      handle.release();
+      if (!unmountingRef.current) {
+        handle.withdraw();
+        retiringRef.current = { keyId, handle };
+      } else {
+        handle.release();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `keyId` keeps the entry identity across new `keys` object identities for the same key.
   }, [keyId, storage, onSiblingEdit]);
+
+  // 2b. D: flush a departing scope's owed edit carried across a storage change in the same render.
+  useLayoutEffect(() => {
+    if (!departure || departure.edit.consumed || !keys) return;
+    handleRef.current?.flushDeparture(departure);
+  }, [departure, keys, storage]);
 
   // 3. E: enter the scope; reopen if a sibling edit landed since opening.at.
   useLayoutEffect(() => {
