@@ -96,3 +96,8 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
 export function refreshReducedPaint(instance: ECharts) {
   if (!instance.isDisposed?.() && prefersReducedMotion()) instance.getZr?.()?.refresh?.();
 }
+
+/** Paints the drawn text again where it stands, for a font that arrived after it was drawn. No option, layout, Brush or zoom changes. */
+export function repaintText(instance: ECharts) {
+  for (const mark of instance.getZr?.()?.storage?.getDisplayList() ?? []) if (mark.type === 'tspan') mark.markRedraw();
+}

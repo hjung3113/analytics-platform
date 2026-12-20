@@ -18,7 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, refreshReducedPaint } from './chartMotion';
+import { gatePaint, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -542,9 +542,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   }, []);
   const motionRefresh = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
-  // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart takes
-  // a later arrival at its next option application: redrawing it on the arrival alone moved a running Brush (#3672).
-  useChartFontGeneration({ enabled: true });
+  // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
+  // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
+  // Until then it paints the text where it stands in the arrived font (#4442).
+  const fontGeneration = useChartFontGeneration({ enabled: true });
+  useEffect(() => {
+    if (!ready.current || !chart.current) return;
+    repaintText(chart.current.instance);
+    columnAxis.current?.repaintText();
+  }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
