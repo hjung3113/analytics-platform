@@ -87,7 +87,6 @@ type ScopeCheck = { adapter: HostPlatform['adapter']; generation: HostPlatform['
 type BasisNotice = { visit: ScreenVisit; url: string; notice: NonNullable<ScreenState['rejectedBasis']> };
 
 type ScreenReducerState = {
-  scopeCheck: ScopeCheck | null;
   scopeRetry: number;
   basisNotice: BasisNotice | null;
   traversal: number;
@@ -96,14 +95,14 @@ type ScreenReducerState = {
   settling: EntryKey | null;
 };
 const initialState: ScreenReducerState = {
-  scopeCheck: null, scopeRetry: 0, basisNotice: null, traversal: 0, lastTraversal: undefined, arrived: null, settling: null,
+  scopeRetry: 0, basisNotice: null, traversal: 0, lastTraversal: undefined, arrived: null, settling: null,
 };
 const visitToken = Symbol('visit-event');
 export type VisitEventBody =
   | { kind: 'retryScope' }
   | { kind: 'basisNotice'; url: string; notice: NonNullable<ScreenState['rejectedBasis']> };
 type TaggedVisitEvent = VisitEventBody & { readonly visit: ScreenVisit; readonly [visitToken]: true };
-export type ScreenEvent = { kind: 'scope'; check: ScopeCheck | null } | TaggedVisitEvent;
+export type ScreenEvent = TaggedVisitEvent;
 
 function tagVisitEvent(body: VisitEventBody, visit: ScreenVisit): TaggedVisitEvent {
   return body.kind === 'retryScope'
@@ -113,14 +112,15 @@ function tagVisitEvent(body: VisitEventBody, visit: ScreenVisit): TaggedVisitEve
 
 export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
   const i18n = useI18n();
+  const [scopeCheck, setScopeCheck] = useState<ScopeCheck | null>(null);
   const [entry] = useState(() => createEntryRunner(app.internal.currentRevision));
   const [localDraft] = useState(createDraftStore);
   const active = useRef(true);
   const draftStore = paneDraft ?? localDraft;
+  const inputs = useMemo(() => [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }] as const, [draftStore, entry]);
   return useMemo(() => ({
-    i18n, entry, draftStore, active,
-    inputs: [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }] as const,
-  }), [i18n, entry, draftStore, active]);
+    i18n, scopeCheck, setScopeCheck, entry, draftStore, active, inputs,
+  }), [i18n, scopeCheck, setScopeCheck, entry, draftStore, active, inputs]);
 }
 
 type ScreenRuntime = ReturnType<typeof useScreenRuntime>;
@@ -152,7 +152,6 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     // Floor for an event reduced after the inputs moved; authoritative admission runs in `post`.
   } else {
     switch (event?.kind) {
-      case 'scope': reducer = { ...reducer, scopeCheck: event.check }; break;
       case 'basisNotice':
         reducer = { ...reducer, basisNotice: { visit: event.visit, url: event.url, notice: event.notice } };
         break;
@@ -449,7 +448,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     return accessibleSpaces[0] ?? null;
   })();
 
-  const { scopeCheck, scopeRetry, traversal } = reducer;
+  const { scopeRetry, traversal } = reducer;
+  const { scopeCheck } = runtime;
   const retryScope = derive('retryScope', [post], () => () => { post({ kind: 'retryScope' }); });
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session
@@ -595,7 +595,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }
 
-export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: ReturnType<typeof deriveScreenState>, dispatch: (event: ScreenEvent) => void) {
+export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: ReturnType<typeof deriveScreenState>) {
   const { screen, reconciliation, draft, materializeDefault } = state;
   const { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
     url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } = reconciliation;
@@ -604,7 +604,7 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
   const { registry, adapter, session, user, canOpen, isCurrentGeneration, defaultRangeTo } = app.pub;
   const { usageSessionId, userIdRef, usageNav } = app.internal;
   const { scopeRetry } = state.reducer;
-  const { active } = runtime;
+  const { active, setScopeCheck } = runtime;
   const userId = user.id;
   // The screen validates its own requested Scope. Capture the board copy generation at request start
   // without making a same-session adapter notice restart the screen's check.
@@ -615,12 +615,12 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
   useLayoutEffect(() => { rememberScope.current = onScopeValid; }, [onScopeValid]);
   useEffect(() => {
     const scopeId = global.scopeId;
-    if (scopeId === null) { dispatch({ kind: 'scope', check: null }); return; }
+    if (scopeId === null) { setScopeCheck(null); return; }
     const controller = new AbortController();
     const generation = copyGeneration.current;
     const validationId = ++lastScopeValidationId;
     const setVerdict = (status: ScopeState['status'], grantedRooms: string[] = []) => {
-      dispatch({ kind: 'scope', check: { adapter, generation, validationId, retry: scopeRetry, scope: { scopeId, status, validatedFor: session, grantedRooms } } });
+      setScopeCheck({ adapter, generation, validationId, retry: scopeRetry, scope: { scopeId, status, validatedFor: session, grantedRooms } });
     };
     setVerdict('validating');
     adapter.validateScope(scopeId, controller.signal).then(result => {
@@ -634,7 +634,7 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
       setVerdict('error');
     });
     return () => controller.abort();
-  }, [global.scopeId, session, adapter, scopeRetry, dispatch]);
+  }, [global.scopeId, session, adapter, scopeRetry, setScopeCheck]);
 
   const previousCharts = useRef({ chartChannels, analysisSelectionAvailability, appliedUrl });
   useLayoutEffect(() => {
@@ -704,7 +704,7 @@ export function useControlledScreen(app: AppValue, source: ScreenSource, main: M
     },
   }), [app, source, main, onCommit, runtime]);
   const subscription = useScreenSubscription(definition);
-  const { state, dispatch } = useSyncExternalStore(subscription.store.subscribe, subscription.readDerived, subscription.readDerived);
-  useScreenEffects(app, runtime, state, dispatch);
+  const { state } = useSyncExternalStore(subscription.store.subscribe, subscription.readDerived, subscription.readDerived);
+  useScreenEffects(app, runtime, state);
   return { subscription, screen: state.screen };
 }

@@ -90,7 +90,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const { arrival } = rendered;
   const { url } = arrival;
   const { pathname, route, contractError } = screen;
-  useScreenEffects(app, runtime, rendered.state, rendered.dispatch);
+  useScreenEffects(app, runtime, rendered.state);
   useEffect(() => {
     if (arrival.rewrite) mainAddress.dispatch({ kind: 'rewrite-arrival', arrival });
   }, [arrival, mainAddress]);
