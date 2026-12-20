@@ -420,6 +420,7 @@ describe('visit table — shell approval review', () => {
   it.skipIf(RECORDING)('refuses an approval read that resolves while hidden by Activity', async () => {
     const ctx = setupApproval();
     const button = await ctx.openManageAndGetReviewButton();
+    const beforeVisit = ctx.getHost().visit;
     const gate = deferred();
     const settled = deferred();
     const origGet = ctx.store.get.bind(ctx.store);
@@ -430,14 +431,157 @@ describe('visit table — shell approval review', () => {
     await ctx.user.click(button);
     await act(async () => { await flushMicrotasks(); });
     await act(async () => { ctx.setActivity('hidden'); });
+    const dialogAfterHide = manageDialog() !== null;
+    expect(beforeVisit.isCurrent()).toBe(false);
     await act(async () => {
       gate.release();
       await settled.promise;
       await flushMicrotasks();
     });
-    ctx.setActivity('visible');
-    await act(async () => { await flushMicrotasks(); });
+    await act(async () => { ctx.setActivity('visible'); await flushMicrotasks(); });
+    expect(ctx.getHost().visit).toBe(beforeVisit);
+    expect(beforeVisit.isCurrent()).toBe(true);
     expect(frame()).toBeNull();
+    expect(manageDialog() !== null).toBe(dialogAfterHide);
     expect(errorNotice()).toBeNull();
+  });
+
+  it.skipIf(RECORDING)('keeps the manage dialog open when a same-visit page edit happens before React commits the held list read', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const preloaded = await ctx.store.listApprovalRequests({ userId: 'u1', menuId: baseSupport.menuId });
+    const listStarted = deferred();
+    let releaseList!: (value: typeof preloaded) => void;
+    const listPromise = new Promise<typeof preloaded>(r => { releaseList = r; });
+    const origList = ctx.store.listApprovalRequests.bind(ctx.store);
+    const origSetPage = ctx.getHost().setPage;
+    vi.spyOn(ctx.store, 'listApprovalRequests').mockImplementation(args => {
+      if (args.menuId === baseSupport.menuId) {
+        listStarted.resolve();
+        return listPromise;
+      }
+      return origList(args);
+    });
+    await ctx.user.click(button);
+    await listStarted.promise;
+    await act(async () => {
+      releaseList(preloaded);
+      origSetPage({ page: '2' });
+      // Do NOT await settled before openReview runs; wait only for the microtasks queued by releaseList.
+      await flushMicrotasks();
+    });
+    expect(ctx.getHost().appliedUrl).toContain('page=2');
+    expect(frame()).toBeNull();
+    expect(manageDialog()).not.toBeNull();
+    expect(errorNotice()).toBeNull();
+  });
+
+  it.skipIf(RECORDING)('does not steal focus when a pending approval write resolves after leaving or closing navigates before rAF', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const flushRaf = () => {
+      const callbacks = rafQueue.splice(0);
+      for (const cb of callbacks) cb(0);
+    };
+
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const origDecide = ctx.store.decide.bind(ctx.store);
+    const decideGate = deferred();
+    const decideSettled = deferred();
+    let decideResult: Awaited<ReturnType<typeof origDecide>> | undefined;
+    vi.spyOn(ctx.store, 'decide').mockImplementation(async (id, decision, note, opts) => {
+      await decideGate.promise;
+      try {
+        decideResult = await origDecide(id, decision, note, opts);
+        return decideResult;
+      } finally {
+        decideSettled.resolve();
+      }
+    });
+
+    await ctx.user.click(button);
+    const reviewRegion = await screen.findByRole('region', { name: '승인 검토' });
+    await ctx.user.click(within(reviewRegion).getByRole('button', { name: '승인' }));
+    await act(async () => { await flushMicrotasks(); });
+
+    // Leave to /live and focus a control on B before the approval write completes.
+    const liveUrl = `/live?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    act(() => { ctx.getHost().navigate(liveUrl); });
+    const controlB = document.createElement('button');
+    controlB.textContent = 'Control B';
+    document.body.append(controlB);
+    controlB.focus();
+    expect(document.activeElement).toBe(controlB);
+
+    await act(async () => {
+      decideGate.release();
+      await decideSettled.promise;
+      await flushMicrotasks();
+      flushRaf();
+    });
+    // Store write keeps its result.
+    expect(decideResult?.ok).toBe(true);
+    // Focus stays on B's control and no completion toast leaks onto B.
+    expect(document.activeElement).toBe(controlB);
+    expect(screen.queryByText('처리를 마쳤습니다.')).toBeNull();
+    controlB.remove();
+  });
+
+  it.skipIf(RECORDING)('does not focus main on B if navigation occurs between closeReview and its animation frame', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const flushRaf = () => {
+      const callbacks = rafQueue.splice(0);
+      for (const cb of callbacks) cb(0);
+    };
+
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    await ctx.user.click(button);
+    const reviewRegion = await screen.findByRole('region', { name: '승인 검토' });
+    await ctx.user.click(within(reviewRegion).getByRole('button', { name: '검토 닫기' }));
+
+    const liveUrl = `/live?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    act(() => { ctx.getHost().navigate(liveUrl); });
+    const controlB = document.createElement('button');
+    controlB.textContent = 'Control B';
+    document.body.append(controlB);
+    controlB.focus();
+    expect(document.activeElement).toBe(controlB);
+
+    act(() => { flushRaf(); });
+    expect(document.activeElement).toBe(controlB);
+    controlB.remove();
+  });
+
+  it.skipIf(RECORDING)('focuses main when closing a review while staying on the owning origin', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const flushRaf = () => {
+      const callbacks = rafQueue.splice(0);
+      for (const cb of callbacks) cb(0);
+    };
+
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    await ctx.user.click(button);
+    const reviewRegion = await screen.findByRole('region', { name: '승인 검토' });
+    await ctx.user.click(within(reviewRegion).getByRole('button', { name: '검토 닫기' }));
+
+    act(() => { flushRaf(); });
+    expect(document.activeElement).toBe(document.getElementById('platform-main'));
   });
 });

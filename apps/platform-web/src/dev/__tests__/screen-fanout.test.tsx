@@ -10,7 +10,7 @@ const probe = await vi.hoisted(async () => {
 
 // Keep the real mock assembly and all its slots, with the host's existing teardown.
 let retire: (() => void) | undefined;
-let holdAuditPage: { started: () => void; releaseWait: Promise<void>; settled: () => void } | undefined;
+let holdAuditPage: { page: number; started: () => void; releaseWait: Promise<void>; settled: (info: { page: number; aborted: boolean; outcome: string; itemCount: number }) => void } | undefined;
 vi.mock('#platform-assembly', async importOriginal => {
   const assembly = await importOriginal<typeof import('../mock-assembly')>();
   return {
@@ -26,15 +26,17 @@ vi.mock('#platform-assembly', async importOriginal => {
             ...outcome.adapter,
             auditTrail: async (query: Parameters<typeof origAudit>[0], signal?: Parameters<typeof origAudit>[1]) => {
               const held = holdAuditPage;
-              if (!held) return origAudit(query, signal);
+              if (!held || query.page !== held.page) return origAudit(query, signal);
               holdAuditPage = undefined;
               held.started();
+              let info = { page: query.page ?? 0, aborted: signal?.aborted ?? false, outcome: 'thrown', itemCount: 0 };
               try {
                 const response = await origAudit(query, signal);
+                info = { page: query.page ?? 0, aborted: signal?.aborted ?? false, outcome: response.outcome, itemCount: response.data?.items.length ?? 0 };
                 await held.releaseWait;
                 return response;
               } finally {
-                held.settled();
+                held.settled(info);
               }
             },
           },
@@ -104,22 +106,28 @@ it('keeps the rail settled over real screen actions and the sidebar settled duri
   await enter('/operations/admin-audit?v=1');
   const auditAddress = window.location.href;
   const nextPage = await main().findByRole('button', { name: '다음' });
+  const page1Grid = main().getByRole('grid').textContent ?? '';
   let markStarted!: () => void;
   let releaseAudit!: () => void;
-  let markSettled!: () => void;
+  let markSettled!: (info: { page: number; aborted: boolean; outcome: string; itemCount: number }) => void;
   const auditStarted = new Promise<void>(r => { markStarted = r; });
   const auditRelease = new Promise<void>(r => { releaseAudit = r; });
-  const auditSettled = new Promise<void>(r => { markSettled = r; });
-  holdAuditPage = { started: markStarted, releaseWait: auditRelease, settled: markSettled };
+  const auditSettled = new Promise<{ page: number; aborted: boolean; outcome: string; itemCount: number }>(r => { markSettled = r; });
+  holdAuditPage = { page: 2, started: markStarted, releaseWait: auditRelease, settled: markSettled };
   await measure('table.page.next', nextPage, async () => {
     await waitFor(() => expect(window.location.href).not.toBe(auditAddress));
     await auditStarted;
     await act(async () => {
       releaseAudit();
-      await auditSettled;
+      const observed = await auditSettled;
+      expect(observed.page).toBe(2);
+      expect(observed.aborted).toBe(false);
+      expect(observed.outcome).toBe('ok');
+      expect(observed.itemCount).toBeGreaterThan(0);
       await Promise.resolve();
       await Promise.resolve();
     });
+    await waitFor(() => expect(main().getByRole('grid').textContent ?? '').not.toBe(page1Grid));
   }, { waitSettled: false });
   await enter('/mars/cycle-time' + query);
   await main().findByRole('heading', { level: 1, name: '사이클타임 상세' });

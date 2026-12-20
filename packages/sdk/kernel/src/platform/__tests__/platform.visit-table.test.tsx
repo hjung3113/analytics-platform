@@ -574,8 +574,11 @@ describe('visit table — pane switchSpace (main moves)', () => {
     const ctx = mountPane(START, PANE_START);
     await act(async () => { await flushMicrotasks(); });
     const retainedMars = ctx.getPane().switchSpace;
-    act(() => { ctx.getMain().navigate(MENU_TARGET); });
+    const betaScopeB = `/beta/menu-c?v=1&scopeId=scope-b&${PERIOD}`;
+    act(() => { ctx.getMain().navigate(betaScopeB); });
     const onBeta = currentUrl();
+    expect(onBeta).toContain('/beta/menu-c');
+    expect(onBeta).toContain('scopeId=scope-b');
     await act(async () => {
       await flushMicrotasks();
       retainedMars(mars.id);
@@ -629,7 +632,7 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
     }
   });
 
-  it.each(['c', 'd', 'g'] as const)('lent-output-setPage/%s', async col => {
+  it.each(['c', 'd', 'e', 'g'] as const)('lent-output-setPage/%s', async col => {
     let capturedOutputs: LentPanelOutputs | null = null;
     function LentBody(_props: LentPanelProps) {
       const outputs = useContext(LentPanelOutputsContext);
@@ -661,6 +664,11 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       act(() => { popTo(START); });
       await act(async () => { await flushMicrotasks(); retainedSetPage({ out: 'from-lent' }); });
       checkOrRecordBase(`lent-output-setPage/${col}`, { url: currentUrl() });
+    } else if (col === 'e') {
+      const before = currentUrl();
+      act(() => { owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+      await act(async () => { await flushMicrotasks(); retainedSetPage({ out: 'from-lent' }); });
+      if (!RECORDING) expect(currentUrl()).toBe(before);
     } else {
       ui.rerender(tree(makeAdapter(sessionB).adapter));
       const before = currentUrl();
@@ -695,15 +703,23 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         return;
-      case 'b':
+      case 'b': {
+        const beforeVisit = captured.visit;
         act(() => {
           retainedNav.setGlobal({ scopeId: 'scope-b' });
+          expect(beforeVisit.isCurrent()).toBe(false);
           snapBefore();
           retainedRetry();
         });
         await act(async () => { await flushMicrotasks(); });
-        expect(calls.length).toBe(countBefore + 1); // only scope-b's own initial check, not a retry
+        expect(calls.slice(countBefore)).toEqual(['scope-b']); // only scope-b's mandatory check
+        // Calling again once scope-b has settled must not retry scope-b either.
+        const settledCount = calls.length;
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(settledCount);
         return;
+      }
       case 'c':
         act(() => { retainedNav.navigate(MENU_B); });
         await act(async () => { await flushMicrotasks(); });
@@ -814,6 +830,11 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         });
         await act(async () => { await flushMicrotasks(); });
         expect(calls.slice(countBefore)).toEqual(['scope-b']);
+        // Once scope-b has committed, the old retry must not trigger another check.
+        const settledCount = calls.length;
+        act(() => { retainedRetry(); });
+        await act(async () => { await flushMicrotasks(); });
+        expect(calls.length).toBe(settledCount);
         return;
       case 'c':
         act(() => { ctx.setPane(PANE_B); });
@@ -903,6 +924,18 @@ describe('visit table — stored refused-basis notice', () => {
       expect(actual.notice).toBeNull();
     }
   });
+
+  it.skipIf(RECORDING)('clears the refused-basis notice on a direct equal-URL pop without leaving to another menu', async () => {
+    const ctx = mountMain(START);
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { ctx.getHost().setPage({ step: 'a', basis: 'raw' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(ctx.getDrill().rejectedBasis).toEqual({ levelKey: 'step', addressKept: true });
+
+    act(() => { popTo(START); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(ctx.getDrill().rejectedBasis).toBeNull();
+  });
 });
 
 describe.skipIf(RECORDING)('visit table — identity, nested pane, nested preview, Activity', () => {
@@ -912,9 +945,13 @@ describe.skipIf(RECORDING)('visit table — identity, nested pane, nested previe
     window.history.replaceState(null, '', START_NO_PREFIX);
     let current!: HostPlatform;
     let visit!: HostPlatform['visit'];
+    let firstVisit: HostPlatform['visit'] | null = null;
+    let firstWriter: HostPlatform['setPage'] | null = null;
     function Probe() {
       current = useHostPlatform();
       visit = useHostPlatformSelector((p: HostPlatform) => p.visit);
+      firstVisit ??= visit;
+      firstWriter ??= current.setPage;
       return null;
     }
     const owned = makeAdapter();
@@ -923,10 +960,15 @@ describe.skipIf(RECORDING)('visit table — identity, nested pane, nested previe
     );
     const ui = render(tree(owned.adapter));
     await act(async () => { await flushMicrotasks(); });
-    const v0 = visit;
-    const w0 = current.setPage;
+    // j: canonicalization redirect + default period materialization ran from START_NO_PREFIX -> same visit/writer.
+    expect(currentUrl()).toContain('/mars/menu-a');
+    expect(currentUrl()).toContain('from=');
+    const v0 = firstVisit!;
+    const w0 = firstWriter!;
+    expect(visit).toBe(v0);
+    expect(current.setPage).toBe(w0);
 
-    // j: capture at START_NO_PREFIX, allow redirect + materialize to settle -> same visit/writer.
+    // i: same-visit page edit -> same visit/writer.
     act(() => { current.setPage({ page: '2' }); });
     await act(async () => { await flushMicrotasks(); });
     expect(visit).toBe(v0);
@@ -1064,10 +1106,117 @@ describe.skipIf(RECORDING)('visit table — identity, nested pane, nested previe
     await act(async () => { await flushMicrotasks(); });
     const v0 = current.visit;
     const w0 = current.setPage;
+    expect(v0.isCurrent()).toBe(true);
     await act(async () => { ui.rerender(fixture('hidden')); });
+    expect(v0.isCurrent()).toBe(false);
     ui.rerender(fixture('visible'));
     expect(current.visit).toBe(v0);
+    expect(v0.isCurrent()).toBe(true);
     expect(current.setPage).toBe(w0);
+  });
+
+  it('retires retained pane writers when PaneScreenProvider is replaced by another pane id', async () => {
+    let paneHost!: HostPlatform;
+    function PaneProbe() {
+      paneHost = useHostPlatform();
+      return null;
+    }
+    const onChangeA = () => {};
+    const onLeaveA = () => {};
+    const changesB: PaneScreen[] = [];
+    const leavesB: string[] = [];
+    const changesA2: PaneScreen[] = [];
+    const leavesA2: string[] = [];
+    const owned = makeAdapter();
+    const tree = (paneId: string, onChange: (next: PaneScreen) => void, onLeave: (href: string) => void) => (
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}>
+          <PaneScreenProvider paneId={paneId} screen={PANE_START} onChange={onChange} onLeave={onLeave}>
+            <PaneProbe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree('pane-a', onChangeA, onLeaveA));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedA = {
+      setPage: paneHost.setPage,
+      setGlobal: paneHost.setGlobal,
+      resetContext: paneHost.resetContext,
+      setDetailExpanded: paneHost.setDetailExpanded,
+      navigate: paneHost.navigate,
+    };
+
+    ui.rerender(tree('pane-b', next => changesB.push(next), href => leavesB.push(href)));
+    await act(async () => { await flushMicrotasks(); });
+    act(() => {
+      retainedA.setPage({ page: '9' });
+      retainedA.setGlobal({ roomNames: ['PHOTO'] });
+      retainedA.resetContext();
+      retainedA.setDetailExpanded(true);
+      retainedA.navigate(`/mars/menu-b?v=1&scopeId=scope-a&${PERIOD}`);
+      retainedA.navigate('/outside');
+    });
+    expect(changesB).toEqual([]);
+    expect(leavesB).toEqual([]);
+
+    // Pane B's own writer still works.
+    act(() => { paneHost.setPage({ page: '2' }); });
+    expect(changesB.length).toBe(1);
+    expect(changesB[0]?.query).toContain('page=2');
+
+    // Returning to pane-a mints a new pane instance; A1's writers remain retired.
+    ui.rerender(tree('pane-a', next => changesA2.push(next), href => leavesA2.push(href)));
+    await act(async () => { await flushMicrotasks(); });
+    act(() => {
+      retainedA.setPage({ page: '8' });
+      retainedA.navigate(`/mars/menu-b?v=1&scopeId=scope-a&${PERIOD}`);
+      retainedA.navigate('/outside');
+    });
+    expect(changesA2).toEqual([]);
+    expect(leavesA2).toEqual([]);
+  });
+
+  it('refuses a precommit retryScope after a revision-only notice with an unchanged session', async () => {
+    const calls: string[] = [];
+    const owned = makeAdapter(sessionA, scopeId => calls.push(scopeId));
+    const ctx = mountMain(START, owned.adapter);
+    await act(async () => { await flushMicrotasks(); });
+    expect(ctx.getHost().scope.status).toBe('valid');
+    const retainedRetry = ctx.getHost().retryScope;
+    const retainedVisit = ctx.getHost().visit;
+    const countBefore = calls.length;
+
+    act(() => {
+      // Same exact session object -> revision-only notice.
+      owned.bump(sessionA);
+      expect(retainedVisit.isCurrent()).toBe(false);
+      retainedRetry();
+    });
+    await act(async () => { await flushMicrotasks(); });
+    expect(calls.length).toBe(countBefore);
+    expect(ctx.getHost().scope.status).toBe('valid');
+  });
+
+  it('refuses a precommit pane retryScope after a revision-only notice with an unchanged session', async () => {
+    const calls: string[] = [];
+    const owned = makeAdapter(sessionA, scopeId => calls.push(scopeId));
+    const ctx = mountPane(`/mars/menu-a?v=1&${PERIOD}&page=1`, PANE_START, owned.adapter);
+    await act(async () => { await flushMicrotasks(); });
+    expect(ctx.getPane().scope.status).toBe('valid');
+    const retainedRetry = ctx.getPane().retryScope;
+    const retainedVisit = ctx.getPane().visit;
+    const countBefore = calls.length;
+
+    act(() => {
+      owned.bump(sessionA);
+      expect(retainedVisit.isCurrent()).toBe(false);
+      retainedRetry();
+    });
+    await act(async () => { await flushMicrotasks(); });
+    expect(calls.length).toBe(countBefore);
+    expect(ctx.getPane().scope.status).toBe('valid');
   });
 });
 
