@@ -10,22 +10,6 @@ import { cn, Dialog, DialogClose, DialogContent, DialogTitle, useImeEnterGuard }
 
 /** §10: menu navigation is the palette's base responsibility; entity search/action commands are Deferred. */
 export function CommandPalette() {
-  const { setPaletteOpen } = useHostPlatform();
-  const { paletteOpen, paletteSession } = useOverlayState();
-  const leaveRequest = useLeaveRequest();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!leaveRequest) setPaletteOpen(!paletteOpen); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [paletteOpen, setPaletteOpen, leaveRequest]);
-
-  // The shortcut is available immediately. Once a session exists, keep the dialog for Radix's exit and focus cleanup.
-  return paletteSession === null ? null : <PaletteDialog />;
-}
-
-function PaletteDialog() {
   const { setPaletteOpen, menusInSpace, accessibleSpaces, navigate, linkTo, registry, pathname } = useHostPlatform();
   const { paletteOpen, paletteSession } = useOverlayState();
   const leaveRequest = useLeaveRequest();
@@ -51,6 +35,14 @@ function PaletteDialog() {
     };
   }, [paletteSession]);
 
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!leaveRequest) setPaletteOpen(!paletteOpen); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [paletteOpen, setPaletteOpen, leaveRequest]);
   useEffect(() => { if (paletteOpen) { setQ(''); setActive(0); } }, [paletteOpen]);
 
   // A false navigate can also mean the current URL (no request); retain the old close behavior there.

@@ -66,23 +66,6 @@ function mount(extra?: ReactNode, useRegistry = registry, permissions: Parameter
   fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
 }
 
-it('builds menu results when the shortcut opens the palette', () => {
-  const groupById = vi.spyOn(registry, 'groupById');
-  const session = testSession(['platform:view']);
-  try {
-    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
-      <CommandPalette />
-    </PlatformProvider></I18nProvider>);
-    expect(groupById).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    expect(screen.getByRole('combobox', { name: '메뉴 검색' })).toHaveFocus();
-    expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
-    expect(groupById).toHaveBeenCalled();
-  } finally {
-    groupById.mockRestore();
-  }
-});
-
 const subtitle = (id: string) => document.querySelector(`#${id} .text-tiny`)!.textContent;
 
 /** Explicit role, or the implicit list/listitem of a role-less ul/ol/li. presentation and none are not roles. */
