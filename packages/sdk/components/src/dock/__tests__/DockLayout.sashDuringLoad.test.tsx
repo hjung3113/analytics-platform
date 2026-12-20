@@ -6,7 +6,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { DockNode } from '../schema';
 import type { DockRows } from '../dockTypes';
-import type { DockviewApi } from 'dockview-react';
 import { column, fitFixture, group, installResizeObserver, type Controls, mountDock, row, stackFixture } from './harness';
 
 const observer = installResizeObserver();
@@ -18,7 +17,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const ready = async () => {
   await screen.findAllByRole('tab');
-  await waitFor(() => { expect(document.querySelector('.dv-sash')).not.toBeNull(); });
+  await waitFor(() => { expect(document.querySelector('[data-dock-separator]')).not.toBeNull(); });
 };
 /** jsdom has no PointerEvent: a plain event carries the coordinate the engine reads. */
 const pointer = (type: string, target: EventTarget, clientX: number) => {
@@ -38,7 +37,10 @@ const withLayoutParent = async (run: () => Promise<void>) => {
   try { await run(); } finally { delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent; }
 };
 const resizing = () => document.querySelector('[data-dock-layout]')?.hasAttribute('data-dock-resizing') ?? false;
-const sash = () => document.querySelector<HTMLElement>('.dv-sash')!;
+const sash = () => document.querySelector<HTMLElement>('[data-dock-separator]')!;
+const surface = () => document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+const heldSize = () => [surface().style.width, surface().style.height];
+const stackExtent = () => surface().style.getPropertyValue('--dock-rows-box');
 const sizesOf = (node: DockNode | undefined) => (node?.type === 'branch' ? node.sizes : []);
 
 /** The scope is the workspace's, not a public prop: the engine takes it directly. */
@@ -65,7 +67,7 @@ describe('#4429 a sash drag survives a loading screen', () => {
       expect(resizing()).toBe(true);
       expect(calls.layout).toHaveLength(0);
       // The engine keeps the box the drag started in, so the pointer and the sash stay together.
-      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([900, 600]);
+      expect(heldSize()).toEqual(['900px', '600px']);
       pointer('pointermove', document, 600);
       pointer('pointerup', document, 600);
       await flush();
@@ -73,7 +75,8 @@ describe('#4429 a sash drag survives a loading screen', () => {
       expect(calls.layout).toHaveLength(1);
       // The share the person saw when letting go: 600 of 900 px. The new box applies after it.
       expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((600 / 900) * 100, 0);
-      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([700, 500]);
+      expect(heldSize()).toEqual(['', '']);
+      observer.resize(700, 500);
       // Far past the edge, the last panel keeps its 20 px track minimum in the final layout (a track share is 20 of 700).
       pointer('pointerdown', sash(), 600);
       pointer('pointermove', document, 1000);
@@ -98,12 +101,12 @@ describe('#4429 a sash drag survives a loading screen', () => {
       observer.resize(width, height);
       await flush();
       expect(resizing()).toBe(true);
-      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([900, 600]);
+      expect(heldSize()).toEqual(['900px', '600px']);
       pointer('pointerup', document, 550);
       await flush();
       expect(calls.layout).toHaveLength(1);
       expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / 900) * 100, 0);
-      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([width, height]);
+      expect(heldSize()).toEqual(['', '']);
       expect(document.querySelector('[data-dock-held]')).toBeNull();
     });
   });
@@ -122,7 +125,8 @@ describe('#4429 a sash drag survives a loading screen', () => {
       expect(sizesOf(calls.layout[0])[0]!).toBeCloseTo((550 / 900) * 100, 0);
       observer.resize(700, 500);
       await flush();
-      expect([engineApi.current?.width, engineApi.current?.height]).toEqual([700, 500]);
+      expect(heldSize()).toEqual(['', '']);
+      observer.resize(700, 500);
       pointer('pointerup', document, 600);
       await flush();
       expect(calls.layout).toHaveLength(1);
@@ -134,7 +138,7 @@ describe('#4429 a sash drag survives a loading screen', () => {
       const { calls } = mountDock({ layout: row([50, 50], group(['a']), column([50, 50], row([50, 50], group(['b']), group(['c'])), group(['d']))), ids: ['a', 'b', 'c', 'd'] });
       await ready();
       await flush();
-      const nested = document.querySelectorAll<HTMLElement>('.dv-horizontal > .dv-sash-container > .dv-sash')[1]!;
+      const nested = document.querySelectorAll<HTMLElement>('[data-dock-separator][aria-orientation=vertical]')[1]!;
       pointer('pointerdown', nested, 677);
       pointer('pointermove', document, 707);
       observer.resize(1100, 600);
@@ -213,24 +217,12 @@ describe('#4429 a sash drag survives a loading screen', () => {
   });
 });
 
-/** The live engine's api, for the box it was last given. */
-const engineApi = vi.hoisted(() => ({ current: null as DockviewApi | null }));
-vi.mock('dockview-react', async importOriginal => {
-  const actual = await importOriginal<typeof import('dockview-react')>();
-  return {
-    ...actual,
-    DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => {
-      const onReady: typeof props.onReady = event => { engineApi.current = event.api; props.onReady(event); };
-      return <actual.DockviewReact {...props} onReady={onReady} />;
-    },
-  };
-});
 const MINIMUM = { width: 20, height: 20 };
 const BASE = row([50, 50], group(['a']), group(['b']));
 
 describe('#4429 a change that decides the geometry cancels a sash drag', () => {
   /** The sash between `a` and `b`, whatever rows or a column wrap it. */
-  const divider = () => document.querySelector<HTMLElement>('.dv-horizontal > .dv-sash-container > .dv-sash')!;
+  const divider = () => document.querySelector<HTMLElement>('[data-dock-separator][aria-orientation=vertical]')!;
   /** The cancelled gesture commits nothing, and the next drag is a whole gesture of its own: exactly one edit. */
   /** Edits a sash drag can commit. A `float` edit reports a floating window's own place and is no commit of the drag. */
   const commits = (onEdit: Mock) => onEdit.mock.calls.map(([edit]) => edit).filter((edit: { kind: string }) => edit.kind !== 'float');
@@ -269,7 +261,8 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
       expect(calls.layout).toHaveLength(0);
       controls.setMaximized(null);
       await flush();
-      expect(engineApi.current?.width).toBe(700);
+      expect(heldSize()).toEqual(['', '']);
+      observer.resize(700, 500);
       await waitFor(() => { expect(screen.getByRole('tab', { name: '패널 a · loaded' })).toBeInTheDocument(); });
     });
   });
@@ -288,7 +281,8 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
       fireEvent.click(screen.getByRole('button', { name: 'switch' }));
       await flush();
       expect(resizing()).toBe(false);
-      expect(engineApi.current?.width).toBe(700);
+      expect(heldSize()).toEqual(['', '']);
+      observer.resize(700, 500);
       pointer('pointerup', document, 700);
       await flush();
       expect(onEdit).not.toHaveBeenCalled();
@@ -326,7 +320,7 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
   it('C3: new row heights with an equal outer box cancel a height drag inside a row and commit nothing', async () => {
     const onEdit = vi.fn();
     const heights: DockRows = { heights: [300, 300], minimums: [200, 200], maximum: 700 };
-    const nested = () => document.querySelector<HTMLElement>('.dv-grid-view .dv-horizontal .dv-vertical > .dv-sash-container > .dv-sash')!;
+    const nested = () => document.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])[aria-orientation=horizontal]')!;
     function Stack() {
       const [rows, setRows] = useState(heights);
       return <>
@@ -339,13 +333,13 @@ describe('#4429 a change that decides the geometry cancels a sash drag', () => {
     render(<I18nProvider><Stack /></I18nProvider>);
     await ready();
     await flush();
-    const outer = engineApi.current?.height;
+    const outer = stackExtent();
     pointerAt('pointerdown', nested(), 150);
     pointerAt('pointermove', document, 200);
     expect(resizing()).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'redistribute' }));
     await flush();
-    expect(engineApi.current?.height).toBe(outer);
+    expect(stackExtent()).toBe(outer);
     expect(resizing()).toBe(false);
     pointerAt('pointerup', document, 200);
     await flush();

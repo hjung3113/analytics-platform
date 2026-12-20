@@ -35,6 +35,7 @@ export function installResizeObserver(options: { deferred?: boolean } = {}) {
   return {
     /** Targets passed to `unobserve`, in call order. */
     unobserved,
+    observed(target: Element) { return [...observers].some(observer => observer.targets.has(target)); },
     /** With `deferred`, `observe()` delivers nothing until this runs (a real observer reports a frame later): delivers the first record of each target still observed. */
     deliver() {
       const batch = pending.splice(0);

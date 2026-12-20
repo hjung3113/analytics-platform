@@ -26,6 +26,7 @@ const tabOf = (target: EventTarget | null, root: Element | null) => {
   return tab && tab.closest('[data-dock-layout]') === root ? tab : null;
 };
 /** The header slots of a group, in DOM (= Tab) order: after the tabs, then the right side. */
+const ignoreActivation = () => {};
 const SLOT = '[data-dock-group-tabs-end], [data-dock-group-actions]';
 const NAVIGATION_KEYS = new Set(['Enter', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 function previewTabIndex(key: string | undefined, index: number, length: number): number {
@@ -174,18 +175,18 @@ function leave(root: HTMLElement, backward: boolean, rowMode: boolean): boolean 
  */
 export function DockLayout(props: DockLayoutProps) {
   const board = useMemo(() => preparePercentDockLayout(props.layout), [props.layout]);
-  return <DockLayoutBase {...props} layout={board.layout} onEdit={edit => {
+  return <DockLayoutBase {...props} onTabActivate={props.onActivate ?? ignoreActivation} layout={board.layout} onEdit={edit => {
     if (edit.kind === 'activate' && edit.user) {
-      props.onActivate?.(edit.panelId);
       return;
     }
-    const next = board.apply(edit);
+    const next = board.apply(edit.kind === 'activate' ? { kind: 'activate', panelId: edit.panelId } : edit);
     if (next !== props.layout) props.onLayoutChange(next);
   }} />;
 }
 
 type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onActivate'> & {
   onEdit: (edit: DockEdit) => void;
+  onTabActivate?: (id: string) => void;
   layoutScope?: string;
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
@@ -283,14 +284,24 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     press: pressMove,
   } : undefined;
 
+  const onTabActivate = props.onTabActivate;
   const editDock = useCallback((edit: DockEdit) => {
     if (edit.kind === 'activate' && edit.user) {
       if (previewTabs) return;
-      if (narrow) setChoice({ base: firstActive, id: edit.panelId });
+      onTabActivate?.(edit.panelId);
+      if (narrow) {
+        setChoice({ base: firstActive, id: edit.panelId });
+        if (onTabActivate) return;
+      }
     }
     onEdit(edit);
-  }, [previewTabs, narrow, firstActive, onEdit]);
-  const activate = (panelId: string) => editDock({ kind: 'activate', panelId, user: true });
+  }, [previewTabs, narrow, firstActive, onEdit, onTabActivate]);
+  const activate = (panelId: string) => {
+    editDock({ kind: 'activate', panelId, user: true });
+    if (props.onTabActivate && !narrow && !previewTabs && groupOf(display, panelId)?.active !== panelId) {
+      onEdit({ kind: 'activate', panelId });
+    }
+  };
 
   const focusTab = useCallback((panelId: string) => {
     const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
@@ -427,7 +438,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     return true;
   };
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
-    // The engine closes a focused tab on Delete/Backspace (dockview-core main.esm.mjs:9568); closing is a platform command, so the key stops here.
+    // Focused tabs route Delete and Backspace through the platform command.
     const tab = (event.key === 'Delete' || event.key === 'Backspace') ? tabOf(event.target, container.current) : null;
     if (tab) {
       event.preventDefault();
@@ -459,9 +470,14 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       return;
     }
     if (tab && NAVIGATION_KEYS.has(event.key)) {
-      // The engine has already moved focus; the tab that has it is the one the user chose.
-      const focused = tabOf(document.activeElement, container.current) ?? tab;
-      if (focused.dataset.tabPanelId) activate(focused.dataset.tabPanelId);
+      const tabs = Array.from(tab.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []);
+      const selected = tabs[previewTabIndex(event.key, tabs.indexOf(tab), tabs.length)];
+      const id = selected?.dataset.tabPanelId;
+      if (!id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activate(id);
+      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); });
     }
   };
 
@@ -508,8 +524,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
           programmaticFocus(() => content?.focus(mouseFocus));
         }
         event.preventDefault();
-        // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
-        // Stopping those presses here also keeps them from reaching document listeners.
+        // Keep claimed touch and pen presses from reaching document listeners.
         if (event.pointerType === 'touch' || event.pointerType === 'pen') event.stopPropagation();
       }
     }}>

@@ -12,7 +12,7 @@ import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
-import { dockTheme } from '../dock/dockPresentation';
+import { DOCK_GAP } from '../dock/layoutGeometry';
 import { dockLayoutMenu } from '../dock/layoutMenu';
 import { clampFloatingPanel, readDockShare, roundDockInput, type DockFloatingPanel, type PanelEdge } from '../dock/schema';
 import { useRegisterWorkspaceCommands, useWorkspaceDepth, WorkspaceDepthProvider, type WorkspaceCommand } from '../dock/WorkspaceCommandsHost';
@@ -51,7 +51,7 @@ function WorkspaceTabTitle({ title }: { title: string }) {
   const attachedTab = useRef<Element | null>(null);
   const hovered = useRef(false);
 
-  // Dockview owns keyboard focus and may reparent this label into a new tab after a move.
+  // The dock may reparent this label into a new tab after a move.
   useLayoutEffect(() => {
     const tab = label.current?.closest('[role="tab"]') ?? null;
     const focus = () => setOpen(tab?.matches(':focus-visible') ?? false);
@@ -376,7 +376,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const panelMinimums = new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }]));
   const rowMinimum = rowMinimumOf(panelMinimums);
   const declaredHeights = new Map(panels.flatMap(panel => (validPreferred(panel.preferredHeight) ? [[panel.id, panel.preferredHeight] as const] : [])));
-  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme.gap) : undefined;
+  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, DOCK_GAP) : undefined;
   const preserveStackRowHeight = new Set(panels.filter(panel => panel.preserveStackRowHeight).map(panel => panel.id));
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();

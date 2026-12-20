@@ -1,5 +1,5 @@
 import type { DragPoint } from '../workspace/usePointerDrag';
-import { dockDndEdges } from './dockPresentation';
+import { DOCK_EDGE_BAND, DOCK_CONTENT_BAND } from './dockPresentation';
 import type { DockDrop, DockEdit } from './dockTypes';
 
 export type MoveEdit = Extract<DockEdit, { kind: 'drop' }>;
@@ -17,7 +17,7 @@ export function movableDockTab(target: EventTarget | null, root: HTMLElement | n
   if (!(target instanceof Element) || target.closest('[data-dock-layout]') !== root
     || target.closest('button, a, input, [data-dock-tab-action]')) return null;
   const tab = target.closest<HTMLElement>(DOCK_MOVE_TAB);
-  return tab && !tab.closest('[data-dock-floating], .dv-locked-groupview') ? tab : null;
+  return tab && !tab.closest('[data-dock-floating]') ? tab : null;
 }
 
 export const boxOf = (element: HTMLElement): MoveBox => {
@@ -68,15 +68,12 @@ function sideAt(point: Point, box: MoveBox, band: { width: number; height: numbe
   if (y > box.height - band.height) return 'bottom';
 }
 
-// Dockview 8.11's content hit band is 20% per side. The 50% overlay size is a separate setting.
-const CONTENT_HIT_FRACTION = 0.2;
-
 export function moveTarget(point: Point, geometry: MoveGeometry, id: string, judge?: (drop: DockDrop) => boolean) {
   if (!contains(geometry.bounds, point) || geometry.floating.some(box => contains(box, point))) return null;
   const recipient = groupAt(point, geometry.groups);
   const header = recipient && contains(recipient.header, point);
   const overTab = header && recipient.tabs.some(tab => contains(tab.box, point));
-  const edge = dockDndEdges.activationSize.value;
+  const edge = DOCK_EDGE_BAND;
   const outer = overTab ? undefined : sideAt(point, geometry.bounds, { width: edge, height: edge });
   const ids = recipient?.tabs.map(tab => tab.id) ?? [];
   const anchor = ids.find(panel => panel !== id);
@@ -85,7 +82,7 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const contentY = recipient ? recipient.header.y + recipient.header.height : 0;
   const content = recipient && { ...recipient.box, y: contentY, height: recipient.box.y + recipient.box.height - contentY };
   const inner = content && !header ? sideAt(point, content, {
-    width: content.width * CONTENT_HIT_FRACTION, height: content.height * CONTENT_HIT_FRACTION,
+    width: content.width * DOCK_CONTENT_BAND, height: content.height * DOCK_CONTENT_BAND,
   }) : undefined;
   const position: DockDrop['position'] = outer ?? inner ?? 'center';
   const target = outer ? { root: outer } : anchor && { panelId: anchor, position };

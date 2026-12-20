@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { drawnBounds } from './drawnBounds';
 import { DockLayout } from '../DockLayout';
 import { activeTabs, column, group, groupsOnScreen, installResizeObserver, mountDock, mounts, resetMounts, row } from './harness';
 
@@ -24,7 +25,7 @@ const ready = async () => {
   });
 };
 const root = (id: string) => document.querySelector<HTMLElement>(`[data-dock-panel="${id}"]`)!;
-const widths = () => Array.from(document.querySelectorAll<HTMLElement>('.dv-view')).filter(view => view.querySelector(':scope > .dv-groupview')).map(view => parseFloat(view.style.width));
+const widths = (extent = 900) => [...document.querySelectorAll<HTMLElement>('[data-dock-group]')].map(group => drawnBounds(group, extent, 600).width);
 const frame = () => act(() => new Promise<void>(resolve => { setTimeout(resolve, 60); }));
 
 describe('DockLayout reconcile (D9: remount 0)', () => {
@@ -79,10 +80,10 @@ describe('DockLayout reconcile (D9: remount 0)', () => {
     await ready();
     controls.setMaximized('c');
     await waitFor(() => { expect(root('a')).toHaveAttribute('data-dock-visible', 'false'); });
-    expect(document.querySelectorAll('.dv-view:not(.visible) .dv-groupview').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[data-dock-group][hidden]').length).toBeGreaterThan(0);
     controls.setMaximized(null);
     await waitFor(() => { expect(root('a')).toHaveAttribute('data-dock-visible', 'true'); });
-    expect(document.querySelectorAll('.dv-view:not(.visible) .dv-groupview')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-dock-group][hidden]')).toHaveLength(0);
     expect(mounts).toEqual({ a: 1, b: 1, c: 1 });
   });
 
@@ -103,7 +104,7 @@ describe('DockLayout reconcile (D9: remount 0)', () => {
       controls.setMaximized(null);
       await waitFor(() => { expect(root('c')).toHaveAttribute('data-dock-visible', 'true'); });
       await frame();
-      const [left, right] = widths();
+      const [left, right] = widths(600);
       expect(left! + right!).toBeLessThan(700);
       expect(Math.abs(left! - right!)).toBeLessThanOrEqual(2);
       observer.resize(900, 600);
@@ -273,7 +274,7 @@ describe('DockLayout visibility, inert and overlays (D13)', () => {
 
 describe('DockLayout platform separators (D2)', () => {
   it('renders one labelled, focusable separator per boundary with the ARIA value contract', async () => {
-    mountDock({ layout: row([50, 50], group(['a', 'b']), group(['c'])) });
+    mountDock({ props: { minPanelSize: { width: 90, height: 20 } }, layout: row([50, 50], group(['a', 'b']), group(['c'])) });
     await ready();
     const separators = screen.getAllByRole('separator');
     expect(separators).toHaveLength(1);
@@ -330,7 +331,7 @@ describe('DockLayout platform separators (D2)', () => {
   });
 
   it('Home and End go to the clamped extremes', async () => {
-    const { calls } = mountDock({ layout: row([50, 50], group(['a']), group(['c'])), controlled: false });
+    const { calls } = mountDock({ props: { minPanelSize: { width: 90, height: 20 } }, layout: row([50, 50], group(['a']), group(['c'])), controlled: false });
     await ready();
     screen.getByRole('separator').focus();
     await userEvent.keyboard('{Home}{End}');
@@ -610,8 +611,8 @@ describe('DockLayout FIX1 regressions', () => {
     await ready();
     await waitFor(() => { expect(root('a')).toHaveAttribute('data-dock-visible', 'false'); });
     controls.setTitleSuffix(' (새 이름)');
-    await waitFor(() => { expect(screen.getByRole('tab', { name: '패널 a (새 이름)' })).toBeInTheDocument(); });
-    await waitFor(() => { expect(document.querySelectorAll('.dv-view:not(.visible) .dv-groupview').length).toBeGreaterThan(0); });
+    expect(document.querySelector('[data-tab-panel-id="a"]')).toHaveAccessibleName('패널 a (새 이름)');
+    await waitFor(() => { expect(document.querySelectorAll('[data-dock-group][hidden]').length).toBeGreaterThan(0); });
     expect(root('a')).toHaveAttribute('inert');
     expect(mounts).toEqual({ a: 1, b: 1, c: 1 });
   });
@@ -756,20 +757,13 @@ describe('DockLayout header slot and Tab order of a group (2c)', () => {
   );
 
   it('hands the strip width to renderGroupActions and marks the slot with the group\'s active tab', async () => {
-    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const width = this.classList.contains('dv-tabs-and-actions-container') ? 321 : 0;
-      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
-    });
-    try {
-      mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), props: { renderGroupActions: (g, state) => <span data-testid={`slot-${g.active}`}>{state.stripWidth}</span> } });
-      await ready();
-      await waitFor(() => { expect(screen.getByTestId('slot-b')).toHaveTextContent('321'); });
-      expect(screen.getByTestId('slot-c')).toHaveTextContent('321');
-      expect(screen.getByTestId('slot-b').closest('[data-dock-group-actions]')).toHaveAttribute('data-dock-active', 'b');
-      expect(screen.getByTestId('slot-b').closest('[role="tablist"]')).toBeNull();
-    } finally {
-      spy.mockRestore();
-    }
+    mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), props: { renderGroupActions: (g, state) => <span data-testid={`slot-${g.active}`}>{state.stripWidth}</span> } });
+    await ready();
+    observer.touch(target => target.matches('.dv-tabs-and-actions-container'), 321);
+    await waitFor(() => { expect(screen.getByTestId('slot-b')).toHaveTextContent('321'); });
+    expect(screen.getByTestId('slot-c')).toHaveTextContent('321');
+    expect(screen.getByTestId('slot-b').closest('[data-dock-group-actions]')).toHaveAttribute('data-dock-active', 'b');
+    expect(screen.getByTestId('slot-b').closest('[role="tablist"]')).toBeNull();
   });
 
   it('Tab runs the active tab → the slot\'s buttons → the content, and Shift+Tab runs back the same way', async () => {

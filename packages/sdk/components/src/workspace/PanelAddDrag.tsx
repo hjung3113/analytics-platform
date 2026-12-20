@@ -2,7 +2,7 @@ import { createContext, useLayoutEffect, useRef, type CSSProperties, type Pointe
 import { createPortal } from 'react-dom';
 import { useMessages } from '@ap/kernel';
 import { locate } from '../dock/engine/tree';
-import { dockTheme } from '../dock/dockPresentation';
+import { DOCK_SURFACE_CLASS } from '../dock/dockPresentation';
 import type { FreeNode } from '../dock/engine/tree';
 import { dockStripElement } from '../dock/tabElements';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -127,7 +127,7 @@ export function usePanelAddDrag(slotRef: RefObject<HTMLDivElement | null>, optio
 
   const preview = gesture.preview;
   const announced = statusText(gesture.status, m('workspaceDropTargetChanged'));
-  const overlays = preview && createPortal(<div className={`${dockTheme.className} pointer-events-none absolute inset-0 overflow-hidden`} data-panel-add-overlay aria-hidden>
+  const overlays = preview && createPortal(<div className={`${DOCK_SURFACE_CLASS} pointer-events-none absolute inset-0 overflow-hidden`} data-panel-add-overlay aria-hidden>
     {preview.zones.filter(zone => zone.reason || zone === preview.pick?.zone).map(zone => {
       const { rect, reason } = zone;
       const position = reason ? undefined : preview.pick?.position;

@@ -10,6 +10,8 @@ import type { DockNode } from './schema';
 import type { Layout } from './engine/tree';
 import { UNIT } from './engine/shares';
 import { layoutAddress } from './engineModel';
+import { DOCK_GAP } from './layoutGeometry';
+import type { DrawnSeparator } from './layoutGeometry';
 
 export type DockRect = { left: number; top: number; width: number; height: number };
 
@@ -48,12 +50,10 @@ function place(boundary: DockBoundary, rects: Readonly<Record<string, DockRect>>
 
 /**
  * Row mode (`DockRows`): the boundary under each top-level row, the last one included (it is the row's own bottom edge). Each resizes only the row
- * above it, in px: rows below keep their px and move, the layout grows or shrinks by the same amount. Pointer drag is this overlay's own (the
- * engine's sash between rows is inert, `dock.css`); the keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
+ * above it, in px: rows below keep their px and move. The keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, onEdit, readPx, layoutScope }: {
+function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, readPx, layoutScope }: {
   layout: DockNode;
-  rects: Readonly<Record<string, DockRect>>;
   rows: DockRows;
   readPx: (value: number) => number;
   onEdit: (edit: DockEdit) => void;
@@ -113,24 +113,23 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
     motionScroll(c, () => { c.scrollTop = before + dy; });
     if (c.scrollTop !== before + dy) follow(d);
   };
+  let edge = 0;
   return <>
     {parts.map((part, index) => {
       const ids = panelOrder(part);
       const following = parts[index + 1];
-      const before = union(ids, rects);
-      const after = following ? union(panelOrder(following), rects) : undefined;
-      const placed = before !== undefined && (!following || after !== undefined);
-      const edge = before ? before.top + before.height : 0;
-      const top = (after ? (edge + after.top) / 2 : edge) - HIT / 2;
       const now = rows.heights[index] ?? 0;
+      edge += now;
+      const top = edge + (following ? DOCK_GAP / 2 : 0) - HIT / 2;
+      edge += DOCK_GAP;
       const min = rows.minimums[index] ?? 0;
       const max = Math.max(rows.maximum, now);
       const controls = [dockGroups(part)[0]?.active, following && dockGroups(following)[0]?.active].filter(Boolean).map(id => `${instanceId}-panel-${id}`).join(' ');
       return <div key={`row/${index}`} role="separator" tabIndex={0} data-dock-separator data-dock-row-separator={index}
         aria-orientation="horizontal" aria-valuenow={Math.round(now)} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)}
         aria-label={label({ dir: 'column', before: ids, after: following ? panelOrder(following) : [] })} aria-controls={controls}
-        data-dock-placed={placed}
-        style={{ '--dock-left': `${before?.left ?? 0}px`, '--dock-top': `${top}px`, '--dock-width': `${before?.width ?? 0}px`, '--dock-height': `${HIT}px` } as CSSProperties}
+        data-dock-placed="true"
+        style={{ '--dock-left': '0px', '--dock-top': `${top}px`, '--dock-width': '100%', '--dock-height': `${HIT}px` } as CSSProperties}
         onPointerDown={event => {
           if (event.button !== 0) return;
           event.preventDefault();
@@ -166,7 +165,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
         }}
         className={cn(
           'pointer-events-auto absolute left-(--dock-left) top-(--dock-top) z-20 h-(--dock-height) w-(--dock-width) cursor-ns-resize touch-none rounded-xs outline-none',
-          'focus-visible:ring-2 focus-visible:ring-focus-ring', placed ? 'opacity-100' : 'opacity-0',
+          'focus-visible:ring-2 focus-visible:ring-focus-ring',
         )} />;
     })}
   </>;
@@ -177,7 +176,7 @@ function RowSeparators({ layout, rects, rows, instanceId, label, containerRef, o
  * branch. They are an overlay positioned from the groups' rects on every engine layout event, so they move with the engine's sash; pointer
  * drag stays the engine's sash (the overlay ignores the pointer). Arrow keys move the boundary 5% of the pair, Home/End go to its limits.
  */
-export function DockSeparators({ layout, addressLayout, rects, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef, layoutScope }: {
+export function DockSeparators({ layout, addressLayout, rects, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, containerRef, layoutScope, onSash, separators }: {
   layout: DockNode;
   addressLayout: Layout;
   rects: Readonly<Record<string, DockRect>>;
@@ -193,13 +192,17 @@ export function DockSeparators({ layout, addressLayout, rects, minPanelSize, pan
   /** Row mode: the layout root (the scroll container of the page is found from it). */
   containerRef?: RefObject<HTMLElement | null>;
   layoutScope?: string;
+  onSash?: (event: PointerEvent['nativeEvent'], boundary: DockBoundary) => void;
+  separators?: readonly DrawnSeparator[];
 }) {
   return <>
-    {rows && containerRef && <RowSeparators layout={layout} rects={rects} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} layoutScope={layoutScope} />}
+    {rows && containerRef && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} containerRef={containerRef} onEdit={onEdit} readPx={readPx} layoutScope={layoutScope} />}
     {dockBoundaries(layout, minPanelSize, panelMinimums).map(boundary => {
       const address = layoutAddress(addressLayout, boundary.path);
       if (!address) return null;
       const spot = place(boundary, rects);
+      const box = separators?.find(item => item.index === boundary.index && item.path.length === boundary.path.length
+        && item.path.every((part, index) => boundary.path[index] === part))?.box;
       const bounds = pairBounds(boundary, spot.pairPx);
       const row = boundary.dir === 'row';
       const move = (to: number) => {
@@ -208,11 +211,15 @@ export function DockSeparators({ layout, addressLayout, rects, minPanelSize, pan
         onEdit({ kind: 'resizeBoundary', path: address, index: boundary.index, delta: Math.round((to - boundary.beforePercent) * UNIT), minimums: [Math.round(minBefore * UNIT), Math.round(minAfter * UNIT)] });
       };
       return <div key={boundary.key} role="separator" tabIndex={0} data-dock-separator
+        onPointerDownCapture={onSash ? event => onSash(event.nativeEvent, boundary) : undefined}
         aria-orientation={row ? 'vertical' : 'horizontal'} aria-valuenow={bounds.now} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
         aria-label={label({ dir: boundary.dir, before: boundary.before, after: boundary.after })}
         aria-controls={`${instanceId}-panel-${boundary.beforeControl} ${instanceId}-panel-${boundary.afterControl}`}
-        data-dock-placed={spot.placed}
-        style={{ '--dock-left': `${spot.left}px`, '--dock-top': `${spot.top}px`, '--dock-width': `${spot.width}px`, '--dock-height': `${spot.height}px` } as CSSProperties}
+        data-dock-placed={!!box || spot.placed}
+        style={{
+          '--dock-left': box?.left ?? `${spot.left}px`, '--dock-top': box?.top ?? `${spot.top}px`,
+          '--dock-width': box?.width ?? `${spot.width}px`, '--dock-height': box?.height ?? `${spot.height}px`,
+        } as CSSProperties}
         onKeyDown={event => {
           const forward = row ? 'ArrowRight' : 'ArrowDown';
           const back = row ? 'ArrowLeft' : 'ArrowUp';
@@ -225,8 +232,9 @@ export function DockSeparators({ layout, addressLayout, rects, minPanelSize, pan
           move((Math.min(bounds.max, Math.max(bounds.min, target)) / 100) * boundary.pairPercent);
         }}
         className={cn(
-          'pointer-events-none absolute left-(--dock-left) top-(--dock-top) z-20 h-(--dock-height) w-(--dock-width) rounded-xs outline-none',
-          'focus-visible:ring-2 focus-visible:ring-focus-ring', spot.placed ? 'opacity-100' : 'opacity-0',
+          'touch-none absolute left-(--dock-left) top-(--dock-top) z-20 h-(--dock-height) w-(--dock-width) rounded-xs outline-none',
+          row ? 'cursor-ew-resize' : 'cursor-ns-resize',
+          'focus-visible:ring-2 focus-visible:ring-focus-ring', box || spot.placed ? 'opacity-100' : 'opacity-0',
         )} />;
     })}
   </>;

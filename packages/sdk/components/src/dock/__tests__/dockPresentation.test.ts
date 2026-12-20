@@ -1,15 +1,37 @@
-import { describe, expect, it } from 'vitest';
-import { dockTheme, dockDndEdges, dockDropOverlayModel } from '../dockPresentation';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { group, installResizeObserver, mountDock, row } from './harness';
+import { mockNativeBounds, nativeAt, nativeBody, nativeTab } from './nativeDragHarness';
+
+const observer = installResizeObserver();
+if (typeof PointerEvent === 'undefined') vi.stubGlobal('PointerEvent', class extends MouseEvent {});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterAll(() => { observer.restore(); vi.unstubAllGlobals(); });
 
 describe('native Dock presentation (#1141)', () => {
-  it('keeps stable options and distinct center/tab and half-edge footprints', () => {
-    expect(dockTheme).toMatchObject({ dndOverlayBorder: '2px solid var(--color-accent-primary)', dndPanelOverlay: 'group', dndTabIndicator: 'line' });
-    expect(dockDndEdges).toEqual({ size: { type: 'percentage', value: 50 }, activationSize: { type: 'pixels', value: 30 } });
-    expect(dockDropOverlayModel({ location: 'content' })).toEqual({ size: { type: 'percentage', value: 50 }, smallWidthBoundary: 0, smallHeightBoundary: 0 });
-    expect(dockDropOverlayModel({ location: 'content' })).toBe(dockDropOverlayModel({ location: 'content' }));
-    expect(dockDropOverlayModel({ location: 'tab' })).toBeUndefined();
+  it('shows a group-sized center target, a half-sized split, and a tab insertion line', async () => {
+    mountDock({ layout: row([50, 50], group(['a']), group(['b', 'c'])) });
+    await screen.findByRole('tab', { name: '패널 a' });
+    const root = mockNativeBounds();
+    const preview = root.querySelector<HTMLElement>('[data-dock-native-target]')!;
+    fireEvent.dragStart(nativeTab('a'));
+    expect(nativeAt(nativeBody('b'), 'dragover', 420, 180)).toBe(true);
+    expect(preview.dataset.dockNativeTarget).toBe('center');
+    expect([preview.style.width, preview.style.height]).toEqual(['250px', '250px']);
+    expect(nativeAt(nativeBody('b'), 'dragover', 322, 180)).toBe(true);
+    expect(preview.dataset.dockNativeTarget).toBe('left');
+    expect([preview.style.width, preview.style.height]).toEqual(['125px', '250px']);
+    expect(nativeAt(nativeTab('b'), 'dragover', 322, 56)).toBe(true);
+    expect(preview.dataset.dockNativeTarget).toBe('tab');
+    expect([preview.style.width, preview.style.height]).toEqual(['2px', '40px']);
   });
-  it('switches tabs immediately in Calm', () => {
-    expect(dockTheme).not.toHaveProperty('tabAnimation');
+
+  it('switches tabs immediately in Calm', async () => {
+    mountDock({ layout: group(['a', 'b']), ids: ['a', 'b'] });
+    await screen.findByRole('tab', { name: '패널 b' });
+    fireEvent.pointerDown(nativeTab('b'), { button: 0, pointerType: 'mouse' });
+    expect(nativeTab('b')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('content-b').closest('[data-dock-panel]')).toHaveAttribute('data-dock-visible', 'true');
+    expect(screen.getByTestId('content-a').closest('[data-dock-panel]')).toHaveAttribute('inert');
   });
 });

@@ -27,7 +27,7 @@ function dockZones(dock: HTMLElement, groups: readonly HTMLElement[]): Zone[] {
 function panelAt(dock: HTMLElement, point: { clientX: number; clientY: number }) {
   const hit = dockPointerHit(dock, point.clientX, point.clientY);
   if (!hit) return;
-  // Dockview renders an active panel body in its own overlay. Header hits still come from the group.
+  // Header hits come from the group rather than the retained body.
   const body = hit.closest<HTMLElement>(VISIBLE_PANEL);
   const actions = hit.closest(GROUP)?.querySelector<HTMLElement>(ACTIONS);
   return body?.dataset.dockPanel ?? actions?.dataset.dockActive;

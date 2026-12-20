@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { DockviewApi } from 'dockview-react';
 import { expect, it, vi } from 'vitest';
-import { chooseEdited, drawIds, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
+import { chooseEdited, drawIds, draws, fit, indexKey, keys, mountScopes, pagehide, placeAdded, readScope, tab } from './test-support';
 import { scopedWorkspaceStorage, writeWorkspacePreference } from '../state/storage';
 import { editedFit, ScopeProviders, ScopedPane, sizeScopedPanes } from './scope-concurrent/test-support';
 
@@ -116,7 +115,6 @@ it('C16b opens the second pane at its render snapshot and publishes both departu
   try {
     await pane('Right').findByRole('tab', { name: 'a' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const draws = vi.spyOn(DockviewApi.prototype, 'fromJSON');
     const writes = vi.spyOn(Storage.prototype, 'setItem');
     fireEvent.click(pane('Left').getByRole('radio', { name: 'Edited' }));
     fireEvent.click(pane('Right').getByRole('radio', { name: 'Edited' }));
@@ -125,7 +123,7 @@ it('C16b opens the second pane at its render snapshot and publishes both departu
     expect(pane('Right').getByRole('radio', { name: 'Edited' })).toBeChecked();
     expect(pane('Right').queryByRole('tab', { name: 'b' })).not.toBeInTheDocument();
     expect(draws).toHaveBeenCalledTimes(2);
-    expect(new Set(draws.mock.contexts).size).toBe(2);
+    expect(new Set(draws.mock.calls.map(([data]) => data.surface)).size).toBe(2);
     expect(readScope('X')?.preset).toBe('edited');
     expect(readScope('Y')?.preset).toBe('edited');
     expect(readScope('G')).toBeNull();

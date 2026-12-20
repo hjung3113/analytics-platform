@@ -1,38 +1,64 @@
-/* DockEngine's stylesheet (ADR-0067): the engine's base rules in their own layer, then one theme class mapped to @ap/ui tokens. Only DockEngine imports this file. */
-@import 'dockview-react/dist/styles/dockview.css' layer(dockview);
+/* The renderer's layout and theme share the platform's surface and focus tokens. */
+.ap-dock { position: relative; isolation: isolate; }
+.ap-dock .dv-groupview {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-surface-card);
+}
+.ap-dock .dv-groupview[hidden] { display: none; }
+.ap-dock .dv-groupview[data-dock-floating] {
+  z-index: 10;
+  left: var(--dock-group-left);
+  top: var(--dock-group-top);
+  width: var(--dock-group-width);
+  height: var(--dock-group-height);
+}
+.ap-dock .dv-groupview:not([data-dock-floating]) {
+  --dock-sash-left: initial;
+  --dock-sash-top: initial;
+  --dock-sash-width: initial;
+  --dock-sash-height: initial;
+  left: var(--dock-sash-left, var(--dock-group-left));
+  top: var(--dock-sash-top, var(--dock-group-top));
+  width: var(--dock-sash-width, var(--dock-group-width));
+  height: var(--dock-sash-height, var(--dock-group-height));
+}
+.ap-dock .dv-tabs-and-actions-container {
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  height: var(--dv-tabs-and-actions-container-height);
+  background: var(--dv-tabs-and-actions-container-background-color);
+}
+.ap-dock .dv-scrollable { display: flex; }
+.ap-dock .dv-tabs-container { display: flex; min-width: 0; }
+.ap-dock .dv-void-container { flex: 1 1 auto; }
+.ap-dock .dv-right-actions-container { display: flex; }
+.ap-dock .dv-tab { color: var(--color-text-secondary); user-select: none; }
+.ap-dock .dv-active-tab { color: var(--color-text-primary); }
+.ap-dock .dv-content-container { position: relative; min-height: 0; flex: 1 1 auto; }
+.ap-dock .dv-render-overlay { position: absolute; inset: 0; }
+.ap-dock .dv-render-overlay:not(:has(> [data-dock-visible="true"])) { visibility: hidden; pointer-events: none; }
+.ap-dock [data-dock-native-target] { position: absolute; z-index: 22; pointer-events: none; background-color: var(--color-accent-primary-soft); border: 2px solid transparent; }
+.ap-dock [data-dock-native-target="center"] { border-color: var(--color-accent-primary); border-radius: 6px; }
+.ap-dock [data-dock-native-target="left"] { border-right: 3px solid var(--color-accent-primary); }
+.ap-dock [data-dock-native-target="right"] { border-left: 3px solid var(--color-accent-primary); }
+.ap-dock [data-dock-native-target="top"] { border-bottom: 3px solid var(--color-accent-primary); }
+.ap-dock [data-dock-native-target="bottom"] { border-top: 3px solid var(--color-accent-primary); }
+.ap-dock [data-dock-native-target="tab"] { border: 0; background-color: var(--color-accent-primary); }
 
 .ap-dock {
   color-scheme: light;
-  --dv-group-view-background-color: var(--color-surface-card);
   --dv-tabs-and-actions-container-background-color: var(--color-surface-card);
   --dv-tabs-and-actions-container-height: 40px;
-  --dv-tabs-and-actions-container-font-size: var(--text-body);
-  --dv-activegroup-visiblepanel-tab-background-color: transparent;
-  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
-  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
-  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
-  --dv-tab-divider-color: var(--color-border-subtle);
-  --dv-activegroup-visiblepanel-tab-color: var(--color-text-primary);
-  --dv-activegroup-hiddenpanel-tab-color: var(--color-text-secondary);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--color-text-secondary);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--color-text-secondary);
-  --dv-separator-border: transparent;
-  --dv-paneview-header-border-color: var(--color-border-subtle);
-  --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--color-accent-primary);
-  --dv-active-sash-transition-duration: 0.1s;
-  --dv-active-sash-transition-delay: 0s;
-  --dv-drag-over-background-color: var(--color-accent-primary-soft);
-  --dv-drag-over-border-color: var(--color-accent-primary);
-  --dv-edge-dock-indicator-color: var(--color-accent-primary);
-  --dv-icon-hover-background-color: var(--color-surface-sunken);
-  --dv-tabs-container-scrollbar-color: var(--color-border-strong);
-  --dv-scrollbar-background-color: var(--color-border-strong);
-  --dv-border-radius: 6px;
-  --dv-tab-font-size: inherit;
 }
 
-.ap-dock .dv-dockview {
+.ap-dock {
   background-color: var(--color-surface-canvas);
   /* The Dock engine loads its own stylesheet. Match the canvas Panel frame in @ap/ui. */
   --ap-query-loading-background: rgb(var(--surface-card));
@@ -40,11 +66,6 @@
   --ap-query-loading-radius: var(--radius-card);
   --ap-query-loading-shadow: var(--shadow-sm);
   --ap-query-loading-inset: calc(var(--spacing) * 4);
-}
-
-/* dockview puts a `.visible` class on shown split views; it equals Tailwind's `.visible` utility, which re-shows views inside a hidden pane, so inherit instead. */
-.ap-dock .dv-view {
-  visibility: inherit;
 }
 
 .ap-dock .dv-groupview {
@@ -84,7 +105,6 @@
 
 /* One 40px strip per group (docs/16 §4.1): the tab list, the free space, then the host's slot for the active tab. Tabs give way before the slot does.
    The 1px line under it is inside the 40px (border-box), so the strip and the body stay apart on a group that is not selected. */
-.ap-dock .dv-tabs-and-actions-container { box-sizing: border-box; border-bottom: 1px solid var(--color-border-subtle); }
 .ap-dock .dv-scrollable { flex: 0 1 auto; min-width: 0; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:not(:has([data-dock-group-tabs-end])) .dv-scrollable { flex: 1 1 0; }
 /* A group whose host draws something right after the last tab (`renderGroupTabsEnd`) keeps it against that tab with one tab too: the free space is the void
@@ -92,12 +112,12 @@
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-scrollable { flex: 0 1 auto; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-tabs-container { flex-grow: 0; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab:has([data-dock-group-tabs-end]) .dv-void-container { flex: 1 1 0; min-width: 0; }
-.ap-dock .dv-tabs-container { overflow: hidden; overscroll-behavior: auto; } /* vendor contains it; a strip with no room to scroll chains the wheel outward (#700) */
+.ap-dock .dv-tabs-container { overflow: hidden; overscroll-behavior: auto; } /* A strip with no room to scroll chains the wheel outward (#700). */
 .ap-dock .dv-tab { flex-shrink: 1; min-width: 0; }
 .ap-dock .dv-right-actions-container { flex: 0 0 auto; }
 .ap-dock .dv-tabs-and-actions-container.dv-single-tab.dv-full-width-single-tab .dv-tabs-container .dv-tab { flex-grow: 0; }
 
-/* Dockview moves a floating workspace group by its empty tabbar space. Give that handle a visible grip on persistent floats. */
+/* The empty tabbar space gives persistent floats a visible move handle. */
 .ap-dock .dv-tabs-and-actions-container:has([data-workspace-float-controls]) > .dv-void-container {
   display: grid;
   place-items: center;
@@ -143,12 +163,7 @@
 /* The slot's own row is right-aligned (docs/16 §4.4 step 4). */
 .ap-dock .dv-tabs-and-actions-container:has([data-dock-wrap]) .dv-right-actions-container > [data-dock-group-actions] { margin-left: auto; }
 
-/* Row mode (the workspace's stacked rows): the platform separators own the boundaries between top-level rows and below the last one, so the engine's own
-   sash between them is inert. Scoped to the grid the row-mode wrapper owns (`DockEngine` marks it `data-dock-rows-grid`; a layout nested in a panel has
-   its own, unmarked grid) and to its root split only: nested sashes and every other layout (the board) keep theirs. */
-[data-dock-rows-grid] > .dv-branch-node > .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash { pointer-events: none; }
-
-/* A sash drag in progress (`DockEngine` marks the layout root `data-dock-resizing` and each own panel host `data-dock-frozen`): the content keeps the size
+/* A sash drag in progress (the gesture marks the layout root `data-dock-resizing` and each own panel host `data-dock-frozen`): the content keeps the size
    it had when the drag began, so what overflows is clipped and nothing inside is laid out again until the drag ends. */
 [data-dock-frozen] { overflow: hidden; }
 
@@ -247,7 +262,7 @@
   flex: 1 1 auto;
 }
 
-/* Always-rendered panel bodies are drawn outside the group frame's clip. */
+/* Clip retained bodies inside the group content slot. */
 .ap-dock .dv-render-overlay {
   overflow: hidden;
   border-end-start-radius: var(--radius-xl);
@@ -330,7 +345,7 @@
 }
 
 /* A boundary that can be dragged shows a short bar at rest, accent under the pointer and the focus colour while held. */
-.ap-dock .dv-sash:not(.dv-disabled)::after {
+[data-dock-layout] > [data-dock-separator]::after {
   content: '';
   position: absolute;
   inset: 50% auto auto 50%;
@@ -341,22 +356,21 @@
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
-.ap-dock .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after {
+[data-dock-layout] > [data-dock-separator][aria-orientation="horizontal"]::after {
   width: 28px;
   height: 4px;
 }
-.ap-dock .dv-sash:not(.dv-disabled):hover::after {
+[data-dock-layout] > [data-dock-separator]:hover::after {
   background: var(--color-accent-primary);
 }
-.ap-dock .dv-sash:not(.dv-disabled):active::after {
+[data-dock-layout] > [data-dock-separator]:active::after {
   background: var(--color-focus-ring);
 }
 
-/* The slot under the retained overlay stays at its committed geometry while its frame moves. */
+/* Pointer previews transform the frames while their panel layout stays committed. */
 @scope ([data-dock-gesturing]) to ([data-dock-layout]) {
-  :scope[data-dock-gesturing] .ap-dock .dv-view { overflow: visible; }
   .ap-dock .dv-groupview { will-change: transform; }
-  [data-dock-separator], .ap-dock .dv-sash { visibility: hidden; }
+  [data-dock-separator] { visibility: hidden; }
   .ap-dock [data-dock-neighbor] {
     position: absolute;
     pointer-events: none;
@@ -415,3 +429,22 @@
   background: var(--color-surface-card);
   box-shadow: var(--shadow-md);
 }
+
+[data-dock-drop-below][data-dock-drop-accepted] {
+  border-color: var(--color-accent-primary);
+  background-color: var(--color-surface-row-hover);
+  color: var(--color-text-primary);
+}
+[data-dock-float-handle], [data-dock-float-resize] { touch-action: none; }
+[data-dock-float-resize] { position: absolute; z-index: 2; }
+[data-dock-float-resize="n"], [data-dock-float-resize="s"] { inset-inline: 0; height: 5px; cursor: ns-resize; }
+[data-dock-float-resize="e"], [data-dock-float-resize="w"] { inset-block: 0; width: 5px; cursor: ew-resize; }
+[data-dock-float-resize="ne"], [data-dock-float-resize="nw"], [data-dock-float-resize="se"], [data-dock-float-resize="sw"] { width: 8px; height: 8px; z-index: 3; }
+[data-dock-float-resize^="n"] { top: 0; }
+[data-dock-float-resize^="s"] { bottom: 0; }
+[data-dock-float-resize$="e"] { right: 0; }
+[data-dock-float-resize$="w"] { left: 0; }
+[data-dock-float-resize="ne"], [data-dock-float-resize="sw"] { cursor: nesw-resize; }
+[data-dock-float-resize="nw"], [data-dock-float-resize="se"] { cursor: nwse-resize; }
+
+.ap-dock :is(.dv-tab, .dv-void-container)[draggable="true"] { touch-action: none; }

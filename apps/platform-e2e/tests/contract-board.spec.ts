@@ -330,11 +330,11 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 });
 
 /**
- * A vertical engine sash (`.dv-sash` between two side-by-side panels) inside `scope`: the tallest one that is taller than wide.
+ * The tallest vertical separator between side-by-side panels inside `scope`.
  * Returns its locator index and box so a test can drag it and find the same boundary again after a reload (#754).
  */
 async function verticalSash(scope: Locator) {
-  const sashes = scope.locator('.dv-sash');
+  const sashes = scope.getByRole('separator').and(scope.locator('[aria-orientation="vertical"]'));
   const count = await sashes.count();
   let best: { sash: Locator; box: { x: number; y: number; width: number; height: number } } | undefined;
   for (let i = 0; i < count; i++) {
@@ -1280,7 +1280,7 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     const target = groupBody(page, 2);
     const box = (await target.boundingBox())!;
     const source = (await paneTab(page, 5).boundingBox())!;
-    const preview = page.locator('[data-dock-layout] .dv-drop-target-dropzone, [data-dock-layout] .dv-drop-target-anchor');
+    const preview = page.locator('[data-dock-layout] [data-dock-native-target]:not([hidden])');
     const hoverAt = async (x: number, y: number) => {
       await page.mouse.move(x, y, { steps: 8 });
       for (let i = 0; i < 4; i++) { await nextFrames(page); await page.mouse.move(x + (i % 2 === 0 ? -2 : 2), y); }
@@ -1394,8 +1394,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     const peek = workspace(page).locator('[data-dock-floating="summary"]');
     await expect(peek).toBeVisible();
     await expect(rail).toHaveAttribute('aria-expanded', 'true');
-    // Measure the outer floating window, including any engine-owned header, rather than just panel content.
-    const peekBox = () => peek.evaluate(element => (element.closest('.dv-resize-container') ?? element).getBoundingClientRect().toJSON() as { top: number; height: number });
+    const peekBox = () => peek.evaluate(element => element.getBoundingClientRect().toJSON() as { top: number; height: number });
     await expect.poll(async () => (await peekBox()).height).toBeGreaterThanOrEqual(200);
     const primaryHeader = groupOf(page, TITLES.trend).locator('.dv-tabs-and-actions-container');
     const header = (await primaryHeader.boundingBox())!;
@@ -1448,11 +1447,11 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       await page.goto(CYCLE);
       await workspaceReady(page);
       const grid = workspace(page);
-      const tabs = grid.locator('.dv-grid-view [role="tab"][data-tab-panel-id]');
+      const tabs = grid.locator('[data-dock-group]:not([data-dock-floating])').getByRole('tab');
       const inactive = tabs.and(grid.locator('[aria-selected="false"]')).first();
       await expect(inactive).toBeVisible();
       const id = await inactive.getAttribute('data-tab-panel-id');
-      const source = grid.locator(`.dv-grid-view [role="tab"][data-tab-panel-id="${id}"]`);
+      const source = tabs.and(grid.locator(`[data-tab-panel-id="${id}"]`));
       const peek = grid.locator('[data-dock-floating="summary"]');
       if (action === 'peek click') {
         await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
@@ -1819,7 +1818,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   }
 
-  const nativeOverlay = (page: Page) => workspace(page).locator('.dv-drop-target-dropzone, .dv-drop-target-anchor');
+  const nativeOverlay = (page: Page) => workspace(page).locator('[data-dock-native-target]:not([hidden])');
 
   test('화면 맞춤에서 빈 머리 영역을 끌면 묶음 전체가 옮겨지고 새로고침 뒤에도 남는다', async ({ page }, testInfo) => {
     await page.goto(CYCLE);
@@ -1923,7 +1922,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(overlay).toHaveCount(0);
     await page.mouse.up();
     await expect(workspace(page).locator('[data-dock-gesturing]')).toHaveCount(0);
-    await expect(workspace(page).locator('.dv-drop-target')).toHaveCount(0);
+    await expect(nativeOverlay(page)).toHaveCount(0);
     expect(await tabs()).toEqual(before);
   });
 

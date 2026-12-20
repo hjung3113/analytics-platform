@@ -5,9 +5,9 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 ## Dock
 ### `dock/` — host-only entry `@ap/components/dock`
 
-- Zero remount: A new `layout` is fitted to the live engine with `fromJSON(…, { reuseExistingPanels: true })`; never call `clear()` or `close()`.
-- When the size changes while maximized, the engine returns the hidden group's px sizes at old values (skewing ratios), so `DockEngine` re-applies the stored ratios on restore.
-- Tests: jsdom has no engine geometry, so assert structure only; sizes are checked in E2E.
+- Derive group and separator positions from the tree in the first commit. Use observer sizes for keyboard limits and gesture calculations.
+- Keep panel hosts keyed by panel ID and move their portal containers between group slots. Maximize and restore use the same stored tree.
+- Scope gestures and focus to the nearest dock. Test layout edits and mounted identities in jsdom, and check the resulting pixels in Chromium.
 
 ### `workspace/`
 - `PanelWorkspace` and its state: [workspace/AGENTS.md](../workspace/AGENTS.md).

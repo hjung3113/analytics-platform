@@ -317,7 +317,7 @@ test.describe('fit workspace dock move', () => {
       await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible();
       await expect(chart).toBeVisible();
       await page.evaluate(() => document.fonts.ready.then(() => {}));
-      const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+      const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
       const tree = (await group(page, 'tree').boundingBox())!;
       const treeTab = (await tab(page, 'tree').boundingBox())!;
       const probe = await dock(page).evaluateHandle(root => {
@@ -575,7 +575,7 @@ test.describe('fit workspace dock move', () => {
     test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {
       await pickUp(page);
       const outer = position.startsWith('outer ');
-      const target = (await (outer ? dock(page).locator('.dv-grid-view').first() : group(page, 'tree')).boundingBox())!;
+      const target = (await (outer ? dock(page).locator('[data-panel-workspace-renderer]').first() : group(page, 'tree')).boundingBox())!;
       const [x, y] = {
         center: [0.5, 0.6],
         left: [0.14, 0.6],
@@ -635,7 +635,7 @@ test.describe('fit workspace dock move', () => {
     await tab(page, 'current').click();
 
     const from = (await tab(page, 'current').boundingBox())!;
-    const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
@@ -649,7 +649,7 @@ test.describe('fit workspace dock move', () => {
 
   test('T6 renders a live, unscaled chart through the settle', async ({ page }) => {
     await pickUp(page);
-    const target = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const target = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(target.x + target.width * 0.5, target.y + 4, { steps: 10 });
     await expect(landing(page)).toBeVisible();
 

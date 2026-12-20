@@ -40,20 +40,19 @@ it.each([false, true])('persists pointer and keyboard resizing in a one-row stac
     element.getAttribute('aria-orientation') === (nested ? 'horizontal' : 'vertical') &&
     !element.hasAttribute('data-dock-row-separator'))!;
   const value = () => Number(separator()?.getAttribute('aria-valuenow'));
-  const sashSelector = `.dv-${nested ? 'vertical' : 'horizontal'} > .dv-sash-container > .dv-sash`;
 
   try {
     const first = mount();
     await waitFor(() => {
-      expect(first.container.querySelector(sashSelector)).not.toBeNull();
+      expect(separator()).toBeInTheDocument();
       expect(value()).toBeGreaterThan(0);
     });
     const start = value();
-    const sash = first.container.querySelector(sashSelector)!;
+    const sash = separator();
     pointer('pointerdown', sash, start, nested);
     pointer('pointermove', document, start + 30, nested);
     pointer('pointerup', document, start + 30, nested);
-    await act(async () => { await new Promise(requestAnimationFrame); });
+    await waitFor(() => expect(value()).toBe(nested ? 55 : 53));
     const afterPointer = value();
     fireEvent.keyDown(separator(), { key: nested ? 'ArrowDown' : 'ArrowRight' });
     await act(async () => { await new Promise(requestAnimationFrame); });

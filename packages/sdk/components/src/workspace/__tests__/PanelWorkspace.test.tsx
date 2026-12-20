@@ -10,7 +10,6 @@ import { StrictMode, useContext, useEffect, useState, type ReactNode } from 'rea
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import type { DockviewApi, DockviewWillDropEvent } from 'dockview-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, type PlatformAdapter, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@ap/kernel';
@@ -46,20 +45,26 @@ vi.mock('../../dock/DockLayout', async importOriginal => {
   } };
 });
 
-const dropEngine = vi.hoisted(() => ({
-  api: null as DockviewApi | null,
-  willDrop: undefined as ((event: DockviewWillDropEvent) => void) | undefined,
-}));
-vi.mock('dockview-react', async importOriginal => {
-  const actual = await importOriginal<typeof import('dockview-react')>();
-  return { ...actual, DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => {
-    dropEngine.willDrop = props.onWillDrop;
-    return <actual.DockviewReact {...props} onReady={event => {
-      dropEngine.api = event.api;
-      props.onReady?.(event);
-    }} />;
-  } };
-});
+function tabElement(panelId: string) {
+  return document.querySelector<HTMLElement>(`[data-tab-panel-id="${panelId}"]`)!;
+}
+
+function frameOf(panelId: string) {
+  return tabElement(panelId).closest<HTMLElement>('[data-dock-group]')!;
+}
+
+function dropTab(source: string, onto: string, position: 'center' | 'top') {
+  const target = frameOf(onto).querySelector<HTMLElement>('[role=tabpanel]')!;
+  const rect = vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 300));
+  try {
+    fireEvent.dragStart(tabElement(source));
+    const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 300, clientY: position === 'center' ? 150 : 10 });
+    fireEvent(target, event);
+    expect(event.defaultPrevented).toBe(true);
+  } finally {
+    rect.mockRestore();
+  }
+}
 
 const observer = installResizeObserver();
 beforeAll(() => { observer.resize(1200, 600); });
@@ -1071,16 +1076,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       vi.stubGlobal('innerHeight', 800);
       fireEvent(window, new Event('resize'));
       await waitFor(() => expect(rowSeparators().at(-1)).toHaveAttribute('aria-valuemax', '800'));
-      // Supply the native drop report at the engine boundary. jsdom has no hit testing.
-      const api = dropEngine.api!;
-      const source = api.getPanel('selector')!;
-      const preventDefault = vi.fn();
-      act(() => dropEngine.willDrop!({
-        kind: 'content', position, api, group: api.getPanel('trend')!.group,
-        getData: () => ({ viewId: api.id, groupId: source.group.id, panelId: source.id }),
-        preventDefault,
-      } as unknown as DockviewWillDropEvent));
-      expect(preventDefault).toHaveBeenCalled();
+      dropTab('selector', 'trend', position);
       expect(groups()).toEqual(groupOrder);
       expect(rowHeights()).toEqual(displayed);
       fireEvent(window, new Event('pagehide'));
@@ -1118,13 +1114,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       await ready();
       await waitFor(() => expect(rowHeights()).toEqual([400, 600]));
 
-      const api = dropEngine.api!;
-      const source = api.getPanel('selector')!;
-      act(() => dropEngine.willDrop!({
-        kind: 'content', position: 'top', api, group: api.getPanel('trend')!.group,
-        getData: () => ({ viewId: api.id, groupId: source.group.id, panelId: source.id }),
-        preventDefault: vi.fn(),
-      } as unknown as DockviewWillDropEvent));
+      dropTab('selector', 'trend', 'top');
       expect(groups()).toEqual([['selector'], ['trend'], ['detail']]);
       expect(rowHeights()).toEqual([360, 400, 600]);
       fireEvent(window, new Event('pagehide'));
@@ -1253,11 +1243,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       await userEvent.keyboard('{End}');
       expect(rowHeights()).toEqual([600, 800]);
 
-      const api = dropEngine.api!;
-      const source = api.getPanel('selector')!.group;
-      const target = api.getPanel('trend')?.group.element;
-      if (!target) throw new Error('Expected the native group drop target');
-      await dropDockGroup(source.element, target, { position: 'center' });
+      await dropDockGroup(frameOf('selector'), frameOf('trend'), { position: 'center' });
       expect(groups()).toEqual([['detail', 'selector', 'trend']]);
       expect(rowHeights()).toEqual([800]);
       fireEvent(window, new Event('pagehide'));
@@ -1594,8 +1580,6 @@ describe('PanelWorkspace: height mode (#686)', () => {
     await ready();
     const engine = document.querySelector<HTMLElement>('[data-dock-rows]')!;
     const boxHeight = engine.style.getPropertyValue('--dock-rows-box');
-    // jsdom lacks PointerEvent, which Dockview checks when the synthetic dragstart reaches its tab.
-    vi.stubGlobal('PointerEvent', window.PointerEvent ?? MouseEvent);
     const tab = screen.getByRole('tab', { name: '선택기' });
     try {
       fireEvent.dragStart(tab);
@@ -1604,7 +1588,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       expect(engine.style.getPropertyValue('--dock-rows-box')).toBe(boxHeight);
       expect(strip).toHaveClass('sticky', 'bottom-0', 'z-20');
       fireEvent.dragOver(strip);
-      expect(strip).toHaveClass('border-accent-primary');
+      expect(strip).toHaveAttribute('data-dock-drop-accepted');
       fireEvent.drop(strip);
       await waitFor(() => { expect(rowHeights()).toEqual([300, 400, 500, 360]); });
       expect(strip).not.toBeInTheDocument();

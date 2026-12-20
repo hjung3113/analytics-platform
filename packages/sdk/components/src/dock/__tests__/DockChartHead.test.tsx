@@ -179,7 +179,6 @@ it('tracks the retained pane while its chart count moves between one and two', a
 });
 
 it('refits the mounted chart options when the owning strip crosses 480px in both directions', async () => {
-  let width = 700;
   const mounts = vi.fn();
   function Options() {
     useEffect(mounts, []);
@@ -187,37 +186,22 @@ it('refits the mounted chart options when the owning strip crosses 480px in both
       label: { ko: '쌓기', en: 'Stack' }, on: { ko: '켬', en: 'On' }, off: { ko: '끔', en: 'Off' } }]}
       values={{ stack: true }} onChange={vi.fn()} />;
   }
-  const measure = HTMLElement.prototype.getBoundingClientRect;
-  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return this.matches('.dv-tabs-and-actions-container') ? { ...measure.call(this), width } : measure.call(this);
-  });
-  try {
-    mountDock({ layout: group(['a']), mergeChartHead: true, inner: () => <AnalysisChartFrame
-      chartId="first" title="Trend" unit="s" series={[]} xType="category" toolbarStart={<Options />} /> });
-    const tab = await screen.findByRole('tab', { name: '패널 a' });
-    const strip = tab.closest('.dv-tabs-and-actions-container')!;
-    const options = () => strip.querySelector('[data-panel-options]');
-    expect(options()).toHaveAttribute('data-panel-options', 'inline');
-    const mountedAtDesktopWidth = mounts.mock.calls.length;
-    width = 479;
-    observer.touch(target => target === strip, width);
-    expect(options()).toHaveAttribute('data-panel-options', 'folded');
-    width = 480;
-    observer.touch(target => target === strip, width);
-    expect(options()).toHaveAttribute('data-panel-options', 'inline');
-    expect(mounts).toHaveBeenCalledTimes(mountedAtDesktopWidth);
-  } finally {
-    rect.mockRestore();
-  }
+  mountDock({ layout: group(['a']), mergeChartHead: true, inner: () => <AnalysisChartFrame
+    chartId="first" title="Trend" unit="s" series={[]} xType="category" toolbarStart={<Options />} /> });
+  const tab = await screen.findByRole('tab', { name: '패널 a' });
+  const strip = tab.closest('.dv-tabs-and-actions-container')!;
+  observer.touch(target => target === strip, 700);
+  const options = () => strip.querySelector('[data-panel-options]');
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  const mountedAtDesktopWidth = mounts.mock.calls.length;
+  observer.touch(target => target === strip, 479);
+  expect(options()).toHaveAttribute('data-panel-options', 'folded');
+  observer.touch(target => target === strip, 480);
+  expect(options()).toHaveAttribute('data-panel-options', 'inline');
+  expect(mounts).toHaveBeenCalledTimes(mountedAtDesktopWidth);
 });
 
 it('keeps the table toggle accessible and focused as its docked slot switches between icon and text', async () => {
-  let stripWidth = 194;
-  const measure = HTMLElement.prototype.getBoundingClientRect;
-  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return this.matches('.dv-tabs-and-actions-container') ? { ...measure.call(this), width: stripWidth } : measure.call(this);
-  });
-  onTestFinished(() => rect.mockRestore());
   mount();
   const tab = await screen.findByRole('tab', { name: '패널 a' });
   const strip = tab.closest<HTMLElement>('.dv-tabs-and-actions-container')!;
@@ -225,6 +209,8 @@ it('keeps the table toggle accessible and focused as its docked slot switches be
   const tableSlot = (target: Element) => target.matches('[data-dock-chart-table-slot]');
   const textProbe = (target: Element) => target.matches('[data-dock-chart-table-probe]');
 
+  observer.touch(target => target.matches('[data-dock-group-host-actions]'), 0);
+  observer.touch(target => target === strip, 194);
   observer.touch(textProbe, 86);
   observer.touch(tableSlot, 28);
   expect(toggle).toHaveTextContent(/^$/);
@@ -235,8 +221,7 @@ it('keeps the table toggle accessible and focused as its docked slot switches be
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
-  stripWidth = 500;
-  observer.touch(target => target === strip, stripWidth);
+  observer.touch(target => target === strip, 500);
   observer.touch(tableSlot, 86);
   expect(toggle).toHaveTextContent('표로 보기');
   expect(toggle).toHaveFocus();

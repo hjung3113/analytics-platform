@@ -1,0 +1,189 @@
+import { GripVertical } from 'lucide-react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
+import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
+import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, useDockChartSlot } from './DockChartHead';
+import type { DockEngineProps } from './DockEngine';
+import { watchGripFit } from './gripFit';
+import type { DrawnGroup } from './layoutGeometry';
+
+export const RESIZE_END = 'dock-resize-end';
+
+/* eslint-disable shadcn/no-unknown-classes -- the dock stylesheet defines these compatibility classes used by menu styles. */
+const groupClass = {
+  scroll: 'dv-scrollable',
+  tabs: 'dv-tabs-container',
+  handle: 'dv-void-container',
+  actions: 'dv-right-actions-container',
+  content: 'dv-content-container',
+};
+/* eslint-enable shadcn/no-unknown-classes */
+
+type HeaderProps = Pick<DockEngineProps, 'renderGroupActions' | 'renderGroupTabsEnd'>;
+type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'> & {
+  entry: DrawnGroup;
+  title: (id: string) => string;
+  source: (id: string) => string;
+  a11y: DockEngineProps['tabA11y'];
+  focused: boolean;
+  movable: boolean;
+  floatMovable: boolean;
+  pointerMove: boolean;
+  peek: boolean;
+  chartPanel?: string;
+  register: (key: string, slot: HTMLElement | null) => void;
+  beforeRemove: (group: HTMLElement) => void;
+  startDrag: (event: DragEvent, entry: DrawnGroup, panelId?: string, origin?: HTMLElement) => void;
+  startPointer: (event: PointerEvent, entry: DrawnGroup, panelId?: string, origin?: HTMLElement) => void;
+};
+
+export function DockGroup({
+  entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, chartPanel, register, beforeRemove, startDrag, startPointer,
+  instanceId, renderTab, renderGroupActions, renderGroupTabsEnd,
+}: GroupProps) {
+  const frame = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const { group, float, key } = entry;
+  const slot = useCallback((node: HTMLElement | null) => register(key, node), [register, key]);
+  const tabMove = movable && !float;
+  const nativeTabMove = movable && (float ? !peek : !pointerMove);
+  useLayoutEffect(() => {
+    const group = frame.current;
+    return () => { if (group) beforeRemove(group); };
+  }, [beforeRemove]);
+  useEffect(() => {
+    if (!tabMove || !frame.current) return;
+    return watchGripFit(frame.current, RESIZE_END);
+  }, [tabMove]);
+
+  const box = {
+    '--dock-group-left': entry.box.left, '--dock-group-top': entry.box.top,
+    '--dock-group-width': entry.box.width, '--dock-group-height': entry.box.height,
+  } as CSSProperties;
+  return <div ref={frame} data-dock-group={key} data-dock-floating={float?.panelId} hidden={entry.hidden}
+    className={`dv-groupview${focused ? ' dv-active-group' : ''}`} style={box}>
+    <div ref={strip} className={`dv-tabs-and-actions-container${group.panels.length === 1 ? ' dv-single-tab dv-full-width-single-tab' : ''}`}>
+      <div className={groupClass.scroll}>
+        <div className={groupClass.tabs} role="tablist"
+          onDragStart={nativeTabMove ? event => {
+            const tab = (event.target as Element).closest<HTMLElement>('[data-tab-panel-id]');
+            if (tab?.dataset.tabPanelId) startDrag(event, entry, tab.dataset.tabPanelId, tab);
+          } : undefined}
+          onPointerDown={nativeTabMove ? event => {
+            const tab = (event.target as Element).closest<HTMLElement>('[data-tab-panel-id]');
+            if (tab?.dataset.tabPanelId) startPointer(event, entry, tab.dataset.tabPanelId, tab);
+          } : undefined}>
+          {group.panels.map(id => <DockTab key={id} id={id} title={title(id)} source={source(id)} instanceId={instanceId}
+            active={id === group.active} focused={focused} movable={tabMove} draggable={nativeTabMove}
+            description={a11y?.(id)?.description} keyShortcuts={a11y?.(id)?.keyShortcuts} renderTab={renderTab} />)}
+        </div>
+      </div>
+      <GroupTabsEnd group={group} chartPanel={chartPanel} renderGroupTabsEnd={renderGroupTabsEnd} />
+      <div className={groupClass.handle} draggable={movable && !peek} onDragStart={movable && !peek ? event => {
+        if (float && !event.shiftKey) event.preventDefault();
+        else startDrag(event, entry);
+      } : undefined}
+        onPointerDown={movable && !peek ? event => {
+          if (!float || event.shiftKey) startPointer(event, entry);
+        } : undefined}
+        data-dock-float-handle={float && floatMovable && !peek ? '' : undefined} />
+      <div className={groupClass.actions}>
+        <GroupActions group={group} chartPanel={chartPanel} strip={strip} renderGroupActions={renderGroupActions} />
+      </div>
+    </div>
+    {float && floatMovable && !peek && ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(edge =>
+      <div key={edge} data-dock-float-resize={edge} />)}
+    <div ref={slot} className={groupClass.content} role="tabpanel" aria-labelledby={`${instanceId}-tab-${group.active}`} />
+  </div>;
+}
+
+const DockTab = memo(function DockTab({
+  id, title, source, instanceId, active, focused, movable, draggable, description, keyShortcuts, renderTab,
+}: {
+  id: string; title: string; source: string; instanceId: string; active: boolean; focused: boolean; movable: boolean; draggable: boolean;
+  description?: string; keyShortcuts?: string; renderTab: DockEngineProps['renderTab'];
+}) {
+  const highlighted = useAnalysisSelectionSourceHighlighted(source);
+  return <div id={`${instanceId}-tab-${id}`} className={`dv-tab${active ? ' dv-active-tab' : ''}`} role="tab" tabIndex={active ? 0 : -1}
+    aria-label={title} aria-selected={active} aria-controls={`${instanceId}-panel-${id}`} aria-description={description} aria-keyshortcuts={keyShortcuts}
+    data-tab-panel-id={id} draggable={draggable}>
+    <span data-dock-tab={id} data-dock-title={movable ? '' : undefined} data-analysis-source-highlighted={highlighted && !active ? '' : undefined}
+      className="t-card-title flex min-w-0 items-center truncate">
+      {movable && <GripVertical aria-hidden="true" data-dock-grip-icon />}
+      {renderTab?.(id, { active, groupFocused: focused }) ?? <span className="min-w-0 truncate">{title}</span>}
+    </span>
+  </div>;
+});
+
+type Group = DrawnGroup['group'];
+
+function GroupTabsEnd({ group, chartPanel, renderGroupTabsEnd }: Pick<HeaderProps, 'renderGroupTabsEnd'> & { group: Group; chartPanel?: string }) {
+  const chart = useDockChartSlot(chartPanel, 'description');
+  if (!renderGroupTabsEnd && !chart.singleChart) return null;
+  return <div data-dock-group-tabs-end data-dock-active={group.active} className="flex h-full min-w-0 items-center">
+    {chart.singleChart && <div ref={chart.ref} className="flex items-center empty:hidden" />}
+    {renderGroupTabsEnd?.(group)}
+  </div>;
+}
+
+function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<HeaderProps, 'renderGroupActions'> & {
+  group: Group; chartPanel?: string; strip: React.RefObject<HTMLDivElement | null>;
+}) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [stripWidth, setStripWidth] = useState(0);
+  const [hostWidth, setHostWidth] = useState(0);
+  const chart = useDockChartSlot(chartPanel, 'toolbar');
+  const { publishStripWidth } = chart;
+  const drawn = renderGroupActions !== undefined || chart.singleChart;
+  const actions = useMemo(() => renderGroupActions?.(group, { stripWidth }), [group, renderGroupActions, stripWidth]);
+  const hasHostActions = actions !== null && actions !== undefined;
+
+  useEffect(() => {
+    const element = strip.current;
+    const root = element?.closest('[data-dock-layout]');
+    if (!drawn || !element || !root) return;
+    let pendingWidth: number | undefined;
+    const publishWidth = () => {
+      if (pendingWidth === undefined) return;
+      setStripWidth(pendingWidth);
+      pendingWidth = undefined;
+    };
+    const observer = new ResizeObserver(entries => {
+      const entry = entries.at(-1);
+      if (!entry) return;
+      pendingWidth = Math.round(entry.contentRect.width);
+      if (!root.hasAttribute('data-dock-resizing')) publishWidth();
+    });
+    observer.observe(element);
+    // The committed width can equal the last reported width from the gesture.
+    root.addEventListener(RESIZE_END, publishWidth);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener(RESIZE_END, publishWidth);
+    };
+  }, [drawn, strip]);
+  useLayoutEffect(() => {
+    const host = slot.current;
+    if (!host || !chart.singleChart || !hasHostActions) return;
+    const observer = new ResizeObserver(entries => { const entry = entries.at(-1); if (entry) setHostWidth(Math.round(entry.contentRect.width)); });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [chart.singleChart, hasHostActions]);
+  useLayoutEffect(() => {
+    if (!chart.singleChart) return;
+    publishStripWidth(Math.max(0, stripWidth - (hasHostActions ? hostWidth : 0)));
+    return () => { publishStripWidth(undefined); };
+  }, [chart.singleChart, stripWidth, hostWidth, publishStripWidth, hasHostActions]);
+
+  if (!drawn) return null;
+  return <div data-dock-group-actions data-dock-active={group.active} data-dock-chart-head={chart.singleChart ? '' : undefined}
+    className="flex h-full min-w-0 items-center">
+    {chart.singleChart && <div ref={chart.ref} data-dock-chart-toolbar-slot className="min-w-0 flex-1 self-stretch" />}
+    {hasHostActions && <div ref={slot} data-dock-group-host-actions className="flex h-full items-center">
+      <DockChartMaximizeTarget.Provider value={chart.singleChart ? chart.maximize : undefined}>
+        <DockChartLayoutActionsSlot.Provider value={chart.singleChart ? chart.registerLayoutActions : undefined}>
+          {actions}
+        </DockChartLayoutActionsSlot.Provider>
+      </DockChartMaximizeTarget.Provider>
+    </div>}
+  </div>;
+}

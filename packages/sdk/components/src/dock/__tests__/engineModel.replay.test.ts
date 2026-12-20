@@ -1,38 +1,21 @@
-import { createDockview } from 'dockview-react';
-import { afterAll, expect, it } from 'vitest';
-import { dockTheme } from '../dockPresentation';
-import { toEngineLayout } from '../engineModel';
+import { expect, it } from 'vitest';
+import { drawEngineLayout } from '../engineModel';
 import { decodeV1Tree } from '../percent';
 import type { Layout, StackRow } from '../engine/tree';
 import fixtures from '../engine/__tests__/main-dockview.fixtures.json';
-import { installResizeObserver } from './harness';
-
-const observer = installResizeObserver();
-afterAll(() => { observer.restore(); });
-// The fixtures were recorded with a 6px gap; the replay checks the adapter against them, not today's gap (8px, #4044).
-const theme = { ...dockTheme, gap: 6 };
-it('replays recorded Dockview API geometry through the adapter', () => {
+// The recorded reference geometry uses the then-current 6px visual gap.
+const gap = 6;
+it('replays recorded group geometry through the first-party drawing model', () => {
   const errors: unknown[] = [];
   function replay(fixture: string, layout: Layout, boxes: typeof fixtures.board[number]['boxes'], minimum: { width: number; height: number }) {
     for (const { box, groups } of boxes) {
       const width = box[0]!;
-      const height = layout.mode === 'stack' ? layout.rows.reduce((sum, row) => sum + row.px!, 0) + (layout.rows.length - 1) * theme.gap : box[1]!;
-      const host = document.body.appendChild(document.createElement('div'));
-      const api = createDockview(host, { disableAutoResizing: true, theme, defaultRenderer: 'always', createComponent: () => ({ element: document.createElement('div'), init() {} }) });
-      try {
-        api.layout(width, height);
-        const panels = groups.flatMap(group => group.panels.map(id => ({ id, title: id })));
-        api.fromJSON(toEngineLayout(layout, panels, minimum, { width, height }, [], theme.gap) as ReturnType<typeof api.toJSON>);
-        api.layout(width, height);
-        const drawn = api.groups.map(group => ({
-          panels: group.panels.map(panel => panel.id), active: group.activePanel?.id, width: group.api.width, height: group.api.height,
-        }));
-        const expected = groups.map(({ panels, active, width, height }) => ({ panels, active, width, height }));
-        if (JSON.stringify(drawn) !== JSON.stringify(expected)) errors.push({ fixture, box, expected, drawn });
-      } finally {
-        api.dispose();
-        host.remove();
-      }
+      const height = layout.mode === 'stack' ? layout.rows.reduce((sum, row) => sum + row.px!, 0) + (layout.rows.length - 1) * gap : box[1]!;
+      const panels = groups.flatMap(group => group.panels.map(id => ({ id, title: id })));
+      const drawn = drawEngineLayout(layout, panels, minimum, { width, height }, gap).groups
+        .map(({ group, box }) => ({ panels: group.panels, active: group.active, width: box.width, height: box.height }));
+      const expected = groups.map(({ panels, active, width, height }) => ({ panels, active, width, height }));
+      if (JSON.stringify(drawn) !== JSON.stringify(expected)) errors.push({ fixture, box, expected, drawn });
     }
   }
   for (const [index, fixture] of fixtures.workspace.entries()) {

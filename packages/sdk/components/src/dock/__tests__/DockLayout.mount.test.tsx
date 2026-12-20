@@ -1,57 +1,54 @@
 import { act, cleanup, screen } from '@testing-library/react';
-import { DockviewApi } from 'dockview-react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { group, installResizeObserver, mountDock, row } from './harness';
 
+const engine = await vi.hoisted(async () => (await import('../../testing-engines')).probeDockEngine());
+
 afterEach(() => {
   cleanup();
+  engine.beforeRender = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-it('loads the populated dock at its ready size before the first resize observation', async () => {
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+it('commits the populated dock once before its first resize observation', async () => {
   const observer = installResizeObserver({ deferred: true });
-  // Dockview React reads its host's client box before calling onReady.
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
-  const layout = vi.spyOn(DockviewApi.prototype, 'layout');
-  const fromJSON = vi.spyOn(DockviewApi.prototype, 'fromJSON');
-
+  const render = vi.fn();
+  engine.beforeRender = render;
   try {
     mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
     await screen.findByText('content b');
+    const groups = [...document.querySelectorAll<HTMLElement>('[data-dock-group]')];
+    const geometry = groups.map(group => group.getAttribute('style'));
+    expect(groups).toHaveLength(2);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(geometry.every(style => style?.includes('--dock-group-width'))).toBe(true);
     observer.deliver();
-    act(() => { vi.runAllTimers(); });
-
-    expect(fromJSON.mock.calls.map(([data]) => [data.grid.width, data.grid.height])).toEqual([[900, 600]]);
-    expect(layout.mock.calls).toEqual([[900, 600]]);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(groups.map(group => group.getAttribute('style'))).toEqual(geometry);
   } finally {
     cleanup();
     observer.restore();
   }
 });
 
-it('measures the initial panel positions in one frame', async () => {
+it('positions the initially visible panels without reading their boxes on a later frame', async () => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   const observer = installResizeObserver({ deferred: true });
   const measured: HTMLElement[] = [];
   const getRect = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.classList.contains('dv-content-container')) measured.push(this);
+    if (this.matches('[role="tabpanel"], [data-dock-panel]')) measured.push(this);
     return getRect.call(this);
   });
 
   try {
     mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'] });
     await screen.findByText('content b');
-
-    act(() => { vi.advanceTimersToNextFrame(); });
-    expect(measured).toHaveLength(2);
-    expect(new Set(measured).size).toBe(2);
-
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(2);
+    observer.deliver();
     act(() => { vi.runAllTimers(); });
-    expect(measured).toHaveLength(2);
+    expect(measured).toHaveLength(0);
   } finally {
     cleanup();
     observer.restore();

@@ -1,8 +1,9 @@
 // Test-only public entry `@ap/components/testing/engines` (ADR-0040 extension, ADR-0067, #1640): engine seams registered from inside
-// this package, so `echarts/core` and `dockview-react` resolve from here. Import only from test files; the boundary lint rejects
+// this package, so the chart dependency and renderer boundary resolve from here. Import only from test files; the boundary lint rejects
 // production imports. Call each function inside `vi.hoisted(async () => (await import('@ap/components/testing/engines')).fn())`,
 // before the test's static imports run. This module must never import the chart or dock implementation: the engine would load before the mock.
-import type { ComponentType } from 'react';
+import { useLayoutEffect, type ComponentProps } from 'react';
+import type { DockSurface } from './dock/DockSurface';
 import { vi, type Mock } from 'vitest';
 
 export type CanvasProbe = { init: Mock<(...args: unknown[]) => void>; dispose: Mock<() => void>; options: unknown[] };
@@ -84,16 +85,32 @@ export function mockEchartsCanvas(): CanvasProbe & { handlers: Map<HTMLElement, 
 export type DockEngineApi = { panels: { api: { setSize: (size: { width: number }) => void } }[] };
 export type DockEngineProbe = { api: undefined | DockEngineApi; beforeRender?: () => void };
 
-/** Wraps the real `DockviewReact` and captures the engine `api` from its ready event. Returns the probe holding it. */
+/** Observe the renderer commit and drive the provisional width of an active sash. */
 export function probeDockEngine(): DockEngineProbe {
   const probe: DockEngineProbe = { api: undefined };
-  vi.doMock('dockview-react', async importOriginal => {
-    const actual = await importOriginal<{ DockviewReact: ComponentType<{ onReady: (event: { api: DockEngineApi }) => void }> }>();
-    const Real = actual.DockviewReact;
-    return { ...actual, DockviewReact: (props: { onReady: (event: { api: DockEngineApi }) => void }) => {
+  vi.doMock('./dock/DockSurface', async importOriginal => {
+    const actual = await importOriginal<{ DockSurface: typeof DockSurface }>();
+    const roots = new Set<ComponentProps<typeof DockSurface>['root']>();
+    function ProbedDockSurface(props: ComponentProps<typeof DockSurface>) {
       probe.beforeRender?.();
-      return <Real {...props} onReady={event => { probe.api = event.api; props.onReady(event); }} />;
-    } };
+      useLayoutEffect(() => {
+        roots.add(props.root);
+        probe.api = { get panels() {
+          const available = [...roots].flatMap(ref => ref.current?.isConnected ? [ref.current] : []);
+          const root = available.find(element => element.hasAttribute('data-dock-resizing'))
+            ?? available.find(element => !available.some(ancestor => ancestor !== element && ancestor.contains(element)));
+          if (!root) return [];
+          return [...root.querySelectorAll('[data-dock-panel]')]
+            .filter(panel => panel.closest('[data-dock-layout]') === root)
+            .map(() => ({ api: { setSize: ({ width }: { width: number }) => {
+              root.dispatchEvent(new CustomEvent('dock-test-panel-size', { detail: width }));
+            } } }));
+        } };
+        return () => { roots.delete(props.root); };
+      }, [props.root]);
+      return <actual.DockSurface {...props} />;
+    }
+    return { ...actual, DockSurface: ProbedDockSurface };
   });
   return probe;
 }

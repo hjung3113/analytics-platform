@@ -1,0 +1,211 @@
+import { useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import type { DockEngineProps } from './DockEngine';
+import type { DockDrop, DockEdit } from './dockTypes';
+import type { DrawnGroup } from './layoutGeometry';
+import { topLevelRows } from './displayModel';
+import { DOCK_CONTENT_BAND, DOCK_EDGE_BAND } from './dockPresentation';
+
+type Side = Exclude<DockDrop['position'], 'center'>;
+function side(x: number, y: number, rect: DOMRect, dx: number, dy: number): Side | undefined {
+  if (x < rect.left + dx) return 'left';
+  if (x > rect.right - dx) return 'right';
+  if (y < rect.top + dy) return 'top';
+  if (y > rect.bottom - dy) return 'bottom';
+}
+
+export function useNativeDockDrag({
+  surface, containerRef, layout, layoutScope, floating, rows, canDropAt, onEdit, interactive,
+}: Pick<DockEngineProps, 'containerRef' | 'layout' | 'layoutScope' | 'floating' | 'rows' | 'canDropAt' | 'onEdit' | 'interactive'> & {
+  surface: RefObject<HTMLElement | null>;
+}) {
+  const drag = useRef<{ origin: HTMLElement; frame: Element; panels: string[]; whole: boolean } | null>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [tabDrag, setTabDrag] = useState(false);
+  const clearPointer = useRef<(() => void) | null>(null);
+  const stop = () => {
+    drag.current = null;
+    if (preview.current) preview.current.hidden = true;
+    setTabDrag(false);
+    containerRef.current?.querySelector('[data-dock-drop-below]')?.removeAttribute('data-dock-drop-accepted');
+  };
+  useLayoutEffect(() => {
+    const root = surface.current?.closest('[data-dock-layout]');
+    if (!root) return;
+    const end = () => {
+      drag.current = null;
+      if (preview.current) preview.current.hidden = true;
+      setTabDrag(false);
+      root.querySelector('[data-dock-drop-below]')?.removeAttribute('data-dock-drop-accepted');
+    };
+    const viewport = root.ownerDocument.defaultView;
+    viewport?.addEventListener('dragend', end);
+    viewport?.addEventListener('drop', end);
+    return () => {
+      clearPointer.current?.();
+      end();
+      viewport?.removeEventListener('dragend', end);
+      viewport?.removeEventListener('drop', end);
+    };
+  }, [surface, layoutScope, interactive]);
+
+  useLayoutEffect(() => {
+    if (drag.current && !drag.current.origin.isConnected) stop();
+  });
+
+  const begin = (origin: Element, group: DrawnGroup['group'], panelId?: string) => {
+    const frame = origin.closest('[data-dock-group]');
+    if (!interactive || !(origin instanceof HTMLElement) || !frame || origin.closest('[data-dock-layout]') !== containerRef.current) return false;
+    const whole = panelId === undefined;
+    const panels = whole ? group.panels : [panelId];
+    if (panels.includes(floating?.peekId ?? '')) return false;
+    drag.current = { origin, frame, panels, whole };
+    if (!whole && rows?.dropBelowLabel) setTabDrag(true);
+    return true;
+  };
+  const startDrag = (event: DragEvent, { group }: DrawnGroup, panelId?: string, origin = event.currentTarget as HTMLElement) => {
+    if (event.defaultPrevented || !begin(origin, group, panelId)) return;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', '');
+    }
+  };
+
+  const locate = (event: { target: EventTarget | null; clientX: number; clientY: number }): { edit: Extract<DockEdit, { kind: 'drop' }>; box?: DOMRect; position?: DockDrop['position'] | 'tab' } | undefined => {
+    const source = drag.current;
+    const root = containerRef.current;
+    const element = event.target;
+    if (!source || !root || !interactive || !(element instanceof Element) || element.closest('[data-dock-layout]') !== root
+      || !root.contains(source.origin) || source.origin.closest('[data-dock-group]') !== source.frame) return;
+    if (source.whole) {
+      const current = [...source.frame.querySelectorAll<HTMLElement>(':scope > .dv-tabs-and-actions-container [data-tab-panel-id]')].map(tab => tab.dataset.tabPanelId);
+      if (source.panels.length !== current.length || source.panels.some((id, index) => current[index] !== id)) return;
+    }
+    const { panels, whole } = source;
+    if (element.closest('[data-dock-drop-below]') && rows?.dropBelowLabel) {
+      if (whole) return;
+      return { edit: { kind: 'drop', panels, whole, target: { below: topLevelRows(layout).length } } };
+    }
+    const frame = element.closest<HTMLElement>('[data-dock-group]');
+    const overTab = element.closest('[data-tab-panel-id]');
+    const header = element.closest('.dv-tabs-and-actions-container');
+    const bounds = root.getBoundingClientRect();
+    const { clientX: x, clientY: y } = event;
+    const edge = !overTab && bounds.width > 0 && bounds.height > 0 ? side(x, y, bounds, DOCK_EDGE_BAND, DOCK_EDGE_BAND) : undefined;
+    if (frame?.hasAttribute('data-dock-floating') && !edge) return;
+    const tabs = Array.from(frame?.querySelectorAll<HTMLElement>(':scope > .dv-tabs-and-actions-container [data-tab-panel-id]') ?? []);
+    const ids = tabs.flatMap(tab => tab.dataset.tabPanelId ?? []);
+    const anchor = ids.find(id => !panels.includes(id));
+    if (!edge && !anchor) return;
+    const box = edge ? bounds : frame?.getBoundingClientRect();
+    const content = frame?.querySelector<HTMLElement>(':scope > .dv-content-container')?.getBoundingClientRect();
+    const body = content && content.width > 0 ? content : box;
+    const position: DockDrop['position'] = edge ?? (!header && body ? side(x, y, body, body.width * DOCK_CONTENT_BAND, body.height * DOCK_CONTENT_BAND) : undefined) ?? 'center';
+    const id = panels[0];
+    if (!whole && id && canDropAt && !canDropAt({ panelId: id, targetGroupPanelIds: edge ? [] : ids, position })) return;
+    const target = edge ? { root: edge } : anchor ? { panelId: anchor, position } : undefined;
+    if (!target) return;
+    const remaining = tabs.filter(tab => !panels.includes(tab.dataset.tabPanelId ?? ''));
+    const after = header && position === 'center' ? remaining.findIndex(tab => { const rect = tab.getBoundingClientRect(); return x < rect.left + rect.width / 2; }) : undefined;
+    const tabIndex = after === -1 ? remaining.length : after;
+    if (!whole && id && ids.includes(id) && position === 'center' && (tabIndex === undefined || tabIndex === ids.indexOf(id))) return;
+    const edit = { kind: 'drop' as const, panels, whole, target, tabIndex };
+    if (tabIndex !== undefined && !edge) {
+      const before = remaining[tabIndex]?.getBoundingClientRect();
+      const last = remaining.at(-1)?.getBoundingClientRect();
+      const reference = before ?? last;
+      if (reference) return { edit, box: new DOMRect(before?.left ?? reference.right, reference.top, 2, reference.height), position: 'tab' };
+    }
+    return { edit, box, position };
+  };
+
+  const onDragOver = (event: DragEvent | globalThis.DragEvent) => {
+    const target = locate(event);
+    if (event.dataTransfer && (drag.current || event.currentTarget === strip.current)) event.dataTransfer.dropEffect = target ? 'move' : 'none';
+    if (target) event.preventDefault();
+    paint(target);
+  };
+  const paint = (target: ReturnType<typeof locate>) => {
+    const marker = preview.current;
+    const root = containerRef.current;
+    if (!marker || !root) return;
+    const box = target?.box;
+    root.querySelector('[data-dock-drop-below]')?.toggleAttribute('data-dock-drop-accepted', !!target && 'below' in target.edit.target);
+    marker.hidden = !box;
+    if (!box) return;
+    const bounds = root.getBoundingClientRect();
+    const { position } = target;
+    marker.dataset.dockNativeTarget = position ?? 'center';
+    const width = box.width / (position === 'left' || position === 'right' ? 2 : 1);
+    const height = box.height / (position === 'top' || position === 'bottom' ? 2 : 1);
+    Object.assign(marker.style, {
+      left: `${(position === 'right' ? box.right - width : box.left) - bounds.left}px`,
+      top: `${(position === 'bottom' ? box.bottom - height : box.top) - bounds.top}px`,
+      width: `${width}px`, height: `${height}px`,
+    });
+  };
+  const onDragLeave = (event: DragEvent) => {
+    const next = event.relatedTarget;
+    if (next instanceof Element && event.currentTarget.contains(next) && next.closest('[data-dock-layout]') === containerRef.current) return;
+    paint(undefined);
+  };
+  const onDrop = (event: DragEvent | globalThis.DragEvent) => {
+    const target = locate(event);
+    stop();
+    if (!target) return;
+    event.preventDefault();
+    onEdit(target.edit);
+  };
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element) return;
+    const enter = (event: Event) => event.stopPropagation();
+    const over = (event: globalThis.DragEvent) => { event.stopPropagation(); onDragOver(event); };
+    const leave = () => element.removeAttribute('data-dock-drop-accepted');
+    const drop = (event: globalThis.DragEvent) => { event.stopPropagation(); onDrop(event); };
+    element.addEventListener('dragenter', enter);
+    element.addEventListener('dragover', over);
+    element.addEventListener('dragleave', leave);
+    element.addEventListener('drop', drop);
+    return () => {
+      element.removeEventListener('dragenter', enter);
+      element.removeEventListener('dragover', over);
+      element.removeEventListener('dragleave', leave);
+      element.removeEventListener('drop', drop);
+    };
+  });
+  const startPointer = (event: ReactPointerEvent, entry: DrawnGroup, panelId?: string, origin = event.currentTarget as HTMLElement) => {
+    const { pointerType, pointerId, clientX: x, clientY: y } = event;
+    if (pointerType === 'mouse' || !event.isPrimary || event.button !== 0 || event.defaultPrevented) return;
+    const doc = origin.ownerDocument;
+    const viewport = doc.defaultView;
+    if (!viewport) return;
+    clearPointer.current?.();
+    const input = (pointer: PointerEvent) => ({
+      target: doc.elementFromPoint(pointer.clientX, pointer.clientY),
+      clientX: pointer.clientX, clientY: pointer.clientY,
+    });
+    const move = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return;
+      if (!drag.current && (Math.hypot(pointer.clientX - x, pointer.clientY - y) < 6 || !begin(origin, entry.group, panelId))) return;
+      paint(locate(input(pointer)));
+    };
+    const finish = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return;
+      const target = pointer.type === 'pointerup' ? locate(input(pointer)) : undefined;
+      clearPointer.current?.();
+      if (target) onEdit(target.edit);
+    };
+    clearPointer.current = () => {
+      stop();
+      viewport.removeEventListener('pointermove', move);
+      viewport.removeEventListener('pointerup', finish);
+      viewport.removeEventListener('pointercancel', finish);
+      clearPointer.current = null;
+    };
+    viewport.addEventListener('pointermove', move);
+    viewport.addEventListener('pointerup', finish);
+    viewport.addEventListener('pointercancel', finish);
+  };
+  return { startDrag, startPointer, events: { onDragOver, onDragLeave, onDrop }, preview, strip, tabDrag };
+}

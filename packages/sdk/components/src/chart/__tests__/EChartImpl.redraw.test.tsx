@@ -19,19 +19,7 @@ import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { DockLayoutBase } from '../../dock/DockLayout';
 import { column, group, row, stackFixture } from '../../dock/__tests__/harness';
 import { useElementSize } from '../../state/useElementSize';
-import type { DockviewApi } from 'dockview-react';
-
-const dock = vi.hoisted(() => ({ api: null as DockviewApi | null }));
-vi.mock('dockview-react', async importOriginal => {
-  const actual = await importOriginal<typeof import('dockview-react')>();
-  return {
-    ...actual,
-    DockviewReact: (props: React.ComponentProps<typeof actual.DockviewReact>) => <actual.DockviewReact {...props} onReady={event => {
-      dock.api = event.api;
-      props.onReady(event);
-    }} />,
-  };
-});
+import { drawnBounds } from '../../dock/__tests__/drawnBounds';
 
 echarts.use([BarChart, BrushComponent, DataZoomComponent, GridComponent, TooltipComponent, SVGRenderer]);
 
@@ -369,13 +357,16 @@ describe('dock chart geometry (#4388)', () => {
   const rows = { heights: [300, 400], minimums: [100, 100], maximum: 470, maximizedHeight: 470 };
   const floating = { panels: [{ panelId: 'f', x: 0, y: 0, width: 320, height: 600 }, { panelId: 'g', x: 360, y: 0, width: 260, height: 300 }], onDismissPeek: () => {} };
   const overlay = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`)?.closest<HTMLElement>('.dv-render-overlay');
-  const floatBox = () => dock.api?.getPanel('f')?.group.element.closest<HTMLElement>('.dv-resize-container');
+  const floatBox = () => document.querySelector<HTMLElement>('[data-dock-floating="f"]')!;
+  const surface = () => document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+  const stackHeight = () => Number.parseFloat(surface().style.getPropertyValue('--dock-rows-box'));
+  const panelHost = (id: string) => document.querySelector<HTMLElement>(`[data-dock-panel="${id}"]`)!;
+
 
   async function stack({ onResize, topN }: { onResize?: (width: number) => void; topN?: TopNBarSpec } = {}) {
     let serial = 0;
     let inset = 0;
     const observers = new Map<ResizeObserverCallback, Set<Element>>();
-    dock.api = null;
     frames.clear();
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++serial, cb); return serial; });
     vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
@@ -387,19 +378,14 @@ describe('dock chart geometry (#4388)', () => {
       disconnect() { observers.delete(this.cb); }
     });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute('data-dock-layout')) return new DOMRect(0, 0, 900, 470);
-      if (this.matches('.dv-resize-container')) return new DOMRect(0, 0, Number.parseFloat(this.style.width) || 0, Number.parseFloat(this.style.height) || 0);
-      if (this.matches('.dv-content-container, .dv-groupview')) {
-        const element = this.closest('.dv-groupview');
-        const match = dock.api?.groups.find(item => item.element === element);
-        const float = element?.closest('.dv-resize-container')?.getBoundingClientRect();
-        const trim = match?.activePanel?.id === 'b' ? inset : 0;
-        return new DOMRect(0, 0, (float?.width ?? match?.width ?? 0) - trim, (float?.height ?? match?.height ?? 0) - trim - (this.matches('.dv-content-container') ? 40 : 0));
-      }
-      const parent = this.closest<HTMLElement>('.dv-render-overlay');
-      if (parent) {
-        const height = this.matches('[role="img"]') ? Number.parseFloat(this.parentElement!.parentElement!.style.height) : Number.parseFloat(parent.style.height);
-        return new DOMRect(0, 0, Number.parseFloat(parent.style.width) || 0, height || 0);
+      if (this.matches('[data-dock-layout], [data-panel-workspace-renderer]')) return new DOMRect(0, 0, 900, stackHeight());
+      const group = this.closest<HTMLElement>('[data-dock-group]');
+      if (group) {
+        const box = drawnBounds(group, 900, stackHeight());
+        const trim = group.querySelector('[data-tab-panel-id="b"][aria-selected=true]') ? inset : 0;
+        const height = this.matches('[role="img"]') ? Number.parseFloat(this.parentElement!.parentElement!.style.height)
+          : this.matches('[data-dock-group]') ? box.height - trim : box.height - trim - 40;
+        return new DOMRect(box.x, box.y, box.width - trim, height || 0);
       }
       return new DOMRect();
     });
@@ -417,18 +403,22 @@ describe('dock chart geometry (#4388)', () => {
     const tree = (maximizedPanelId: string | null, activeLayout = startLayout) => <I18nProvider><DockLayoutBase {...{ panels, rows, floating, maximizedPanelId }} layout={activeLayout} label="Chart dock" minPanelSize={{ width: 20, height: 20 }} separatorLabel={() => 'Separator'} onEdit={() => {}} /></I18nProvider>;
     const view = render(tree(null));
     await act(() => vi.dynamicImportSettled());
-    await waitFor(() => expect(dock.api).not.toBeNull());
-    deliver(el => el.hasAttribute('data-dock-layout'));
+    await waitFor(() => expect(surface()).toBeInTheDocument());
+    deliver(el => el.matches('[data-panel-workspace-renderer], [data-dock-panel]'));
     await waitFor(() => expect(state.charts).toHaveLength(4));
     quiet();
     const settle = () => {
       // For Top N, the observed fill host is inside AnalysisChart rather than marked with data-fit-host.
-      deliver(el => el.matches('.dv-groupview, [data-fit-host]') || (topN !== undefined && !el.matches('[role="img"]') && el.closest('[data-dock-panel="b"]') !== null));
+      deliver(el => el.matches('[data-dock-panel], [data-fit-host]') || (topN !== undefined && !el.matches('[role="img"]') && el.closest('[data-dock-panel="b"]') !== null));
       deliver(el => el.matches('[role="img"]'));
       quiet();
     };
     settle();
-    return { ...view, deliver, settle, inset: (value: number) => { inset = value; }, maximize: (id: string | null) => view.rerender(tree(id)), activateA: () => view.rerender(tree('b', layoutFor('a'))) };
+    const update = (next: ReturnType<typeof tree>) => {
+      view.rerender(next);
+      deliver(el => el.matches('[data-panel-workspace-renderer], [data-dock-panel]'));
+    };
+    return { ...view, deliver, settle, inset: (value: number) => { inset = value; }, maximize: (id: string | null) => update(tree(id)), activateA: () => update(tree('b', layoutFor('a'))) };
   }
 
   function fitted(chart: ECharts) {
@@ -457,7 +447,7 @@ describe('dock chart geometry (#4388)', () => {
       fixture.settle();
       resetCounts(chart);
       fixture.inset(15);
-      fixture.deliver(el => el === dock.api?.getPanel('b')?.group.element);
+      fixture.deliver(el => el === panelHost('b'));
     }
     step();
     fitted(chart);
@@ -537,13 +527,13 @@ describe('dock chart geometry (#4388)', () => {
       step();
       fixture.settle();
     }
-    expect(floatBox()?.style.height).toBe(`${before}px`);
+    expect(floatBox().getBoundingClientRect().height).toBe(before);
     resetCounts(chart);
     resetCounts(neighbor);
     fixture.maximize(maximized);
     step();
-    expect(floatBox()?.style.height).toBe(`${after}px`);
-    expect(overlay('f')?.style.height).toBe(`${after - 40}px`);
+    expect(floatBox().getBoundingClientRect().height).toBe(after);
+    expect(overlay('f')?.getBoundingClientRect().height).toBe(after - 40);
     fitted(chart);
     expect(redrawCount(neighbor)).toBe(0);
     notified.mockClear();

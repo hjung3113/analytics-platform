@@ -3,7 +3,7 @@ import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import type { WorkspaceSpec } from '../types';
 import { DEFAULT_MIN_PANEL_SIZE } from '../../../dock/dockTypes';
-import { engineGroupLimits, toEngineLayout } from '../../../dock/engineModel';
+import { engineGroupLimits } from '../../../dock/engineModel';
 import { drawPx } from '../../../dock/engine/draw';
 import type { FreeNode } from '../../../dock/engine/tree';
 
@@ -24,7 +24,6 @@ const spec: WorkspaceSpec = {
   below: ['default-trend'],
 };
 const ctx = { spec, viewport: null };
-const panels = panelIds.map(id => ({ id, title: id }));
 const limits = () => engineGroupLimits(DEFAULT_MIN_PANEL_SIZE);
 const gap = 6;
 
@@ -38,10 +37,8 @@ it.each([
 ])('redraws the +120px outer sash at $viewport without changing off-path weights', ({ width, height, before, nested }) => {
   const initial = readWorkspace(stored, spec, ctx);
   const box = { width, height };
-  const serialize = (layout: typeof initial.layout) => toEngineLayout(layout, panels, DEFAULT_MIN_PANEL_SIZE, box, [], gap).grid.root;
-  const beforeEngine = serialize(initial.layout);
-  expect(beforeEngine.data.map(track => track.size)).toEqual(before);
   const drawing = drawPx(initial.layout, box, limits, gap);
+  expect(drawing.splits[0]?.tracks).toEqual(before);
   const changed = applyCommand(initial, {
     type: 'engineEdit', edit: {
       kind: 'resize', path: { row: 0, path: [] }, index: 0,
@@ -56,15 +53,13 @@ it.each([
   expect(offPath(changed.layout.root)).toBe(offPath(initial.layout.root));
   expect(offPath(changed.layout.root)).toBe('[[610000,390000]]');
 
-  const afterEngine = serialize(changed.layout);
-  expect(afterEngine.data.map(track => track.size)).toEqual([before[0]! + 120, before[1]! - 120, before[2]!]);
-  const untouched = afterEngine.data[2];
-  expect(untouched).toEqual(beforeEngine.data[2]);
-  expect(untouched?.type === 'branch' && untouched.data.map(track => track.size)).toEqual(nested);
-
   const after = drawPx(changed.layout, box, limits, gap);
+  expect(after.splits[0]?.tracks).toEqual([before[0]! + 120, before[1]! - 120, before[2]!]);
+  const untouched = after.splits.find(split => split.path.length === 1 && split.path[0] === 2);
+  expect(untouched).toEqual(drawing.splits.find(split => split.path.length === 1 && split.path[0] === 2));
+  expect(untouched?.tracks).toEqual(nested);
   expect(after.groups.slice(2)).toEqual(drawing.groups.slice(2));
-  // Dockview distributes the fractional part of the measured height into the trailing track.
+  // Drawing distributes the fractional part of the measured height into the trailing track.
   const fractional = drawPx(changed.layout, { width, height: height + 0.203125 }, limits, gap);
   expect(fractional.groups.slice(2).map(({ box }) => box.height)).toEqual([
     nested[0]! - 3, nested[1]! - 3 + 0.203125,
