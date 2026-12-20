@@ -20,19 +20,21 @@ it.each(['Escape', 'release'])('restores the current separator range after %s in
     expect(separator.closest('[data-dock-layout]')).toHaveAttribute('data-dock-resizing');
 
     if (end === 'Escape') {
-      pointer('pointermove', document, 540);
-      await waitFor(() => expect(separator).toHaveAttribute('aria-valuenow', '60'));
+      pointer('pointermove', document, 810);
+      await waitFor(() => expect(separator).toHaveAttribute('aria-valuenow', '90'));
     }
 
+    // The held surface keeps its size, so its range stays the one its value belongs to until the hold ends.
     observer.resize(450);
-    expect(separator).toHaveAttribute('aria-valuemin', '20');
-    expect(separator).toHaveAttribute('aria-valuemax', '80');
+    expect(separator).toHaveAttribute('aria-valuemin', '10');
+    expect(separator).toHaveAttribute('aria-valuemax', '90');
+    expect(separator).toHaveAttribute('aria-valuenow', end === 'Escape' ? '90' : '50');
 
     if (end === 'Escape') fireEvent.keyDown(separator, { key: 'Escape' });
     else pointer('pointerup', document, 450);
 
     await waitFor(() => expect(separator.closest('[data-dock-layout]')).not.toHaveAttribute('data-dock-resizing'));
-    expect(separator).toHaveAttribute('aria-valuemin', '20');
+    await waitFor(() => expect(separator).toHaveAttribute('aria-valuemin', '20'));
     expect(separator).toHaveAttribute('aria-valuemax', '80');
     expect(separator).toHaveAttribute('aria-valuenow', '50');
     expect(calls.layout).toHaveLength(0);

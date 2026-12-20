@@ -16,6 +16,7 @@ import type { DockNode } from './schema';
 import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
 import { useDockMove, type DockMovePress } from './useDockMove';
+import { RESIZE_END } from './panelGeometry';
 import { useDockSash } from './useDockSash';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
@@ -202,15 +203,26 @@ function MeasuredSeparators({ surface, size, props, onEdit, onSash, enabled, sep
   useEffect(() => {
     const element = surface.current;
     if (!element) return;
+    const root = element.closest<HTMLElement>('[data-dock-layout]');
+    // A held separator keeps its surface's size and its own range. The new box gives the range when the hold ends.
+    const publish = () => {
+      const next = size.current;
+      if (!next || !enabled || root?.hasAttribute('data-dock-resizing')) return;
+      setDimensions(before => before?.width === next.width && before.height === next.height ? before : next);
+    };
     const observer = new ResizeObserver(entries => {
       const entry = entries.at(-1);
       if (!entry) return;
       const { width, height } = entry.contentRect;
       size.current = { width, height };
-      if (enabled) setDimensions(before => before?.width === width && before.height === height ? before : { width, height });
+      publish();
     });
     observer.observe(props.rows ? element : containerRef.current ?? element);
-    return () => observer.disconnect();
+    root?.addEventListener(RESIZE_END, publish);
+    return () => {
+      observer.disconnect();
+      root?.removeEventListener(RESIZE_END, publish);
+    };
   }, [surface, size, enabled, containerRef, props.rows]);
   const splits = useMemo(() => dimensions && enabled ? measureDock(geometry, dimensions).splits : [], [dimensions, enabled, geometry]);
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);

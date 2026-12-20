@@ -24,7 +24,7 @@ const EDGE_SCROLL_MAX = 24;
 const EDGE_SCROLL_STEP_REDUCED = 12;
 
 /** What one row-separator drag remembers: the px formula is `startPx + (clientY − startY) + (scrollTop − startScroll)`. */
-type RowDrag = { index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; container: HTMLElement | null; page: Element | null; frame?: number };
+type RowDrag = { index: number; startY: number; startPx: number; startScroll: number; lastY: number; applied: number; drawn: number; writing: boolean; container: HTMLElement | null; page: Element | null; frame?: number };
 
 /**
  * Row mode (`DockRows`): the boundary under each top-level row, the last one included (it is the row's own bottom edge). Each resizes only the row
@@ -65,7 +65,19 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
     if (next !== current.heights[index]) flushSync(() => { onEdit({ kind: 'resizeRow', index, heights: current.heights.map((height, at) => (at === index ? next : height)) }); });
     return next;
   };
-  const follow = (d: RowDrag) => { d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + ((d.container?.scrollTop ?? 0) - d.startScroll), d.startPx); };
+  // Another change of the held row (a reset, a preset, an arrow key) wins: the next move would otherwise write a height counted from before it.
+  useLayoutEffect(() => {
+    const d = drag.current;
+    const height = d ? rows.heights[d.index] : undefined;
+    if (!d || height === undefined || height === d.drawn) return;
+    if (d.writing) d.drawn = height;
+    else cancel();
+  });
+  const write = (d: RowDrag, scrollTop: number) => {
+    d.writing = true;
+    try { d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + (scrollTop - d.startScroll), d.startPx); } finally { d.writing = false; }
+  };
+  const follow = (d: RowDrag) => { write(d, d.container?.scrollTop ?? 0); };
   /** While the pointer is in the edge zone the page scrolls and the row keeps following the pointer; it stops when the row cannot change any more or the page cannot scroll. */
   const tick = () => {
     const d = drag.current;
@@ -86,7 +98,7 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
     // The row would not change any more (its minimum or the visible maximum): nothing to follow.
     if (clamped(d.index, d.startPx + (d.lastY - d.startY) + (c.scrollTop + dy - d.startScroll), d.startPx) === d.applied) return;
     // The row grows first (the page gets taller), then the page scrolls into the room it made; a page that stops short is followed again.
-    d.applied = resize(d.index, d.startPx + (d.lastY - d.startY) + (c.scrollTop + dy - d.startScroll), d.startPx);
+    write(d, c.scrollTop + dy);
     if (drag.current !== d) return;
     const before = c.scrollTop;
     motionScroll(c, () => { c.scrollTop = before + dy; });
@@ -114,7 +126,7 @@ function RowSeparators({ layout, rows, instanceId, label, containerRef, onEdit, 
           if (!root) return;
           const source = event.currentTarget;
           const pointerId = event.pointerId;
-          const active: RowDrag = { index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, container: null, page: null };
+          const active: RowDrag = { index, startY: event.clientY, startPx: now, startScroll: 0, lastY: event.clientY, applied: now, drawn: now, writing: false, container: null, page: null };
           const started = start(event.nativeEvent, {
             source,
             shield: root,
