@@ -29,12 +29,12 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { browserStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
+import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit, type ScopeOpening } from './state/scope';
-import { readWorkspaceRecord, type LocalState, type PendingDeparture } from './state/store';
+import { readWorkspaceRecord, type LocalState } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
@@ -409,21 +409,18 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const ctx: Ctx = { spec, viewport };
   const scopeKey = persistenceScope ?? null;
   const writable = keys !== null && !readOnly;
-  const resolvedStorage = storage ?? browserStorage();
   const [stale, setStale] = useState(0);
   const onSiblingEdit = useCallback(() => { setStale(n => n + 1); }, []);
-  const read = (after?: PendingDeparture) => readWorkspaceRecord(keys, resolvedStorage, scopeKey, after);
+  const read = () => readWorkspaceRecord(keys, storage, scopeKey);
   const [opening, setOpening] = useState<{
     scope: string | null;
-    storage: PanelWorkspaceStorage | undefined;
     opened: ScopeOpening;
     viewportSettled?: true;
     at: number;
     stale: number;
-    departure?: PendingDeparture | null;
   }>(() => {
     const record = read();
-    return { scope: scopeKey, storage: resolvedStorage, opened: openScope(ctx, record.input), at: record.at, stale };
+    return { scope: scopeKey, opened: openScope(ctx, record.input), at: record.at, stale };
   });
   const [local, setLocal] = useState<LocalState>(() => ({ state: opening.opened.state, edit: null, caps: null }));
   const { state: storedState, edit, caps } = local;
@@ -466,13 +463,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
 
   const scopeChanged = opening.scope !== scopeKey || opening.stale !== stale;
   const isSiblingReopen = opening.scope === scopeKey && opening.stale !== stale;
-  const storageChanged = opening.storage !== resolvedStorage;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
-    const owedDeparture: PendingDeparture | null = opening.scope !== scopeKey && storageChanged && writable && edit && !edit.consumed && keys
-      ? { scope: opening.scope, state: storedState, declaredIds: seenPanels.ids, edit, keys }
-      : null;
-    const record = read(owedDeparture ?? undefined);
+    const record = read();
     const opened = openScope(ctx, record.input);
     let nextState = opened.state;
     let nextEdit: LocalEdit | null = null;
@@ -490,7 +483,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         if (memoryDeleteWrite || storedDeleteWrite) nextEdit = { consumed: false };
       }
     }
-    const next = { scope: scopeKey, storage: resolvedStorage, opened, at: record.at, stale, departure: owedDeparture };
+    const next = { scope: scopeKey, opened, at: record.at, stale };
     setOpening(next);
     setLocal({ state: nextState, edit: nextEdit, caps: null });
     setSeenPanels(declaration);
@@ -520,9 +513,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (followDefault) {
       const state = readWorkspace(null, spec, ctx);
       reconciled = { state, caps: null };
-      setOpening({ ...opening, storage: resolvedStorage, departure: null, opened: { ...opening.opened, state } });
-    } else if (storageChanged) {
-      setOpening({ ...opening, storage: resolvedStorage, departure: null });
+      setOpening({ ...opening, opened: { ...opening.opened, state } });
     }
     if (!followDefault && declarationChanged) {
       reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
@@ -547,10 +538,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     }
   } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
     const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport });
-    setOpening({ ...opening, storage: resolvedStorage, departure: null, viewportSettled: true, opened });
+    setOpening({ ...opening, viewportSettled: true, opened });
     setLocal({ state, edit, caps: nextCaps });
-  } else if (storageChanged) {
-    setOpening({ ...opening, storage: resolvedStorage, departure: null });
   }
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
@@ -584,7 +573,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   useLayoutEffect(() => { live.current = { local, compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: opening.opened.hasStoredState, writable, keys }; });
   const handleRef = useWorkspacePreference({
     keys,
-    storage: resolvedStorage,
+    storage,
     scope: scopeKey,
     opening,
     local,

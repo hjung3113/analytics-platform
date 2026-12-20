@@ -1,5 +1,6 @@
 import { applyWorkspaceCommands, owedPreference, type LocalEdit } from './scope';
 import {
+  browserWorkspaceStorage,
   currentBase,
   currentIndex,
   putScope,
@@ -33,16 +34,8 @@ type HandleDispatchOptions = {
   keys: WorkspaceKeys | null;
 };
 
-export type PendingDeparture = Readonly<{
-  scope: Scope;
-  state: WorkspaceState;
-  declaredIds: readonly string[];
-  edit: LocalEdit;
-  keys: WorkspaceKeys;
-}>;
-
 export interface WorkspaceHandle {
-  enter(scope: Scope, at: number, skipStaleCheck?: boolean): boolean;
+  enter(scope: Scope, at: number): boolean;
   show(local: LocalState): void;
   dispatch(
     commands: readonly Command[],
@@ -51,10 +44,8 @@ export interface WorkspaceHandle {
     options: HandleDispatchOptions,
   ): LocalState | null;
   commit(current: LocalState, declaredIds: readonly string[], keys: WorkspaceKeys): void;
-  flushDeparture(departure: PendingDeparture): void;
-  withdraw(): void;
-  leave(): void;
-  release(recoveredStorage?: PanelWorkspaceStorage): void;
+  retarget(storage: PanelWorkspaceStorage | undefined): void;
+  release(): void;
 }
 
 type Pending = {
@@ -70,11 +61,11 @@ type HandleState = {
   scope: Scope | typeof NOT_ENTERED;
   at: number;
   cursor: WorkspaceState | null;
-  localEdit: LocalEdit | null;
   onSiblingEdit: () => void;
 };
 
 type Entry = RefusedWrites & {
+  target: PanelWorkspaceStorage;
   holders: number;
   pending: Map<Scope, Pending>;
   editedAt: Map<Scope, number>;
@@ -84,13 +75,20 @@ type Entry = RefusedWrites & {
 
 const NOT_ENTERED = Symbol('not entered');
 
-const NO_STORAGE: PanelWorkspaceStorage = {
-  getItem: () => null,
-  setItem: () => { throw new Error('storage unavailable'); },
-};
-
-const registry = new WeakMap<PanelWorkspaceStorage, Map<string, Entry>>();
+const registry = new Map<string, Entry>();
 let clock = 0;
+
+function resolveTarget(storage: PanelWorkspaceStorage | undefined): PanelWorkspaceStorage {
+  return storage ?? browserWorkspaceStorage;
+}
+
+function setTarget(entry: Entry, storage: PanelWorkspaceStorage | undefined): void {
+  const next = resolveTarget(storage);
+  if (next === entry.target) return;
+  entry.target = next;
+  delete entry.refusedBase;
+  entry.refusedScopes.clear();
+}
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
@@ -134,9 +132,9 @@ function writeRecord(
   scope: Scope,
   state: WorkspaceState,
   keys: WorkspaceKeys,
-  disk: PanelWorkspaceStorage,
 ): void {
   const serialized = serializePreference(state);
+  const disk = entry.target;
   if (scope !== null) {
     const key = `${keys.current}:scopes`;
     const index = currentIndex(disk, keys, entry, true);
@@ -166,13 +164,13 @@ function writeRecord(
   }
 }
 
-function flushPending(entry: Entry, scope: Scope, disk: PanelWorkspaceStorage): void {
+function flushPending(entry: Entry, scope: Scope): void {
   const pending = entry.pending.get(scope);
   if (!pending) return;
   entry.pending.delete(scope);
   clearTimeout(pending.timer);
   pending.token.consumed = true;
-  writeRecord(entry, scope, pending.state, pending.keys, disk);
+  writeRecord(entry, scope, pending.state, pending.keys);
 }
 
 function schedulePending(
@@ -182,11 +180,10 @@ function schedulePending(
   sourceState: WorkspaceState,
   declaredIds: readonly string[],
   keys: WorkspaceKeys,
-  disk: PanelWorkspaceStorage,
 ): void {
   const state = owedPreference(sourceState, scope, declaredIds);
   const timer = setTimeout(() => {
-    flushPending(entry, scope, disk);
+    flushPending(entry, scope);
   }, WORKSPACE_WRITE_DELAY_MS);
   entry.pending.delete(scope);
   entry.pending.set(scope, { token, state, sourceState, declaredIds, keys, timer });
@@ -199,7 +196,6 @@ function announce(
   sourceState: WorkspaceState,
   declaredIds: readonly string[],
   keys: WorkspaceKeys,
-  disk: PanelWorkspaceStorage,
   author: HandleState,
 ): void {
   const previous = entry.pending.get(scope);
@@ -207,28 +203,28 @@ function announce(
     previous.token.consumed = true;
     clearTimeout(previous.timer);
   }
-  schedulePending(entry, scope, token, sourceState, declaredIds, keys, disk);
+  schedulePending(entry, scope, token, sourceState, declaredIds, keys);
   const stamp = ++clock;
   entry.editedAt.set(scope, stamp);
   author.at = stamp;
   notifySiblings(entry, scope, author);
 }
 
-/** Pure read of live storage with owed bytes (refused puts and pending edits) laid over it. */
+/** Pure read of live storage with owed bytes (pending edits and target-matching refused puts) laid over it. */
 export function readWorkspaceRecord(
   keys: WorkspaceKeys | null,
   storage: PanelWorkspaceStorage | undefined,
   scope: Scope,
-  after?: PendingDeparture,
 ): WorkspaceRecord {
   const at = clock;
   if (!keys) return { input: null, at };
-  const disk = storage ?? NO_STORAGE;
-  const entry = registry.get(disk)?.get(keys.current);
+  const target = resolveTarget(storage);
+  const entry = registry.get(keys.current);
+  const refused = entry?.target === target ? entry : undefined;
   try {
     let scopedValue: string | undefined;
     if (scope !== null) {
-      let index = currentIndex(disk, keys, entry);
+      let index = currentIndex(target, keys, refused);
       if (entry) {
         for (const [pendingScope, pending] of entry.pending) {
           if (pendingScope !== null) {
@@ -236,19 +232,11 @@ export function readWorkspaceRecord(
           }
         }
       }
-      if (after && after.scope !== null) {
-        const afterOwed = owedPreference(after.state, after.scope, after.declaredIds);
-        index = putScope(index, after.scope, serializePreference(afterOwed));
-      }
       scopedValue = index.get(scope);
     }
     const basePending = entry?.pending.get(null);
-    const afterBase = after && after.scope === null
-      ? serializePreference(owedPreference(after.state, null, after.declaredIds))
-      : null;
     const value = scopedValue
-      ?? afterBase
-      ?? (basePending ? serializePreference(basePending.state) : currentBase(disk, keys, entry));
+      ?? (basePending ? serializePreference(basePending.state) : currentBase(target, keys, refused));
     return { input: value === null ? null : JSON.parse(value) as unknown, at };
   } catch {
     return { input: null, at };
@@ -276,9 +264,7 @@ export function createMemoryHandle(): WorkspaceHandle {
       return result;
     },
     commit: () => {},
-    flushDeparture: () => {},
-    withdraw: () => {},
-    leave: () => {},
+    retarget: () => {},
     release: () => {},
   };
 }
@@ -289,16 +275,11 @@ export function holdWorkspace(
   onSiblingEdit: () => void,
 ): WorkspaceHandle {
   if (!keys) return createMemoryHandle();
-  const disk = storage ?? NO_STORAGE;
   const key = keys.current;
-  let byKey = registry.get(disk);
-  if (!byKey) {
-    byKey = new Map();
-    registry.set(disk, byKey);
-  }
-  let entry = byKey.get(key);
+  let entry = registry.get(key);
   if (!entry) {
     const created: Entry = {
+      target: resolveTarget(storage),
       holders: 0,
       refusedScopes: new Map(),
       pending: new Map(),
@@ -306,12 +287,14 @@ export function holdWorkspace(
       readers: new Map(),
       onPagehide: () => {
         for (const pendingScope of [...created.pending.keys()]) {
-          flushPending(created, pendingScope, disk);
+          flushPending(created, pendingScope);
         }
       },
     };
     entry = created;
-    byKey.set(key, entry);
+    registry.set(key, entry);
+  } else {
+    setTarget(entry, storage);
   }
   const heldEntry = entry;
   heldEntry.holders++;
@@ -323,20 +306,19 @@ export function holdWorkspace(
     scope: NOT_ENTERED,
     at: clock,
     cursor: null,
-    localEdit: null,
     onSiblingEdit,
   };
 
   return {
-    enter(scope, at, skipStaleCheck = false) {
+    enter(scope, at) {
       const sameScope = state.scope === scope;
       if (!sameScope && state.scope !== NOT_ENTERED) {
         if (removeReader(heldEntry, state.scope, state)) {
-          flushPending(heldEntry, state.scope, disk);
+          flushPending(heldEntry, state.scope);
         }
       }
-      const nextAt = skipStaleCheck ? clock : sameScope ? Math.max(state.at, at) : at;
-      const stale = !skipStaleCheck && (heldEntry.editedAt.get(scope) ?? 0) > nextAt;
+      const nextAt = sameScope ? Math.max(state.at, at) : at;
+      const stale = (heldEntry.editedAt.get(scope) ?? 0) > nextAt;
       state.scope = scope;
       state.at = nextAt;
       addReader(heldEntry, scope, state);
@@ -344,7 +326,6 @@ export function holdWorkspace(
     },
     show(local) {
       state.cursor = local.state;
-      state.localEdit = local.edit;
     },
     dispatch(commands, ctx, base, { declaredIds, mint, writable, keys: currentKeys }) {
       if (base.state !== state.cursor) return null;
@@ -355,9 +336,8 @@ export function holdWorkspace(
       const minted = changed && mint ? { consumed: false } : null;
       const result: LocalState = { state: next.state, caps: next.caps, edit: minted ?? base.edit };
       state.cursor = result.state;
-      state.localEdit = result.edit;
       if (minted && writable && currentKeys && state.scope !== NOT_ENTERED) {
-        announce(heldEntry, state.scope, minted, result.state, declaredIds, currentKeys, disk, state);
+        announce(heldEntry, state.scope, minted, result.state, declaredIds, currentKeys, state);
       }
       return result;
     },
@@ -369,7 +349,7 @@ export function holdWorkspace(
         existing.keys = currentKeys;
         if (existing.sourceState !== current.state || !sameIds(existing.declaredIds, declaredIds)) {
           clearTimeout(existing.timer);
-          schedulePending(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, disk);
+          schedulePending(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys);
           const stamp = ++clock;
           heldEntry.editedAt.set(scope, stamp);
           state.at = stamp;
@@ -377,52 +357,25 @@ export function holdWorkspace(
         }
         return;
       }
-      announce(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, disk, state);
+      announce(heldEntry, scope, current.edit, current.state, declaredIds, currentKeys, state);
     },
-    flushDeparture(departure) {
-      if (departure.edit.consumed) return;
-      departure.edit.consumed = true;
-      const owed = owedPreference(departure.state, departure.scope, departure.declaredIds);
-      writeRecord(heldEntry, departure.scope, owed, departure.keys, disk);
+    retarget(nextStorage) {
+      setTarget(heldEntry, nextStorage);
     },
-    withdraw() {
-      if (state.scope === NOT_ENTERED || !state.localEdit) return;
-      const existing = heldEntry.pending.get(state.scope);
-      if (existing && existing.token === state.localEdit) {
-        clearTimeout(existing.timer);
-        heldEntry.pending.delete(state.scope);
-      }
-    },
-    leave() {
-      if (state.scope === NOT_ENTERED) return;
-      const departingScope = state.scope;
-      state.scope = NOT_ENTERED;
-      if (removeReader(heldEntry, departingScope, state)) {
-        flushPending(heldEntry, departingScope, disk);
-      }
-    },
-    release(recoveredStorage) {
-      const flushTarget = disk === NO_STORAGE && recoveredStorage && recoveredStorage !== NO_STORAGE
-        ? recoveredStorage
-        : disk;
+    release() {
       if (state.scope !== NOT_ENTERED) {
         const departingScope = state.scope;
         state.scope = NOT_ENTERED;
         if (removeReader(heldEntry, departingScope, state)) {
-          flushPending(heldEntry, departingScope, flushTarget);
+          flushPending(heldEntry, departingScope);
         }
       }
       heldEntry.holders--;
       if (heldEntry.holders === 0) {
-        for (const pendingScope of [...heldEntry.pending.keys()]) {
-          flushPending(heldEntry, pendingScope, flushTarget);
-        }
         if (typeof window !== 'undefined') {
           window.removeEventListener('pagehide', heldEntry.onPagehide);
         }
-        const currentByKey = registry.get(disk);
-        currentByKey?.delete(key);
-        if (currentByKey && currentByKey.size === 0) registry.delete(disk);
+        registry.delete(key);
       }
     },
   };

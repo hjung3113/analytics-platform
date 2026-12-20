@@ -90,14 +90,11 @@ export function parseScopeIndex(value: string | null, migrating = false): Map<st
   return index;
 }
 
-export function browserStorage(): PanelWorkspaceStorage | undefined {
-  try {
-    return localStorage;
-  } catch {
-    // Some environments deny access to the storage object itself.
-    return undefined;
-  }
-}
+/** The browser's storage. The accessor is resolved inside every call, so an unavailable accessor is a failed read or a refused write and never a second storage identity. */
+export const browserWorkspaceStorage: PanelWorkspaceStorage = {
+  getItem: key => localStorage.getItem(key),
+  setItem: (key, value) => { localStorage.setItem(key, value); },
+};
 
 function readLegacy(storage: PanelWorkspaceStorage, legacy: LegacyWorkspace | undefined, scoped: boolean): string | null {
   if (!legacy || !WORKSPACE_ID.test(legacy.persistKey)) return null;
@@ -138,12 +135,12 @@ function scopeIndex(storage: PanelWorkspaceStorage, keys: WorkspaceKeys, migrati
 }
 
 export function currentIndex(
-  storage: PanelWorkspaceStorage | undefined,
+  storage: PanelWorkspaceStorage,
   keys: WorkspaceKeys,
   entry: RefusedWrites | undefined,
   migrating = false,
 ): Map<string, string> {
-  let index = storage ? scopeIndex(storage, keys, migrating) : new Map<string, string>();
+  let index = scopeIndex(storage, keys, migrating);
   if (entry) {
     // Each retained put changed the effective index. A matching stale entry cannot restore its old recency.
     for (const scope of entry.refusedScopes.keys()) index.delete(scope);
@@ -153,12 +150,12 @@ export function currentIndex(
 }
 
 export function currentBase(
-  storage: PanelWorkspaceStorage | undefined,
+  storage: PanelWorkspaceStorage,
   keys: WorkspaceKeys,
   entry: RefusedWrites | undefined,
 ): string | null {
   try {
-    return entry?.refusedBase ?? (storage ? (storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false)) : null);
+    return entry?.refusedBase ?? storage.getItem(keys.current) ?? readLegacy(storage, keys.legacy, false);
   } catch {
     // An unavailable persisted value falls back to the declared default.
     return null;
