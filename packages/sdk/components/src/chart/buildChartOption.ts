@@ -74,8 +74,10 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   }
   const yReferences = referenceValues(references, 'y', { bandExtent: 'required' });
   const bands = referenceBandData(theme, references);
-  const fixedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
+  const sharedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
     ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
+  // Rounded by itself, so histograms that share a maximum keep one scale whatever else each of them marks.
+  const fixedMax = sharedMax === undefined ? undefined : axisEnds(() => 0, extent => extent.max).max({ min: 0, max: sharedMax });
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const yMin = Math.min(0, ...yReferences);
@@ -101,7 +103,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
-            ...(yReferences.length ? { max: ends.max } : fixedMax !== undefined ? { max: fixedMax } : {}),
+            ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
       ...(continuity ? { animation: false } : {}),
       minInterval: 1, name: countLabel,
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.

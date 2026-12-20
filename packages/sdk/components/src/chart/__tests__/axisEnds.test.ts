@@ -92,15 +92,18 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
   });
 
   it('keeps one count scale in histograms that share a maximum', () => {
-    const ends = (count: number) => {
+    const ends = (count: number, yMax: number, from?: number) => {
       const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 900, height: 700 });
-      chart.setOption(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', yMax: 100, bins: [{ start: 0, end: 1, count }], referenceMarks: [{ type: 'band', axis: 'y', from: -0.14159, to: 0.5, label: 'range' }] }, 'ko').option([]));
+      chart.setOption(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', yMax, bins: [{ start: 0, end: 1, count }],
+        referenceMarks: from === undefined ? [] : [{ type: 'band', axis: 'y', from, to: 1, label: 'range' }] }, 'ko').option([]));
       // @ts-expect-error getModel is how the drawn scale can be read; it is not in the public types.
-      const extent = chart.getModel().getComponent('yAxis').axis.scale.getExtent();
+      const extent: [number, number] = chart.getModel().getComponent('yAxis').axis.scale.getExtent();
       chart.dispose();
       return extent;
     };
-    expect(ends(1)).toEqual(ends(99));
+    expect(ends(1, 100, -0.14159)).toEqual(ends(99, 100, -0.14159));
+    // A band below the shared maximum leaves the top alone.
+    expect([ends(4, NOISY)[1], ends(4, NOISY, 0)[1], ends(4, NOISY, -10)[1]]).toEqual([4.34, 4.34, 4.34]);
   });
 
   it('draws short labels in Top N bars with a computed reference band', () => {
