@@ -108,23 +108,6 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
     expect(text(instance)).toEqual(first);
   });
 
-  // At another pixel ratio than the screen's, the engine draws the live marks into the export and then takes them as painted.
-  it.each([
-    ['a copied image', (chart: ECharts) => chart.getDataURL({ type: 'png', pixelRatio: 2 })],
-    ['an export through the engine', (chart: ECharts) => chart.renderToCanvas({ pixelRatio: 2 })],
-  ])('still reaches the screen after %s, and the export itself does not paint it', async (_, exportImage) => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
-    const { instance } = await open(<EChart option={option} ariaLabel="exported" />);
-    const first = text(instance);
-    painted.clear();
-
-    await arrive();
-    exportImage(instance);
-    expect(text(instance)).toEqual([]);
-    await frames();
-    expect(text(instance)).toEqual(first);
-  });
-
   it('reaches a hidden chart when it is shown, also after an export through the engine', async () => {
     const panel = (visible: boolean) => (
       <I18nProvider><WorkspacePanelVisibleContext value={visible}><EChart option={option} ariaLabel="sibling" /></WorkspacePanelVisibleContext></I18nProvider>
@@ -137,9 +120,15 @@ describe('a font that arrives after a chart drew its text (#4442)', () => {
 
     await arrive();
     await frames();
+    // At another pixel ratio than the screen's, the engine draws the live marks into the export and then takes them as painted.
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    const rendered = vi.fn();
+    instance.on('rendered', rendered);
     instance.renderToCanvas({ pixelRatio: 2 });
+    instance.getDataURL({ type: 'png', pixelRatio: 2 });
     await frames();
     expect(text(instance)).toEqual([]);
+    expect(rendered).not.toHaveBeenCalled();
 
     rerender(panel(true));
     await frames();

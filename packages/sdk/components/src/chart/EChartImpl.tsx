@@ -18,7 +18,7 @@ import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisC
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, refreshReducedPaint } from './chartMotion';
+import { gatePaint, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
@@ -541,6 +541,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
   }, []);
   const motionRefresh = useRef(false);
+  /** A font arrived while the chart was hidden. The engine stays untouched until the chart is shown. */
+  const lateText = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
   // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
@@ -548,7 +550,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const fontGeneration = useChartFontGeneration({ enabled: true });
   useEffect(() => {
     if (!ready.current || !chart.current) return;
-    chart.current.paint.lateText();
+    if (!latest.current.visible) { lateText.current = true; return; }
+    repaintText(chart.current.instance);
     columnAxis.current?.repaintText();
   }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
@@ -689,6 +692,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (motionRefresh.current) {
       motionRefresh.current = false;
       if (!changed && !resize) refreshReducedPaint(instance);
+    }
+    if (lateText.current && visible) {
+      lateText.current = false;
+      repaintText(instance);
     }
     paint.resume();
     if (capture || resizing) instance.getZr?.().flush();
@@ -866,7 +873,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
-      appliedBrushCursor.current = undefined; motionRefresh.current = false;
+      appliedBrushCursor.current = undefined; motionRefresh.current = false; lateText.current = false;
     };
   }, [settled, cancelOptionFrame, completeLayout]);
 

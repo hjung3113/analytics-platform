@@ -10,8 +10,6 @@ type SceneNode = SceneElement & {
 
 type Animation = ZRender['animation'];
 type Clip = Parameters<Animation['addClip']>[0];
-/** The canvas painter's own export, which zrender's painter type leaves out. */
-type CanvasExporter = { getRenderedCanvas?: (...args: unknown[]) => HTMLCanvasElement };
 
 const MAX_COMPLETION_PASSES = 4;
 
@@ -56,7 +54,6 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
   const refresh = painter?.refresh;
   let sizing = false;
   let deferred = false;
-  let lateText = false;
   let supported = true;
   if (typeof refresh === 'function') {
     try {
@@ -75,33 +72,13 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
           }
         }
         refresh.apply(this, args);
-        lateText = false;
         afterPaint?.();
       };
     } catch {
       // A painter that cannot be wrapped still draws with the engine's own animation policy.
     }
   }
-  // An export at another pixel ratio draws the live marks into its own canvas and takes them as painted. Ask for the screen's paint again.
-  const exporter = painter as CanvasExporter | undefined;
-  const exported = exporter?.getRenderedCanvas;
-  if (exporter && typeof exported === 'function') {
-    try {
-      exporter.getRenderedCanvas = function (...args) {
-        const canvas = exported.apply(this, args);
-        if (lateText) repaintText(instance);
-        return canvas;
-      };
-    } catch {
-      // A painter that cannot be wrapped still exports. The screen's text then waits for the next draw.
-    }
-  }
   return {
-    /** Paints the drawn text again in a font that arrived after it, once the chart may paint. */
-    lateText() {
-      lateText = true;
-      repaintText(instance);
-    },
     size(box: { width: number; height: number }) {
       sizing = true;
       try {
