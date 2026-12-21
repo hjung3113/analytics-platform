@@ -26,7 +26,11 @@
 //
 // Claude-only documents: a tracked Markdown file under `.claude/` fails. Only Claude loads it, so the rule misses every other agent.
 //
-// Exit status: 0 = clean, 1 = at least one missing path, broken review rule or Claude-only document, 2 = usage / git error.
+// Guide links: every tracked `AGENTS.md` has a tracked same-directory `CLAUDE.md` entry with mode 120000 whose link text is exactly `AGENTS.md`.
+//   Claude reads the guide only through that link, and both this check and the link checker skip symlink content, so a missing, plain-file or
+//   misdirected link would pass silently. The Git index is read once (`ls-files -s -z`); link blobs are read once per object ID.
+//
+// Exit status: 0 = clean, 1 = at least one missing path, broken review rule, guide link or Claude-only document, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
@@ -214,6 +218,31 @@ export function git(root, args, input) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, input });
 }
 
+/** Guides (`AGENTS.md`) that Claude cannot read through a sibling link. `index` is NUL-delimited `git ls-files -s -z` output; `readLink(oid)`
+ * returns the text of a link blob. */
+export function guideLinkProblems(index, readLink) {
+  const entries = new Map(); // path -> { mode, oid }
+  for (const record of index.split('\0')) {
+    if (!record) continue;
+    const tab = record.indexOf('\t');
+    const [mode, oid] = record.slice(0, tab).split(' ');
+    entries.set(record.slice(tab + 1), { mode, oid });
+  }
+  const problems = [];
+  const targets = new Map(); // oid -> link text
+  for (const file of entries.keys()) {
+    if (path.posix.basename(file) !== 'AGENTS.md') continue;
+    const link = path.posix.join(path.posix.dirname(file), 'CLAUDE.md');
+    const entry = entries.get(link);
+    if (!entry) { problems.push({ file, problem: `missing link: no tracked ${link}` }); continue; }
+    if (entry.mode !== '120000') { problems.push({ file, problem: `wrong mode: ${link} is ${entry.mode}, not a symlink (120000)` }); continue; }
+    if (!targets.has(entry.oid)) targets.set(entry.oid, readLink(entry.oid));
+    const target = targets.get(entry.oid);
+    if (target !== 'AGENTS.md') problems.push({ file, problem: `wrong target: ${link} points to \`${target}\`, not \`AGENTS.md\`` });
+  }
+  return problems;
+}
+
 export function repoExists(root) {
   const tracked = new Set();
   const directories = new Set();
@@ -361,6 +390,25 @@ function selfTest() {
   assert(parsed.length > 0 && parsed.every((rule) => rule.file === 'pkg/AGENTS.md' && /^[A-Z]+-\d{2,}$/.test(rule.id)), 'guideRules reads folder guides only');
   const lined = guideRules([{ file: 'a/AGENTS.md', text: ['## Invariants', '- **KRN-09** · `packages/sdk/a.ts:12-30` · x · check: `pnpm test`'].join('\n') }]);
   assert(lined.length === 1 && lined[0].target === 'packages/sdk/a.ts', 'guideRules drops a line suffix from the rule path');
+  // Guide links: every tracked `AGENTS.md` needs a sibling `CLAUDE.md` symlink whose target is exactly `AGENTS.md`.
+  const entry = (mode, oid, file) => `${mode} ${oid} 0\t${file}\0`;
+  const linkProblems = (entries, targets = {}) =>
+    guideLinkProblems(entries, (oid) => targets[oid]).map(({ file, problem }) => `${file} ${problem}`);
+  const good = entry('100644', 'g1', 'AGENTS.md') + entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l1', 'CLAUDE.md') + entry('120000', 'l2', 'packages/sdk/CLAUDE.md');
+  assert(linkProblems(good, { l1: 'AGENTS.md', l2: 'AGENTS.md' }).length === 0, 'root and nested guides with correct links pass');
+  assert(linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md'))[0] === 'packages/sdk/AGENTS.md missing link: no tracked packages/sdk/CLAUDE.md', 'a missing link is reported');
+  assert(linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('100644', 'p', 'packages/sdk/CLAUDE.md'))[0]
+    === 'packages/sdk/AGENTS.md wrong mode: packages/sdk/CLAUDE.md is 100644, not a symlink (120000)', 'a plain file is reported');
+  const wrongTarget = linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l9', 'packages/sdk/CLAUDE.md'), { l9: '../AGENTS.md' });
+  assert(wrongTarget.length === 1 && wrongTarget[0] === 'packages/sdk/AGENTS.md wrong target: packages/sdk/CLAUDE.md points to `../AGENTS.md`, not `AGENTS.md`', 'a misdirected link is reported');
+  assert(linkProblems(entry('100644', 'r', 'README.md') + entry('120000', 'l', 'CLAUDE.md'), { l: 'README.md' }).length === 0, 'a `CLAUDE.md` without a guide is not this check\'s problem');
+  let blobReads = 0;
+  const reads = () => { blobReads++; return 'AGENTS.md'; };
+  assert(guideLinkProblems(entry('100644', 'g1', 'AGENTS.md') + entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l1', 'CLAUDE.md') + entry('120000', 'l1', 'packages/sdk/CLAUDE.md'), reads).length === 0 && blobReads === 1,
+    'a link blob shared by several links is read once');
+  const indexText = git(root, ['ls-files', '-s', '-z']);
+  const realLinks = guideLinkProblems(indexText, (oid) => git(root, ['cat-file', '-p', oid]));
+  assert(realLinks.length === 0, `this checkout's guides all have a correct link, got ${JSON.stringify(realLinks)}`);
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -388,6 +436,7 @@ function main() {
   }
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
+  const guideLinks = guideLinkProblems(git(root, ['ls-files', '-s', '-z']), (oid) => git(root, ['cat-file', '-p', oid]));
   const legacySizes = JSON.parse(readFileSync(new URL('./guide-size-allowlist.json', import.meta.url), 'utf8'));
   const base = git(root, ['merge-base', 'origin/main', 'HEAD']).trim();
   const basePaths = new Set(git(root, ['ls-tree', '-r', '--name-only', '-z', base]).split('\0'));
@@ -395,16 +444,18 @@ function main() {
   const baseAllowlist = readBase(ALLOWLIST_FILE);
   const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
   const rules = ceilings.length ? ceilings : findRuleProblems(guides, exists, legacySizes);
-  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, claudeOnly }, null, 2));
+  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
     if (missing.length) console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
     for (const item of rules) console.error(`${item.file}:${item.line}: ${item.problem}`);
     if (rules.length) console.error(`\n${rules.length} guide problem(s). Fix the rule format, path or byte budget above.`);
+    for (const item of guideLinks) console.error(`${item.file}: ${item.problem}`);
+    if (guideLinks.length) console.error(`\n${guideLinks.length} guide link problem(s). Add a \`CLAUDE.md\` symlink to \`AGENTS.md\` beside each guide (.agents/README.md).`);
     for (const file of claudeOnly) console.error(`${file}: only Claude loads this file. Move the rule to the folder guide or a docs/ file it points to (.agents/README.md).`);
-    if (!missing.length && !rules.length && !claudeOnly.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
+    if (!missing.length && !rules.length && !guideLinks.length && !claudeOnly.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
   }
-  process.exit(missing.length || rules.length || claudeOnly.length ? 1 : 0);
+  process.exit(missing.length || rules.length || guideLinks.length || claudeOnly.length ? 1 : 0);
 }
 
 // Imported by tooling/scripts/hotspots.mjs for guideRules: run only as a script.
