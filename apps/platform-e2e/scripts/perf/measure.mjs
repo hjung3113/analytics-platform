@@ -146,8 +146,33 @@ async function networkOff(session) {
   await session.cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 }
 
-/** Waits until `predicate(snapshot)` holds: the page-side probe decides, this only reads. */
-export async function until(page, predicate, { timeout = 60_000, label } = {}) {
+class OriginViolationError extends Error {
+  constructor(foreign) {
+    super(formatOriginReason(foreign));
+    this.name = 'OriginViolationError';
+    this.foreign = foreign;
+  }
+}
+
+const formatOriginReason = foreign => `requests to another origin (#2897): ${foreign.slice(0, 3).join(' ')}`;
+
+const unique = urls => [...new Set(urls)];
+
+/** Writes the attempt's origin verdict independently of any non-origin failure reason; never duplicates an origin diagnostic. */
+function finalizeOrigin(record, actionReason, foreignUrls) {
+  const foreign = unique(foreignUrls);
+  record.origin = { ok: foreign.length === 0, foreign };
+  if (foreign.length === 0) return;
+  const originReason = formatOriginReason(foreign);
+  record.status = 'failed';
+  record.reason = actionReason ? `${originReason} (${actionReason})` : originReason;
+}
+
+/**
+ * Waits until `predicate(snapshot)` holds: the page-side probe decides, this only reads.
+ * Optional `detail(last)` appends why the last polled snapshot was not ready yet (for example, a missing paint timestamp).
+ */
+export async function until(page, predicate, { timeout = 60_000, label, detail } = {}) {
   const start = Date.now();
   let last;
   do {
@@ -155,7 +180,8 @@ export async function until(page, predicate, { timeout = 60_000, label } = {}) {
     if (last && predicate(last)) return last;
     await new Promise(done => setTimeout(done, 25));
   } while (Date.now() - start < timeout);
-  throw new Error(`timeout (${Math.round(timeout / 1000)} s) waiting for ${label}${last ? `; input=${last.inputType} first=${round1(last.first)} done=${round1(last.done)} changes=${last.changes} lastInput=${JSON.stringify(last.lastInput)}` : ''}`);
+  const extra = detail && last ? `; ${detail(last)}` : '';
+  throw new Error(`timeout (${Math.round(timeout / 1000)} s) waiting for ${label}${extra}${last ? `; input=${last.inputType} first=${round1(last.first)} done=${round1(last.done)} changes=${last.changes} lastInput=${JSON.stringify(last.lastInput)}` : ''}`);
 }
 
 const gapStats = (frames, baseline) => {
@@ -165,27 +191,147 @@ const gapStats = (frames, baseline) => {
   return { n: frames.length, median: median(gaps), p95: quantile(sorted, .95), longest: Math.max(0, (sorted.at(-1) ?? baseline) - baseline) };
 };
 
-/** A synchronous predicate: `until` reads its Boolean, so a Promise here would end the poll on the first snapshot. */
-export const windowReached = windowMs => state => state.t0 !== null && state.frames.at(-1) - state.t0 >= windowMs;
+const hasPaint = obs => obs != null && Number.isFinite(obs.at) && Number.isFinite(obs.paint);
 
-/**
- * The snapshot that ended a fixed window, cut at its end frame: the first frame on or after the window's end (the last frame
- * when the snapshot stops short). That frame is `done`, and it bounds everything the record reports: later frames, a DOM change
- * after it and timers started after it are dropped. A timer that starts while the end frame runs is before what the user sees of
- * that frame: timers are cut at the frame's painted time, like the other windows.
- */
-export const endOfWindow = (snapshot, windowMs) => {
-  const at = snapshot.frames.findIndex(frame => frame - snapshot.t0 >= windowMs);
-  const last = at < 0 ? snapshot.frames.length - 1 : at;
-  const done = snapshot.frames[last];
-  return { ...snapshot, done,
-    frames: snapshot.frames.slice(0, last + 1), paints: snapshot.paints.slice(0, last + 1),
-    lastChange: snapshot.lastChange !== null && snapshot.lastChange <= done ? snapshot.lastChange : null,
-    timers: (snapshot.timers ?? []).filter(timer => timer.start <= (snapshot.paints[last] ?? done)) };
+const missingPaintAt = (observations, index, role) => {
+  if (!Number.isInteger(index) || index < 0 || index >= observations.length) return `missing ${role} frame observation (${index})`;
+  const obs = observations[index];
+  if (!Number.isFinite(obs?.at) || !Number.isFinite(obs?.paint)) return `missing paint timestamp for ${role} frame ${index} (rAF=${round1(obs?.at)})`;
+  return null;
 };
 
-/** Only an action that failed on a locator (a control not ready in time) gets a second attempt. A request to another origin is not retried. */
-export const shouldRetry = record => record.status === 'failed' && !record.foreign && /^locator\./.test(record.reason);
+/**
+ * Synchronous Boolean predicate for a fixed window: `until` waits until a frame observation reaches `windowMs`
+ * AND that selected frame's paint timestamp has been observed. Never completes on a frame-only observation.
+ */
+export const windowReached = windowMs => state => {
+  if (!state || !Number.isFinite(state.t0) || !Array.isArray(state.observations)) return false;
+  const endIndex = state.observations.findIndex(obs => obs.at - state.t0 >= windowMs);
+  return endIndex >= 0 && hasPaint(state.observations[endIndex]);
+};
+
+const missingWindowPaintDetail = windowMs => state => {
+  if (!state || !Number.isFinite(state.t0) || !Array.isArray(state.observations)) return 'missing snapshot observations';
+  const endIndex = state.observations.findIndex(obs => obs.at - state.t0 >= windowMs);
+  if (endIndex < 0) return `no frame observation reached ${windowMs} ms`;
+  return missingPaintAt(state.observations, endIndex, 'window end') ?? '';
+};
+
+/** Synchronous Boolean predicate for the initial done/closed signal; discrete actions also require painted frame observations. */
+export const doneReached = action => state => {
+  if (!state || !Number.isFinite(state.t0) || !Array.isArray(state.observations)) return false;
+  if (action.kind === 'continuous') return Number.isFinite(state.closed);
+  if (action.download && Number.isFinite(state.closed)) return true;
+  if (!Number.isInteger(state.doneFrame) || !hasPaint(state.observations[state.doneFrame])) return false;
+  if (state.firstFrame != null && !hasPaint(state.observations[state.firstFrame])) return false;
+  return true;
+};
+
+const missingDonePaintDetail = action => state => {
+  if (!state || !Number.isFinite(state.t0) || !Array.isArray(state.observations)) return 'missing snapshot observations';
+  if (action.kind === 'continuous' || action.download) return Number.isFinite(state.closed) ? '' : 'missing closing timestamp';
+  if (!Number.isInteger(state.doneFrame)) return '';
+  return missingPaintAt(state.observations, state.doneFrame, 'done')
+    ?? (state.firstFrame != null ? missingPaintAt(state.observations, state.firstFrame, 'first') : null)
+    ?? '';
+};
+
+/** Synchronous Boolean predicate for the quiet period after `done`; waits for the selected settle frame's paint. */
+export const quietReached = doneFrame => state => {
+  if (!state || !Number.isFinite(state.t0) || !Array.isArray(state.observations) || !state.observations.length) return false;
+  if (!Number.isInteger(state.lastChangeFrame)) return false;
+  const lastChangeObs = state.observations[state.lastChangeFrame];
+  const lastObs = state.observations.at(-1);
+  if (!lastChangeObs || !lastObs || lastObs.at - lastChangeObs.at < QUIET_MS) return false;
+  const settleIndex = Number.isInteger(doneFrame) && doneFrame > state.lastChangeFrame ? doneFrame : state.lastChangeFrame;
+  if (!hasPaint(state.observations[settleIndex])) return false;
+  if (state.firstFrame != null && !hasPaint(state.observations[state.firstFrame])) return false;
+  return true;
+};
+
+const missingSettlePaintDetail = doneFrame => state => {
+  if (!state || !Array.isArray(state.observations)) return 'missing snapshot observations';
+  const settleIndex = Number.isInteger(state.lastChangeFrame)
+    ? (Number.isInteger(doneFrame) && doneFrame > state.lastChangeFrame ? doneFrame : state.lastChangeFrame)
+    : doneFrame;
+  return (Number.isInteger(settleIndex) ? missingPaintAt(state.observations, settleIndex, 'settle') : null)
+    ?? (state.firstFrame != null ? missingPaintAt(state.observations, state.firstFrame, 'first') : null)
+    ?? '';
+};
+
+/**
+ * Computes the single action window from a probe snapshot's explicit frame observations.
+ * Every per-action metric (duration, frames, CPU, network, trace, timers) cuts at this one `{ start, end }`.
+ * Missing paint timestamps fail explicitly instead of falling back to an rAF timestamp or elapsed time.
+ */
+export function resolveWindow(snapshot, action) {
+  if (!snapshot || !Number.isFinite(snapshot.t0)) {
+    throw new Error(`missing input timestamp (t0) for ${action.id}`);
+  }
+  const observations = snapshot.observations;
+  if (!Array.isArray(observations)) {
+    throw new Error(`missing frame observations for ${action.id}`);
+  }
+  const start = snapshot.t0;
+  const requirePaint = (index, role) => {
+    const missing = missingPaintAt(observations, index, role);
+    if (missing) throw new Error(`${missing} for ${action.id}`);
+    return { index, obs: observations[index] };
+  };
+
+  // The frame that carried the input starts before the input: a browser dispatches input, then runs that frame's rAF
+  // callbacks, under the frame's own start time. Work done in the input handler shows as the gap from that frame to the next.
+  let startIndex = observations.findLastIndex(obs => obs.at <= start);
+  if (startIndex < 0) startIndex = 0;
+
+  if (action.kind === 'continuous' || (action.download && snapshot.doneFrame == null && Number.isFinite(snapshot.closed))) {
+    if (!Number.isFinite(snapshot.closed)) {
+      throw new Error(`missing closing timestamp for ${action.id}`);
+    }
+    const end = snapshot.closed;
+    let endIndex = observations.findIndex((obs, index) => index > startIndex && obs.at >= end);
+    if (endIndex < 0) endIndex = observations.length - 1;
+    const frames = observations.slice(startIndex, Math.max(startIndex, endIndex) + 1);
+    const changes = frames.some(obs => typeof obs.changed === 'boolean')
+      ? observations.slice(0, Math.max(0, endIndex) + 1).filter(obs => obs.changed).length
+      : (snapshot.changes ?? 0);
+    return { start, end, startIndex, endIndex, endFrame: null, seenAt: action.kind === 'continuous' ? start : end, firstAt: null, frames, timers: snapshot.timers ?? [], changes };
+  }
+
+  if (action.kind === 'window') {
+    const endIndex = observations.findIndex(obs => obs.at - start >= action.windowMs);
+    if (endIndex < 0) {
+      throw new Error(`window did not reach ${action.windowMs} ms for ${action.id}`);
+    }
+    const { obs: endObs } = requirePaint(endIndex, 'window end');
+    const end = endObs.paint;
+    const frames = observations.slice(startIndex, endIndex + 1);
+    const changes = frames.some(obs => typeof obs.changed === 'boolean')
+      ? observations.slice(0, endIndex + 1).filter(obs => obs.changed).length
+      : (snapshot.changes ?? 0);
+    return { start, end, startIndex, endIndex, endFrame: endObs, seenAt: end, firstAt: null, frames, timers: snapshot.timers ?? [], changes };
+  }
+
+  // Discrete / nav action: settle frame is the later of `doneFrame` and `lastChangeFrame`.
+  const done = requirePaint(snapshot.doneFrame, 'done');
+  const settleIndex = Number.isInteger(snapshot.lastChangeFrame) && snapshot.lastChangeFrame > done.index
+    ? snapshot.lastChangeFrame
+    : done.index;
+  const settle = settleIndex === done.index ? done : requirePaint(settleIndex, 'settle');
+  const first = snapshot.firstFrame != null ? requirePaint(snapshot.firstFrame, 'first') : null;
+  const end = settle.obs.paint;
+  const frames = observations.slice(startIndex, settle.index + 1);
+  const changes = frames.some(obs => typeof obs.changed === 'boolean')
+    ? observations.slice(0, settle.index + 1).filter(obs => obs.changed).length
+    : (snapshot.changes ?? 0);
+  return { start, end, startIndex, endIndex: settle.index, endFrame: settle.obs, seenAt: done.obs.paint, firstAt: first ? first.obs.paint : null, frames, timers: snapshot.timers ?? [], changes };
+}
+
+/** Only an action that failed on a locator with no origin violation gets a second attempt. */
+export const shouldRetry = record => {
+  const originOk = record.origin ? record.origin.ok : !record.foreign;
+  return record.status === 'failed' && originOk && /^locator\./.test(record.reason ?? '');
+};
 
 /** Self-time of the sampled JS in `[from, to]` (page clock, ms), split by what the running code is. */
 function splitScript(profile, session, from, to, reactRegion) {
@@ -285,37 +431,53 @@ function subtract(spans, cuts) {
 }
 
 /**
- * The mock adapter's own waits inside the window: the union of the timers shaped like its defaults, less the part of each
- * during which the main thread was busy anyway (`busy`, from the profiler). A timer that fires while the thread works delays nothing.
+ * The mock adapter's own waits inside `[from, to]`: the union of the timers shaped like its defaults whose `[start, fire]`
+ * (or `[start, to]` while still pending at cutoff) overlaps the window, less the part of each during which the main thread
+ * was busy anyway (`busy`, from the profiler). A timer that fires while the thread works delays nothing.
  */
-function mockWait(timers, from, to, busy) {
+export function mockWait(timers, from, to, busy) {
   const isMock = ms => ms === 80 || ms === 350 || (ms >= 120 && ms < 180);
-  const spans = [], delays = [];
-  for (const timer of timers) {
-    if (!isMock(timer.ms)) continue;
-    delays.push(timer.ms);
-    if (timer.fire !== null) spans.push([Math.max(timer.start, from), Math.min(timer.fire, to)]);
+  const spans = [], delays = [], others = [];
+  for (const timer of timers ?? []) {
+    if (timer.cancelled) continue;
+    const start = timer.start;
+    const end = timer.fire !== null && Number.isFinite(timer.fire) ? timer.fire : to;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const lo = Math.max(start, from);
+    const hi = Math.min(end, to);
+    if (hi <= lo) continue;
+    if (isMock(timer.ms)) {
+      delays.push(timer.ms);
+      spans.push([lo, hi]);
+    } else {
+      others.push(timer.ms);
+    }
   }
   const idleSpans = subtract(spans, busy);
-  const others = timers.filter(timer => !isMock(timer.ms)).map(timer => timer.ms);
   return { ms: round1(union(idleSpans)), timerMs: round1(union(spans)), delays: delays.slice().sort((a, b) => a - b), otherTimers: others };
 }
 
 /**
  * Runs one action once and returns its record. `action.start` is loaded and settled outside the window; the window opens at `arm`,
- * closes when the page-side probe reports `done`, and the record is cut when the screen has been quiet for `QUIET_MS`.
+ * closes when the page-side probe reports `done` and the selected settle frame's paint is observed, and every metric is cut by
+ * that single window value.
  */
 export async function runAction(site, action, { round, repeat, trace }) {
   const { context, page, session, requests } = await site.context({ role: action.role ?? 'admin', fresh: action.fresh === true });
   const requestsFrom = requests.length;
   // Same-origin rule as the E2E specs (#2897): the assembled app makes no request beyond its own server.
-  const unchecked = () => {
-    const foreign = foreignRequests(requests.slice(requestsFrom), site.url);
-    return foreign.length ? `requests to another origin (#2897): ${foreign.slice(0, 3).join(' ')}` : null;
+  const foreignSinceStart = () => foreignRequests(requests.slice(requestsFrom), site.url);
+  const checkOrigin = () => {
+    const foreign = unique(foreignSinceStart());
+    if (foreign.length) throw new OriginViolationError(foreign);
   };
-  const record = { site: site.name, id: action.id, area: action.area, role: action.role ?? 'admin', kind: action.kind ?? 'discrete', round, repeat, loadavg: loadavg().map(round1) };
+  const record = {
+    site: site.name, id: action.id, area: action.area, role: action.role ?? 'admin', kind: action.kind ?? 'discrete',
+    round, repeat, loadavg: loadavg().map(round1), origin: { ok: true, foreign: [] },
+  };
   const failures = `${site.options.out}/failures`;
   let armed = false;
+  let actionReason = null;
   // Page errors and console errors inside this action travel with its record: a failed action says why the page broke.
   const errors = [];
   const onError = error => errors.push(String(error).slice(0, 200));
@@ -323,7 +485,6 @@ export async function runAction(site, action, { round, repeat, trace }) {
   page.on('pageerror', onError);
   page.on('console', onConsole);
   try {
-    let reason;
     let spec;
     if (action.nav) {
       // A document load is the input: the probe arms itself at the start of the new document and measures from navigation start.
@@ -365,53 +526,59 @@ export async function runAction(site, action, { round, repeat, trace }) {
       if (downloaded) await downloaded;
     }
     // A `window` action has no painted observable of its own (a theme flip repaints canvases without touching the DOM):
-    // its window is the `windowMs` after the input, and what it reports is the work inside that time.
+    // its window ends at the painted time of the first frame observation reaching `windowMs`.
     let snapshot = action.kind === 'window'
-      ? await until(page, windowReached(action.windowMs), { label: `${action.id} window`, timeout: action.windowMs + 10_000 })
-      : await until(page, state => state.done !== null, { label: `${action.id} done`, timeout: site.options.timeout });
-    if (action.kind === 'window') snapshot = endOfWindow(snapshot, action.windowMs);
-    // The observable is up; the final state is the last painted change before a quiet spell.
-    let quiet = snapshot;
-    if (action.kind !== 'continuous' && action.kind !== 'window') {
-      quiet = await until(page, state => state.lastChange !== null && state.frames.at(-1) - state.lastChange >= QUIET_MS, { timeout: 30_000, label: `${action.id} quiet` }).catch(() => snapshot);
+      ? await until(page, windowReached(action.windowMs), {
+        label: `${action.id} window`,
+        timeout: Math.min(site.options.timeout ?? Infinity, action.windowMs + 10_000),
+        detail: missingWindowPaintDetail(action.windowMs),
+      })
+      : await until(page, doneReached(action), {
+        label: `${action.id} done`,
+        timeout: site.options.timeout,
+        detail: missingDonePaintDetail(action),
+      });
+    // The observable is up; wait for a quiet spell and the painted time of the selected settle frame.
+    let finalSnapshot = snapshot;
+    if (action.kind !== 'continuous' && action.kind !== 'window' && !(action.download && snapshot.doneFrame == null)) {
+      finalSnapshot = await until(page, quietReached(snapshot.doneFrame), {
+        timeout: Math.min(site.options.timeout ?? Infinity, 30_000),
+        label: `${action.id} quiet`,
+        detail: missingSettlePaintDetail(snapshot.doneFrame),
+      }).catch(error => {
+        if (/missing paint timestamp|missing settle frame/.test(error.message)) throw error;
+        return snapshot;
+      });
     }
-    reason = unchecked();
-    if (reason) throw new Error(reason);
+    const win = resolveWindow(finalSnapshot, action);
+    checkOrigin();
     const profile = await session.stopProfile();
     // The page is idle here: the clock offset between CDP and the page is read when nothing delays either side.
     await session.calibrate();
-    // The probe marks the frame that shows a change; the user sees it once that frame is painted.
-    const paintedAt = frame => { if (frame === null) return null; const index = quiet.frames.indexOf(frame); return index < 0 ? frame : quiet.paints[index] ?? frame; };
-    // The final state cannot predate the observable: it is the last painted change, but not before the observable was seen.
-    const end = action.kind === 'continuous' ? snapshot.closed : Math.max(paintedAt(quiet.lastChange) ?? 0, paintedAt(snapshot.done) ?? 0);
-    // The frame that carried the input starts before the input: a browser dispatches input, then runs that frame's rAF
-    // callbacks, under the frame's own start time. Work done in the input handler shows as the gap from that frame to the next.
-    const { t0 } = snapshot;
-    let firstFrame = snapshot.frames.findLastIndex(frame => frame <= t0);
-    if (firstFrame < 0) firstFrame = 0;
-    let lastFrame = snapshot.frames.findIndex((frame, index) => index > firstFrame && frame >= end);
-    if (lastFrame < 0) lastFrame = snapshot.frames.length - 1;
-    const frames = snapshot.frames.slice(firstFrame, lastFrame + 1);
-    const gaps = gapStats(frames, await page.evaluate(() => window.__perfProbe.idleGap ?? 16.7));
-    const span = await network(page, snapshot.t0, end);
-    const script = splitScript(profile, session, snapshot.t0, end, site.reactRegion);
-    const wait = mockWait(snapshot.timers, snapshot.t0, end, script.busy);
+    const gaps = gapStats(win.frames.map(obs => obs.at), await page.evaluate(() => window.__perfProbe.idleGap ?? 16.7));
+    const span = await network(page, win.start, win.end);
+    const script = splitScript(profile, session, win.start, win.end, site.reactRegion);
+    const wait = mockWait(win.timers, win.start, win.end, script.busy);
     Object.assign(record, { status: 'ok',
-      t0: round1(t0), input: snapshot.inputType, first: snapshot.first === null || action.kind === 'window' ? null : round1(paintedAt(snapshot.first) - t0), seen: snapshot.done === null ? null : round1(paintedAt(snapshot.done) - t0),
-      done: round1(end - snapshot.t0), changes: snapshot.changes, longest: round1(gaps.longest), frameMedian: round1(gaps.median), frameP95: round1(gaps.p95), frames: gaps.n,
+      t0: round1(win.start), input: finalSnapshot.inputType,
+      first: win.firstAt === null ? null : round1(win.firstAt - win.start),
+      seen: win.seenAt === null ? null : round1(win.seenAt - win.start),
+      done: round1(win.end - win.start), changes: win.changes, longest: round1(gaps.longest), frameMedian: round1(gaps.median), frameP95: round1(gaps.p95), frames: gaps.n,
       cpu: script.cpuMs, react: script.react, chartEngine: script.chartEngine, otherScript: script.other,
-      mockWait: wait.ms, mockTimerMs: wait.timerMs, mockTimers: wait.delays, otherTimers: wait.otherTimers, doneNet: round1(end - snapshot.t0 - wait.ms),
+      mockWait: wait.ms, mockTimerMs: wait.timerMs, mockTimers: wait.delays, otherTimers: wait.otherTimers, doneNet: round1(win.end - win.start - wait.ms),
       kb: round1(span.bytes / 1024), requests: span.requests, download: span.activeMs, top: script.top, clockErrorMs: round1(session.offsetError) });
     if (site.options.trace) {
       const events = await session.stopTrace();
-      Object.assign(record, splitTrace(events, session, snapshot.t0, end));
+      Object.assign(record, splitTrace(events, session, win.start, win.end));
     }
     // The reads after the window (profiler stop, clock calibration, resource timings, the trace) are the page running too.
-    reason = unchecked();
-    if (reason) throw new Error(reason);
+    checkOrigin();
   } catch (error) {
     record.status = 'failed';
-    record.reason = String(error?.message ?? error).split('\n')[0].slice(0, 400);
+    if (!(error instanceof OriginViolationError)) {
+      actionReason = String(error?.message ?? error).split('\n')[0].slice(0, 400);
+      record.reason = actionReason;
+    }
     record.pageErrors = errors.slice(0, 5);
     record.pageText = await page.evaluate(() => document.body?.innerText.slice(0, 200)).catch(() => null);
     if (site.options.trace) await session.stopTrace().catch(() => {});
@@ -422,12 +589,12 @@ export async function runAction(site, action, { round, repeat, trace }) {
     if (armed) await session.stopProfile().catch(() => {});
   } finally {
     if (action.fresh) {
-      // The context goes away with the action: what it requested after the last check is judged with the action.
+      // The context goes away with the action: await close before finalizing the attempt's origin verdict.
       await context.close().catch(() => {});
-      const left = unchecked();
-      if (left) Object.assign(record, { foreign: true, status: 'failed', pageErrors: errors.slice(0, 5) },
-        record.status === 'ok' ? { reason: left } : { reason: `${left} (${record.reason})` });
     }
+    const left = foreignSinceStart();
+    if (left.length && record.pageErrors === undefined) record.pageErrors = errors.slice(0, 5);
+    finalizeOrigin(record, actionReason, left);
     page.off('pageerror', onError);
     page.off('console', onConsole);
   }
