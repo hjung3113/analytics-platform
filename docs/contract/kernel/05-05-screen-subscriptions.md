@@ -38,13 +38,13 @@
 | 상태 종류 | 단일 소유자 | 단일 검사 |
 | --- | --- | --- |
 | 주소 쓰기 함수·라이브 드래프트·내부 `commit` 호출자 | 세션 세대(안쪽: 화면 인스턴스) | `commit`/`go`의 `isCurrentGeneration()`, 칸의 `readAddress()` 인스턴스 비교 |
-| 쓰기 부수 효과(복귀 숨김 필터) | 주소 소유자 | 쓰기 수락 후 `onWritten` |
+| 쓰기 부수 효과(복귀 숨김 필터) | 주소 소유자 | 쓰기 수락 후 `onWritten`(보류된 이동 재생 시에도 출발 세대의 `authority` 재검사) |
 | 제어된 칸 스테이징 버퍼·미리보기 주소 | 수락된 주소 항목(`AddressEntry`) | `generation`·`registry`·`instanceId`·`url` 변경 시 교체, `committedEntry.current === entry` |
 | 방문 이벤트(`retryScope`, 거절된 나누기 기준 안내) | 방문 | `post`에서 `visit.isCurrent()`(리듀서 머리말은 하한 방어) |
 | 저장된 거절 안내 | 해당 방문 + URL | 렌더링 시점 식별자·값 비교 |
 | 키 기반 읽기(예외 2) | 구조 키 | 기존 키 비교 유지 |
 | 출발 적용 주소 일치 여부 | 방문의 주소 소유자 | `visit.isCurrentAt(appliedUrl)` |
-| 표시 중인 승인 검토·`approved` 토글·지연 포커스 | 셸 검토 슬롯 | `slot.current?.review === review`(슬롯 교체·숨김·해제 시 포커스 프레임 취소) |
+| 표시 중인 승인 검토·`approved` 토글·지연 포커스 | 셸 검토 슬롯(셸 인스턴스 소유) | 설치된 `slot.id` 일치·가시성(`owner.visible`)·소유 셸의 `main` 참조(슬롯 교체·숨김·해제 시 포커스 프레임 취소 및 해제 시 슬롯 은퇴) |
 | 승인 수락·닫기 후 포커스 | 검토 출발점 | 이벤트 시점 `origin.visit.isCurrentAt(origin.entry)` |
 | 승인 검토 열기 전 대기 읽기 | 컨트롤의 시도 | `alive && attempt === latest && origin.visit.isCurrent()` |
 | 검토가 열린 뒤의 결과(완료 토스트·동작 전제) | 셸 검토 슬롯 | `handle.isOpen()` |
@@ -55,7 +55,7 @@
 - 주 화면: 주 화면의 여섯 쓰기 함수, `retryScope`·거절된 나누기 기준 안내(`post` 단일 수락으로 숨김·리비전 통지 시 버림), 복귀 숨김 필터(`onWritten`), 승인 검토 열기·유지·닫기·완료 토스트·지연 포커스(`AppShell` 검토 슬롯 + `visit.isCurrentAt` + `handle.isOpen()`).
 - 보드의 칸: 칸의 다섯 쓰기 함수(칸 인스턴스 수명), 수락된 주소 항목(`AddressEntry`: 세대 교체 시 미수락 제안 폐기), 칸의 `retryScope`, 칸의 거절된 기준 안내. 중첩된 칸에서 반복 키를 읽을 때는 가장 가까운 화면 소유자와 일치할 때만 키별 값을 쓴다.
 - 미리보기: `SavedViewPreview`는 보드의 칸 안에 있어도 자기 자신의 화면과 방문·`AddressEntry`를 가진다.
-- 빌려 준 패널: 읽기는 바인딩 수명을 따르고, 출력 쓰기는 받는 화면의 쓰기 예외를 따른다. `visit.isCurrentAt`은 자신의 가상 주소를 비교한다. 머리글 동작은 받는 화면의 방문에 속한다.
+- 빌려 준 패널: 읽기는 바인딩 수명을 따르고, 출력 쓰기는 받는 화면의 쓰기 예외를 따른다. `visit`은 바인딩 소유자(`LentVisitOwner`)가 발급하며 고정 바인딩에서는 받는 화면 스냅샷이 바뀌어도 참조가 유지된다. `visit.isCurrent()`는 바인딩 중단·자신의 마운트/가시성(`<Activity>` 숨김 포함)·세션·리비전을 따르고, `visit.isCurrentAt`은 소유자의 현재 게시 가상 주소를 비교한다. 머리글 동작은 받는 화면의 방문에 속한다.
 
 `@ap/kernel/host`를 사용하는 셸과 공용 구성 요소는 `useHostPlatformSelector`로 호스트의 값도 선택할 수 있다. 선택 결과가 객체면 둘째 인자에 `'shallow'`를 넘겨 필드별로 비교할 수 있다. 플랫폼 밖에서도 그릴 수 있는 공용 구성 요소는 `useHostPlatformSelectorOptional`을 사용하며, 해당 화면이 없으면 `null`을 받는다.
 
