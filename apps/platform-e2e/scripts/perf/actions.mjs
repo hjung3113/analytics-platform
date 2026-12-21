@@ -8,19 +8,6 @@
 // - `done` is an observable (`probe.mjs`) or `'settle'` (last painted change before 300 ms of quiet); `null` for a continuous gesture.
 // - `fresh: true` runs in a new browser context (empty cache; 40 ms / 10 Mbit/s network).
 
-import { StopTimeout, raceWithDeadline } from './record.mjs';
-
-const ACTION_EVAL_TIMEOUT_MS = 10_000;
-const evalAction = (page, fn, action, phase = 'action-eval') => {
-  const timeoutMs = action?.timeout ?? ACTION_EVAL_TIMEOUT_MS;
-  const remaining = typeof action?.deadline === 'number' ? action.deadline - Date.now() : timeoutMs;
-  return raceWithDeadline(
-    Promise.resolve().then(() => page.evaluate(fn)),
-    remaining,
-    () => new StopTimeout({ phase, timeoutMs, lastStatus: null }),
-  );
-};
-
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 const mars = (path, more = '') => `/mars/${path}?v=1&scopeId=MEM&${PERIOD}${more}`;
 export const EQUIPMENT = mars('equipment-master', '&roomNames=PHOTO');
@@ -43,7 +30,7 @@ const paletteBox = page => page.getByRole('dialog').getByRole('combobox', { name
 const userMenu = async page => { await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click(); await page.getByRole('menu').waitFor(); };
 const click = locator => async page => { await locator(page).click(); };
 /** Drags through `parts` of a box with small pauses, then ends the gesture window. */
-async function drag(page, box, parts, { wheel = 0, action } = {}) {
+async function drag(page, box, parts, { wheel = 0 } = {}) {
   const x = part => box.x + part * box.width, y = box.y + box.height / 2;
   await page.mouse.move(x(parts[0]), y);
   if (wheel) { await page.mouse.wheel(0, wheel); await page.mouse.wheel(0, wheel); await page.mouse.wheel(0, wheel); }
@@ -52,13 +39,13 @@ async function drag(page, box, parts, { wheel = 0, action } = {}) {
     for (const part of parts.slice(1)) { await page.mouse.move(x(part), y, { steps: 3 }); await page.waitForTimeout(24); }
     await page.mouse.up();
   }
-  await evalAction(page, () => window.__perfProbe.endContinuous(), action, 'action-end-continuous');
+  await page.evaluate(() => window.__perfProbe.endContinuous());
 }
-async function hoverSweep(page, locator, steps = 14, action) {
+async function hoverSweep(page, locator, steps = 14) {
   const box = await locator(page).boundingBox();
   await page.mouse.move(box.x + box.width * .05, box.y + box.height / 2);
   for (let i = 1; i <= steps; i++) { await page.mouse.move(box.x + box.width * (.05 + .9 * i / steps), box.y + box.height * (.35 + .3 * (i % 2))); await page.waitForTimeout(40); }
-  await evalAction(page, () => window.__perfProbe.endContinuous(), action, 'action-end-continuous');
+  await page.evaluate(() => window.__perfProbe.endContinuous());
 }
 
 /** Every registered route: `[id, address, heading, palette label | null]`. The label is the command-palette entry (null: hidden from navigation). */
@@ -202,9 +189,9 @@ add({ id: 'shell.language.toKorean', area: 'shell', start: EQUIPMENT, setup: asy
 // The mock assembly has no theme control (its user menu holds language and motion only), so the input is the root attribute
 // flip a theme switch makes. Density: the assembly has no density control at all (listed in `leftOut`).
 add({ id: 'shell.theme.toDark', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, note: 'scripted attribute flip (the mock assembly has no theme control); fixed 800 ms window: a theme flip repaints without changing the DOM',
-  input: async (page, action) => { await evalAction(page, () => { window.__perfProbe.markInput('script'); document.documentElement.dataset.theme = 'dark'; }, action, 'action-input'); } });
-add({ id: 'shell.theme.toLight', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, setup: async (page, action) => { await evalAction(page, () => { document.documentElement.dataset.theme = 'dark'; }, action, 'action-setup'); }, note: 'see shell.theme.toDark',
-  input: async (page, action) => { await evalAction(page, () => { window.__perfProbe.markInput('script'); document.documentElement.removeAttribute('data-theme'); }, action, 'action-input'); } });
+  input: async page => { await page.evaluate(() => { window.__perfProbe.markInput('script'); document.documentElement.dataset.theme = 'dark'; }); } });
+add({ id: 'shell.theme.toLight', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, setup: async page => { await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); }, note: 'see shell.theme.toDark',
+  input: async page => { await page.evaluate(() => { window.__perfProbe.markInput('script'); document.documentElement.removeAttribute('data-theme'); }); } });
 
 // Context bar on 설비 마스터 (the kernel's global conditions: Scope, period, target, and the page condition of 사이클타임 상세).
 const barButton = name => page => page.getByRole('button', { name }).first();
@@ -253,11 +240,11 @@ add({ id: 'analysis.drill.down2', area: 'analysis', start: OVERVIEW, setup: asyn
 add({ id: 'analysis.drill.back', area: 'analysis', start: `${OVERVIEW}&drillRoom=PHOTO&drillStgroup=STG-PHOTO-A&drillEquipment=PHOTO0103`,
   input: async page => { await page.keyboard.press('Escape'); }, done: { gone: { css: '[data-detail-region], [data-detail-panel-close]' } } });
 const rangeBox = async page => { await panel(page, 'default-trend').locator('[data-chart-direct-range]').waitFor(); return panel(page, 'default-trend').locator('[data-chart-direct-range]').boundingBox(); };
-add({ id: 'analysis.range.drag', area: 'analysis', kind: 'continuous', start: HW, input: async (page, action) => drag(page, await rangeBox(page), [.19, .29, .40, .66, .81, .55], { action }) });
-add({ id: 'analysis.chart.zoomWheel', area: 'analysis', kind: 'continuous', start: HW, input: async (page, action) => drag(page, await trendCanvas(page).boundingBox(), [.5], { wheel: -240, action }) });
-add({ id: 'analysis.chart.hover', area: 'analysis', kind: 'continuous', start: HW, input: (page, action) => hoverSweep(page, trendCanvas, 14, action) });
+add({ id: 'analysis.range.drag', area: 'analysis', kind: 'continuous', start: HW, input: async page => drag(page, await rangeBox(page), [.19, .29, .40, .66, .81, .55]) });
+add({ id: 'analysis.chart.zoomWheel', area: 'analysis', kind: 'continuous', start: HW, input: async page => drag(page, await trendCanvas(page).boundingBox(), [.5], { wheel: -240 }) });
+add({ id: 'analysis.chart.hover', area: 'analysis', kind: 'continuous', start: HW, input: page => hoverSweep(page, trendCanvas, 14) });
 add({ id: 'analysis.chart.hoverOverview', area: 'analysis', kind: 'continuous', start: OVERVIEW, setup: async page => { await page.getByRole('button', { name: 'Job 처리량 추세 더보기' }).first().waitFor(); },
-  input: (page, action) => hoverSweep(page, p => p.locator('main canvas').first(), 14, action) });
+  input: page => hoverSweep(page, p => p.locator('main canvas').first(), 14) });
 const trendButton = (name, nth = 0) => page => panel(page, 'default-trend').getByRole('button', { name, exact: true }).nth(nth);
 add({ id: 'analysis.chart.zoomButton', area: 'analysis', start: HW, input: click(trendButton('확대')), done: { scope: '[data-dock-panel="default-trend"]', role: 'button', name: '축소', exact: true } });
 add({ id: 'analysis.chart.zoomOut', area: 'analysis', start: HW, setup: click(trendButton('확대')), input: click(trendButton('축소')), done: { gone: { scope: '[data-dock-panel="default-trend"]', role: 'button', name: '축소', exact: true } } });
@@ -272,7 +259,7 @@ const panelMenu = async page => { await page.getByRole('button', { name: '원본
 add({ id: 'panel.hide', area: 'analysis', start: HW, setup: panelMenu, input: click(page => page.getByRole('menuitem', { name: '숨기기', exact: true })), done: { gone: { role: 'menuitem', name: '숨기기', exact: true } }, anywhere: true });
 add({ id: 'panel.move', area: 'analysis', start: HW, setup: panelMenu, input: click(page => page.getByRole('menuitem', { name: '계층 묶음으로 옮기기', exact: true })), done: { gone: { role: 'menu' } }, anywhere: true });
 add({ id: 'panel.maximize', area: 'analysis', start: HW, input: click(page => page.getByRole('button', { name: '원본 표 최대화', exact: true })), done: 'settle', anywhere: true });
-add({ id: 'panel.resize', area: 'analysis', kind: 'continuous', start: HW, input: async (page, action) => { const box = await page.locator('[data-dock-separator]').first().boundingBox(); await drag(page, { ...box, height: Math.max(box.height, 30), y: box.y - 8 }, [.5, .4, .3, .45, .5], { action }); } });
+add({ id: 'panel.resize', area: 'analysis', kind: 'continuous', start: HW, input: async page => { const box = await page.locator('[data-dock-separator]').first().boundingBox(); await drag(page, { ...box, height: Math.max(box.height, 30), y: box.y - 8 }, [.5, .4, .3, .45, .5]); } });
 const viewStore = async page => {
   // The query editor of 사이클타임 상세: its «저장» opens the save dialog, its «저장된 뷰» button the list.
   await page.getByRole('button', { name: '조건 묶음 설비 기준', exact: true }).click();
@@ -320,7 +307,7 @@ add({ id: 'table.filterClear', area: 'tables', start: `${EQUIPMENT}&filter=statu
 add({ id: 'table.search', area: 'tables', start: EQUIPMENT, input: async page => { const box = main(page).getByRole('searchbox', { name: '설비 ID 검색' }); await box.fill('PHOTO0103'); await box.press('Enter'); }, done: { gone: { css: 'main [role="row"]', text: 'PHOTO0105' } } });
 add({ id: 'table.page.next', area: 'tables', start: AUDIT, input: click(page => main(page).getByRole('button', { name: '다음', exact: true })), done: { text: '2/18 페이지' } });
 add({ id: 'table.page.previous', area: 'tables', start: `${AUDIT}&page=3`, input: click(page => main(page).getByRole('button', { name: '이전', exact: true })), done: { text: '2/18 페이지' } });
-add({ id: 'table.scroll', area: 'tables', kind: 'continuous', start: EQUIPMENT, input: async (page, action) => { const box = await main(page).locator('[role="row"]').nth(3).boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 500); await page.mouse.wheel(0, 500); await page.mouse.wheel(0, 500); await page.waitForTimeout(400); await evalAction(page, () => window.__perfProbe.endContinuous(), action, 'action-end-continuous'); } });
+add({ id: 'table.scroll', area: 'tables', kind: 'continuous', start: EQUIPMENT, input: async page => { const box = await main(page).locator('[role="row"]').nth(3).boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 500); await page.mouse.wheel(0, 500); await page.mouse.wheel(0, 500); await page.waitForTimeout(400); await page.evaluate(() => window.__perfProbe.endContinuous()); } });
 add({ id: 'table.column.pin', area: 'tables', start: EQUIPMENT, setup: click(page => main(page).getByRole('button', { name: '컬럼', exact: true })), input: click(page => page.getByRole('dialog').getByRole('button', { name: '설비 ID 왼쪽 고정', exact: true })), done: 'settle' });
 add({ id: 'table.column.menu', area: 'tables', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: '컬럼', exact: true })), done: { role: 'dialog' } });
 add({ id: 'table.row.select', area: 'tables', start: EQUIPMENT, input: click(page => page.locator('[aria-label="현재 페이지 전체 선택"]')), done: 'settle' });
@@ -357,17 +344,17 @@ add({ id: 'manage.form.close', area: 'management', start: CATALOG, setup: formOp
 const shape = (page, nth = 0) => page.locator('[data-component-id]').nth(nth);
 add({ id: 'topview.select', area: 'heavy', start: TOPVIEW, input: click(page => shape(page, 2)), done: { css: '[data-component-id][aria-pressed="true"]' } });
 add({ id: 'topview.selectOther', area: 'heavy', start: TOPVIEW, setup: click(page => shape(page, 2)), input: click(page => shape(page, 5)), done: 'settle' });
-add({ id: 'topview.pan', area: 'heavy', kind: 'continuous', start: TOPVIEW, setup: async page => { await shape(page, 2).waitFor(); }, input: async (page, action) => drag(page, await shape(page, 2).boundingBox(), [.5, .55, .6, .65, .7], { action }) });
-add({ id: 'topview.zoom', area: 'heavy', kind: 'continuous', start: TOPVIEW, input: async (page, action) => drag(page, await shape(page, 2).boundingBox(), [.5], { wheel: -300, action }) });
+add({ id: 'topview.pan', area: 'heavy', kind: 'continuous', start: TOPVIEW, setup: async page => { await shape(page, 2).waitFor(); }, input: async page => drag(page, await shape(page, 2).boundingBox(), [.5, .55, .6, .65, .7]) });
+add({ id: 'topview.zoom', area: 'heavy', kind: 'continuous', start: TOPVIEW, input: async page => drag(page, await shape(page, 2).boundingBox(), [.5], { wheel: -300 }) });
 add({ id: 'topview.zoomIn', area: 'heavy', start: TOPVIEW, input: click(page => main(page).getByRole('button', { name: '확대', exact: true })), done: 'settle' });
 add({ id: 'topview.fit', area: 'heavy', start: TOPVIEW, setup: click(page => main(page).getByRole('button', { name: '확대', exact: true })), input: click(page => main(page).getByRole('button', { name: '맞춤', exact: true })), done: 'settle' });
 add({ id: 'studio.select', area: 'heavy', start: STUDIO, input: click(page => shape(page, 1)), done: { css: '[data-component-id][aria-pressed="true"], [data-component-id][aria-selected="true"]' } });
 add({ id: 'studio.rotate', area: 'heavy', start: STUDIO, setup: click(page => shape(page, 1)), input: click(page => main(page).getByRole('button', { name: /회전 · \[/ })), done: 'settle' });
-add({ id: 'studio.move', area: 'heavy', kind: 'continuous', start: STUDIO, setup: click(page => shape(page, 1)), input: async (page, action) => drag(page, await shape(page, 1).boundingBox(), [.5, .55, .6, .65, .7], { action }) });
+add({ id: 'studio.move', area: 'heavy', kind: 'continuous', start: STUDIO, setup: click(page => shape(page, 1)), input: async page => drag(page, await shape(page, 1).boundingBox(), [.5, .55, .6, .65, .7]) });
 const studioRotate = async page => { await shape(page, 1).click(); await main(page).getByRole('button', { name: /회전 · \[/ }).click(); };
 add({ id: 'studio.undo', area: 'heavy', start: STUDIO, setup: studioRotate, input: click(page => main(page).getByRole('button', { name: /^실행 취소/ })), done: 'settle' });
 add({ id: 'studio.tab', area: 'heavy', start: STUDIO, input: click(page => main(page).getByRole('tab', { name: /연결/ })), done: 'settle' });
-add({ id: 'studio.zoom', area: 'heavy', kind: 'continuous', start: STUDIO, input: async (page, action) => drag(page, await shape(page, 1).boundingBox(), [.5], { wheel: -300, action }) });
+add({ id: 'studio.zoom', area: 'heavy', kind: 'continuous', start: STUDIO, input: async page => drag(page, await shape(page, 1).boundingBox(), [.5], { wheel: -300 }) });
 add({ id: 'studio.save', area: 'heavy', start: STUDIO, setup: studioRotate, input: click(page => main(page).getByRole('button', { name: '초안 저장', exact: true })), done: 'settle', anywhere: true });
 const explorerRows = page => main(page).getByRole('row');
 const investigation = '/log-dev/log-explorer-view/14730000-0000-4000-8000-000000000001?v=1';
@@ -377,7 +364,7 @@ add({ ...explorer, id: 'explorer.open', input: click(page => main(page).getByRol
 add({ ...explorer, id: 'explorer.search', input: async page => main(page).getByRole('searchbox').first().type('Pump', { delay: 15 }), done: 'settle' });
 add({ ...explorer, id: 'explorer.query', setup: async page => { await explorerOpen(page); await main(page).getByRole('button', { name: /^조회 조건/ }).click(); await page.getByRole('dialog', { name: '조회 조건', exact: true }).getByLabel('Module', { exact: true }).fill('module-a'); },
   input: click(page => page.getByRole('dialog', { name: '조회 조건', exact: true }).getByRole('button', { name: '적용', exact: true })), done: { gone: dialog('조회 조건') } });
-add({ ...explorer, id: 'explorer.scroll', kind: 'continuous',   input: async (page, action) => { const box = await main(page).boundingBox(); await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, 500)); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.waitForTimeout(500); await evalAction(page, () => window.__perfProbe.endContinuous(), action, 'action-end-continuous'); } });
+add({ ...explorer, id: 'explorer.scroll', kind: 'continuous',   input: async page => { const box = await main(page).boundingBox(); await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, 500)); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.waitForTimeout(500); await page.evaluate(() => window.__perfProbe.endContinuous()); } });
 add({ ...explorer, id: 'explorer.nextRange', input: click(page => main(page).getByRole('button', { name: '다음 범위', exact: true })), done: 'settle' });
 
 // 7. Browser history between two screens already visited (사이클타임 상세 ← 설비 마스터, opened through the palette).

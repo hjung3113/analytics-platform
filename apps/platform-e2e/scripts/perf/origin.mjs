@@ -1,7 +1,8 @@
-// Single origin-guard ledger per benchmark invocation (#2897, #4443).
-// Every context request listener appends `{ site, context, url, foreign, claimant }`.
+// Single origin-guard ledger per benchmark invocation (#2897, #4443, design §7).
+// Worker replies deliver `{ site, contextId, url, baseURL, attempt }` entries.
 // Each entry has at most one claimant; unclaimed foreign entries are `residual`.
-// The invocation verdict is computed from the ledger alone after `browser.close()`.
+// A segment ending without a `close` reply records a `gap`.
+// The invocation verdict is computed from the ledger alone after kill procedure K is verified.
 import { foreignRequests } from '../../tests/origin-guard.ts';
 
 const unique = urls => [...new Set(urls)];
@@ -11,17 +12,23 @@ export const formatOriginReason = foreign => `requests to another origin (#2897)
 export class OriginLedger {
   constructor() {
     this.entries = [];
+    this.gaps = [];
   }
 
-  /** Appends one observed request. Call before any page is created in `context`. */
-  record(site, context, url, baseURL) {
+  /** Appends one observed request. */
+  record(site, context, url, baseURL, attempt = null) {
     let foreign = false;
     try {
       foreign = foreignRequests([url], baseURL).length > 0;
     } catch {
       foreign = true;
     }
-    this.entries.push({ id: this.entries.length, site, context, url, foreign, claimant: null });
+    this.entries.push({ id: this.entries.length, site, context, url, foreign, attempt, claimant: null });
+  }
+
+  /** Records a ledger gap when a worker segment ends without a `close` reply (L6). */
+  addGap(gap) {
+    this.gaps.push({ ...gap });
   }
 
   /** Returns a cursor before an attempt begins (for claiming only entries observed from this point on). */
@@ -31,7 +38,6 @@ export class OriginLedger {
 
   /**
    * Claims unclaimed entries for `(site, context)` starting at `fromIndex` under `claimant`.
-   * For fresh contexts, call after `context.close()` so teardown requests belong to the attempt.
    */
   claim(site, context, fromIndex, claimant) {
     const foreign = [];
@@ -45,7 +51,22 @@ export class OriginLedger {
     return { ok: deduped.length === 0, foreign: deduped };
   }
 
-  /** Computes the single invocation verdict object from the ledger alone. */
+  /**
+   * Claims unclaimed entries tagged with `attemptId` for `(site, contextId)` (L5).
+   * Entries observed between attempts carry `attempt: null` and remain unclaimed (residual).
+   */
+  claimAttempt(site, contextId, attemptId) {
+    const foreign = [];
+    for (const entry of this.entries) {
+      if (entry.site !== site || entry.context !== contextId || entry.attempt !== attemptId || entry.claimant !== null) continue;
+      entry.claimant = attemptId;
+      if (entry.foreign) foreign.push(entry.url);
+    }
+    const deduped = unique(foreign);
+    return { ok: deduped.length === 0, foreign: deduped };
+  }
+
+  /** Computes the single invocation verdict object from the ledger alone (L6). */
   verdict() {
     const foreignEntries = this.entries.filter(e => e.foreign);
     const residualEntries = foreignEntries.filter(e => e.claimant === null);
@@ -56,10 +77,11 @@ export class OriginLedger {
     }
     for (const site of Object.keys(bySite)) bySite[site] = unique(bySite[site]);
     return {
-      ok: foreignEntries.length === 0,
+      ok: foreignEntries.length === 0 && this.gaps.length === 0,
       foreign: unique(foreignEntries.map(e => e.url)),
       residual: unique(residualEntries.map(e => e.url)),
       bySite,
+      gaps: this.gaps.map(gap => ({ ...gap })),
     };
   }
 }
