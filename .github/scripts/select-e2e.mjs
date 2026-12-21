@@ -92,11 +92,16 @@ const PERF_INPUTS = [
   /^apps\/platform-e2e\/scripts\/perf\/(?!.*\.md$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:select-e2e\.mjs|e2e-verdict\.sh))$/,
 ];
-const perfInput = (file) => !file.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(file));
+// Git can quote a path in `diff --name-only` output. The watched prefixes use ASCII, so dropping the outer quotes is enough.
+const unquote = (file) => file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
+
+const perfInput = (file) => {
+  const path = unquote(file);
+  return !path.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(path));
+};
 
 const storybookInput = (file) => {
-  // Git can quote the path. The watched prefixes use ASCII.
-  const path = file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
+  const path = unquote(file);
   return !path.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(path));
 };
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
@@ -540,6 +545,8 @@ function selfTest() {
       ['apps/platform-e2e/scripts/perf/record.mjs', true],
       ['apps/platform-e2e/scripts/perf/launch-browser.sh', true],
       ['apps/platform-e2e/scripts/perf/BENCHMARK.md', false],
+      ['"apps/platform-e2e/scripts/perf/record.mjs"', true],
+      ['"apps/platform-e2e/scripts/perf/BENCHMARK.md"', false],
       ['apps/platform-e2e/scripts/other.mjs', false],
       ['.github/scripts/e2e-verdict.sh', true],
       ['.github/scripts/last-green-main-sha.mjs', false],
