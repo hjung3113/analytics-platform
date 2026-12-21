@@ -196,9 +196,10 @@ function validateCell(raw: unknown, key: string): Cell {
     throw new Error(`Cell ${key} guard/fault length mismatch`);
   }
   for (let i = 0; i < guards.length; i++) {
-    const allowed = GUARD_FAULTS[guards[i]!];
-    if (!allowed.includes(faults[i]!)) {
-      throw new Error(`Cell ${key} fault ${faults[i]} does not match guard ${guards[i]}`);
+    const g = guards[i];
+    const f = faults[i];
+    if (!g || !f || !GUARD_FAULTS[g].includes(f)) {
+      throw new Error(`Cell ${key} fault ${String(f)} does not match guard ${String(g)}`);
     }
   }
   return { expect: raw.expect as CellExpect, guard, fault, observable: raw.observable as Observable };
