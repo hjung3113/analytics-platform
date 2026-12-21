@@ -191,7 +191,10 @@ export type PanelWorkspaceProps = {
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   presets: readonly PanelWorkspacePreset[];
   initialPreset: string;
-  /** Reapply the declared default in place when this revision changes and the arrangement has not been edited by the user (preserving the chosen height mode). */
+  /**
+   * Reapply the declared default when this revision changes and the stored intent still follows the default (`arranged: false`),
+   * preserving the chosen height mode. Picking a preset or editing layout marks `arranged: true`; `reset` returns to following.
+   */
   defaultLayoutRevision?: string;
   /** Preset shown below `compactBelow` (in memory only). Choose either this or `compactLayout`. */
   compactPreset?: string;
@@ -207,8 +210,9 @@ export type PanelWorkspaceProps = {
   initialMode?: 'fit' | 'stack';
   /**
    * Preset id the menu arranges its panels in while stacked. A workspace nobody has touched that starts in stack starts on it (else on `initialPreset`).
-   * Switching `화면 맞춤` → `아래로 쌓기` applies it only while the layout is still `initialPreset`'s arrangement, and switching back applies
-   * `initialPreset` only while it is still `stackPreset`'s: a layout the user changed is kept. An unknown id is ignored. Nothing stored is rewritten on load.
+   * Switching between `화면 맞춤` and `아래로 쌓기` reapplies the mode's default preset while the stored intent is `arranged: false`
+   * (following the default); any preset pick or layout edit sets `arranged: true` so the user's arrangement is kept, and `기본 배치`
+   * returns to following. An unknown id is ignored. Nothing stored is rewritten on load.
    */
   stackPreset?: string;
   /**
