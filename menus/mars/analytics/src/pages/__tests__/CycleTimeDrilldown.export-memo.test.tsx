@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Timer } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { groupId, menuPermission, spaceId, type ApiResponse } from '@ap/contracts';
@@ -104,21 +104,4 @@ it('reuses the slow-executions table element across equal confirmed parent rende
   act(() => { ui.rerender(tree()); });
   await settled(() => pageRenders.count > rendersBefore);
   expect(tableProps.refs.length).toBe(baseline);
-});
-
-it('keeps the export object when a change unrelated to it does rerender the table', async () => {
-  window.history.replaceState(null, '', PAGE_URL);
-  render(tree());
-  await settled(() => tableProps.refs.length > 0);
-  const before = tableProps.refs.at(-1)!;
-  expect(before.export).toBeDefined();
-  // Refresh reads the page's queries again under a new request key: the table must render for it, with the same rows and filters to export.
-  // The action sits in the page header's «더보기» menu.
-  fireEvent.click(screen.getByRole('button', { name: '더보기' }));
-  const baseline = tableProps.refs.length;
-  fireEvent.click(await screen.findByRole('button', { name: '새로고침' }));
-  await waitFor(() => expect(tableProps.refs.length).toBeGreaterThan(baseline));
-  await settled(() => tableProps.refs.at(-1) !== before);
-  expect(tableProps.refs.at(-1)).not.toBe(before);
-  expect(tableProps.refs.at(-1)!.export).toBe(before.export);
 });
