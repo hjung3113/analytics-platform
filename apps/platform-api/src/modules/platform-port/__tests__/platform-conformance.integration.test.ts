@@ -30,10 +30,12 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { declaredRouteAuth, type DeclaredRouteAuth } from '../../../middleware/route-auth.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -53,6 +55,49 @@ import { ENTITY_AUDIT_PAGE_MAX } from '../entity-audit-cursor.js';
 // The registry `buildServer` builds, captured as it is built (the defining module is wrapped, not the barrel): the one list of the
 // endpoints this server registers, which the coverage test below compares with the cases (#1669 fix round).
 const built = vi.hoisted(() => ({ registry: null as MenuDispatchRegistry | null }));
+const takeBuiltRegistry = (build: string): MenuDispatchRegistry => {
+  const registry = built.registry;
+  if (!registry) throw new Error(`${build}: createMenuDispatchRegistry was not called`);
+  return registry;
+};
+
+interface FullServerFixture {
+  routes: DeclaredRouteAuth[];
+  endpoints: Array<{ id: string } & Record<string, unknown>>;
+  actions: Array<{ id: string } & Record<string, unknown>>;
+  permissions: Array<{ permission: string; capability: string }>;
+}
+
+const fullServerFixture = (): FullServerFixture =>
+  JSON.parse(readFileSync(new URL('./fixtures/full-server.json', import.meta.url), 'utf8')) as FullServerFixture;
+
+const itemLabel = (item: unknown): string => {
+  if (typeof item === 'string') return ` id=${item}`;
+  if (item && typeof item === 'object') {
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.id === 'string') return ` id=${rec.id}`;
+    if (typeof rec.permission === 'string') return ` permission=${rec.permission}`;
+    if (typeof rec.method === 'string' && typeof rec.url === 'string') return ` route=${rec.method} ${rec.url}`;
+  }
+  return '';
+};
+
+const expectOrderedStrictEqual = (build: string, section: string, actual: readonly unknown[], expected: readonly unknown[]): void => {
+  const minLen = Math.min(actual.length, expected.length);
+  for (let i = 0; i < minLen; i++) {
+    if (!isDeepStrictEqual(actual[i], expected[i])) {
+      const label = itemLabel(expected[i]) || itemLabel(actual[i]);
+      expect(actual[i], `${build} [${section}] first mismatch at index ${i}${label}`).toStrictEqual(expected[i]);
+    }
+  }
+  if (actual.length !== expected.length) {
+    const extra = actual.length > expected.length ? actual[expected.length] : expected[actual.length];
+    const label = itemLabel(extra);
+    expect(actual.length, `${build} [${section}] length mismatch at index ${minLen}${label}`).toBe(expected.length);
+  }
+};
+
+const EQV_PLACEHOLDERS = ['eqv.topview-context', 'eqv.topview-events'] as const;
 vi.mock('../../menu-dispatch/registry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../menu-dispatch/registry.js')>();
   return {
@@ -625,6 +670,9 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
   let migrateHandle: DbHandle;
   let app: FastifyInstance;
   let foreignApp: FastifyInstance;
+  let foreignRegistry: MenuDispatchRegistry | null = null;
+  let mainRegistry: MenuDispatchRegistry | null = null;
+  let expectedTestActionSpecs: Array<Record<string, unknown>> = [];
   let foreignAddressStates: AddressStateStore;
   let addressClock = Date.now();
   const addressPath = `/${PREFIX}-address`;
@@ -738,15 +786,21 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     // Use the other workspace's own server so authentication succeeds and the snapshot workspace check runs.
     const config = loadConfig();
     const foreign = await seedSecondWorkspace(migrateHandle);
+    built.registry = null;
     foreignApp = await buildServer({ config: { ...config, WORKSPACE_ID: foreign.workspaceId }, dbHandle, storage });
+    await foreignApp.ready();
+    foreignRegistry = takeBuiltRegistry('foreign');
     const foreignJar = new Map([[SESSION_COOKIE_NAME, await loginAs(foreignApp, 'mock-admin-2')]]);
     const foreignBoot = await bootstrapHttpAdapter({ fetch: injectFetch(foreignApp, foreignJar) });
     if (foreignBoot.kind !== 'ready') throw new Error(`bootstrap as foreign admin: ${foreignBoot.kind}`);
     foreignShareSnapshots = foreignBoot.shareSnapshots;
     foreignAddressStates = foreignBoot.addressStates;
     // Memory storage: the upload checks must pass where no S3 runs (the backend CI job starts PostgreSQL only).
+    expectedTestActionSpecs = testActionPair.actions.map((action) => structuredClone(action.spec) as unknown as Record<string, unknown>);
+    built.registry = null;
     app = await buildServer({ config, dbHandle, storage, menuDispatch: [testActionPair], addressStateNow: () => addressClock });
     await app.ready();
+    mainRegistry = takeBuiltRegistry('main');
 
     msId = await insertMsDirectly(migrateHandle, WORKSPACE_ID, `${PREFIX}-ms`, 'Conformance MS');
     // granted: developer + finding.read → features:access and the Finding detail read.
@@ -885,6 +939,73 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     await foreignApp?.close();
     await dbHandle?.close();
     await migrateHandle?.close();
+  });
+
+  describe('full-server parity inventory (R, D)', () => {
+    it('R: matches the ordered route auth declarations for both full server builds', () => {
+      const fixture = fullServerFixture();
+      expectOrderedStrictEqual('foreign', 'routes', declaredRouteAuth(foreignApp), fixture.routes);
+      expectOrderedStrictEqual('main', 'routes', declaredRouteAuth(app), fixture.routes);
+    });
+
+    it('D: matches the ordered endpoint specs, action specs, permissions and EQV placeholders for both full server builds', () => {
+      const fixture = fullServerFixture();
+      if (!foreignRegistry) throw new Error('foreign: missing registry reference');
+      if (!mainRegistry) throw new Error('main: missing registry reference');
+      expect(mainRegistry, 'main [registry] must be a fresh instance distinct from foreign').not.toBe(foreignRegistry);
+
+      const expectedEndpointIds = fixture.endpoints.map((spec) => spec.id);
+      const builds: ReadonlyArray<{
+        name: string;
+        registry: MenuDispatchRegistry;
+        expectedActions: ReadonlyArray<{ id: string } & Record<string, unknown>>;
+      }> = [
+        { name: 'foreign', registry: foreignRegistry, expectedActions: fixture.actions },
+        {
+          name: 'main',
+          registry: mainRegistry,
+          expectedActions: [...fixture.actions, ...(expectedTestActionSpecs as Array<{ id: string } & Record<string, unknown>>)],
+        },
+      ];
+
+      for (const { name, registry, expectedActions } of builds) {
+        expectOrderedStrictEqual(name, 'endpointIds', registry.endpointIds, expectedEndpointIds);
+        for (let i = 0; i < fixture.endpoints.length; i++) {
+          const expectedSpec = fixture.endpoints[i];
+          if (!expectedSpec) continue;
+          const declaration = registry.endpoint(expectedSpec.id);
+          expect(declaration, `${name} [endpoints] missing lookup at index ${i} id=${expectedSpec.id}`).toBeDefined();
+          expect(
+            declaration?.spec,
+            `${name} [endpoints] spec mismatch at index ${i} id=${expectedSpec.id}`,
+          ).toStrictEqual(expectedSpec);
+        }
+
+        const expectedActionIds = expectedActions.map((spec) => spec.id);
+        expectOrderedStrictEqual(name, 'actionIds', registry.actionIds, expectedActionIds);
+        for (let i = 0; i < expectedActions.length; i++) {
+          const expectedSpec = expectedActions[i];
+          if (!expectedSpec) continue;
+          const declaration = registry.action(expectedSpec.id);
+          expect(declaration, `${name} [actions] missing lookup at index ${i} id=${expectedSpec.id}`).toBeDefined();
+          expect(
+            declaration?.spec,
+            `${name} [actions] spec mismatch at index ${i} id=${expectedSpec.id}`,
+          ).toStrictEqual(expectedSpec);
+        }
+
+        expectOrderedStrictEqual(name, 'permissions', registry.permissions, fixture.permissions);
+
+        for (const id of EQV_PLACEHOLDERS) {
+          expect(
+            registry.isUnimplementedEndpoint?.(id),
+            `${name} [eqvPlaceholders] id=${id} must be unimplemented`,
+          ).toBe(true);
+          expect(registry.endpoint(id), `${name} [eqvPlaceholders] id=${id} must be absent from endpoint lookup`).toBeUndefined();
+          expect(registry.endpointIds.includes(id), `${name} [eqvPlaceholders] id=${id} must be absent from endpointIds`).toBe(false);
+        }
+      }
+    });
   });
 
   // Drift guard for IMPLEMENTED: a port this backend starts serving without being listed (its run
