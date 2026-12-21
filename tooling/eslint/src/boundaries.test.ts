@@ -518,6 +518,8 @@ const rows: Row[] = [
   { file: MENU, code: `import { x } from '../api';`, rule: '' },
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import { x } from './registry';`, rule: '' },
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import('../../platform/home/src/index');`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { splitNodeAndJsdomProjects } from '../../../../tooling/test-support/vitest-projects.mjs';`, rule: 'ap/no-relative-package-escape' },
 
   // --- hand-built query strings in menus (42-55) ---
   { file: MENU, code: `<a href="/equipment?v=1" />`, rule: 'ap/no-hand-built-url', token: 'query string' },
