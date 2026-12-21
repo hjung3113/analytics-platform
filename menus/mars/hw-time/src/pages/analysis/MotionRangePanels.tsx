@@ -170,7 +170,7 @@ function EquipmentList({ rows, focus, onOpen, dragUpdate }: { rows: Summary['row
   const delta = useMemo(() => new Intl.NumberFormat(lang, { minimumFractionDigits: 3, maximumFractionDigits: 3, signDisplay: 'exceptZero' }), [lang]);
   const keys = useMemo(() => rows.map(row => row.equipmentId), [rows]);
   const body = useRowOrderMotion(keys, { dragUpdate });
-  return <div className="scrollbar-panel min-h-0 overflow-auto">
+  return <div className="scrollbar-panel h-full min-h-0 overflow-auto">
     <Table density="compact">
       <TableCaption srOnly>{m('equipmentList')}</TableCaption>
       <TableHeader className="sticky top-0 z-10"><TableRow>
