@@ -1,19 +1,24 @@
 // Self-test of the node-project runtime trap (#4451):
-// 1. Recomputes the expected jsdom-only global set from installed jsdom and plain Node, failing if any name is missing.
-// 2. Runs direct-process fixtures under the real setup file to verify every access form and library-frame pass-through.
-// 3. Runs real Vitest suites through `splitNodeAndJsdomProjects` (the way CI runs packages): caught storage read,
-//    read at module load (uncaught and caught), `DOMParser` availability check, `@vitest-environment jsdom` and
-//    `@jest-environment jsdom` directives (including after a long comment header), shared-worker violation isolation,
-//    and library-frame reads staying green.
+// 1. Recomputes expected jsdom window globals and `navigator` members against committed Node exclusions, failing on any miss.
+// 2. Runs direct-process fixtures under the real setup file to verify every access form, unhandled rejection, and library pass-through.
+// 3. Runs real Vitest suites through `splitNodeAndJsdomProjects` (reading pass/fail/skip state from the JSON reporter):
+//    caught storage read, caught module-load read (including `it.skipIf`-skipped with a clean shared-worker sibling),
+//    fake timers, `DOMParser` and `navigator.onLine` checks, `@vitest-environment jsdom` and `@jest-environment jsdom`
+//    directives (including after a long comment header), shared-worker isolation, and library-frame pass-through.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { BROWSER_GLOBALS } from './node-project-setup.mjs';
+import {
+  BASE_BROWSER_GLOBALS,
+  EXCLUDED_NODE_GLOBALS,
+  EXCLUDED_NODE_NAVIGATOR_MEMBERS,
+} from './browser-globals.mjs';
+import { BROWSER_GLOBALS, NAVIGATOR_MEMBERS } from './node-project-setup.mjs';
 
 const setupFile = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
 const setupUrl = pathToFileURL(setupFile).href;
@@ -28,52 +33,29 @@ const screensRequire = createRequire(path.join(repoRoot, 'packages/feature/scree
 const vitestEntry = path.join(path.dirname(kernelRequire.resolve('vitest/package.json')), 'vitest.mjs');
 const kernelNodeModules = path.join(repoRoot, 'packages/sdk/kernel/node_modules');
 
-// The original 11 trapped globals (kept even when newer Node defines e.g. `localStorage` / `sessionStorage`).
-const BASE_BROWSER_GLOBALS = [
-  'window',
-  'document',
-  'localStorage',
-  'sessionStorage',
-  'matchMedia',
-  'HTMLElement',
-  'Element',
-  'Node',
-  'requestAnimationFrame',
-  'ResizeObserver',
-  'MutationObserver',
-];
-
-// Exclusions from the jsdom Window prototype chain:
-// - `constructor` is inherited from `Object.prototype` on every JS object, including plain Node `globalThis`.
+// Exclusions from the jsdom Window / Navigator prototype chains:
+// - Names committed in `browser-globals.mjs` as present on Node (so the test does not depend on the running Node patch).
 // - Names starting with `_` are jsdom implementation internals (e.g. `_document`, `_virtualConsole`), not web globals.
-const isExcludedJsdomProp = (name, plainNodeKeys) => plainNodeKeys.has(name) || name.startsWith('_');
+const isExcludedJsdomProp = (name, excluded) => excluded.has(name) || name.startsWith('_');
 
-function plainNodeGlobals() {
-  const probe = `
-    const keys = new Set();
-    for (let obj = globalThis; obj; obj = Object.getPrototypeOf(obj)) {
-      for (const k of Reflect.ownKeys(obj)) {
-        if (typeof k === 'string') keys.add(k);
-      }
+function collectChainKeys(start) {
+  const names = new Set();
+  for (let obj = start; obj && obj !== Object.prototype; obj = Object.getPrototypeOf(obj)) {
+    for (const k of Reflect.ownKeys(obj)) {
+      if (typeof k === 'string') names.add(k);
     }
-    console.log(JSON.stringify([...keys]));
-  `;
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8' });
-  assert.equal(child.status, 0, `plain Node global probe failed\n${child.stderr}`);
-  return new Set(JSON.parse(child.stdout));
+  }
+  return names;
 }
 
-function jsdomWindowGlobals(req) {
+function jsdomInventory(req) {
   const { JSDOM } = req('jsdom');
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   try {
-    const names = new Set();
-    for (let obj = dom.window; obj && obj !== Object.prototype; obj = Object.getPrototypeOf(obj)) {
-      for (const k of Reflect.ownKeys(obj)) {
-        if (typeof k === 'string') names.add(k);
-      }
-    }
-    return names;
+    return {
+      globals: collectChainKeys(dom.window),
+      navigator: collectChainKeys(dom.window.navigator),
+    };
   } finally {
     dom.window.close();
   }
@@ -81,6 +63,8 @@ function jsdomWindowGlobals(req) {
 
 const FIXTURE = `
 const out = [];
+const rejections = [];
+process.on('unhandledRejection', (err) => rejections.push(err instanceof Error ? err.message : String(err)));
 const attempt = (form, read) => {
   try {
     out.push({ form, threw: false, value: String(read()) });
@@ -89,9 +73,11 @@ const attempt = (form, read) => {
   }
 };
 for (const name of ${JSON.stringify(BROWSER_GLOBALS)}) attempt(\`globalThis['\${name}']\`, () => globalThis[name]);
+for (const name of ${JSON.stringify(NAVIGATOR_MEMBERS)}) attempt(\`navigator['\${name}']\`, () => navigator[name]);
 attempt('typeof window', () => typeof window);
 attempt('typeof document', () => typeof document);
 attempt('destructuring', () => { const { localStorage } = globalThis; return localStorage; });
+attempt('navigator destructuring', () => { const { onLine } = navigator; return onLine; });
 attempt('bare sessionStorage', () => sessionStorage);
 attempt('method call', () => document.querySelector('x'));
 attempt('optional chaining', () => window?.location);
@@ -99,8 +85,10 @@ attempt('globalThis.matchMedia', () => globalThis.matchMedia('x'));
 attempt('in operator (no read)', () => 'window' in globalThis);
 await import(${JSON.stringify(setupUrl)} + '?again'); // a second setup run (files share a worker): redefining must work
 attempt('re-install over installed getters', () => typeof window);
+attempt('re-install over navigator getters', () => navigator.onLine);
 await import('./lib-user.mjs').then((m) => out.push(...m.out));
-console.log(JSON.stringify(out));
+await new Promise((resolve) => setImmediate(resolve));
+console.log(JSON.stringify({ out, rejections }));
 `;
 
 // A dependency's own feature check: reads from its frame must not throw.
@@ -115,6 +103,7 @@ const attempt = (form, read) => {
 };
 const readAll = (form) => {
   attempt(\`lib: \${form}\`, () => ${JSON.stringify(BROWSER_GLOBALS)}.every((name) => typeof globalThis[name] === 'undefined'));
+  attempt('lib: navigator members', () => ${JSON.stringify(NAVIGATOR_MEMBERS)}.every((name) => typeof navigator[name] === 'undefined'));
   attempt('lib: typeof window', () => typeof window);
   attempt('lib: destructuring', () => { const { document } = globalThis; return document; });
 };
@@ -153,6 +142,7 @@ function runVitest(files, { extraArgs = [], nodeIsolate = false, withJsdom = fal
       symlinkSync(path.join(kernelNodeModules, 'jsdom'), path.join(dir, 'node_modules/jsdom'), 'dir');
     }
     const configPath = path.join(dir, 'vitest.config.mjs');
+    const reportPath = path.join(dir, 'report.json');
     const allFiles = {
       'vitest.config.mjs': `
 import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
@@ -179,11 +169,26 @@ export default {
     };
     const child = spawnSync(
       process.execPath,
-      [vitestEntry, 'run', '--config', configPath, '--no-cache', '--project', 'node', '--reporter=verbose', ...extraArgs],
+      [
+        vitestEntry,
+        'run',
+        '--config',
+        configPath,
+        '--no-cache',
+        '--project',
+        'node',
+        '--reporter=default',
+        '--reporter=json',
+        `--outputFile.json=${reportPath}`,
+        ...extraArgs,
+      ],
       { cwd: dir, env, encoding: 'utf8' },
     );
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
     return {
       status: child.status,
+      report,
+      stderr: child.stderr,
       output: `${child.stdout}\n${child.stderr}`,
     };
   } finally {
@@ -191,29 +196,42 @@ export default {
   }
 }
 
-test('generated BROWSER_GLOBALS covers every jsdom window global not in plain Node plus the base 11', () => {
-  const nodeKeys = plainNodeGlobals();
-  const committed = new Set(BROWSER_GLOBALS);
-  const missing = new Set();
+test('generated lists cover every jsdom global and navigator member outside committed Node exclusions', () => {
+  const excludedGlobals = new Set(EXCLUDED_NODE_GLOBALS);
+  const excludedNav = new Set(EXCLUDED_NODE_NAVIGATOR_MEMBERS);
+  const committedGlobals = new Set(BROWSER_GLOBALS);
+  const committedNav = new Set(NAVIGATOR_MEMBERS);
+  const missingGlobals = new Set();
+  const missingNav = new Set();
 
   for (const name of BASE_BROWSER_GLOBALS) {
-    if (!committed.has(name)) missing.add(name);
+    if (!committedGlobals.has(name)) missingGlobals.add(name);
   }
   for (const req of [kernelRequire, screensRequire]) {
-    for (const name of jsdomWindowGlobals(req)) {
-      if (!isExcludedJsdomProp(name, nodeKeys) && !committed.has(name)) missing.add(name);
+    const inv = jsdomInventory(req);
+    for (const name of inv.globals) {
+      if (!isExcludedJsdomProp(name, excludedGlobals) && !committedGlobals.has(name)) missingGlobals.add(name);
+    }
+    for (const name of inv.navigator) {
+      if (!isExcludedJsdomProp(name, excludedNav) && !committedNav.has(name)) missingNav.add(name);
     }
   }
 
   assert.deepEqual(
-    [...missing].sort(),
+    [...missingGlobals].sort(),
     [],
-    `BROWSER_GLOBALS is missing ${missing.size} name(s); regenerate tooling/test-support/browser-globals.mjs`,
+    `BROWSER_GLOBALS is missing ${missingGlobals.size} name(s); regenerate tooling/test-support/browser-globals.mjs`,
+  );
+  assert.deepEqual(
+    [...missingNav].sort(),
+    [],
+    `NAVIGATOR_MEMBERS is missing ${missingNav.size} name(s); regenerate tooling/test-support/browser-globals.mjs`,
   );
 });
 
-test('every access form of every browser global throws from workspace source', () => {
-  const out = JSON.parse(run('forms', { 'forms.mjs': FIXTURE, 'lib-user.mjs': `import { out } from './node_modules/trap-fixture-lib/index.mjs'; export { out };`, 'node_modules/trap-fixture-lib/index.mjs': LIB }, 'forms.mjs'));
+test('every access form of every browser global and navigator member throws and rejects from workspace source', () => {
+  const { out, rejections } = JSON.parse(run('forms', { 'forms.mjs': FIXTURE, 'lib-user.mjs': `import { out } from './node_modules/trap-fixture-lib/index.mjs'; export { out };`, 'node_modules/trap-fixture-lib/index.mjs': LIB }, 'forms.mjs'));
+  const thrownMessages = [];
   const threw = (form) => {
     const hit = out.find((item) => item.form === form);
     assert.ok(hit, `no result for ${form}`);
@@ -221,23 +239,30 @@ test('every access form of every browser global throws from workspace source', (
     assert.match(hit.message, /read in the Vitest `node` project by .*forms\.mjs:\d+:\d+/);
     assert.match(hit.message, /rename.*to `\.test\.ts`/);
     assert.equal(hit.isTypeError, false, `${form}: an ordinary Error, not a "not defined" TypeError`);
+    thrownMessages.push(hit.message);
   };
   for (const name of BROWSER_GLOBALS) {
     threw(`globalThis['${name}']`);
     assert.match(out.find((item) => item.form === `globalThis['${name}']`).message, new RegExp(`"${name}" was read`));
   }
-  for (const form of ['typeof window', 'typeof document', 'destructuring', 'bare sessionStorage', 'method call', 'optional chaining', 'globalThis.matchMedia', 're-install over installed getters']) threw(form);
+  for (const name of NAVIGATOR_MEMBERS) {
+    threw(`navigator['${name}']`);
+    assert.match(out.find((item) => item.form === `navigator['${name}']`).message, new RegExp(`"navigator\\.${name}" was read`));
+  }
+  for (const form of ['typeof window', 'typeof document', 'destructuring', 'navigator destructuring', 'bare sessionStorage', 'method call', 'optional chaining', 'globalThis.matchMedia', 're-install over installed getters', 're-install over navigator getters']) threw(form);
   assert.equal(out.find((item) => item.form === 'in operator (no read)').threw, false, '`in` does not read the getter');
+  assert.deepEqual(rejections, thrownMessages, 'every trapped read must emit the exact same error as an unhandled rejection');
 });
 
-test('a read from a library frame does not throw', () => {
-  const out = JSON.parse(run('library', { 'forms.mjs': FIXTURE, 'lib-user.mjs': `import { out } from './node_modules/trap-fixture-lib/index.mjs'; export { out };`, 'node_modules/trap-fixture-lib/index.mjs': LIB }, 'forms.mjs'));
+test('a read from a library frame does not throw or reject', () => {
+  const { out } = JSON.parse(run('library', { 'forms.mjs': FIXTURE, 'lib-user.mjs': `import { out } from './node_modules/trap-fixture-lib/index.mjs'; export { out };`, 'node_modules/trap-fixture-lib/index.mjs': LIB }, 'forms.mjs'));
   const lib = out.filter((item) => item.form.startsWith('lib: '));
-  assert.equal(lib.length, 3);
+  assert.equal(lib.length, 4);
   for (const item of lib) {
     assert.equal(item.threw, false, `${item.form}: ${item.message}`);
-    // `every global` is a probe over all names; the other two read one global.
-    assert.equal(item.value, item.form === 'lib: every global' ? 'true' : 'undefined');
+    // The two probe-all checks return true; the other two read one global.
+    const expectsTrue = item.form === 'lib: every global' || item.form === 'lib: navigator members';
+    assert.equal(item.value, expectsTrue ? 'true' : 'undefined');
   }
   // The library is probed from its own module and again through a function a workspace file called.
   const stdout = run('library called from workspace', { 'main.mjs': WORKSPACE_CALLS_LIB, 'node_modules/trap-fixture-lib/index.mjs': LIB }, 'main.mjs');
@@ -359,6 +384,76 @@ it('is clean', () => {
     { nodeIsolate: false },
   );
   assert.notEqual(result.status, 0, `expected bad file to fail\n${result.output}`);
-  assert.match(result.output, /FAIL\s+.*bad\.node\.test\.ts/);
-  assert.match(result.output, /✓\s+\|node\|\s+good\.node\.test\.ts/);
+  assert.match(result.output, /"window" was read/);
+  assert.match(result.output, /bad\.node\.test\.ts/);
+  const good = result.report.testResults.find((entry) => entry.name.endsWith('good.node.test.ts'));
+  assert.ok(good, `missing good.node.test.ts in JSON report\n${result.output}`);
+  assert.equal(good.status, 'passed', `expected good.node.test.ts to pass\n${JSON.stringify(good)}`);
+  assert.ok(good.assertionResults.every((assertion) => assertion.status === 'passed'));
+});
+
+test('vitest: a caught module-load read in a skipIf-skipped file fails without affecting its clean sibling', () => {
+  const result = runVitest(
+    {
+      'a-skip.node.test.ts': `
+import { expect, it } from 'vitest';
+import { readLocalStorage } from ${JSON.stringify(storageUtilPath)};
+
+const setting = readLocalStorage('k', (raw) => raw ?? 'decoded', undefined);
+
+it.skipIf(setting === undefined)('skipped when storage fallback is returned', () => {
+  expect(setting).toBeDefined();
+});
+`,
+      'b-clean.node.test.ts': `
+import { expect, it } from 'vitest';
+it('is clean', () => {
+  expect(1 + 1).toBe(2);
+});
+`,
+    },
+    { nodeIsolate: false },
+  );
+  assert.notEqual(result.status, 0, `expected skipIf-skipped module-load read to fail\n${result.output}`);
+  assert.match(result.stderr, /"localStorage" was read/);
+  assert.match(result.stderr, /a-skip\.node\.test\.ts/);
+  const skipped = result.report.testResults.find((entry) => entry.name.endsWith('a-skip.node.test.ts'));
+  assert.ok(skipped, `missing a-skip.node.test.ts in JSON report\n${result.output}`);
+  assert.equal(skipped.assertionResults[0]?.status, 'skipped');
+  const clean = result.report.testResults.find((entry) => entry.name.endsWith('b-clean.node.test.ts'));
+  assert.ok(clean, `missing b-clean.node.test.ts in JSON report\n${result.output}`);
+  assert.equal(clean.status, 'passed', `expected b-clean.node.test.ts to pass\n${JSON.stringify(clean)}`);
+  assert.ok(clean.assertionResults.every((assertion) => assertion.status === 'passed'));
+});
+
+test('vitest: a caught read under vi.useFakeTimers() still fails the run', () => {
+  const result = runVitest({
+    'fake-timers.node.test.ts': `
+import { afterEach, expect, it, vi } from 'vitest';
+afterEach(() => vi.useRealTimers());
+it('reads window while fake timers are active', () => {
+  vi.useFakeTimers();
+  try { void window; } catch {}
+  expect(true).toBe(true);
+});
+`,
+  });
+  assert.notEqual(result.status, 0, `expected read under fake timers to fail\n${result.output}`);
+  assert.match(result.stderr, /"window" was read/);
+});
+
+test('vitest: a navigator.onLine availability check fails the run', () => {
+  const result = runVitest({
+    'navigator-online.node.test.ts': `
+import { expect, it } from 'vitest';
+it('skips branch when navigator.onLine is undefined', () => {
+  if (navigator.onLine) {
+    expect(navigator.onLine).toBe(true);
+  }
+  expect(true).toBe(true);
+});
+`,
+  });
+  assert.notEqual(result.status, 0, `expected navigator.onLine read to fail\n${result.output}`);
+  assert.match(result.output, /"navigator\.onLine" was read/);
 });
