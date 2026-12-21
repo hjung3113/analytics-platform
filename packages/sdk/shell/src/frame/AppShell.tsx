@@ -243,7 +243,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
-        approved={review.approved && slot && { shown: slot.approved, toggle: () => { const current = reviewOwner.slot; if (reviewOwner.visible && current && current.id === slot.id) changeSlot({ ...current, approved: !current.approved }); } }} />
+        approved={review.approved && slot ? { shown: slot.approved, toggle: () => { const current = reviewOwner.slot; if (reviewOwner.visible && current && current.id === slot.id) changeSlot({ ...current, approved: !current.approved }); } } : undefined} />
     </aside>}
     {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
     </div>

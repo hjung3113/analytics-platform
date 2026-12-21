@@ -13,9 +13,87 @@ import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAda
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
 import { SHELL_MESSAGES } from '../../messages';
-import { BOUNDARIES, TABLE, assertTableComplete, captureWorldSnapshot, createCellRecorder, isExecutableCell, SHELL_THINGS, type Boundary } from '../../../../kernel/src/platform/__tests__/visit-table';
 
-const shellCells = createCellRecorder('shell');
+const VISIT_TABLE_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../kernel/src/platform/__tests__/visit-table.json');
+const SHELL_THINGS = ['review-start', 'review-slot', 'review-focus', 'review-toast', 'frame-submission'] as const;
+const BOUNDARIES = [
+  'departure-sync', 'departure-committed', 'leave-and-return', 'pop-away-and-back', 'same-visit-edit',
+  'session-change', 'revision-same-session', 'hidden', 'hidden-then-revealed', 'pane-replacement',
+  'precommit-acceptance', 'control',
+] as const;
+type ShellThing = typeof SHELL_THINGS[number];
+type Boundary = typeof BOUNDARIES[number];
+const VALID_EXPECTS = new Set(['refused', 'runs', 'dropped', 'settles']);
+const VALID_GUARDS = new Set([
+  'base-parity', 'K8-generation-gate', 'lent-alive', 'M1-entry', 'M1-instance', 'M2-isCurrentAt',
+  'M3-post', 'K7-notice-owner', 'M4-onWritten', 'M6-pending', 'M6-openReview', 'M6-slot-identity',
+  'M6-originShown', 'M6-originLive', 'M6-handle-isOpen', 'M6-frame-key', 'M7-settles-always',
+]);
+const VALID_FAULTS = new Set(['none', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9', 'P10', 'P11', 'P12', 'P13', 'P14']);
+
+function loadValidatedVisitTable(): { things: string[]; boundaries: string[]; table: Record<string, Record<string, Record<string, unknown>>> } {
+  const raw = JSON.parse(readFileSync(VISIT_TABLE_PATH, 'utf8')) as unknown;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('visit-table.json must be an object');
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.things) || !Array.isArray(obj.boundaries) || typeof obj.table !== 'object' || obj.table === null || Array.isArray(obj.table)) {
+    throw new Error('visit-table.json missing axes or table');
+  }
+  const things = obj.things.map(t => { if (typeof t !== 'string') throw new Error('non-string thing'); return t; });
+  const boundaries = obj.boundaries.map(b => { if (typeof b !== 'string') throw new Error('non-string boundary'); return b; });
+  const table = obj.table as Record<string, Record<string, Record<string, unknown>>>;
+  const checkList = (val: unknown, allowed: ReadonlySet<string>, label: string) => {
+    if (typeof val === 'string') { if (!allowed.has(val)) throw new Error(`Invalid ${label}: ${val}`); return; }
+    if (Array.isArray(val) && val.length > 0 && val.every(item => typeof item === 'string' && allowed.has(item))) return;
+    throw new Error(`Invalid ${label}: ${JSON.stringify(val)}`);
+  };
+  for (const thing of things) {
+    const row = table[thing];
+    if (!row || typeof row !== 'object') throw new Error(`Missing row ${thing}`);
+    for (const boundary of boundaries) {
+      const cell = row[boundary];
+      if (!cell || typeof cell !== 'object') throw new Error(`Missing cell ${thing} × ${boundary}`);
+      if ('todo' in cell) throw new Error(`Todo cell ${thing} × ${boundary}`);
+      if ('na' in cell) {
+        if (typeof cell.na !== 'string' || cell.na.trim().length === 0) throw new Error(`Invalid na reason in ${thing} × ${boundary}`);
+      } else {
+        if (typeof cell.expect !== 'string' || !VALID_EXPECTS.has(cell.expect)) throw new Error(`Invalid expect in ${thing} × ${boundary}`);
+        checkList(cell.guard, VALID_GUARDS, `guard in ${thing} × ${boundary}`);
+        checkList(cell.fault, VALID_FAULTS, `fault in ${thing} × ${boundary}`);
+      }
+    }
+  }
+  return { things, boundaries, table };
+}
+
+const VALIDATED_TABLE = loadValidatedVisitTable();
+const TABLE = VALIDATED_TABLE.table;
+const isExecutableCell = (thing: ShellThing, boundary: Boundary) => !('na' in TABLE[thing]![boundary]!);
+const executedShellCells = new Set<string>();
+const shellCells = {
+  record(thing: ShellThing, boundary: Boundary) {
+    if (!isExecutableCell(thing, boundary)) throw new Error(`Cell ${thing} × ${boundary} is na`);
+    executedShellCells.add(`${thing} × ${boundary}`);
+  },
+  assertComplete() {
+    const missing: string[] = [];
+    for (const thing of SHELL_THINGS) {
+      for (const boundary of BOUNDARIES) {
+        if (isExecutableCell(thing, boundary) && !executedShellCells.has(`${thing} × ${boundary}`)) missing.push(`${thing} × ${boundary}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  },
+};
+const assertTableComplete = () => {
+  expect(VALIDATED_TABLE.things.length).toBe(17);
+  expect(VALIDATED_TABLE.boundaries).toEqual([...BOUNDARIES]);
+  expect(Object.keys(TABLE).length * BOUNDARIES.length).toBe(204);
+};
+const captureWorldSnapshot = () => ({
+  toasts: Array.from(document.querySelectorAll('[data-toast-item]')).map(el => (el.textContent ?? '').trim()),
+  openDialogs: Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')).map(el => el.getAttribute('aria-label') ?? el.textContent ?? ''),
+  activeElement: document.activeElement,
+});
 
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 
@@ -1207,11 +1285,11 @@ describe('visit table — shell approval review', () => {
     const runActionAcross = async (boundary: Boundary, mutate: () => Promise<void> | void) => {
       const gate = deferred();
       const settled = deferred();
-      let h: import('../approvalReview').ReviewHandle | null = null;
+      const handleRef: { current: import('../approvalReview').ReviewHandle | null } = { current: null };
       const origVisit = host.visit;
       const origEntry = host.appliedUrl;
       act(() => {
-        h = openWith(origEntry, origVisit, async () => {
+        handleRef.current = openWith(origEntry, origVisit, async () => {
           await gate.promise;
           settled.resolve();
           return { ok: true as const, value: null };
@@ -1222,14 +1300,14 @@ describe('visit table — shell approval review', () => {
       await user.click(approveBtn);
       await mutate();
       if (boundary !== 'control' && boundary !== 'hidden-then-revealed') {
-        expect(h?.isOpen()).toBe(false);
+        expect(handleRef.current?.isOpen()).toBe(false);
         expect(openWith(origEntry, origVisit)).toBeNull();
         if (isExecutableCell('review-start', boundary)) shellCells.record('review-start', boundary);
       } else if (boundary === 'control') {
-        expect(h?.isOpen()).toBe(true);
+        expect(handleRef.current?.isOpen()).toBe(true);
         shellCells.record('review-start', 'control');
       } else {
-        expect(h?.isOpen()).toBe(true);
+        expect(handleRef.current?.isOpen()).toBe(true);
       }
       if (boundary === 'hidden') {
         expect(screen.queryByRole('region', { name: '승인 검토', hidden: true })).not.toBeNull();
