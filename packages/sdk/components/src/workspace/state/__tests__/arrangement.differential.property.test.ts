@@ -3,8 +3,9 @@ import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
 import { restoreWorkspace } from '../read';
 import { standaloneWorkspaceKeys, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage, type WorkspaceKeys } from '../storage';
-import { holdWorkspace, readWorkspaceRecord, type Scope, type WorkspaceHandle } from '../store';
+import { holdWorkspace, readWorkspaceRecord, type PaneView, type Scope, type WorkspaceHandle } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { testView } from './storeTestHelper';
 import {
   holdWorkspacePreference,
   readWorkspacePreference,
@@ -123,9 +124,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
         diskIdx: number;
         scope: Scope;
         handle: WorkspaceHandle;
-        state: WorkspaceState;
-        edit: { consumed: boolean } | null;
-        stale: boolean;
+        view: PaneView;
       };
       type OraBody = {
         keyIdx: number;
@@ -189,21 +188,6 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
         }
       };
 
-      const syncSubStale = () => {
-        for (const body of subBodies.values()) {
-          if (!body.stale) continue;
-          body.stale = false;
-          const disk = subDisks[body.diskIdx]!;
-          const keys = KEYS[body.keyIdx]!;
-          const rec = readWorkspaceRecord(keys, disk.storage, body.scope);
-          const opened = restoreWorkspace(rec.input, CTX).state;
-          body.state = opened;
-          body.edit = null;
-          body.handle.enter(body.scope, rec.at);
-          body.handle.show({ state: body.state, caps: null, edit: null });
-        }
-      };
-
       const flushOraScope = (keyIdx: number, scope: Scope) => {
         const entry = oraEntries.get(keyIdx);
         if (!entry) return;
@@ -235,7 +219,6 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
       };
 
       const assertEqual = () => {
-        syncSubStale();
         for (let d = 0; d < 2; d++) {
           expect(sortedEntries(subDisks[d]!.map)).toEqual(sortedEntries(oraDisks[d]!.map));
           expect(sortedAttempts(subDisks[d]!.attempts)).toEqual(sortedAttempts(oraDisks[d]!.attempts));
@@ -243,7 +226,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
         expect([...subBodies.keys()].sort()).toEqual([...oraBodies.keys()].sort());
         for (const [id, sb] of subBodies) {
           const ob = oraBodies.get(id)!;
-          expect(sb.state).toEqual(ob.state);
+          expect(sb.view.state).toEqual(ob.state);
         }
       };
 
@@ -274,14 +257,14 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
 
             const rec = readWorkspaceRecord(keys, subDisk.storage, scope);
             const subOpened = restoreWorkspace(rec.input, CTX).state;
+            const initialView = testView(subOpened, scope, null, ['a', 'b'], rec.at, 0);
             const body: SubBody = {
               keyIdx: step.keyIdx, diskIdx: step.diskIdx, scope,
               handle: null as unknown as WorkspaceHandle,
-              state: subOpened, edit: null, stale: false,
+              view: initialView,
             };
-            body.handle = holdWorkspace(keys, subDisk.storage, () => { body.stale = true; });
-            body.handle.enter(scope, rec.at);
-            body.handle.show({ state: body.state, caps: null, edit: null });
+            body.handle = holdWorkspace(keys, subDisk.storage, nextView => { body.view = nextView; });
+            body.handle.present(initialView, { spec: CTX.spec, viewport: null, keys, writable: true });
             subBodies.set(step.body, body);
             for (const other of subBodies.values()) {
               if (other.keyIdx === step.keyIdx) other.diskIdx = step.diskIdx;
@@ -304,17 +287,11 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             const sb = subBodies.get(step.body);
             if (!sb) continue;
             const ob = oraBodies.get(step.body)!;
-            const firstPreset = sb.state.preset === 'base' ? 'edited' : 'base';
-            const backPreset = sb.state.preset;
+            const firstPreset = sb.view.state.preset === 'base' ? 'edited' : 'base';
+            const backPreset = sb.view.state.preset;
             for (const presetId of [firstPreset, backPreset]) {
               const cmd = { type: 'preset' as const, id: presetId };
-              const res = sb.handle.dispatch([cmd], CTX, { state: sb.state, caps: null, edit: sb.edit }, {
-                declaredIds: ['a', 'b'], mint: true, writable: true, keys: KEYS[sb.keyIdx]!,
-              });
-              if (res && res.state !== sb.state) {
-                sb.state = res.state;
-                sb.edit = res.edit;
-              }
+              sb.handle.dispatch([cmd], () => null);
               const oNext = applyCommand(ob.state, cmd, CTX);
               if (oNext !== ob.state) {
                 const token = { consumed: false };
@@ -331,16 +308,10 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             if (!sb) continue;
             const ob = oraBodies.get(step.body)!;
             const targetPreset = step.preset === 'toggle'
-              ? (sb.state.preset === 'base' ? 'edited' : 'base')
+              ? (sb.view.state.preset === 'base' ? 'edited' : 'base')
               : step.preset;
             const cmd = { type: 'preset' as const, id: targetPreset };
-            const res = sb.handle.dispatch([cmd], CTX, { state: sb.state, caps: null, edit: sb.edit }, {
-              declaredIds: ['a', 'b'], mint: true, writable: true, keys: KEYS[sb.keyIdx]!,
-            });
-            if (res && res.state !== sb.state) {
-              sb.state = res.state;
-              sb.edit = res.edit;
-            }
+            sb.handle.dispatch([cmd], () => null);
             const oNext = applyCommand(ob.state, cmd, CTX);
             if (oNext !== ob.state) {
               const token = { consumed: false };
@@ -368,11 +339,10 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             const keys = KEYS[sb.keyIdx]!;
             const subDisk = subDisks[sb.diskIdx]!;
             const rec = readWorkspaceRecord(keys, subDisk.storage, nextScope);
-            sb.state = restoreWorkspace(rec.input, CTX).state;
-            sb.edit = null;
+            const nextView = testView(restoreWorkspace(rec.input, CTX).state, nextScope, null, ['a', 'b'], rec.at, 0);
+            sb.view = nextView;
             sb.scope = nextScope;
-            sb.handle.enter(nextScope, rec.at);
-            sb.handle.show({ state: sb.state, caps: null, edit: null });
+            sb.handle.present(nextView, { spec: CTX.spec, viewport: null, keys, writable: true });
 
             const ob = oraBodies.get(step.body)!;
             const oldScope = ob.scope;

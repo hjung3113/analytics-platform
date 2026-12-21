@@ -3,7 +3,7 @@ import { RECENT_SCOPE_LIMIT, serializePreference, standaloneWorkspaceKeys, works
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
 import { writeRawBaseRecord } from './seedStorage';
-import { writeThroughStore } from './storeTestHelper';
+import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('impl12-layout');
 const state = (preset: string): WorkspaceState => ({
@@ -139,8 +139,7 @@ it.each(['base', 'scoped'] as const)('does not retry refused %s bytes on a subse
   };
   const holder = holdWorkspace(keys, storage, () => {});
   try {
-    holder.enter(scope, 0);
-    holder.commit({ state: state('refused'), caps: null, edit: { consumed: false } }, ['a', 'b'], keys);
+    holder.present(testView(state('refused'), scope, { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
     window.dispatchEvent(new Event('pagehide'));
     expect(attempts).toBe(1);
     window.dispatchEvent(new Event('pagehide'));

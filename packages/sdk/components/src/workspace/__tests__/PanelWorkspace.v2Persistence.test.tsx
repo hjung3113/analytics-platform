@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { column, group, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { workspaceStorageKeys } from '../state/storage';
-import { holdWorkspace, readWorkspaceRecord } from '../state/store';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../state/store';
 import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
@@ -105,14 +105,21 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   };
 
   writeRawBaseRecord(storage, keys, base);
-  const handle = holdWorkspace(keys, storage, () => {});
+  let latestView: PaneView | null = null;
+  const handle = holdWorkspace(keys, storage, view => { latestView = view; });
   try {
-    expect(handle.enter('saved-view', 0)).toBe(true);
-    const local = { state: base, caps: null, edit: null };
-    handle.show(local);
-    expect(handle.dispatch([{ type: 'preset', id: 'saved' }], ctx, local, {
-      declaredIds: ['a'], mint: true, writable: true, keys,
-    })).toMatchObject({ state: saved });
+    const initial: PaneView = {
+      rev: 0,
+      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true }, at: 0 },
+      state: base,
+      caps: null,
+      edit: null,
+      declaration: { identity: 'a', ids: ['a'] },
+      removedSeq: null,
+    };
+    handle.present(initial, { spec: ctx.spec, viewport: null, keys, writable: true });
+    handle.dispatch([{ type: 'preset', id: 'saved' }], () => null);
+    expect(latestView).toMatchObject({ state: saved });
   } finally {
     handle.release();
   }

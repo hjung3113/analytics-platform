@@ -4,8 +4,9 @@ import { applyCommand } from '../commands';
 import { restoreWorkspace } from '../read';
 import { owedPreference } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
-import { holdWorkspace, readWorkspaceRecord } from '../store';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { testEnv, testView } from './storeTestHelper';
 
 const ids = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const keys = standaloneWorkspaceKeys('transition');
@@ -43,41 +44,34 @@ it('opens and flushes like the physically ordered transition across a full index
   );
   fc.assert(fc.property(fc.array(step, { maxLength: 50 }), steps => {
     const actual = memory();
-    const handle = holdWorkspace(keys, actual, () => {});
     let scope = 'I';
     let r = readWorkspaceRecord(keys, actual, scope);
-    let state = restoreWorkspace(r.input, ctx).state;
-    let edit = null as { consumed: boolean } | null;
-    handle.enter(scope, r.at);
-    handle.show({ state, caps: null, edit });
+    let view: PaneView = testView(restoreWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
+    const handle = holdWorkspace(keys, actual, nextView => { view = nextView; });
+    handle.present(view, testEnv(keys, ctx.spec.panelIds));
     const lastWritten = new Map<string, WorkspaceState>(ids.slice(0, 8).map(id => [id, saved]));
     let pending: WorkspaceState | null = null;
     let released = false;
     try {
       for (const s of steps) {
         if (s.kind === 'edit') {
-          const next = handle.dispatch([{ type: 'activate', panelId: s.panelId }], ctx, { state, caps: null, edit }, {
-            declaredIds: ctx.spec.panelIds, mint: true, writable: true, keys,
-          });
-          if (next && next.state !== state) {
-            state = next.state;
-            edit = next.edit;
-            pending = state;
+          const prevState = view.state;
+          handle.dispatch([{ type: 'activate', panelId: s.panelId }], () => null);
+          if (view.state !== prevState) {
+            pending = view.state;
           }
         } else if (s.kind === 'switch' && s.scope !== scope) {
           const prevScope = scope;
           const prevPending = pending;
           const nextRec = readWorkspaceRecord(keys, actual, s.scope);
           const opened = restoreWorkspace(nextRec.input, ctx).state;
-          handle.enter(s.scope, nextRec.at);
+          scope = s.scope;
+          view = testView(opened, s.scope, null, ctx.spec.panelIds, nextRec.at, 0);
+          handle.present(view, testEnv(keys, ctx.spec.panelIds));
           if (prevPending) {
             lastWritten.set(prevScope, prevPending);
             pending = null;
           }
-          scope = s.scope;
-          state = opened;
-          edit = null;
-          handle.show({ state, caps: null, edit: null });
           const index: [string, string][] = JSON.parse(actual.getItem(indexKey)!);
           if (!index.some(([id]) => id === scope)) expect(opened).toEqual(base);
         } else if (s.kind === 'tick') {

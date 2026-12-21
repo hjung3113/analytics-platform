@@ -3,9 +3,9 @@ import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
 import { restoreWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
-import { holdWorkspace, readWorkspaceRecord } from '../store';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
-import { writeThroughStore } from './storeTestHelper';
+import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('linearized');
 const indexKey = `${keys.current}:scopes`;
@@ -46,48 +46,30 @@ function fixture() {
   const write = (scope: string, state: WorkspaceState) => writeThroughStore(keys, state, scope, storage, root.panels);
   const pane = (initialScope: string) => {
     let scope = initialScope;
-    let stale = false;
-    let h = holdWorkspace(keys, storage, () => { stale = true; });
     const initial = readWorkspaceRecord(keys, storage, scope);
-    let state = restoreWorkspace(initial.input, ctx).state;
-    let localEdit = null as { consumed: boolean } | null;
-    h.enter(scope, initial.at);
-    h.show({ state, caps: null, edit: localEdit });
+    let view: PaneView = testView(restoreWorkspace(initial.input, ctx).state, scope, null, root.panels, initial.at, 0);
+    let h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+    h.present(view, testEnv(keys, root.panels));
     return {
       syncIfStale() {
-        if (!stale) return;
-        stale = false;
-        const r = readWorkspaceRecord(keys, storage, scope);
-        state = restoreWorkspace(r.input, ctx).state;
-        localEdit = null;
-        h.enter(scope, r.at);
-        h.show({ state, caps: null, edit: null });
+        // Sibling follow happens immediately at acceptance via onView.
       },
       edit(panelId: string) {
-        const current = { state, caps: null, edit: localEdit };
-        const result = h.dispatch([{ type: 'activate', panelId }], ctx, current, {
-          declaredIds: root.panels, mint: true, writable: true, keys,
-        });
-        if (result) {
-          state = result.state;
-          localEdit = result.edit;
-        }
+        h.dispatch([{ type: 'activate', panelId }], () => null);
       },
       switchTo(to: string) {
         const r = readWorkspaceRecord(keys, storage, to);
         const opened = restoreWorkspace(r.input, ctx).state;
-        h.enter(to, r.at);
         scope = to;
-        state = opened;
-        localEdit = null;
-        h.show({ state, caps: null, edit: null });
+        view = testView(opened, to, null, root.panels, r.at, 0);
+        h.present(view, testEnv(keys, root.panels));
         return opened;
       },
       tick() {
         h.release();
-        h = holdWorkspace(keys, storage, () => { stale = true; });
-        h.enter(scope, readWorkspaceRecord(keys, storage, scope).at);
-        h.show({ state, caps: null, edit: localEdit });
+        h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+        view = testView(view.state, scope, view.edit, root.panels, readWorkspaceRecord(keys, storage, scope).at, 0);
+        h.present(view, testEnv(keys, root.panels));
       },
       release() {
         h.release();

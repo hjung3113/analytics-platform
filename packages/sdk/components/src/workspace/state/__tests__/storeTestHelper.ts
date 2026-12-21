@@ -1,5 +1,5 @@
 import { type PanelWorkspaceStorage, type WorkspaceKeys } from '../storage';
-import { holdWorkspace, type Scope, type WorkspaceHandle } from '../store';
+import { holdWorkspace, readWorkspaceRecord, type PaneEnv, type PaneView, type Scope, type WorkspaceHandle } from '../store';
 import type { WorkspaceState } from '../types';
 
 const dummyBase: WorkspaceState = {
@@ -7,6 +7,43 @@ const dummyBase: WorkspaceState = {
   preset: '__dummy__',
   layout: { mode: 'fit', root: { type: 'group', panels: ['a'], active: 'a' } },
 };
+
+export function testEnv(
+  keys: WorkspaceKeys | null,
+  declaredIds: readonly string[] = ['a', 'b', 'c'],
+  writable = true,
+): PaneEnv {
+  return {
+    spec: {
+      panelIds: declaredIds,
+      primaryId: declaredIds[0] ?? 'a',
+      presets: [],
+      initialPreset: 'base',
+    },
+    viewport: null,
+    keys,
+    writable,
+  };
+}
+
+export function testView(
+  state: WorkspaceState,
+  scope: Scope,
+  edit: { consumed: boolean } | null,
+  declaredIds: readonly string[] = ['a', 'b', 'c'],
+  at = 0,
+  rev = 0,
+): PaneView {
+  return {
+    rev,
+    opening: { scope, opened: { state: dummyBase, hasStoredState: false }, at },
+    state,
+    caps: null,
+    edit,
+    declaration: { identity: declaredIds.join(','), ids: declaredIds },
+    removedSeq: null,
+  };
+}
 
 /** Flushes a single state write through the real store (without touching storage directly). */
 export function writeThroughStore(
@@ -18,9 +55,8 @@ export function writeThroughStore(
 ): void {
   const handle = holdWorkspace(keys, storage, () => {});
   try {
-    handle.enter(scope, 0);
-    handle.show({ state: dummyBase, caps: null, edit: null });
-    handle.commit({ state, caps: null, edit: { consumed: false } }, declaredIds, keys);
+    const at = readWorkspaceRecord(keys, storage, scope).at;
+    handle.present(testView(state, scope, { consumed: false }, declaredIds, at), testEnv(keys, declaredIds));
   } finally {
     handle.release();
   }
@@ -34,7 +70,6 @@ export function stageOnHandle(
   scope: Scope,
   declaredIds: readonly string[] = ['a', 'b', 'c'],
 ): void {
-  handle.enter(scope, 0);
-  handle.show({ state: dummyBase, caps: null, edit: null });
-  handle.commit({ state, caps: null, edit: { consumed: false } }, declaredIds, keys);
+  const at = readWorkspaceRecord(keys, undefined, scope).at;
+  handle.present(testView(state, scope, { consumed: false }, declaredIds, at), testEnv(keys, declaredIds));
 }

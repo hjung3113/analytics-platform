@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import type { LocalEdit } from '../state/scope';
 import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
-import { readWorkspaceRecord } from '../state/store';
+import { readWorkspaceRecord, type PaneEnv, type PaneView } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 import { useWorkspacePreference } from '../useWorkspacePreference';
 import { PanelWorkspace } from '../PanelWorkspace';
@@ -22,20 +22,33 @@ const edited: WorkspaceState = {
 const laterEdit: WorkspaceState = {
   ...original, layout: { mode: 'fit', root: { type: 'group', panels: declaredIds, active: 'c' } },
 };
-const initialOpening = { at: 0 };
+const initialOpening = { scope: null, opened: { state: original, hasStoredState: false }, at: 0 };
+const declaration = { identity: declaredIds.join(','), ids: declaredIds };
 const noop = () => {};
 
 function mount(storage: PanelWorkspaceStorage, persistenceKeys: typeof keys | null = keys) {
   return renderHook(({ target, stored, readOnly, edit }) => {
+    const view: PaneView = {
+      rev: 0,
+      opening: initialOpening,
+      state: stored,
+      caps: null,
+      edit,
+      declaration,
+      removedSeq: null,
+    };
+    const env: PaneEnv = {
+      spec: { panelIds: declaredIds, primaryId: 'a', presets: [], initialPreset: 'base' },
+      viewport: null,
+      keys: persistenceKeys,
+      writable: persistenceKeys !== null && !readOnly,
+    };
     useWorkspacePreference({
       keys: persistenceKeys,
       storage: target,
-      scope: null,
-      opening: initialOpening,
-      local: { state: stored, caps: null, edit },
-      declaredIds,
-      writable: persistenceKeys !== null && !readOnly,
-      onSiblingEdit: noop,
+      view,
+      env,
+      onView: noop,
     });
   }, { initialProps: { target: storage, stored: original, readOnly: false, edit: null as LocalEdit | null } });
 }

@@ -3,7 +3,7 @@ import { readWorkspace } from '../read';
 import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
-import { writeThroughStore } from './storeTestHelper';
+import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('scope-eviction');
 const primary = { type: 'group' as const, panels: ['a'], active: 'a' };
@@ -64,7 +64,7 @@ it('reopens an evicted scope that was mounted as the base record', () => {
   const { read, write, target } = setup();
   const holder = holdWorkspace(keys, target, () => {});
   try {
-    holder.enter('old', 0);
+    holder.present(testView(saved, 'old', null, ['a', 'b']), testEnv(keys, ['a', 'b']));
     expect(read('old')).toEqual(saved);
     for (let i = 0; i < 8; i++) write(`new-${i}`);
     expect(read('old')).toEqual(base);
