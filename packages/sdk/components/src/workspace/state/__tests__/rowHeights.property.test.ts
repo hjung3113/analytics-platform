@@ -345,7 +345,6 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const A = rowsOf(after.state, d, layoutIds(after.state).includes('x') && !layoutIds(before.state).includes('x'));
   const commands = current.k === 'cmd' ? current.commands : [];
   const single = commands.length <= 1;
-  const replacing = after.state !== before.state && commands.some(cmd => REPLACING.has(cmd.type));
   const subjects = new Set(commands.flatMap(subjectsOf));
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   const seenBefore = seenOf(before.state);
@@ -355,6 +354,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
   // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
   const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
+  const replacing = after.state !== before.state && commands.some(cmd => REPLACING.has(cmd.type));
   const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), null);
   const projected = drawnBefore.mode === 'stack' ? drawnBefore.rows.map(({ px: value }) => value) : [];
   const hadRecord = (id: string) => before.state.panels?.[id]?.slot !== undefined || (before.state.memory?.departures ?? []).some(record => record.panelId === id);

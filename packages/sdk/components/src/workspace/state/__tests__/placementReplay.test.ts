@@ -31,7 +31,7 @@ function applyStage(state: WorkspaceState, ids: string[]) {
   const keys = standaloneWorkspaceKeys('impl18-seed');
   writeRawBaseRecord(storage, keys, state);
   const result = applyCommand(state, { type: 'stage' }, ctx);
-  expect(readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx)).toEqual(result);
+  expect(readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx)).toEqual({ ...result, arranged: true });
   return result;
 }
 

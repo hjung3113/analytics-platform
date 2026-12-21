@@ -50,9 +50,9 @@ it('uses the declared default when the stored v2 preference cannot be decoded', 
   const ctx: Ctx = { spec: { ...spec, initialPreset: 'other' }, viewport: null };
   const unreadable = { get version(): never { throw new Error('unreadable state'); } };
   expect(migrate(unreadable)).toBeNull();
-  expect(readWorkspace(unreadable, spec, ctx)).toEqual(base);
-  expect(readWorkspace({ version: 2, preset: 'other', layout: null }, spec, ctx)).toEqual(base);
-  expect(readWorkspace({ ...base, preset: 'missing' }, spec, ctx)).toEqual(base);
+  expect(readWorkspace(unreadable, spec, ctx)).toEqual({ ...base, arranged: false });
+  expect(readWorkspace({ version: 2, preset: 'other', layout: null }, spec, ctx)).toEqual({ ...base, arranged: false });
+  expect(readWorkspace({ ...base, preset: 'missing' }, spec, ctx)).toEqual({ ...base, arranged: true });
 });
 
 it('repairs duplicate stack panels, projects a surviving column and clears stale maximize', () => {
@@ -74,6 +74,7 @@ it('repairs duplicate stack panels, projects a surviving column and clears stale
   };
   expect(readWorkspace(raw, spec, ctx)).toEqual({
     ...base,
+    arranged: true,
     layout: { mode: 'stack', rows: [{ node: a, px: 400 }, { node: b }, { node: c }] },
   });
 });
@@ -85,7 +86,7 @@ it('records rounded preferred heights when initializing a stale workspace', () =
     preferredHeights: new Map([['a', 432.6]]),
   };
   expect(readWorkspace(null, spec, { spec, viewport: null })).toEqual({
-    ...base, layout: { mode: 'stack', rows: [{ node: a }] }, preferredSeen: { a: 433 },
+    ...base, arranged: false, layout: { mode: 'stack', rows: [{ node: a }] }, preferredSeen: { a: 433 },
   });
 });
 
@@ -94,7 +95,7 @@ it('repairs invalid active tabs and uses the primary when a malformed preset can
   const broken = { id: 'broken', get layout(): never { throw new Error('unreadable preset'); } };
   const spec: Ctx['spec'] = { panelIds: ['a'], primaryId: 'a', initialMode: 'fit', initialPreset: 'broken', presets: [broken] };
   const ctx: Ctx = { spec, viewport: null };
-  expect(readWorkspace(null, spec, ctx)).toEqual({ version: 2, preset: 'broken', layout: { mode: 'fit', root: a } });
+  expect(readWorkspace(null, spec, ctx)).toEqual({ version: 2, preset: 'broken', arranged: false, layout: { mode: 'fit', root: a } });
   expect(readWorkspace({ ...base, layout: { mode: 'fit', root: { ...a, active: 'missing' } } }, spec, ctx))
-    .toEqual({ version: 2, preset: 'broken', layout: { mode: 'fit', root: a } });
+    .toEqual({ version: 2, preset: 'broken', arranged: true, layout: { mode: 'fit', root: a } });
 });

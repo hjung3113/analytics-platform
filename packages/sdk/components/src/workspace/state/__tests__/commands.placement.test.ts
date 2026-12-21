@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { FULL } from '../../../dock/engine/shares';
 import type { FreeBranch, FreeGroup, FreeNode, Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
+import { readWorkspace } from '../read';
 import { layoutWithRowPx } from '../rows';
 import type { Ctx, WorkspaceSpec, WorkspaceState, Command } from '../types';
 
@@ -149,17 +150,25 @@ it('uses a remembered shared height instead of automatic halves after restoratio
   });
 });
 
-it('restores the fit preset from an unchanged one-row stack preset', () => {
+it('restores the fit preset from an unchanged one-row stack preset and keeps a resized one arranged', () => {
   const [a, b] = [group('a'), group('b')];
   const root = { type: 'branch' as const, dir: 'row' as const, sizes: [7, 11], children: [a, b] };
   const fitRoot = split('column', [400_000, 600_000], a, b);
   const ctx = context(fitRoot, ['a', 'b'], {
     presets: [{ id: 'base', layout: fitRoot }, { id: 'stacked', layout: root }], stackPreset: 'stacked',
   });
-  const state: WorkspaceState = {
-    version: 2, preset: 'stacked', layout: { mode: 'stack', rows: [{ node: root, px: 720 }] },
-  };
-  expect(applyCommand(state, { type: 'mode', mode: 'fit' }, ctx)).toEqual(fit(fitRoot));
+  const initial = readWorkspace(null, ctx.spec, ctx);
+  expect(applyCommand(initial, { type: 'mode', mode: 'fit' }, ctx)).toEqual({ ...fit(fitRoot), arranged: false });
+
+  const resized = applyCommand(initial, { type: 'resizeRow', index: 0, px: 500 }, ctx);
+  expect(resized.arranged).toBe(true);
+  expect(resized.layout).toEqual({
+    mode: 'stack',
+    rows: [{ node: { type: 'branch', dir: 'row', sizes: [388889, 611111], children: [a, b] }, px: 500 }],
+  });
+  const toFit = applyCommand(resized, { type: 'mode', mode: 'fit' }, ctx);
+  expect(toFit.arranged).toBe(true);
+  expect(toFit.layout).toEqual({ mode: 'fit', root: resized.layout.mode === 'stack' ? resized.layout.rows[0]!.node : root });
 });
 
 it('forgets a removed preference so the same panel height can be applied when it is declared again', () => {
@@ -264,7 +273,7 @@ it('keeps the live workspace geometry when a mode preset no longer matches its t
     { id: 'stack', layout: branch('column', [30, 30, 40], p, a, b) },
   ] };
   expect(applyCommand(input, { type: 'mode', mode: 'stack' }, { ...ctx, spec })).toEqual({
-    ...input, layout: { mode: 'stack', rows: [{ node: edited }] },
+    ...input, arranged: true, layout: { mode: 'stack', rows: [{ node: edited }] },
   });
 });
 

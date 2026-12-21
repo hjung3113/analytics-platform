@@ -29,6 +29,11 @@ export type WorkspaceState = {
   version: 2;
   preset: string;
   layout: Layout;
+  /** true: arranged by the user. false: follows the declared default.
+   *  Absent only in bytes written before #4443 (read as arranged). */
+  arranged?: boolean;
+  /** Revision of the default this following state was built from. Only with `arranged: false`. */
+  defaultRevision?: string;
   panels?: Record<string, PanelIntent>;
   shell?: ShellIntent;
   maximized?: { panelId: string; restore: { openEdges: Edge[] } };
@@ -44,6 +49,8 @@ export type PlacementMemory = {
   marked?: string[];
   receivers?: Record<string, string[]>;
   departures?: DepartureRecord[];
+  /** Ordered oldest-first records for panels that left via `awayPanels`. Each record is the inverse of one single-panel removal. */
+  away?: DepartureRecord[];
 };
 
 export type SharedRowMemory = {
@@ -68,6 +75,7 @@ export type WorkspaceSpec = {
   initialPreset: string;
   initialMode?: 'fit' | 'stack';
   stackPreset?: string;
+  defaultRevision?: string;
   below?: readonly string[];
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   sharedRows?: readonly SharedRow[];

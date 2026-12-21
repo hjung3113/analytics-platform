@@ -125,7 +125,8 @@ Page Archetype, 셸 영역, 상세 패널, 분석 보드와 작업 영역, 페�
 | [0103](0103-compact-analysis-and-snap-dock.md) | Compact page density, explicit gentle chart emphasis and native Dock previews | Decided(2026-10-30, owner, #1141 B) |
 | [0118](0118-dynamic-hierarchy-navigation-sdk-piece.md) | 동적 계층 탐색: 메뉴 navTree + SDK HierarchyNav, 기본 drill·선택 tree, 본문 보류 | Decided(2026-11-07) |
 | [0126](0126-detail-panel-content-region-expansion.md) | 상세 패널 크게 보기: 같은 패널을 본문 영역으로 펼치고 입력·포커스·주소 상태를 유지 | Decided(2026-11-07), 0013 보완 |
-| [0130](0130-workspace-stack-default-and-declared-stack-layout.md) | 작업 영역은 아래로 쌓기로 시작하고, 메뉴가 쌓기용 배치(`stackPreset`)와 패널 선호 높이를 선언한다 | Decided(2026-11-09) |
+| [0130](0130-workspace-stack-default-and-declared-stack-layout.md) | 작업 영역은 아래로 쌓기로 시작하고, 메뉴가 쌓기용 배치(`stackPreset`)와 패널 선호 높이를 선언한다 | 부분 대체 — 결정 3의 판정 방식은 0188, 나머지는 Decided(2026-11-09) |
+| [0188](0188-workspace-following-is-decided-by-stored-markers.md) | 작업 영역의 기본 추종은 저장된 `arranged`와 `defaultRevision`으로 판정한다. 표시 없는 저장값은 사용자 배치로 읽는다 | Decided(2026-12-21, 소유자: 저장 마커, 리드(위임, 되돌릴 수 있음): 표시 없는 저장값 규칙) — #4443 |
 
 | [0165](0165-workspace-per-step-panels-add-and-pin.md) | 작업 영역은 드릴 단계별 패널을 `persistKey`로 나누고, 패널 추가 목록과 고정(메뉴의 반복 page key)을 둔다 | Decided(2026-11-16, 고문·소유자 위임, 되돌릴 수 있음) — #2397 #2398 |
 | [0160](0160-folded-analysis-workspace-query-bar.md) | 분석 작업 영역의 조건과 도구를 40px 한 줄에 둔다 | Decided(2026-11-26, 소유자 A 승인, 되돌릴 수 있음) — 0029 부분 대체 |

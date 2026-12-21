@@ -9,6 +9,7 @@ import { column, group, installResizeObserver } from '../../dock/__tests__/harne
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { workspaceStorageKeys } from '../state/storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../state/store';
+import { readBackedRecord } from '../state/__tests__/backedRecord';
 import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
@@ -95,7 +96,7 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   const keys = workspaceStorageKeys('u1', 'home', 'v2-only');
   const storage = memory([[`${oldPlatformKey}:scopes`, JSON.stringify([['old', oldRecord]])]]);
   const base: WorkspaceState = { version: 2, preset: 'default', layout: { mode: 'fit', root: group(['a'], 'a') } };
-  const saved = { ...base, preset: 'saved' };
+  const saved = { ...base, preset: 'saved', arranged: true };
   const ctx = {
     viewport: null,
     spec: {
@@ -110,7 +111,7 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   try {
     const initial: PaneView = {
       rev: 0,
-      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true }, at: 0 },
+      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true, built: false, settled: false }, at: 0 },
       state: base,
       caps: null,
       edit: null,
@@ -124,9 +125,9 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
     handle.release();
   }
 
-  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(base);
-  expect(readWorkspaceRecord(keys, storage, 'saved-view').input).toEqual(saved);
-  expect(readWorkspaceRecord(keys, storage, 'old').input).toEqual(base);
+    expect(readBackedRecord(storage, keys).input).toEqual(base);
+    expect(readBackedRecord(storage, keys, 'saved-view').input).toEqual(saved);
+    expect(readBackedRecord(storage, keys, 'old').input).toEqual(base);
   expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:') && !key.startsWith('platform:workspace:v1:'))).toBe(true);
 });
 
@@ -185,7 +186,9 @@ it.each([
     const bytes = JSON.stringify(state);
     const index = JSON.stringify([['saved', bytes]]);
     const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
+    // overlay-read: reader contract: legacy base resolution on seeded storage
     expect(readWorkspaceRecord(keys, storage, null).input).toEqual(isUnique ? state : null);
+    // overlay-read: reader contract: legacy scope index resolution on seeded storage
     expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(isUnique ? state : null);
     expect(candidateLookup.mock.calls.length).toBe(0);
     expect(storage.getItem(base)).toBe(bytes);

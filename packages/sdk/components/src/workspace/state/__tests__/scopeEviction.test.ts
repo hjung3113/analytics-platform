@@ -1,8 +1,9 @@
 import { afterEach, expect, it } from 'vitest';
 import { readWorkspace } from '../read';
 import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
-import { holdWorkspace, readWorkspaceRecord } from '../store';
+import { holdWorkspace } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { readBackedRecord } from './backedRecord';
 import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('scope-eviction');
@@ -23,7 +24,8 @@ function setup(storage?: PanelWorkspaceStorage) {
     setItem: (key, value) => { values.set(key, value); },
   };
   writeThroughStore(keys, base, null, target);
-  const read = (id: string) => readWorkspaceRecord(keys, target, id).input;
+  // Every "was written" read goes to the backing storage, never to the store's pending overlay.
+  const read = (id: string) => readBackedRecord(target, keys, id).input;
   const write = (id: string, record = updated) => writeThroughStore(keys, record, id, target);
   write('old', saved);
   write('retained', retained);
@@ -75,8 +77,9 @@ it('reopens an evicted scope that was mounted as the base record', () => {
 
 it('starts a scoped v2 index in browser storage without any v1 data', () => {
   writeThroughStore(keys, base, null, localStorage);
-  expect(readWorkspaceRecord(keys, localStorage, 'new').input).toEqual(base);
+  expect(readBackedRecord(localStorage, keys, 'new').input).toEqual(base);
   writeThroughStore(keys, updated, 'new', localStorage);
-  expect(readWorkspaceRecord(keys, localStorage, 'new').input).toEqual(updated);
-  expect(readWorkspaceRecord(keys, localStorage, 'other').input).toEqual(base);
+  expect(readBackedRecord(localStorage, keys, 'new').raw).not.toBeNull();
+  expect(readBackedRecord(localStorage, keys, 'new').input).toEqual(updated);
+  expect(readBackedRecord(localStorage, keys, 'other').input).toEqual(base);
 });

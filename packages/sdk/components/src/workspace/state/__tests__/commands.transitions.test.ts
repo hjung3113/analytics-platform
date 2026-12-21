@@ -236,7 +236,7 @@ it('retains the old edge when moving an edge panel onto a live group', () => {
   };
   const moved = applyCommand(state, { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, ctx);
   expect(moved).toEqual({
-    ...fit({ ...b, panels: ['a', 'b'] }), panels: { b: { place: { at: 'free' }, edge: 'left' } },
+    ...fit({ ...b, panels: ['a', 'b'] }), arranged: true, panels: { b: { place: { at: 'free' }, edge: 'left' } },
     memory: { marked: ['b'], receivers: { b: ['a'] } },
   });
 });
@@ -245,7 +245,7 @@ it('carries measured stack heights through a renderer structure edit', () => {
   const ctx = context(['a', 'b']);
   const root = { type: 'branch' as const, dir: 'column' as const, children: [b, a], sizes: [1, 1] };
   const result = applyCommand(stack({ node: a, px: 380 }, { node: b, px: 460 }), { type: 'engineEdit', edit: { kind: 'structure', root } }, ctx);
-  expect(result).toEqual(stack({ node: b, px: 460 }, { node: a, px: 380 }));
+  expect(result).toEqual({ ...stack({ node: b, px: 460 }, { node: a, px: 380 }), arranged: true });
 });
 
 it('clears placement snapshots through a preset switch', () => {
@@ -253,7 +253,7 @@ it('clears placement snapshots through a preset switch', () => {
   const ctx = { ...base, spec: { ...base.spec, presets: [...base.spec.presets, { id: 'alternate', layout: a }] } };
   const state: WorkspaceState = { ...fit(a), memory: { marked: ['a'] } };
   expect(applyCommand(state, { type: 'preset', id: 'alternate' }, ctx)).toEqual({
-    ...fit(a), preset: 'alternate',
+    ...fit(a), preset: 'alternate', arranged: true,
   });
 });
 
@@ -268,9 +268,9 @@ it('uses the top shell edge when docking a panel without a remembered or declare
 it('repairs a later stack tab group without losing its measured height', () => {
   const ctx = context(['a', 'b', 'c']);
   const state = stack({ node: a, px: 380 }, { node: { type: 'group', panels: ['a', 'b', 'c'], active: 'c' }, px: 460 });
-  expect(readWorkspace(state, ctx.spec, ctx)).toEqual(
-    stack({ node: a, px: 380 }, { node: { ...c, panels: ['b', 'c'] }, px: 460 }),
-  );
+  expect(readWorkspace(state, ctx.spec, ctx)).toEqual({
+    ...stack({ node: a, px: 380 }, { node: { ...c, panels: ['b', 'c'] }, px: 460 }), arranged: true,
+  });
 });
 
 it('applies the newly split row minimum after inserting into a measured row', () => {
@@ -295,10 +295,13 @@ it('uses fallback tab placement when a restored branch replaces another returnâ€
     ] },
   };
   const restored = readWorkspace(state, spec, { ...ctx, spec });
-  expect(restored).toEqual(fit({
-    type: 'branch', dir: 'row', sizes: [2, 1],
-    children: [{ ...a, panels: ['a', 'c'] }, b],
-  }));
+  expect(restored).toEqual({
+    ...fit({
+      type: 'branch', dir: 'row', sizes: [2, 1],
+      children: [{ ...a, panels: ['a', 'c'] }, b],
+    }),
+    arranged: true,
+  });
 });
 
 it('keeps a measured companion height instead of redistributing the automatic viewport', () => {

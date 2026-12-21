@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
-import { restoreWorkspace } from '../read';
+import { openWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
@@ -18,7 +18,7 @@ const ctx: Ctx = {
   },
   viewport: null,
 };
-const base = restoreWorkspace(null, ctx).state;
+const base = openWorkspace(null, ctx).state;
 const stored = applyCommand(base, { type: 'activate', panelId: 'b' }, ctx);
 const edit = (state: WorkspaceState, panelId: string) => applyCommand(state, { type: 'activate', panelId }, ctx);
 const initialIndex = () => initialScopes.map(scope => [scope, JSON.stringify(stored)] as const);
@@ -42,12 +42,14 @@ function fixture() {
     }),
   };
   const holder = holdWorkspace(keys, storage, () => {});
+  // overlay-read: live scope read; the oracle reads the entry a mount would read now
   const read = (scope: string) => readWorkspaceRecord(keys, storage, scope).input;
   const write = (scope: string, state: WorkspaceState) => writeThroughStore(keys, state, scope, storage, root.panels);
   const pane = (initialScope: string) => {
     let scope = initialScope;
+    // overlay-read: live scope entry with the store clock `.at`
     const initial = readWorkspaceRecord(keys, storage, scope);
-    let view: PaneView = testView(restoreWorkspace(initial.input, ctx).state, scope, null, root.panels, initial.at, 0);
+    let view: PaneView = testView(openWorkspace(initial.input, ctx).state, scope, null, root.panels, initial.at, 0);
     let h = holdWorkspace(keys, storage, nextView => { view = nextView; });
     h.present(view, testEnv(keys, root.panels));
     return {
@@ -58,8 +60,9 @@ function fixture() {
         h.dispatch([{ type: 'activate', panelId }], () => null);
       },
       switchTo(to: string) {
+        // overlay-read: live scope entry with the store clock `.at`
         const r = readWorkspaceRecord(keys, storage, to);
-        const opened = restoreWorkspace(r.input, ctx).state;
+        const opened = openWorkspace(r.input, ctx).state;
         scope = to;
         view = testView(opened, to, null, root.panels, r.at, 0);
         h.present(view, testEnv(keys, root.panels));
@@ -68,6 +71,7 @@ function fixture() {
       tick() {
         h.release();
         h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+        // overlay-read: live scope entry with the store clock `.at`
         view = testView(view.state, scope, view.edit, root.panels, readWorkspaceRecord(keys, storage, scope).at, 0);
         h.present(view, testEnv(keys, root.panels));
       },

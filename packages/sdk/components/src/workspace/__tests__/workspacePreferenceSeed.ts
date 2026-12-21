@@ -27,6 +27,11 @@ export function seedWorkspacePreference(spec: WorkspaceSpec, seed: PreferenceSee
     : spec;
   const ctx = { spec: declared, viewport: null };
   let state = initializedWorkspace(ctx, { mode: seed.mode, presetId });
+  // When `seed.layout` overrides the preset, the stored record represents an arranged layout rather than the caller's default.
+  if (seed.layout) {
+    const { arranged: _arranged, ...rest } = state;
+    state = rest;
+  }
   for (const command of seed.commands ?? []) state = applyCommand(state, command, ctx);
   seed.rows?.forEach((px, index) => {
     if (px !== 'auto') state = applyCommand(state, { type: 'resizeRow', index, px }, ctx);

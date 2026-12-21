@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FreeNode, StackRow } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
+import { followStatus } from '../follow';
 import { readWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
@@ -35,7 +36,10 @@ function stage(state: WorkspaceState, ids: string[], declarations?: Partial<Work
   writeRawBaseRecord(storage, keys, state);
   const live = applyCommand(state, { type: 'stage' }, ctx);
   const stored = readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
-  expect(stored).toEqual(live);
+  const expected = typeof live.arranged === 'boolean'
+    ? live
+    : { ...live, arranged: followStatus(state, ctx.spec) === 'arranged' };
+  expect(stored).toEqual(expected);
   expect(applyCommand(live, { type: 'stage' }, ctx)).toEqual(live);
   return live;
 }
@@ -629,11 +633,11 @@ describe('integer placement oracle', () => {
     check([primary, 'p1', 'p2', 'flt0'], row([822581, 177419], a, leaf(primary, 'p2', 'flt0')));
     expect(state.memory?.marked).toBeUndefined();
     state = stage(state, [primary]);
-    check([primary], trend);
+    check([primary], trend, []);
     state = stage(state, [primary, 'p2', 'p3', 'flt0']);
-    check([primary, 'p2', 'p3', 'flt0'], leaf(primary, 'p2', 'p3', 'flt0'));
+    check([primary, 'p2', 'p3', 'flt0'], leaf(primary, 'p2', 'p3', 'flt0'), []);
     state = stage(state, [primary, 'p2', 'p3', 'flt0', 'p1']);
-    check([primary, 'p2', 'p3', 'flt0', 'p1'], leaf(primary, 'p2', 'p3', 'flt0', 'p1'));
+    check([primary, 'p2', 'p3', 'flt0', 'p1'], leaf(primary, 'p2', 'p3', 'flt0', 'p1'), []);
   });
 
   if (process.env.WORKSPACE_PLACEMENT_SWEEP === '1') {

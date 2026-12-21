@@ -1,8 +1,42 @@
-import { flattenOf, insert, type Slot } from '../../dock/engine/edit';
-import { locate, locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { flattenOf, insert, removePanels, type Slot } from '../../dock/engine/edit';
+import { sumWeights } from '../../dock/engine/shares';
+import { locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout } from '../../dock/engine/tree';
 import type { DepartureRecord, WorkspaceState } from './types';
 
+export type CreditFn = (departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>) => number | undefined;
+
+function layoutIds(layout: Layout): string[] {
+  return layout.mode === 'fit' ? panelOrder(layout.root) : layout.rows.flatMap(({ node }) => panelOrder(node));
+}
+
 export const departureLimit = 16;
+
+export function sameProportions(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) return false;
+  const leftSum = BigInt(sumWeights(left));
+  const rightSum = BigInt(sumWeights(right));
+  return left.every((value, index) => {
+    const peer = right[index];
+    return peer !== undefined && BigInt(value) * rightSum === BigInt(peer) * leftSum;
+  });
+}
+
+/** Strict geometry equality: same structure, tab order, and normalized branch split proportions (ignoring active tab). */
+export function sameGeometry(left: FreeNode, right: FreeNode): boolean {
+  if (left === right) return true;
+  if (left.type === 'group') {
+    return right.type === 'group'
+      && left.panels.length === right.panels.length
+      && left.panels.every((id, index) => id === right.panels[index]);
+  }
+  return right.type === 'branch'
+    && left.dir === right.dir
+    && sameProportions(left.sizes, right.sizes)
+    && left.children.every((child, index) => {
+      const peer = right.children[index];
+      return peer !== undefined && sameGeometry(child, peer);
+    });
+}
 
 export function sameStructure(left: FreeNode, right: FreeNode, { ignoreTabOrder = false } = {}): boolean {
   if (left === right) return true;
@@ -121,6 +155,155 @@ export function comparePlacementTargets(left: PlacementTarget, right: PlacementT
   return right.path.length - left.path.length;
 }
 
+function captureOne(
+  layout: Layout,
+  panelId: string,
+  gone: ReadonlySet<string>,
+  creditFn?: CreditFn,
+): { layout: Layout | null; record?: DepartureRecord } {
+  const removal = removePanels(
+    layout,
+    new Set([panelId]),
+    creditFn ? (departed, parent) => creditFn(departed, parent, gone) : undefined,
+    { activeFallback: 'first' },
+  );
+  const slot = removal.slots.find((candidate) => candidate.panels.includes(panelId));
+  if (!removal.layout || !slot) return { layout: removal.layout };
+  const root = layout.mode === 'fit' ? layout.root : layout.rows[slot.row ?? 0]?.node;
+  const origin = root && nodeAt(root, slot.path);
+  const isB2 = flattenOf(slot);
+  const present = layoutIds(removal.layout);
+  const outside = origin && !isB2 && !slot.rowsAfter
+    ? present.filter((id) => !locate(origin, id))
+    : undefined;
+  return {
+    layout: removal.layout,
+    record: { panelId, slot, ...(outside ? { outside } : {}) },
+  };
+}
+
+/**
+ * Remove `leavingIds` one at a time in reading order of `layout`, pushing each single-panel
+ * inverse record onto `existing`. `creditFn` sees `allGone` so a share is never credited to a
+ * panel that is also leaving.
+ */
+export function captureAway(
+  layout: Layout,
+  existing: readonly DepartureRecord[],
+  leavingIds: ReadonlySet<string>,
+  allGone: ReadonlySet<string>,
+  creditFn?: CreditFn,
+): { layout: Layout | null; away: DepartureRecord[] } {
+  const ordered = layoutIds(layout).filter((id) => leavingIds.has(id));
+  if (!ordered.length) return { layout, away: [...existing] };
+  let current: Layout | null = layout;
+  const away = existing.filter((record) => !leavingIds.has(record.panelId));
+  for (const panelId of ordered) {
+    if (!current) break;
+    const step = captureOne(current, panelId, allGone, creditFn);
+    if (!step.layout) return { layout: null, away };
+    current = step.layout;
+    if (step.record) away.push(step.record);
+  }
+  return { layout: current, away: away.length > departureLimit ? away.slice(-departureLimit) : away };
+}
+
+/**
+ * Unwind and re-seat `memory.away` records (oldest departure first) for panel return,
+ * permanent deletion, or arranged mode conversion. Every restore validates its own
+ * witness; stale witnesses are skipped instead of aborting deletion or conversion.
+ */
+export function reseatAway<L extends Layout = Layout>(
+  layout: Layout,
+  away: readonly DepartureRecord[],
+  options: {
+    returning?: ReadonlySet<string>;
+    dropped?: ReadonlySet<string>;
+    convert?: (layout: Layout) => L;
+    creditFn?: CreditFn;
+  },
+): { layout: L; away: DepartureRecord[]; restored: Set<string>; failed: Set<string> } {
+  const returning = options.returning ?? new Set<string>();
+  const dropped = options.dropped ?? new Set<string>();
+  const restored = new Set<string>();
+  const failed = new Set<string>();
+  if (!away.length) {
+    return { layout: (options.convert ? options.convert(layout) : layout) as L, away: [], restored, failed };
+  }
+
+  let from = away.length;
+  if (dropped.size || options.convert) {
+    from = 0;
+  } else {
+    for (let i = 0; i < away.length; i++) {
+      const record = away[i];
+      if (record && returning.has(record.panelId)) {
+        from = i;
+        break;
+      }
+    }
+  }
+  if (from === away.length) return { layout: layout as L, away: [...away], restored, failed };
+
+  const prefix = away.slice(0, from);
+  const tail = away.slice(from);
+  let current = layout;
+  const unwound: DepartureRecord[] = [];
+  const stale: DepartureRecord[] = [];
+
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const record = tail[i];
+    if (!record) continue;
+    const applied = restorePlacement(current, record);
+    if (applied) {
+      current = applied.layout;
+      unwound.unshift(record);
+      if (returning.has(record.panelId)) restored.add(record.panelId);
+    } else {
+      stale.push(record);
+      if (returning.has(record.panelId)) failed.add(record.panelId);
+    }
+  }
+
+  if (dropped.size) {
+    const dropPresent = new Set([...dropped].filter((id) => locatePanel(current, id) !== undefined));
+    if (dropPresent.size) {
+      const removed = removePanels(current, dropPresent);
+      if (removed.layout) current = removed.layout;
+    }
+  }
+
+  const converted: L = options.convert ? options.convert(current) : current as L;
+  current = converted;
+
+  const keep = (record: DepartureRecord) => !returning.has(record.panelId) && !dropped.has(record.panelId);
+  const stillAway = unwound.filter(keep);
+  const allGone = new Set(stillAway.map((record) => record.panelId));
+  const keptMap = new Map<string, DepartureRecord>();
+  for (const record of stillAway) {
+    const step = captureOne(current, record.panelId, allGone, options.creditFn);
+    if (!step.layout) break;
+    current = step.layout;
+    if (step.record) keptMap.set(record.panelId, step.record);
+  }
+
+  const staleKept = options.convert ? new Set<string>() : new Set(stale.filter(keep).map((record) => record.panelId));
+  const merged: DepartureRecord[] = [];
+  for (const record of tail) {
+    const recaptured = keptMap.get(record.panelId);
+    if (recaptured) merged.push(recaptured);
+    else if (staleKept.has(record.panelId)) merged.push(record);
+  }
+
+  const nextAway = [...prefix, ...merged];
+  return {
+    layout: current as L,
+    away: nextAway.length > departureLimit ? nextAway.slice(-departureLimit) : nextAway,
+    restored,
+    failed,
+  };
+}
+
 /** Keep the newest recoverable departure per changed branch, in departure order. */
 export function captureDepartures(
   { layout, slots }: { layout: Layout | null; slots: Slot[] },
@@ -131,7 +314,7 @@ export function captureDepartures(
   if (!layout) return [];
   const result = previous.filter(record => matchesPlacement(layout, record));
   const markedIds = new Set(marked);
-  const present = layout.mode === 'fit' ? panelOrder(layout.root) : layout.rows.flatMap(({ node }) => panelOrder(node));
+  const present = layoutIds(layout);
   const captured = slots.flatMap((slot) => {
     const panelId = slot.panels.reduce<string | undefined>((latest, id) => markedIds.has(id) ? id : latest, undefined);
     if (panelId === undefined) return [];
@@ -144,7 +327,7 @@ export function captureDepartures(
     return matchesPlacement(layout, record) ? [record] : [];
   });
   if (before) {
-    const order = before.mode === 'fit' ? panelOrder(before.root) : before.rows.flatMap(({ node }) => panelOrder(node));
+    const order = layoutIds(before);
     const index = new Map(order.map((id, at) => [id, at]));
     captured.sort((left, right) => {
       const a = index.get(left.panelId);
@@ -160,7 +343,7 @@ export function captureDepartures(
       if (prior.rowsAfter && slot.rowsAfter) return true;
       return prior.remaining && slot.remaining && sameStructure(prior.remaining, slot.remaining);
     };
-    const previousIndex = result.findIndex((record) => sameBranch(record.slot) || record.panelId === panelId);
+    const previousIndex = result.findIndex((prior) => prior.panelId === panelId || sameBranch(prior.slot));
     if (previousIndex >= 0) result.splice(previousIndex, 1);
     result.push(record);
   }

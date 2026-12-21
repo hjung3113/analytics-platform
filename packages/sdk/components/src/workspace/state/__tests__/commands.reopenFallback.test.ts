@@ -207,14 +207,37 @@ describe('Cycle Time after editing a hidden split', () => {
   const run = (state: WorkspaceState, ctx: Ctx, ...commands: Command[]) =>
     commands.reduce((current, command) => applyCommand(current, command, ctx), state);
 
-  it.each(['default', 'slot'] as const)('C3-R keeps the original fit slot address through a preset-triggering mode switch (%s)', policy => {
+  it.each(['default', 'slot'] as const)('C3-R (a): arranged preset pick + move + hide keeps preset and converts geometry on mode switch (%s)', policy => {
     const spec: WorkspaceSpec = policy === 'slot' ? { ...stackSpec, features: { returnTo: 'slot' } } : stackSpec;
     const ctx = { spec, viewport };
     const start = run(readWorkspace(null, spec, ctx), ctx, { type: 'preset', id: 'column' });
     const moved = run(start, ctx, { type: 'move', panelId: 'slow', target: { panelId: 'summary', position: 'bottom' } });
     const hidden = run(moved, ctx, { type: 'hide', panelId: 'distribution' });
     const fit = run(hidden, ctx, { type: 'mode', mode: 'fit' });
+    expect(fit.preset).toBe('column');
+    expect(fit.arranged).toBe(true);
+    expect(fit.panels?.distribution?.slot?.row).toBe(1);
+    expect(fit.layout.mode).toBe('fit');
+
+    for (const current of [fit, readWorkspace(preferences(fit), spec, ctx)]) {
+      const reopened = run(current, ctx, { type: 'show', panelId: 'distribution' });
+      expect(reopened.preset).toBe('column');
+      expect(reopened.layout).toEqual({
+        mode: 'fit',
+        root: split('column', [367, 200, 200], group('trend'),
+          { ...group('summary', 'distribution'), active: 'distribution' }, group('slow')),
+      });
+    }
+  });
+
+  it.each(['default', 'slot'] as const)('C3-R (b): following workspace keeps the original fit slot address through a preset-triggering mode switch (%s)', policy => {
+    const spec: WorkspaceSpec = policy === 'slot' ? { ...stackSpec, features: { returnTo: 'slot' } } : stackSpec;
+    const ctx = { spec, viewport };
+    const start = readWorkspace(null, spec, ctx);
+    const hidden = run(start, ctx, { type: 'hide', panelId: 'distribution' });
+    const fit = run(hidden, ctx, { type: 'mode', mode: 'fit' });
     expect(fit.preset).toBe('balanced');
+    expect(fit.arranged).toBe(false);
     expect(fit.panels?.distribution?.slot?.row).toBe(1);
 
     for (const current of [fit, readWorkspace(preferences(fit), spec, ctx)]) {
@@ -222,8 +245,9 @@ describe('Cycle Time after editing a hidden split', () => {
       expect(reopened.layout).toEqual({
         mode: 'fit',
         root: policy === 'slot'
-          ? split('row', [2_720_000, 512_000, 768_000], group('trend'),
-            split('column', [380_000, 620_000], group('summary'), group('slow')), group('distribution'))
+          ? split('row', [680_000, 320_000], group('trend'),
+            split('column', [380_000, 620_000],
+              split('row', [400_000, 600_000], group('summary'), group('distribution')), group('slow')))
           : split('row', [680_000, 320_000], group('trend'),
             split('column', [380_000, 620_000], group('summary'), { ...group('slow', 'distribution'), active: 'distribution' })),
       });
@@ -270,15 +294,15 @@ describe('saved hide undo', () => {
     ['unreadable record', { get hidden() { throw new Error('preference getter'); } }],
   ])('discards an invalid record (%s) and reads the rest of the preference', (_, candidate) => {
     const loaded = readWorkspace({ ...legacy, hiddenLayout: candidate }, spec, ctx);
-    expect(loaded).toEqual(legacy);
-    expect(applyCommand(loaded, show, ctx)).toEqual(applyCommand(legacy, show, ctx));
+    expect(loaded).toEqual({ ...legacy, arranged: true });
+    expect(applyCommand(loaded, show, ctx)).toEqual({ ...applyCommand(legacy, show, ctx), arranged: true });
   });
 
   it('checks a structurally stale saved record again when reopening', () => {
     const layout = { mode: 'fit' as const, root: split('row', [6, 4], group('primary'), group('b')) };
     const stored = { ...legacy, layout };
     const loaded = readWorkspace({ ...stored, hiddenLayout }, spec, ctx);
-    expect(applyCommand(loaded, show, ctx)).toEqual(applyCommand(stored, show, ctx));
+    expect(applyCommand(loaded, show, ctx)).toEqual({ ...applyCommand(stored, show, ctx), arranged: true });
   });
 
   it('starts a new undo after an edit and preserves the original intent of an older hidden panel', () => {
