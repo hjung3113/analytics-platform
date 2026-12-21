@@ -8,6 +8,7 @@ type ScrollCall = ScrollToOptions & { time: number; before: number; after: numbe
 type Probe = {
   calls: ScrollCall[];
   heldEnds: number[];
+  fallbackHeld?: boolean;
   reduceAt?: number;
   main?: HTMLElement;
 };
@@ -21,6 +22,19 @@ async function openStack(page: Page, reduceDuringReset = false) {
   await page.addInitScript(reduceOnReset => {
     localStorage.setItem('platform:motion', 'follow');
     const probe: Probe = window.workspaceScrollProbe = { calls: [], heldEnds: [] };
+    // A smooth scroll request arms one 2000 ms fallback timer right before its `scrollTo`. Hold that timer so a slow
+    // runner cannot retire the request through the fallback; every other 2000 ms timer keeps running.
+    const setTimeout = window.setTimeout.bind(window);
+    const clearTimeout = window.clearTimeout.bind(window);
+    let fallback: number | undefined;
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+      const timer = setTimeout(handler, delay, ...rest);
+      if (delay === 2000) {
+        fallback = timer;
+        setTimeout(() => { if (fallback === timer) fallback = undefined; }, 0);
+      }
+      return timer;
+    }) as typeof window.setTimeout;
     const motionQuery = '(prefers-reduced-motion: reduce)';
     const motionLists = new Set<MediaQueryList>();
     if (reduceOnReset) {
@@ -36,6 +50,12 @@ async function openStack(page: Page, reduceDuringReset = false) {
       const before = this.scrollTop;
       Reflect.apply(scrollTo, this, args);
       if (this.id === 'platform-main' && args[0] && typeof args[0] !== 'number') {
+        if (fallback !== undefined && args[0].behavior === 'smooth') {
+          // Never released: the init script's own `change` listener runs before the app's subscriber.
+          clearTimeout(fallback);
+          fallback = undefined;
+          probe.fallbackHeld = true;
+        }
         probe.calls.push({ ...args[0], time: performance.now(), before, after: this.scrollTop, route: location.pathname });
         if (reduceOnReset && this === probe.main && args[0].top === 0 && location.pathname === '/mars/cycle-time') {
           // Deliver Reduce inside the reset, before React can dispose of the outgoing screen in a later commit.
@@ -115,11 +135,11 @@ for (const scenario of [
     }
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const settled = await page.locator('#platform-main').evaluate(main => {
-      const { calls, heldEnds, reduceAt } = window.workspaceScrollProbe;
+      const { calls, heldEnds, fallbackHeld, reduceAt } = window.workspaceScrollProbe;
       const rect = main.getBoundingClientRect();
       const focus = document.activeElement?.getBoundingClientRect();
       return {
-        calls, heldEnds, reduceAt, position: main.scrollTop, maximum: main.scrollHeight - main.clientHeight,
+        calls, heldEnds, fallbackHeld, reduceAt, position: main.scrollTop, maximum: main.scrollHeight - main.clientHeight,
         viewport: { top: rect.top, bottom: rect.bottom }, focus: focus ? { top: focus.top, bottom: focus.bottom } : null,
       };
     });
@@ -127,7 +147,7 @@ for (const scenario of [
     await page.screenshot({ path: testInfo.outputPath('settled.png') });
     const smooth = settled.calls.find(call => call.behavior === 'smooth')!;
     // The fallback would expire the request and hide a replay if the fixture reached Reduce too late.
-    expect(settled.reduceAt! - smooth.time).toBeLessThan(2000);
+    expect(settled.fallbackHeld).toBe(true);
     if (navigate) {
       expect(before.position).toBe(0);
       expect(settled.position).toBe(0);
