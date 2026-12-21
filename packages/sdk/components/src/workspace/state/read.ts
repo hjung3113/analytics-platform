@@ -1,7 +1,7 @@
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
-import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, isLegacy, markFollowing, presetOf, presetRoot } from './follow';
+import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, markFollowing, presetOf, presetRoot } from './follow';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
@@ -14,7 +14,6 @@ export type ScopeOpening = Readonly<{
   state: WorkspaceState;
   hasStoredState: boolean;
   built: boolean;
-  legacy: boolean;
   settled: boolean;
 }>;
 
@@ -118,18 +117,15 @@ function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpenin
       state: buildCold(null, spec, spec.initialMode ?? 'stack', { fronts: null }),
       hasStoredState: false,
       built: true,
-      legacy: false,
       settled: false,
     };
   }
-  const legacy = isLegacy(saved);
   switch (followStatus(saved, spec)) {
     case 'moved':
       return {
         state: buildCold(saved, spec, saved.layout.mode, { fronts: saved.layout }),
         hasStoredState: true,
         built: true,
-        legacy,
         settled: false,
       };
     case 'current':
@@ -137,7 +133,6 @@ function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpenin
         state: markFollowing(normalizeWorkspace(saved, { spec, viewport: null }, 'stored'), spec),
         hasStoredState: true,
         built: false,
-        legacy,
         settled: false,
       };
     case 'arranged':
@@ -145,7 +140,6 @@ function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpenin
         state: asArranged(normalizeWorkspace(saved, { spec, viewport: null }, 'stored')),
         hasStoredState: true,
         built: false,
-        legacy,
         settled: false,
       };
   }

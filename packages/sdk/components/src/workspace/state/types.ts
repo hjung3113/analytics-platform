@@ -30,7 +30,7 @@ export type WorkspaceState = {
   preset: string;
   layout: Layout;
   /** true: arranged by the user. false: follows the declared default.
-   *  Absent only in bytes written before #4443 (and hand-built fixtures); classified once per opening. */
+   *  Absent only in bytes written before #4443 (read as arranged). */
   arranged?: boolean;
   /** Revision of the default this following state was built from. Only with `arranged: false`. */
   defaultRevision?: string;

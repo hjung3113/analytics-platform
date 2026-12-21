@@ -1,19 +1,16 @@
-import { activate, removePanels, type Target } from '../../dock/engine/edit';
+import { activate, type Target } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { CAP, sumWeights } from '../../dock/engine/shares';
-import { isStackRowNode, locatePanel, readingOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { locatePanel, readingOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
-import { sameProportions } from './placement';
-import { allocateStackRows, enteringStackWeights, fitRows, MAX_STORED_ROW_PX, withDeclaredPreferencesSeen } from './rows';
-import { intentOf, layoutPanelOrder, reconcileStage, singleGroup } from './stage';
-import type { Command, Ctx, Viewport, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
+import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
+import { intentOf, reconcileStage, singleGroup } from './stage';
+import type { Command, Ctx, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
 export type ArrangementClass = 'arrange' | 'reset' | 'mode' | 'keep';
 export type FollowStatus = 'arranged' | 'current' | 'moved';
 export type Carry = { fronts: Layout | null };
-
-const VIEWPORT_FREE: Viewport = { visible: MAX_STORED_ROW_PX, fitBaseline: 0, oneRow: MAX_STORED_ROW_PX };
 
 /** Mark a state as arranged by the user and drop any default revision stamp. */
 export function asArranged(state: WorkspaceState): WorkspaceState {
@@ -33,26 +30,18 @@ export function markFollowing(state: WorkspaceState, spec: WorkspaceSpec): Works
   };
 }
 
-/** True when `state` lacks a boolean `arranged` marker (written before #4443 or hand-built). */
-export function isLegacy(state: WorkspaceState): boolean {
-  return typeof state.arranged !== 'boolean';
-}
-
 /**
  * Single classifier for whether a workspace state is arranged, following the current default,
- * or following a moved default. Never consults geometry on a marked record.
+ * or following a moved default. Never consults geometry. Records without a written boolean
+ * `arranged` marker (written before #4443) are arranged.
  */
 export function followStatus(state: WorkspaceState, spec: WorkspaceSpec): FollowStatus {
-  if (state.arranged === true) return 'arranged';
   if (state.arranged === false) {
     const sameDefault = state.preset === defaultPresetId(spec, state.layout.mode)
       && state.defaultRevision === spec.defaultRevision;
     return sameDefault ? 'current' : 'moved';
   }
-  // Bytes older than this change (or hand-built fixtures without a marker).
-  if (!provablyDefault(state, spec)) return 'arranged';
-  const sameSet = samePanelIdSet(layoutPanelOrder(state.layout), freePanelIds(state, spec));
-  return sameSet || spec.defaultRevision === undefined ? 'current' : 'moved';
+  return 'arranged';
 }
 
 export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
@@ -274,77 +263,4 @@ export function buildDefault(
 ): WorkspaceState {
   const cold = buildCold(prev, ctx.spec, mode, carry);
   return ctx.viewport ? settleBuilt(cold, ctx) : cold;
-}
-
-function samePresetNode(node: FreeNode, refNode: FreeNode): boolean {
-  if (node === refNode) return true;
-  if (node.type === 'group') {
-    return refNode.type === 'group'
-      && node.panels.length === refNode.panels.length
-      && node.panels.every((id, index) => id === refNode.panels[index]);
-  }
-  if (refNode.type !== 'branch' || node.dir !== refNode.dir) return false;
-  if (node.children.length !== refNode.children.length) return false;
-  if (!sameProportions(node.sizes, refNode.sizes)) {
-    const normNode = declaredWeights({ sizes: node.sizes }, node.children.length);
-    const normRef = declaredWeights({ sizes: refNode.sizes }, refNode.children.length);
-    if (!normNode || !normRef || !sameProportions(normNode, normRef)) return false;
-  }
-  return node.children.every((child, index) => {
-    const peer = refNode.children[index];
-    return peer !== undefined && samePresetNode(child, peer);
-  });
-}
-
-function sameArrangement(saved: Layout, ref: Layout): boolean {
-  if (saved.mode !== ref.mode) return false;
-  if (saved.mode === 'fit' && ref.mode === 'fit') {
-    return samePresetNode(saved.root, ref.root);
-  }
-  if (saved.mode !== 'stack' || ref.mode !== 'stack') return false;
-  if (saved.rows.length !== ref.rows.length) return false;
-  return saved.rows.every((row, index) => {
-    const refRow = ref.rows[index];
-    if (!refRow || !samePresetNode(row.node, refRow.node)) return false;
-    return row.px === undefined || row.px === refRow.px;
-  });
-}
-
-function restrictLayout(layout: Layout, allowed: ReadonlySet<string>): Layout | null {
-  const departed = layoutPanelOrder(layout).filter((id) => !allowed.has(id));
-  if (!departed.length) return layout;
-  const removed = removePanels(layout, new Set(departed)).layout;
-  if (!removed) return null;
-  if (removed.mode === 'fit') return removed;
-  const rows = removed.rows.flatMap((row) => isStackRowNode(row.node) ? [row] : fitRows(row.node));
-  return rows.length ? { mode: 'stack', rows } : null;
-}
-
-/**
- * Decide whether an unmarked stored record is provably the default arrangement (D2).
- * Does not depend on the current viewport and never rewrites storage.
- */
-function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boolean {
-  const mode = saved.layout.mode;
-  if (saved.preset !== defaultPresetId(spec, mode) || hasEvidence(saved)) return false;
-  const savedOrder = layoutPanelOrder(saved.layout);
-  const savedIds = new Set(savedOrder);
-  const free = spec.panelIds.filter((id) => savedIds.has(id));
-  const [firstFree] = free;
-  if (firstFree === undefined) return false;
-  const refSpec: WorkspaceSpec = {
-    ...spec,
-    panelIds: free,
-    primaryId: free.includes(spec.primaryId) ? spec.primaryId : firstFree,
-  };
-  const ref = buildDefault(null, { spec: refSpec, viewport: VIEWPORT_FREE }, mode, { fronts: null });
-  const restricted = restrictLayout(saved.layout, new Set(free));
-  if (!restricted) return false;
-  return sameArrangement(restricted, ref.layout);
-}
-
-export function samePanelIdSet(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  const set = new Set(left);
-  return set.size === right.length && right.every((id) => set.has(id));
 }

@@ -72,7 +72,7 @@ export function reconcilePane(
     ? {
         ...view.opening.opened,
         state: reconciled.state,
-        built: afterDeletes.state === view.opening.opened.state,
+        built: !shouldWrite && afterDeletes.state === view.opening.opened.state,
       }
     : view.opening.opened;
   return {
