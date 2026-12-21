@@ -287,6 +287,57 @@ describe('workspace', () => {
     })).toThrow(/named defaults\.fit names unknown preset "missing"/);
   });
 
+  it('rejects unknown primary and unknown role references in every tree', () => {
+    const openRoles: { main: WorkspaceRole } & Record<`chart-${string}`, WorkspaceRole> = { main: role('Main') };
+    const base = {
+      key: 'valid',
+      label: text('유효'),
+      roles: openRoles,
+      primary: 'main' as const,
+    };
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      primary: 'chart-missing',
+      layout: tabs('main'),
+    })).toThrow(/primary names unknown role "chart-missing"/);
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      layout: tabs('main', 'chart-missing'),
+    })).toThrow(/layout names unknown role "chart-missing"/);
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      layout: split([50, tabs('main')], [50, tabs('chart-missing')]),
+    })).toThrow(/layout names unknown role "chart-missing"/);
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      layout: preset('solo', text('단일'), tabs('main', 'chart-missing')),
+    })).toThrow(/preset "solo" names unknown role "chart-missing"/);
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      layout: named(
+        { fit: 'p1', stack: 'p1' },
+        { p1: { label: text('P1'), tree: tabs('main', 'chart-missing') } },
+      ),
+    })).toThrow(/preset "p1" names unknown role "chart-missing"/);
+
+    // @ts-expect-error template-literal index signature is rejected at compile time; verify runtime guard too
+    expect(() => workspace({
+      ...base,
+      layout: tabs('main'),
+      compact: { below: 900, layout: tabs('main', 'chart-missing') },
+    })).toThrow(/compact\.layout names unknown role "chart-missing"/);
+  });
+
   it('enforces compile-time role, primary, preset, and arity constraints', () => {
     const valid = workspace({
       key: 'typed',
@@ -311,6 +362,9 @@ describe('workspace', () => {
       named({ fit: 'a', stack: 'missing' }, { a: { label: text('A'), tree: tabs('a') } });
       // @ts-expect-error wide Record<string, WorkspaceRole> keys are rejected
       workspace({ key: 'bad', label: text('x'), roles: {} as Record<string, WorkspaceRole>, primary: 'a', layout: tabs('a') });
+      const templateRoles: { main: WorkspaceRole } & Record<`chart-${string}`, WorkspaceRole> = { main: role('Main') };
+      // @ts-expect-error template-literal index signatures in roles are rejected
+      workspace({ key: 'bad', label: text('x'), roles: templateRoles, primary: 'chart-missing', layout: tabs('main', 'chart-missing') });
       const optionalRoles: { a: WorkspaceRole; b?: WorkspaceRole } = { a: role('A') };
       // @ts-expect-error every key of roles must be required
       workspace({ key: 'bad', label: text('x'), roles: optionalRoles, primary: 'b', layout: tabs('a', 'b') });

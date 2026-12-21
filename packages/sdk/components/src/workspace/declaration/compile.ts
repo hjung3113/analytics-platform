@@ -10,15 +10,24 @@ import type {
 
 const DEFAULT_PRESET_ID = 'default';
 
+type FiniteKeysOnly<K extends PropertyKey> =
+  true extends (K extends unknown ? ({} extends Record<K, 1> ? true : false) : never)
+    ? never
+    : unknown;
+
 function compileTree(
   tree: WorkspaceTree,
   roleIds: readonly string[],
+  declaredRoles: ReadonlySet<string>,
   context: string,
 ): PanelWorkspaceLayout {
   const seen = new Set<string>();
   const visit = (node: WorkspaceTree): PanelWorkspaceLayout => {
     if (node.kind === 'tabs') {
       for (const roleId of node.roles) {
+        if (!declaredRoles.has(roleId)) {
+          throw new Error(`[workspace] ${context} names unknown role "${roleId}"`);
+        }
         if (seen.has(roleId)) {
           throw new Error(`[workspace] ${context} repeats role "${roleId}"`);
         }
@@ -45,13 +54,13 @@ function compileTree(
 /**
  * Compiles a declarative fixed panel workspace directly into `PanelWorkspaceProps`.
  * Preserves role declaration order, JavaScript own-key preset order, primary identity, and storage key semantics.
- * Checks only what TypeScript cannot: each declared role must appear exactly once per tree,
- * and named layout defaults must reference emitted preset IDs.
+ * Validates every reference at runtime (primary, tree roles, duplicate/omitted roles per tree,
+ * and named layout defaults); types catch common mistakes earlier.
  */
 export function workspace<const R extends Record<string, WorkspaceRole>>(value: {
   readonly key: string;
   readonly label: Text;
-  readonly roles: R & (string extends keyof R ? never : unknown) & Required<R>;
+  readonly roles: R & FiniteKeysOnly<keyof R> & Required<R>;
   readonly primary: NoInfer<keyof R & string>;
   readonly layout: WorkspaceLayoutDeclaration<NoInfer<keyof R & string>>;
   readonly mode?: WorkspaceMode;
@@ -59,6 +68,10 @@ export function workspace<const R extends Record<string, WorkspaceRole>>(value: 
 }): PanelWorkspaceProps {
   const roleEntries = Object.entries(value.roles) as [string, WorkspaceRole][];
   const roleIds = roleEntries.map(([id]) => id);
+  const declaredRoles = new Set(roleIds);
+  if (!declaredRoles.has(value.primary)) {
+    throw new Error(`[workspace] primary names unknown role "${value.primary}"`);
+  }
   const panels: PanelWorkspacePanel[] = roleEntries.map(([id, role]) => ({
     id,
     title: role.title,
@@ -87,7 +100,7 @@ export function workspace<const R extends Record<string, WorkspaceRole>>(value: 
     presets = Object.entries(layout.presets).map(([id, presetValue]) => ({
       id,
       label: presetValue.label,
-      layout: compileTree(presetValue.tree, roleIds, `preset "${id}"`),
+      layout: compileTree(presetValue.tree, roleIds, declaredRoles, `preset "${id}"`),
     }));
     initialPreset = layout.defaults.fit;
     stackPreset = layout.defaults.stack !== layout.defaults.fit ? layout.defaults.stack : undefined;
@@ -95,14 +108,14 @@ export function workspace<const R extends Record<string, WorkspaceRole>>(value: 
     presets = [{
       id: layout.id,
       label: layout.label,
-      layout: compileTree(layout.tree, roleIds, `preset "${layout.id}"`),
+      layout: compileTree(layout.tree, roleIds, declaredRoles, `preset "${layout.id}"`),
     }];
     initialPreset = layout.id;
   } else {
     presets = [{
       id: DEFAULT_PRESET_ID,
       label: value.label,
-      layout: compileTree(layout, roleIds, 'layout'),
+      layout: compileTree(layout, roleIds, declaredRoles, 'layout'),
     }];
     initialPreset = DEFAULT_PRESET_ID;
   }
@@ -117,7 +130,7 @@ export function workspace<const R extends Record<string, WorkspaceRole>>(value: 
     ...(value.mode !== undefined ? { initialMode: value.mode } : {}),
     ...(value.compact !== undefined ? { compactBelow: value.compact.below } : {}),
     ...(value.compact?.layout !== undefined
-      ? { compactLayout: compileTree(value.compact.layout, roleIds, 'compact.layout') }
+      ? { compactLayout: compileTree(value.compact.layout, roleIds, declaredRoles, 'compact.layout') }
       : {}),
   };
 }
