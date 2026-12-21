@@ -375,18 +375,19 @@ describe('default-following owner & legacy classification (#4443)', () => {
     for (const file of files) {
       const rel = relative(WORKSPACE_ROOT, file).replace(/\\/g, '/');
       const content = readFileSync(file, 'utf8');
+      const code = content.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
       if (rel !== 'state/follow.ts' && rel !== 'state/migrate.ts' && rel !== 'state/types.ts') {
-        if (/\.arranged\b|\barranged\s*:/.test(content) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(content)) {
+        if (/\.arranged\b|\barranged\s*:/.test(code) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(code)) {
           // PanelWorkspace.tsx passes `defaultRevision: defaultLayoutRevision` into WorkspaceSpec.
-          if (!(rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(content) && !/\.defaultRevision\b/.test(content))) {
+          if (!(rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(code) && !/\.defaultRevision\b/.test(code))) {
             markerOffenders.push(rel);
           }
         }
       }
-      if (/\bparseStoredWorkspace\s*\(/.test(content) && rel !== 'state/read.ts' && rel !== 'state/storage.ts') {
+      if (/\bparseStoredWorkspace\s*\(/.test(code) && rel !== 'state/read.ts' && rel !== 'state/storage.ts') {
         parseOffenders.push(rel);
       }
-      if (/\bnormalizeWorkspace\([^)]*'stored'/.test(content) && rel !== 'state/read.ts') {
+      if (/\bnormalizeWorkspace\([^)]*'stored'/.test(code) && rel !== 'state/read.ts') {
         storedNormalizeOffenders.push(rel);
       }
     }
