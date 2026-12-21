@@ -1,4 +1,4 @@
-import { Profiler, StrictMode, useLayoutEffect, useState } from 'react';
+import { Profiler, StrictMode, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -1882,17 +1882,25 @@ it('I2: follower is reopened from the scope own owed bytes at acceptance even wh
     const deleteItem = await screen.findByRole('menuitem', { name: '삭제' });
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    act(() => {
-      // 1. A edits S to activate b.
-      tabBA.focus();
-      tabBA.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      // 2. Eight newer scopes queue pending edits before the deadline, evicting S from index projection.
-      for (const radio of extraRadios) {
-        radio.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      }
-      // 3. B deletes c in the same turn.
-      deleteItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem');
+    try {
+      act(() => {
+        // 1. A edits S to activate b. Follower reopen must read pending.state directly, never storage projection.
+        getItemSpy.mockClear();
+        tabBA.focus();
+        tabBA.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        expect(getItemSpy).not.toHaveBeenCalled();
+        // 2. Eight newer scopes queue pending edits before the deadline, evicting S from index projection.
+        for (const radio of extraRadios) {
+          radio.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+        // 3. B deletes c in the same turn.
+        deleteItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        expect(getItemSpy).not.toHaveBeenCalled();
+      });
+    } finally {
+      getItemSpy.mockRestore();
+    }
     act(() => vi.advanceTimersByTime(300));
 
     const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
@@ -2177,6 +2185,257 @@ it('I5: render-derived view is adopted only if it descends from the handle view 
     const saved = JSON.parse(storage.map.get(keys.current) ?? 'null') as { preset: string; layout: unknown } | null;
     expect(saved?.preset).toBe('edited');
     expect(JSON.stringify(saved?.layout)).toContain('"d"');
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('RECHECK4-1: follower reconciles raw accepted opening against incoming spec and keeps newly declared preset Wide', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'recheck4-1-follower-new-preset';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const basePresets = [
+    { id: 'base', label: { ko: 'Base', en: 'Base' }, layout: { type: 'group' as const, panels: ['a', 'b'] } },
+  ];
+  const widePresets = [
+    ...basePresets,
+    {
+      id: 'wide',
+      label: { ko: 'Wide', en: 'Wide' },
+      layout: {
+        type: 'branch' as const,
+        dir: 'row' as const,
+        sizes: [70, 30],
+        children: [
+          { type: 'group' as const, panels: ['a'] },
+          { type: 'group' as const, panels: ['b'] },
+        ],
+      },
+    },
+  ];
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+
+  function SelectWideBetween({ fire }: { fire: boolean }) {
+    useLayoutEffect(() => {
+      if (!fire) return;
+      const paneA = document.querySelector<HTMLElement>('[aria-label="Pane-A"]');
+      const wideRadio = paneA && Array.from(paneA.querySelectorAll<HTMLElement>('[role="radio"]'))
+        .find(el => el.textContent?.trim() === 'Wide');
+      wideRadio?.click();
+    }, [fire]);
+    return null;
+  }
+
+  let addWide!: () => void;
+  function Harness() {
+    const [withWide, setWithWide] = useState(false);
+    addWide = () => setWithWide(true);
+    const activePresets = withWide ? widePresets : basePresets;
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <PanelWorkspace
+            panels={panelsAB}
+            presets={activePresets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'A workspace', en: 'A workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+        <SelectWideBetween fire={withWide} />
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsAB}
+            presets={activePresets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'a' });
+
+    act(() => addWide());
+
+    expect(within(paneA).getByRole('radio', { name: 'Wide' })).toBeChecked();
+    expect(within(paneB).getByRole('radio', { name: 'Wide' })).toBeChecked();
+    const pendingAfterAdd = readWorkspaceRecord(keys, undefined, 'S').input as { preset: string } | null;
+    expect(pendingAfterAdd?.preset).toBe('wide');
+
+    // A height-mode edit in the follower must preserve Wide in both panes and storage.
+    await userEvent.click(within(paneB).getByRole('button', { name: '높이 방식' }));
+    const stackItem = await screen.findByRole('menuitemradio', { name: '아래로 쌓기' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => {
+      stackItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    act(() => vi.advanceTimersByTime(300));
+
+    expect(within(paneA).getByRole('radio', { name: 'Wide' })).toBeChecked();
+    expect(within(paneB).getByRole('radio', { name: 'Wide' })).toBeChecked();
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { mode: string } };
+    expect(savedS.preset).toBe('wide');
+    expect(savedS.layout.mode).toBe('stack');
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('RECHECK4-2: Suspense hide and reconnect of one pane while a sibling keeps the entry alive preserves edit provenance so a later declaration-only change is saved', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'recheck4-2-suspense-reconnect';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsABD = [
+    ...allPanels.filter(p => p.id === 'a' || p.id === 'b'),
+    { id: 'd', title: { ko: 'd', en: 'd' }, render: () => <input aria-label="d" /> },
+  ];
+
+  let suspendGate: Promise<void> | null = null;
+  let resolveGate: (() => void) | null = null;
+  function Suspender({ active }: { active: boolean }) {
+    if (active && suspendGate) throw suspendGate;
+    return null;
+  }
+
+  let suspendA!: () => void;
+  let resumeA!: () => void;
+  let addD!: () => void;
+  function Harness() {
+    const [suspended, setSuspended] = useState(false);
+    const [aIds, setAIds] = useState(['a', 'b']);
+    suspendA = () => {
+      suspendGate = new Promise<void>(resolve => { resolveGate = resolve; });
+      setSuspended(true);
+    };
+    resumeA = () => {
+      const done = resolveGate;
+      suspendGate = null;
+      resolveGate = null;
+      setSuspended(false);
+      done?.();
+    };
+    addD = () => setAIds(current => (current.includes('d') ? current : [...current, 'd']));
+    const panelsFor = (ids: string[]) => panelsABD.filter(p => ids.includes(p.id));
+    return (
+      <Providers>
+        <section aria-label="Pane-A">
+          <Suspense fallback={<div data-testid="pane-a-fallback">suspended</div>}>
+            <Suspender active={suspended} />
+            <PanelWorkspace
+              panels={panelsFor(aIds)}
+              presets={presets}
+              initialPreset="base"
+              initialMode="fit"
+              label={{ ko: 'A workspace', en: 'A workspace' }}
+              persistKey={persistKey}
+              persistenceScope="S"
+            />
+          </Suspense>
+        </section>
+        <section aria-label="Pane-B">
+          <PanelWorkspace
+            panels={panelsFor(['a', 'b'])}
+            presets={presets}
+            initialPreset="base"
+            initialMode="fit"
+            label={{ ko: 'B workspace', en: 'B workspace' }}
+            persistKey={persistKey}
+            persistenceScope="S"
+          />
+        </section>
+      </Providers>
+    );
+  }
+
+  const view = render(<Harness />);
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    await within(paneA).findByRole('tab', { name: 'a' });
+
+    // 1. Edit in A and flush via pagehide (token becomes consumed while entry stays alive via B).
+    await userEvent.click(within(paneA).getByRole('radio', { name: 'Edited' }));
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    const afterEdit = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    expect((JSON.parse(afterEdit.find(([id]) => id === 'S')![1]) as { preset: string }).preset).toBe('edited');
+
+    // 2. Suspend only A's subtree while B keeps the entry alive.
+    act(() => suspendA());
+    expect(within(paneA).getByTestId('pane-a-fallback')).toBeInTheDocument();
+
+    // 3. Reconnect A.
+    act(() => resumeA());
+    await within(paneA).findByRole('tab', { name: 'a' });
+    expect(within(paneA).getByRole('radio', { name: 'Edited' })).toBeChecked();
+
+    // 4. Add D to A without another user gesture; edit provenance must still trigger a save.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => addD());
+    act(() => vi.advanceTimersByTime(300));
+
+    expect(within(paneA).getByRole('tab', { name: 'd' })).toBeInTheDocument();
+    const afterAddD = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(afterAddD.find(([id]) => id === 'S')![1]) as { preset: string; layout: unknown };
+    expect(savedS.preset).toBe('edited');
+    expect(JSON.stringify(savedS.layout)).toContain('"d"');
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('RECHECK4-3: StrictMode effect replay with a parent layout-effect selection keeps memory-only workspace on Edited for the next gesture', async () => {
+  const restoreSize = sizeScopedPanes();
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+
+  function Harness() {
+    const selected = useRef(false);
+    useLayoutEffect(() => {
+      if (selected.current) return;
+      selected.current = true;
+      const radio = Array.from(document.querySelectorAll<HTMLElement>('[role="radio"]'))
+        .find(el => el.textContent?.trim() === 'Edited');
+      radio?.click();
+    }, []);
+    return (
+      <I18nProvider>
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={presets}
+          initialPreset="base"
+          initialMode="fit"
+          label={{ ko: 'Memory StrictMode', en: 'Memory StrictMode' }}
+          persistKey="recheck4-3-memory-strictmode"
+        />
+      </I18nProvider>
+    );
+  }
+
+  const view = render(<StrictMode><Harness /></StrictMode>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
+
+    expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
+    expect(document.querySelector('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
   } finally {
     view.unmount();
     restoreSize();
