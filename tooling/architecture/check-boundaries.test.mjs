@@ -1,7 +1,7 @@
 // Focused test for the cross-module-repo-import rule in check-boundaries.mjs.
 // Builds throwaway fixture trees laid out by the path map (ops/platform-api/paths.mjs), runs the checker against each
 // tree through its explicit fixture entry point, and removes the tree afterwards.
-// Run: node ops/platform-api/scripts/check-boundaries.test.mjs
+// Run: node tooling/architecture/check-boundaries.test.mjs
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -26,12 +26,13 @@ import {
   FEATURE_OPS,
   FEATURE_SHARED,
   FEATURE_UI,
-} from '../paths.mjs';
+} from '../../ops/platform-api/paths.mjs';
 
+const ARCH_DIR = 'tooling/architecture';
 const SCRIPT = fileURLToPath(new URL('check-boundaries.mjs', import.meta.url));
 const MODULES = join(FEATURE_BACKEND, 'src', 'modules');
-const BASELINE = join(FEATURE_OPS, 'scripts', 'check-boundaries.baseline.json');
-const SURFACES = join(FEATURE_OPS, 'scripts', 'check-boundaries.surfaces.json');
+const BASELINE = join(ARCH_DIR, 'check-boundaries.baseline.json');
+const SURFACES = join(ARCH_DIR, 'check-boundaries.surfaces.json');
 const baselineOf = (...pairs) => JSON.stringify({ total: pairs.length, pairs });
 const surfacesOf = (...entries) =>
   JSON.stringify({
@@ -67,10 +68,11 @@ function fixtureArgs(root, ...flags) {
 }
 
 function copyProductionEntry(tmp, withoutDrizzleDriver) {
-  const root = resolve(dirname(SCRIPT), '../../..');
+  const root = resolve(dirname(SCRIPT), '../..');
   for (const rel of [
-    join(FEATURE_OPS, 'scripts', 'check-boundaries.mjs'),
-    join(FEATURE_OPS, 'scripts', 'check-schema-ownership.mjs'),
+    join(ARCH_DIR, 'check-boundaries.mjs'),
+    join(ARCH_DIR, 'check-schema-ownership.mjs'),
+    join(ARCH_DIR, 'baseline.mjs'),
     join(FEATURE_OPS, 'paths.mjs'),
     'tooling/eslint/src/feature-packages.js',
     'tooling/eslint/src/prefix.js',
@@ -79,7 +81,7 @@ function copyProductionEntry(tmp, withoutDrizzleDriver) {
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(join(root, rel), dest);
   }
-  symlinkSync(join(root, FEATURE_OPS, 'node_modules'), join(tmp, FEATURE_OPS, 'node_modules'));
+  symlinkSync(join(root, 'node_modules'), join(tmp, 'node_modules'));
   const dependencies = join(root, FEATURE_BACKEND, 'node_modules');
   const fixtureDependencies = join(tmp, FEATURE_BACKEND, 'node_modules');
   mkdirSync(dirname(fixtureDependencies), { recursive: true });
@@ -100,7 +102,7 @@ function copyProductionEntry(tmp, withoutDrizzleDriver) {
   } else {
     symlinkSync(dependencies, fixtureDependencies);
   }
-  return join(tmp, FEATURE_OPS, 'scripts', 'check-boundaries.mjs');
+  return join(tmp, ARCH_DIR, 'check-boundaries.mjs');
 }
 
 function runCase(
@@ -1306,8 +1308,8 @@ for (const flag of ['--init-baseline', '--shrink-baseline']) {
 
 // Rule 13: table ownership, shared reads, and exact frozen exceptions.
 const SCHEMA_DIR = join(FEATURE_BACKEND, 'src/db/schema');
-const SCHEMA_OWNERS = join(FEATURE_OPS, 'scripts/check-boundaries.schema-owners.json');
-const SCHEMA_BASELINE = join(FEATURE_OPS, 'scripts/check-boundaries.schema-baseline.json');
+const SCHEMA_OWNERS = join(ARCH_DIR, 'check-boundaries.schema-owners.json');
+const SCHEMA_BASELINE = join(ARCH_DIR, 'check-boundaries.schema-baseline.json');
 const SCHEMA_USER = join(MODULES, 'tasks', 'schema-fixture.ts');
 const schemaOwnersOf = (owners, sharedReads = {}, writeExceptions = {}) =>
   JSON.stringify({ owners: Object.entries(owners), sharedReads, writeExceptions });
@@ -1628,6 +1630,24 @@ runCase(
   ['cannot resolve drizzle-orm/node-postgres declarations', '\n1 boundary violation(s)'],
   { production: true, withoutDrizzleDriver: true },
 );
+
+const OLD_BASELINE = 'ops/platform-api/scripts/check-boundaries.baseline.json';
+const OLD_SCHEMA_BASELINE = 'ops/platform-api/scripts/check-boundaries.schema-baseline.json';
+
+gitCase('rule 12 growth: moved baseline is compared against its old path at merge-base', {
+  base: { ...zero, [OLD_BASELINE]: baselineOf() },
+  head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+  expectExit0: false,
+  expectOutput: ['pair added since the merge-base', OFF],
+});
+
+gitCase('rule 13 growth: moved schema baseline is compared against its old path at merge-base', {
+  base: { ...schemaTree, [SCHEMA_USER]: 'export {};', [OLD_SCHEMA_BASELINE]: baselineOf() },
+  head: { ...schemaWithImport, [SCHEMA_BASELINE]: baselineOf(schemaImportPair) },
+  trailer: 'Boundary-Baseline-Growth: #4031 fixture reason',
+  expectExit0: false,
+  expectOutput: ['schema baseline pair added since the merge-base', schemaImportPair],
+});
 
 if (failures > 0) {
   console.error(`\n${failures} test case(s) failed`);

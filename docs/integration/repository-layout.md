@@ -37,7 +37,7 @@
 
 - 기능은 이 저장소의 일반 코드다(서브모듈 아님, [ADR-0066](../adr/0066-feedbackops-merges-into-platform.md), #592). 기능 `develop` `c73c55c5`의 이력을 그대로 합쳤다(디렉터리 내용은 그 커밋과 같다).
 - 원본 저장소 `https://github.com/hjung3113/FeedbackOps`는 `c73c55c5`에서 동결되고 은퇴한다(#597). 이후 기능 변경은 이 저장소의 PR(`feat/<n>-<slug>`, `main`)로만 한다.
-- 도구는 통일했다(1b단계, #642): 기능은 루트 pnpm workspace의 일부이고 Node 26.7·pnpm 11·루트 `pnpm-lock.yaml`·루트 turbo를 쓰며 `@ap/ui`는 `workspace:*`로 받는다. 런타임은 기능 패키지 집합과 `@ap/ui`를 허용하고, 코어 서버만 새 포트 검증용 `@ap/contract-schemas`를 직접 import할 수 있다(ADR-0097). 백엔드 테스트(실서버 적합성 #674)만 `@ap/server-conformance`·`@ap/http-adapter`·`@ap/contracts`를 `devDependencies`로 받는다([ADR-0073](../adr/0073-feedbackops-backend-tests-may-import-conformance-and-http-adapter.md), `ops/platform-api/scripts/check-boundaries.mjs` 규칙 11이 import와 `package.json`을 함께 검사).
+- 도구는 통일했다(1b단계, #642): 기능은 루트 pnpm workspace의 일부이고 Node 26.7·pnpm 11·루트 `pnpm-lock.yaml`·루트 turbo를 쓰며 `@ap/ui`는 `workspace:*`로 받는다. 런타임은 기능 패키지 집합과 `@ap/ui`를 허용하고, 코어 서버만 새 포트 검증용 `@ap/contract-schemas`를 직접 import할 수 있다(ADR-0097). 백엔드 테스트(실서버 적합성 #674)만 `@ap/server-conformance`·`@ap/http-adapter`·`@ap/contracts`를 `devDependencies`로 받는다([ADR-0073](../adr/0073-feedbackops-backend-tests-may-import-conformance-and-http-adapter.md), `tooling/architecture/check-boundaries.mjs` 규칙 11이 import와 `package.json`을 함께 검사).
 
 ## 설치와 검증
 
