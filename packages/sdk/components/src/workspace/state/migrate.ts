@@ -248,11 +248,18 @@ function readMemory(raw: unknown): PlacementMemory | undefined {
   }) : undefined;
   const sameDepartures = Array.isArray(raw.departures) && departures?.length === raw.departures.length
     && departures.every((record, index) => record === (raw.departures as unknown[])[index]);
+  const away = Array.isArray(raw.away) ? raw.away.flatMap((item) => {
+    const record = readDeparture(item);
+    return record ? [record] : [];
+  }) : undefined;
+  const sameAway = Array.isArray(raw.away) && away?.length === raw.away.length
+    && away.every((record, index) => record === (raw.away as unknown[])[index]);
   const receivers = mapRecord(raw.receivers, (ids) => arrayOf(ids, isString) && ids.length ? ids : undefined);
   return fields(raw, {
     ...(arrayOf(raw.marked, isString) ? { marked: raw.marked } : {}),
     ...(receivers ? { receivers } : {}),
     ...(sameDepartures ? { departures: raw.departures as DepartureRecord[] } : departures?.length ? { departures } : {}),
+    ...(sameAway ? { away: raw.away as DepartureRecord[] } : away?.length ? { away } : {}),
   });
 }
 
@@ -297,7 +304,7 @@ function fromV2(
   if (!layout) return null;
   if (preset === raw.preset && layout === raw.layout && Object.keys(raw).length === 3 && enumerable(raw, 'version')
     && enumerable(raw, 'preset') && enumerable(raw, 'layout')) return raw as WorkspaceState;
-  const arranged = typeof raw.arranged === 'boolean' ? raw.arranged : undefined;
+  const arranged = raw.arranged === false ? false : undefined;
   const panels = mapRecord(raw.panels, readIntent);
   const shell = readShell(raw.shell);
   const maximized = readMaximized(raw.maximized);

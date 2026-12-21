@@ -31,7 +31,7 @@ import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
-import { readWorkspace, normalizeWorkspace } from './state/read';
+import { normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
@@ -492,23 +492,14 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const afterDeletes = deleteCommand
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
       : { state: storedState, caps };
-    const followsDefault = storedState.arranged === false
-      || (storedState.arranged === undefined && opening.opened.arranged !== true && edit === null);
-    const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
-      && followsDefault;
-    let reconciled = afterDeletes;
-    let nextOpening = opening;
-    if (followDefault) {
-      const keepMode = storedState.arranged === false || opening.opened.hasStoredState || edit !== null;
-      const defaultSpec = keepMode ? { ...spec, initialMode: storedState.layout.mode } : spec;
-      const next = readWorkspace(null, defaultSpec, { ...ctx, spec: defaultSpec });
-      const state = storedState.arranged === false ? { ...next, arranged: false } : next;
-      reconciled = { state, caps: null };
-      nextOpening = { ...opening, opened: { ...opening.opened, state } };
-    }
-    if (!followDefault && declarationChanged) {
-      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
-    }
+    const revisionChanged = defaultLayoutRevision !== undefined
+      && defaultLayoutRevision !== seenPanels.defaultLayoutRevision;
+    const reconciled = declarationChanged
+      ? reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout, {
+          revisionChanged,
+          declaredIds: seenPanels.ids,
+        })
+      : afterDeletes;
     const deletedChange = afterDeletes.state !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
     const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
@@ -519,7 +510,6 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const nextEdit = shouldWrite ? { consumed: false } : edit;
     setView({
       ...view,
-      opening: nextOpening,
       state: reconciled.state,
       caps: reconciled.caps,
       edit: nextEdit,

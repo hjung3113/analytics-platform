@@ -1,15 +1,17 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
+import { defaultArrangement, followsDefault, freePanelIds, samePanelIdSet } from './follow';
+import { normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
+import { layoutPanelOrder } from './stage';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
-export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean; arranged?: boolean }>;
+export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
 
 /** Settles row heights once, preserving any edit made before the first measurement. */
 export function settleViewport(state: WorkspaceState, opened: ScopeOpening, ctx: Ctx): WorkspaceState {
-  if (opened.hasStoredState) return applyCommand(state, { type: 'restoreRows' }, ctx);
-  return state === opened.state ? initializedWorkspace(ctx) : applyCommand(state, { type: 'measure' }, ctx);
+  if (followsDefault(state)) return defaultArrangement(state, ctx, state.layout.mode);
+  return applyCommand(state, { type: opened.hasStoredState ? 'restoreRows' : 'measure' }, ctx);
 }
 
 type RowProjection = Readonly<{ state: WorkspaceState; caps: RowCaps | null }>;
@@ -30,7 +32,17 @@ export function settleOpeningRows(
   };
 }
 
-export function reconcileWorkspaceDeclaration(previous: RowProjection, ctx: Ctx, seen?: Layout): RowProjection {
+export function reconcileWorkspaceDeclaration(
+  previous: RowProjection,
+  ctx: Ctx,
+  seen?: Layout,
+  options?: { revisionChanged?: boolean; declaredIds?: readonly string[] },
+): RowProjection {
+  const declaredChanged = options?.declaredIds !== undefined && !samePanelIdSet(options.declaredIds, ctx.spec.panelIds);
+  const freeChanged = !samePanelIdSet(layoutPanelOrder(previous.state.layout), freePanelIds(previous.state, ctx.spec));
+  if (followsDefault(previous.state) && (options?.revisionChanged || declaredChanged || freeChanged)) {
+    return { state: defaultArrangement(previous.state, ctx, previous.state.layout.mode, seen), caps: null };
+  }
   const state = normalizeWorkspace(previous.state, ctx, 'live', seen);
   const caps = carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec);
   return { state, caps };

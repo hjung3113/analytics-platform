@@ -29,8 +29,8 @@ export type WorkspaceState = {
   version: 2;
   preset: string;
   layout: Layout;
-  /** False while the arrangement still follows the declared default (separately from height mode); true once the user edits geometry or arrangement. */
-  arranged?: boolean;
+  /** False while the arrangement still follows the declared default (separately from height mode). Absence means arranged. */
+  arranged?: false;
   panels?: Record<string, PanelIntent>;
   shell?: ShellIntent;
   maximized?: { panelId: string; restore: { openEdges: Edge[] } };
@@ -46,6 +46,8 @@ export type PlacementMemory = {
   marked?: string[];
   receivers?: Record<string, string[]>;
   departures?: DepartureRecord[];
+  /** Ordered oldest-first records for panels that left via `awayPanels`. Each record is the inverse of one single-panel removal. */
+  away?: DepartureRecord[];
 };
 
 export type SharedRowMemory = {

@@ -1,57 +1,14 @@
-import { CAP, sumWeights } from '../../dock/engine/shares';
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
-import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
-import { roundDockInput, weightFromPercent } from '../../dock/schema';
-import { validPreferred } from '../../dock/workspaceGeometry';
+import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
+import { defaultArrangement, defaultPresetId, followsDefault, presetOf, presetRoot, resolvesAsFollowing, stripArranged } from './follow';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
-import { sameGeometry, sameProportions } from './placement';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
-import { reconcileStage, singleGroup } from './stage';
-import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
+import { reconcileStage } from './stage';
+import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
-function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
-  const { sizes } = branch;
-  if (!Array.isArray(sizes) || sizes.length !== count) return undefined;
-  let largest = 0;
-  for (const size of sizes) {
-    if (!validPreferred(size)) return undefined;
-    largest = Math.max(largest, size);
-  }
-  const scaled = sizes.map(size => size / largest);
-  const total = scaled.reduce((sum, size) => sum + size, 0);
-  for (const [index, size] of scaled.entries()) {
-    const share = size / total * 100;
-    if (share === 0) return undefined;
-    scaled[index] = weightFromPercent(share);
-  }
-  return sumWeights(scaled) <= CAP ? scaled : undefined;
-}
-
-/** Strict geometry equality that also matches raw preset sizes after `declaredWeights` rounding. */
-export function samePresetGeometry(node: FreeNode, presetNode: FreeNode): boolean {
-  if (sameGeometry(node, presetNode)) return true;
-  if (node.type !== 'branch' || presetNode.type !== 'branch' || node.dir !== presetNode.dir) return false;
-  if (node.children.length !== presetNode.children.length) return false;
-  const weights = sameProportions(node.sizes, presetNode.sizes)
-    ? node.sizes
-    : declaredWeights({ sizes: node.sizes }, node.children.length);
-  if (!weights || !sameProportions(weights, presetNode.sizes)) return false;
-  return node.children.every((child, index) => {
-    const peer = presetNode.children[index];
-    return peer !== undefined && samePresetGeometry(child, peer);
-  });
-}
-
-export function presetRoot(preset: WorkspacePreset | undefined, ids: readonly string[], fallback: string): FreeNode {
-  try {
-    return normalizeTree(preset?.layout, new Set(ids), declaredWeights) ?? singleGroup(fallback);
-  } catch {
-    // A malformed preset falls back to the primary group. The stage places the other panels.
-    return singleGroup(fallback);
-  }
-}
+export { presetOf, presetRoot };
 
 function repairedLayout(layout: Layout): Layout | null {
   if (layout.mode === 'fit') {
@@ -72,15 +29,12 @@ function repairedLayout(layout: Layout): Layout | null {
     ? layout : { mode: 'stack', rows };
 }
 
-export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
-  return spec.presets.find((preset) => preset.id === id)
-    ?? spec.presets.find((preset) => preset.id === spec.initialPreset)
-    ?? spec.presets[0];
-}
-
 export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 'stack', presetId }: { mode?: Layout['mode']; presetId?: string } = {}): WorkspaceState {
   const { spec } = ctx;
-  const preset = presetOf(spec, presetId ?? (mode === 'stack' ? spec.stackPreset ?? spec.initialPreset : spec.initialPreset));
+  if (presetId === undefined || presetId === defaultPresetId(spec, mode)) {
+    return defaultArrangement(null, ctx, mode);
+  }
+  const preset = presetOf(spec, presetId);
   const root = presetRoot(preset, spec.panelIds, spec.primaryId);
   const raw: WorkspaceState = {
     version: 2, preset: preset?.id ?? spec.initialPreset,
@@ -137,65 +91,46 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-export function isArranged(state: WorkspaceState, spec?: WorkspaceSpec): boolean {
-  if (state.arranged === false) return false;
-  if (state.arranged === true) return true;
-  return spec ? hasStoredUserArrangement(state, spec) : false;
+function sameOptionalRecord<T>(left: T | undefined, right: T | undefined): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
-/**
- * Classifies an old v2 record that omits `arranged`:
- * "arranged" when it carries user geometry or arrangement intent (non-default preset, non-free panel intent,
- * drag/move memory, shared-row dimensions, hidden undo record, or geometry/tab order/row height differing from
- * the mode's declared preset); "default" otherwise.
- */
-export function hasStoredUserArrangement(saved: WorkspaceState, spec: WorkspaceSpec): boolean {
-  if (saved.panels && Object.values(saved.panels).some(intent => intent.place.at !== 'free')) return true;
-  if (saved.memory?.marked?.length || saved.memory?.receivers) return true;
-  if (saved.sharedRows && Object.keys(saved.sharedRows).length > 0) return true;
-  if (saved.hiddenLayout) return true;
-  const modePresetId = presetOf(spec, saved.layout.mode === 'stack' ? spec.stackPreset ?? spec.initialPreset : spec.initialPreset)?.id
-    ?? spec.initialPreset;
-  if (saved.preset !== modePresetId) return true;
-  const expected = presetRoot(presetOf(spec, modePresetId), spec.panelIds, spec.primaryId);
-  if (saved.layout.mode === 'fit') return !samePresetGeometry(saved.layout.root, expected);
-  const expectedRows = fitRows(expected);
-  if (saved.layout.rows.length !== expectedRows.length) return true;
-  return saved.layout.rows.some((row, index) => {
-    const expectedRow = expectedRows[index];
-    if (!expectedRow || !samePresetGeometry(row.node, expectedRow.node)) return true;
-    if (row.px !== undefined) {
-      const preferred = spec.rowPreferred?.(row.node);
-      if (!validPreferred(preferred) || row.px !== roundDockInput(preferred)) return true;
-    }
-    return false;
-  });
+function sameState(left: WorkspaceState, right: WorkspaceState): boolean {
+  return left.version === right.version
+    && left.preset === right.preset
+    && followsDefault(left) === followsDefault(right)
+    && sameOptionalRecord(left.layout, right.layout)
+    && sameOptionalRecord(left.panels, right.panels)
+    && sameOptionalRecord(left.shell, right.shell)
+    && sameOptionalRecord(left.maximized, right.maximized)
+    && sameOptionalRecord(left.memory, right.memory)
+    && sameOptionalRecord(left.sharedRows, right.sharedRows)
+    && sameOptionalRecord(left.preferredSeen, right.preferredSeen)
+    && sameOptionalRecord(left.hiddenLayout, right.hiddenLayout);
 }
 
 export function restoreWorkspace(
   input: unknown,
   ctx: Ctx,
-  options?: { classify?: boolean },
-): { state: WorkspaceState; hasStoredState: boolean; arranged?: boolean } {
+): { state: WorkspaceState; hasStoredState: boolean } {
   const saved = parseStoredWorkspace(input, ctx);
-  if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false, arranged: false };
-  const hasNonFree = saved.panels !== undefined && Object.values(saved.panels).some(intent => intent.place.at !== 'free');
-  if (saved.arranged === false && !hasNonFree) {
+  if (!saved) return { state: defaultArrangement(null, ctx, ctx.spec.initialMode ?? 'stack'), hasStoredState: false };
+  if (resolvesAsFollowing(saved, ctx.spec)) {
+    const rebuilt = defaultArrangement(saved, ctx, saved.layout.mode);
     return {
-      state: { ...initializedWorkspace(ctx, { mode: saved.layout.mode }), arranged: false },
+      state: followsDefault(saved) && sameState(saved, rebuilt) ? saved : rebuilt,
       hasStoredState: true,
-      arranged: false,
     };
   }
-  const arranged = options?.classify === false ? undefined : saved.arranged ?? hasStoredUserArrangement(saved, ctx.spec);
   return {
-    state: normalizeWorkspace(saved, ctx, 'stored'),
+    state: normalizeWorkspace(stripArranged(saved), ctx, 'stored'),
     hasStoredState: true,
-    ...(arranged !== undefined ? { arranged } : {}),
   };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {
   const ctx = context.spec === spec ? context : { ...context, spec };
-  return restoreWorkspace(input, ctx, { classify: false }).state;
+  return restoreWorkspace(input, ctx).state;
 }
