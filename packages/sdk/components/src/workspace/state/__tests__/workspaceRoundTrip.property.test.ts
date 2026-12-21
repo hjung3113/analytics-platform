@@ -1,10 +1,8 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
-import { followStatus } from '../follow';
 import { normalizeWorkspace, readWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readWorkspaceRecord } from '../store';
-import { readBackedRecord } from './backedRecord';
 import { writeThroughStore } from './storeTestHelper';
 import type { Ctx, PlacementMemory, WorkspaceState } from '../types';
 
@@ -51,12 +49,6 @@ it('normalizes live and persisted workspaces to the same state', () => {
     };
 
     writeThroughStore(keys, state, null, storage, spec.panelIds);
-    const live = normalizeWorkspace(state, ctx);
-    const expected = typeof live.arranged === 'boolean'
-      ? live
-      : { ...live, arranged: followStatus(live, spec) === 'arranged' };
-    // Reload from the backing storage: the write above was released, so only its bytes may answer.
-    expect(readBackedRecord(storage, keys).raw).not.toBeNull();
-    expect(expected).toStrictEqual(readWorkspace(readBackedRecord(storage, keys).input, spec, ctx));
+    expect(normalizeWorkspace(state, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
   }), { seed: 3548, numRuns: 300 });
 });

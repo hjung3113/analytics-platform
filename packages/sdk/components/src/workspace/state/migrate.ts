@@ -3,7 +3,6 @@ import type { Slot } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { CAP, UNIT } from '../../dock/engine/shares';
 import { isBranchRecord, isStackRowNode, panelOrder, validSizes, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
-import { hasEvidence } from './follow';
 import { MAX_STORED_ROW_PX } from './rows';
 import type { Box, DepartureRecord, CornerAlignment, Edge, Fraction, PanelIntent, PanelPlace, PlacementMemory, SharedRowMemory, ShellIntent, WorkspaceState } from './types';
 
@@ -249,18 +248,11 @@ function readMemory(raw: unknown): PlacementMemory | undefined {
   }) : undefined;
   const sameDepartures = Array.isArray(raw.departures) && departures?.length === raw.departures.length
     && departures.every((record, index) => record === (raw.departures as unknown[])[index]);
-  const away = Array.isArray(raw.away) ? raw.away.flatMap((item) => {
-    const record = readDeparture(item);
-    return record ? [record] : [];
-  }) : undefined;
-  const sameAway = Array.isArray(raw.away) && away?.length === raw.away.length
-    && away.every((record, index) => record === (raw.away as unknown[])[index]);
   const receivers = mapRecord(raw.receivers, (ids) => arrayOf(ids, isString) && ids.length ? ids : undefined);
   return fields(raw, {
     ...(arrayOf(raw.marked, isString) ? { marked: raw.marked } : {}),
     ...(receivers ? { receivers } : {}),
     ...(sameDepartures ? { departures: raw.departures as DepartureRecord[] } : departures?.length ? { departures } : {}),
-    ...(sameAway ? { away: raw.away as DepartureRecord[] } : away?.length ? { away } : {}),
   });
 }
 
@@ -312,19 +304,8 @@ function fromV2(
   const sharedRows = mapRecord(raw.sharedRows, readSharedRow);
   const preferredSeen = mapRecord(raw.preferredSeen, (value) => positiveInteger(value) ? value : undefined);
   const hiddenLayout = readHiddenLayout(raw, layout, panels);
-  const rawArranged = typeof raw.arranged === 'boolean' ? raw.arranged : undefined;
-  const arranged = rawArranged === false && hasEvidence({
-    version: 2,
-    preset,
-    layout,
-    ...(memory ? { memory } : {}),
-    ...(sharedRows ? { sharedRows } : {}),
-  }) ? true : rawArranged;
-  const defaultRevision = arranged === false && typeof raw.defaultRevision === 'string' ? raw.defaultRevision : undefined;
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
-    ...(arranged !== undefined ? { arranged } : {}),
-    ...(defaultRevision !== undefined ? { defaultRevision } : {}),
     ...(panels ? { panels } : {}), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}),
     ...(memory ? { memory } : {}), ...(sharedRows ? { sharedRows } : {}), ...(preferredSeen ? { preferredSeen } : {}),
     ...(hiddenLayout ? { hiddenLayout } : {}),

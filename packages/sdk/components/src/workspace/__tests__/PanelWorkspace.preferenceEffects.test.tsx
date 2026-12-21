@@ -22,7 +22,7 @@ const edited: WorkspaceState = {
 const laterEdit: WorkspaceState = {
   ...original, layout: { mode: 'fit', root: { type: 'group', panels: declaredIds, active: 'c' } },
 };
-const initialOpening = { scope: null, opened: { state: original, hasStoredState: false, built: true, settled: false }, at: 0 };
+const initialOpening = { scope: null, opened: { state: original, hasStoredState: false }, at: 0 };
 const declaration = { identity: declaredIds.join(','), ids: declaredIds };
 const noop = () => {};
 
@@ -140,12 +140,10 @@ it('holds refused writes on the replacement storage adapter and releases it on u
     view.rerender({ target: replacement, stored: edited, edit, readOnly: false });
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect(previous.setItem).not.toHaveBeenCalled();
-    // overlay-read: live owed read; the retargeted refused write is held in memory
     expect(readWorkspaceRecord(keys, replacement, null).input).toEqual(edited);
   } finally {
     view.unmount();
   }
-  // overlay-read: reader contract; the refused write held in memory is dropped on unmount
   expect(readWorkspaceRecord(keys, replacement, null).input).toBeNull();
 });
 

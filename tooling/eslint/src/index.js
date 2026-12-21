@@ -595,10 +595,9 @@ export const components = [
   layerConfig({ restriction: COMPONENTS_RESTRICTION }),
   testEntryOverride(COMPONENTS_RESTRICTION),
   dockImportBoundary(['src/workspace/PanelWorkspace.tsx'], [
-    { regex: '^\\./state/(?!commands$|pane$|read$|rows$|scope$|storage$|store$|types$)', allowTypeImports: true, message: 'Use the workspace reader, pane transition, scope transition, commands, store or storage.' },
+    { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|store$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands, store or storage.' },
     { regex: '^\\./state/commands$', allowImportNames: ['applyCommand'], allowTypeImports: true, message: 'Use applyCommand.' },
-    { regex: '^\\./state/pane$', allowImportNames: ['openScopePane', 'reconcilePane', 'settlePane'], allowTypeImports: true, message: 'Use the workspace pane transition.' },
-    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'openWorkspace', 'readWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
+    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
     { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
     { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
     { regex: '^\\./state/store$', allowImportNames: ['readWorkspaceRecord'], allowTypeImports: true, message: 'Use the workspace store.' },

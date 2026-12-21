@@ -928,7 +928,7 @@ describe('HW Time approved stepped workspace', () => {
     expect(frame()).toBe(current);
   });
 
-  it.each(['live', 'stored'] as const)('uses the step 4 motion layout and trend row after a %s step 3 trend tab', async (entry) => {
+  it.each(['live', 'stored'] as const)('uses the step 4 trend row after a %s step 3 trend tab', async (entry) => {
     const step3 = '&moduleType=PM&drillMotion=Pump';
     await renderOverview(step3, answer, { realWorkspace: true });
     fireEvent.click(screen.getByRole('button', { name: 'point action hw-current trend' }));
@@ -948,9 +948,7 @@ describe('HW Time approved stepped workspace', () => {
     }
     await screen.findByTestId('hw-overview-trend');
     expect.soft(trendTab().getAttribute('aria-selected')).toBe('true');
-    // ADR-0188: activating the trend tab keeps the layout following, so step 4 takes the declared motion layout, whose primary panel is in front.
-    expect.soft(document.querySelector('[data-dock-group-actions][data-dock-active="motion-breakdown"]')).toBeTruthy();
-    expect.soft(currentTab()).toBeNull();
+    expect.soft(currentTab()).toBeTruthy();
     expect.soft(rowBoundary()?.getAttribute('aria-valuenow')).toBe('60');
 
     if (entry === 'live') {
