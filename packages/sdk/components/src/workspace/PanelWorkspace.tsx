@@ -1,4 +1,4 @@
-import { locate, panelOrder, readingOrder } from '../dock/engine/tree';
+import { locate, panelOrder, readingOrder, type FreeNode } from '../dock/engine/tree';
 import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
@@ -10,6 +10,8 @@ import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
+import { topLevelRows } from '../dock/displayModel';
+import type { GestureKind } from '../dock/dockSashGesture';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import { RESIZE_END } from '../dock/panelGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
@@ -33,7 +35,7 @@ import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
-import { layoutForDisplay } from './state/rows';
+import { layoutForDisplay, type RowCaps } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
@@ -365,6 +367,55 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
+function projectDisplayedState(
+  source: WorkspaceState,
+  isCompact: boolean,
+  overrideCompact: WorkspaceState | null,
+  specForCompact: { id: string } | undefined,
+  ctxForCompact: Ctx,
+): WorkspaceState {
+  if (!isCompact) return source;
+  if (overrideCompact) return overrideCompact;
+  if (!specForCompact) return source;
+  return applyCommand({ ...source, layout: { mode: 'fit', root: dockRoot(source.layout) } },
+    { type: 'preset', id: specForCompact.id }, ctxForCompact);
+}
+
+function computeRowGeometry(
+  source: WorkspaceState,
+  sourceCtx: Ctx,
+  sourceCaps: RowCaps | null,
+  sourceRowMinimum: (node: FreeNode) => number,
+) {
+  const shown = layoutForDisplay(source, sourceCtx, sourceCaps);
+  if (shown.mode !== 'stack') return null;
+  const heights: number[] = [];
+  const minimums: number[] = [];
+  for (const { node, px } of shown.rows) {
+    if (px === undefined) return null;
+    const minimum = sourceRowMinimum(node);
+    heights.push(Math.max(px, minimum));
+    minimums.push(minimum);
+  }
+  return { shown, heights, minimums };
+}
+
+function computeGestureLayoutKeys(
+  displayed: WorkspaceState,
+  sourceCaps: RowCaps | null,
+  sourceCtx: Ctx,
+  sourceRowMinimum: (node: FreeNode) => number,
+  isStack: boolean,
+  precomputedRows?: ReturnType<typeof computeRowGeometry>,
+) {
+  const split = JSON.stringify(displayed.layout);
+  const geometry = isStack
+    ? (precomputedRows === undefined ? computeRowGeometry(displayed, sourceCtx, sourceCaps, sourceRowMinimum) : precomputedRows)
+    : null;
+  const row = geometry ? JSON.stringify([topLevelRows(dockRoot(geometry.shown)).map(panelOrder), geometry.heights, geometry.minimums]) : '';
+  return { split, row };
+}
+
 function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
@@ -539,9 +590,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     });
   }
   const stored = storedState;
-  const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
-    { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
-  const state = compact ? (compactState ?? derived) : stored;
+  const derived = projectDisplayedState(stored, compact, null, compactSpec, compactCtx);
+  const state = projectDisplayedState(stored, compact, compactState, compactSpec, compactCtx);
   const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
   const shown = panelOrder(docked);
   const hiddenIds = spec.panelIds.filter(id => {
@@ -566,31 +616,40 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const acceptedLayoutKey = useRef<string | null>(null);
-  const acceptedLayoutRev = useRef(0);
-  const readLayoutRevision = useCallback(() => acceptedLayoutRev.current, []);
-  const recordLayoutRevision = useCallback((layout: PaneView['state']['layout']) => {
-    const key = JSON.stringify(layout);
-    if (acceptedLayoutKey.current !== null && acceptedLayoutKey.current !== key) {
-      acceptedLayoutRev.current += 1;
+  const rowGeometry = stackActive ? computeRowGeometry(stored, ctx, caps, rowMinimum) : null;
+  const committedLayoutKeys = computeGestureLayoutKeys(state, caps, ctx, rowMinimum, stackActive, rowGeometry);
+  const acceptedLayoutKeys = useRef<{ split: string; row: string } | null>(null);
+  const acceptedLayoutRevs = useRef({ split: 0, row: 0 });
+  const readLayoutRevision = useCallback((kind: GestureKind) => acceptedLayoutRevs.current[kind], []);
+  const recordLayoutKeys = useCallback((next: { split: string; row: string }) => {
+    const previous = acceptedLayoutKeys.current;
+    if (previous !== null) {
+      if (previous.split !== next.split) acceptedLayoutRevs.current.split += 1;
+      if (previous.row !== next.row) acceptedLayoutRevs.current.row += 1;
     }
-    acceptedLayoutKey.current = key;
+    acceptedLayoutKeys.current = next;
   }, []);
+  const live = useRef({ compactKey, compact, compactSpec, compactState, narrow, derived, compactCtx, ctx, rowMinimum, maxRow, stackActive, panels, primaryId, maximizedId });
   useLayoutEffect(() => {
-    recordLayoutRevision(state.layout);
-  }, [recordLayoutRevision, state.layout]);
+    live.current = { compactKey, compact, compactSpec, compactState, narrow, derived, compactCtx, ctx, rowMinimum, maxRow, stackActive, panels, primaryId, maximizedId };
+  });
+  useLayoutEffect(() => {
+    recordLayoutKeys({ split: committedLayoutKeys.split, row: committedLayoutKeys.row });
+  }, [recordLayoutKeys, committedLayoutKeys.split, committedLayoutKeys.row]);
   const onView = useCallback((next: PaneView, reopened: boolean) => {
-    // Structural equality lets an equivalent sibling reopen keep a held sash drag alive (RECHECK5-2).
-    recordLayoutRevision(next.state.layout);
+    // Use the same displayed-layout projection as commit so compact equivalent reopens and non-row tab reveals keep held drags alive (RECHECK5-2, C9).
+    const current = live.current;
+    const nextCompact = reopened ? null : current.compactState;
+    const projected = projectDisplayedState(next.state, current.compact, nextCompact, current.compactSpec, current.compactCtx);
+    const isStack = next.state.layout.mode === 'stack' && !current.narrow;
+    recordLayoutKeys(computeGestureLayoutKeys(projected, next.caps, current.ctx, current.rowMinimum, isStack));
     setView(next);
     if (reopened) {
       setCompactEdit(null);
       setMaximized(null);
       setPeek(null);
     }
-  }, [recordLayoutRevision]);
-  const live = useRef({ compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
-  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
+  }, [recordLayoutKeys]);
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -972,23 +1031,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     return alignment;
   };
 
-  const display = stackActive ? layoutForDisplay(stored, ctx, caps) : undefined;
   let rows: DockRows | undefined;
-  if (display?.mode === 'stack') {
-    const heights: number[] = [];
-    const minimums: number[] = [];
-    for (const { node, px } of display.rows) {
-      if (px === undefined) break;
-      const minimum = rowMinimum(node);
-      heights.push(Math.max(px, minimum));
-      minimums.push(minimum);
-    }
-    if (heights.length === display.rows.length) rows = {
-      heights, minimums, maximum: maxRow,
-      dropBelowLabel: m('workspaceDropBelow'),
-      maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
-    };
-  }
+  if (rowGeometry) rows = {
+    heights: rowGeometry.heights, minimums: rowGeometry.minimums, maximum: maxRow,
+    dropBelowLabel: m('workspaceDropBelow'),
+    maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
+  };
 
   // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome. The CSS variable is defined below the scroll container, so px it is.
   useLayoutEffect(() => {

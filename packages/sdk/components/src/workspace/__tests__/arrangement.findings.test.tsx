@@ -1,4 +1,4 @@
-import { Profiler, StrictMode, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { Profiler, StrictMode, Suspense, startTransition, useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -2598,6 +2598,200 @@ it('RECHECK5-2: geometry-changing sibling opening from A still cancels B’s hel
     expect(savedS.preset).toBe('reordered');
     expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
   } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: equivalent sibling opening from A keeps compact B’s held sash drag alive', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'c9-compact-equivalent-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'splitAlt', label: { ko: 'SplitAlt', en: 'SplitAlt' }, layout: row([50, 50], group(['a']), group(['b'])) },
+  ];
+  const compactLayout = row([60, 40], group(['a']), group(['b']));
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element) => {
+    const frame = pane.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          compactBelow={2000}
+          compactLayout={compactLayout}
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB);
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(widthOf(paneB)).toBe(start + 60);
+
+    // Selecting an equivalent preset in A keeps B's temporary 60/40 compact projection identical.
+    act(() => within(paneA).getByRole('radio', { name: 'SplitAlt' }).click());
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(widthOf(paneB)).toBe(start + 60);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('splitAlt');
+    expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: incompatible sibling write accepted ahead of render still cancels B’s held sash before commit', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'c9-ahead-of-render-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'reordered', label: { ko: 'Reordered', en: 'Reordered' }, layout: row([50, 50], group(['b']), group(['a'])) },
+  ];
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element, id: string) => {
+    const frame = pane.querySelector(`[data-tab-panel-id="${id}"]`)!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const originalHold = storeModule.holdWorkspace;
+  let holdCalls = 0;
+  let sawReorderedOnView = false;
+  let bHadReorderedDomBeforeCommit = false;
+  let deferNextBView = false;
+  const spy = vi.spyOn(storeModule, 'holdWorkspace').mockImplementation((k, s, onView, owner) => {
+    holdCalls += 1;
+    const isB = holdCalls === 2;
+    return originalHold(k, s, (next, reopened) => {
+      if (isB) {
+        if (next.state.preset === 'reordered') sawReorderedOnView = true;
+        if (deferNextBView) {
+          deferNextBView = false;
+          // Invoke PanelWorkspace's onView inside a transition-deferred render window:
+          // setView will not commit until after settle's synchronous canCommit check.
+          startTransition(() => {
+            onView(next, reopened);
+          });
+          return;
+        }
+      }
+      onView(next, reopened);
+    }, owner);
+  });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB, 'a');
+
+    // Deliver a competing incompatible layout accepted by the store ahead of React's commit during RESIZE_END.
+    dockB.addEventListener('dock-resize-end', () => {
+      deferNextBView = true;
+      within(paneA).getByRole('radio', { name: 'Reordered' }).click();
+      bHadReorderedDomBeforeCommit = within(paneB).getByRole('radio', { name: 'Reordered' }).getAttribute('aria-checked') === 'true';
+    }, { once: true });
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(sawReorderedOnView).toBe(true);
+    expect(bHadReorderedDomBeforeCommit).toBe(false);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('reordered');
+    expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
+  } finally {
+    spy.mockRestore();
     view.unmount();
     localStorage.removeItem(indexKey);
     restoreSize();

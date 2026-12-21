@@ -43,6 +43,8 @@ export type BoundGestureAdapter = {
   endOnContextMenu?: boolean;
   settleReasons: readonly EndReason[];
   previewAt: (point: DragPoint, paintLength: PaintLength) => void;
+  reconcile?: (paintLength: PaintLength) => void;
+  reconcileRange?: () => void;
   captureProposal: () => unknown;
   materializeEdit: (proposal: unknown) => DockEdit | null;
   onStart?: (controls: GestureControls) => (() => void) | void;

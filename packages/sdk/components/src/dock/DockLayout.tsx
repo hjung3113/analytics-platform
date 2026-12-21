@@ -19,6 +19,7 @@ import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
 import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import type { GestureKind } from './dockSashGesture';
 import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
@@ -195,7 +196,7 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   floating?: DockFloating;
   narrow?: boolean;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
-  readLayoutRevision?: () => number;
+  readLayoutRevision?: (kind: GestureKind) => number;
 };
 
 type WorkspaceDockProps = DockContentProps & { layout: Layout };

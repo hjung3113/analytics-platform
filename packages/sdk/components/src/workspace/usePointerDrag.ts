@@ -45,17 +45,39 @@ export type PointerDrag<Preview, Reason> = {
   onRelease?: (applied: boolean) => void;
 };
 
-/** An iframe must not consume the dock's pointer hit test while a drag owns it. */
-const shields = new WeakMap<HTMLElement, number>();
+/** An iframe must not consume the dock's pointer hit test while a drag owns it, and drags must not start text selection. */
+const shields = new WeakMap<HTMLElement, { count: number; stop: () => void }>();
 export function shieldDrag(root: HTMLElement) {
-  shields.set(root, (shields.get(root) ?? 0) + 1);
-  root.setAttribute('data-dock-shield', '');
+  const existing = shields.get(root);
+  if (existing) {
+    existing.count += 1;
+  } else {
+    const onSelectStart = (event: Event) => {
+      const view = root.ownerDocument.defaultView;
+      const ElementCtor = view?.Element ?? Element;
+      const NodeCtor = view?.Node ?? Node;
+      const target = event.target;
+      const element = target instanceof ElementCtor ? target : target instanceof NodeCtor ? target.parentElement : null;
+      const dock = element?.closest('[data-dock-layout]');
+      if (dock === null || dock === root) event.preventDefault();
+    };
+    root.addEventListener('selectstart', onSelectStart, { capture: true });
+    root.setAttribute('data-dock-shield', '');
+    shields.set(root, {
+      count: 1,
+      stop: () => {
+        root.removeEventListener('selectstart', onSelectStart, { capture: true });
+        root.removeAttribute('data-dock-shield');
+      },
+    });
+  }
   return () => {
-    const remaining = (shields.get(root) ?? 1) - 1;
-    if (remaining) shields.set(root, remaining);
-    else {
+    const entry = shields.get(root);
+    if (!entry) return;
+    entry.count -= 1;
+    if (entry.count === 0) {
       shields.delete(root);
-      root.removeAttribute('data-dock-shield');
+      entry.stop();
     }
   };
 }

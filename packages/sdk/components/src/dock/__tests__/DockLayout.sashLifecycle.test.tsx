@@ -9,6 +9,7 @@ import type { DockEdit, DockPanel, DockRows } from '../dockTypes';
 import type { DockNode } from '../schema';
 import { RESIZE_END, observeDockPanelGeometry } from '../panelGeometry';
 import { PanelWorkspace } from '../../workspace/PanelWorkspace';
+import { standaloneWorkspaceKeys } from '../../workspace/state/storage';
 import { seedWorkspacePreference } from '../../workspace/__tests__/workspacePreferenceSeed';
 import { column, fitFixture, group, installResizeObserver, row, stackFixture } from './harness';
 
@@ -817,5 +818,175 @@ describe('Pending dispatch barrier, batched updates, invalidation and viewport c
     await flushTasks();
     await nextFrame();
     expect(fits).toHaveLength(0);
+  });
+});
+
+describe('C9 · gesture-scoped layout revision and frozen-body checks', () => {
+  it('keeps a held Stack row drag alive when revealRequest activates a tab in another row', async () => {
+    const storage = memoryStorage();
+    const layout = column([50, 50], group(['a']), group(['b', 'c'], 'b'));
+    const presets = [{ id: 'base', label: { ko: 'Base', en: 'Base' }, layout }];
+    seedWorkspacePreference(
+      { panelIds: ['a', 'b', 'c'], primaryId: 'a', initialPreset: 'base', presets },
+      { mode: 'stack', rows: [300, 350] },
+      { key: 'c9-tab-reveal', storage },
+    );
+    const panels = ['a', 'b', 'c'].map(id => ({
+      id,
+      title: { ko: id, en: id },
+      primary: id === 'a',
+      render: () => <div>{id}</div>,
+    }));
+    const view = (reveal: { panelId: string; seq: number } | null) => <I18nProvider>
+      <PanelWorkspace label={{ ko: 'W', en: 'W' }} persistKey="c9-tab-reveal"
+        persistence={{ key: 'c9-tab-reveal', storage }} initialMode="stack"
+        panels={panels} presets={presets} initialPreset="base" revealRequest={reveal} />
+    </I18nProvider>;
+    const { container, rerender } = render(view(null));
+    await screen.findAllByRole('tab');
+    const root = container.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const rowSash = container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+
+    dispatchPointer('pointerdown', rowSash, 100, 300);
+    dispatchPointer('pointermove', rowSash, 100, 360);
+    await nextFrame();
+    expect(root).toHaveAttribute('data-dock-resizing');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '360');
+
+    rerender(view({ panelId: 'c', seq: 1 }));
+    expect(screen.getByRole('tab', { name: 'c' })).toHaveAttribute('aria-selected', 'true');
+    expect(root).toHaveAttribute('data-dock-resizing');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '360');
+
+    dispatchPointer('pointermove', rowSash, 100, 380);
+    await nextFrame();
+    dispatchPointer('pointerup', window, 100, 380);
+    await flushTasks();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+
+    const saved = JSON.parse(storage.getItem(standaloneWorkspaceKeys('c9-tab-reveal').current) ?? '{}') as {
+      layout?: { mode: string; rows: { px: number; node: { type: string; active?: string } }[] };
+    };
+    expect(saved.layout?.mode).toBe('stack');
+    expect(saved.layout?.rows.map(item => item.px)).toEqual([380, 350]);
+    expect(saved.layout?.rows[1]?.node.active).toBe('c');
+  });
+
+  it('still cancels a held Stack row drag when revealRequest activates a tab in the dragged row', async () => {
+    const storage = memoryStorage();
+    const layout = column([50, 50], group(['a', 'b'], 'a'), group(['c']));
+    const presets = [{ id: 'base', label: { ko: 'Base', en: 'Base' }, layout }];
+    seedWorkspacePreference(
+      { panelIds: ['a', 'b', 'c'], primaryId: 'a', initialPreset: 'base', presets },
+      { mode: 'stack', rows: [300, 350] },
+      { key: 'c9-same-row-reveal', storage },
+    );
+    const panels = ['a', 'b', 'c'].map(id => ({
+      id,
+      title: { ko: id, en: id },
+      primary: id === 'a',
+      render: () => <div>{id}</div>,
+    }));
+    const view = (reveal: { panelId: string; seq: number } | null) => <I18nProvider>
+      <PanelWorkspace label={{ ko: 'W', en: 'W' }} persistKey="c9-same-row-reveal"
+        persistence={{ key: 'c9-same-row-reveal', storage }} initialMode="stack"
+        panels={panels} presets={presets} initialPreset="base" revealRequest={reveal} />
+    </I18nProvider>;
+    const { container, rerender } = render(view(null));
+    await screen.findAllByRole('tab');
+    const root = container.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const rowSash = container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+
+    dispatchPointer('pointerdown', rowSash, 100, 300);
+    dispatchPointer('pointermove', rowSash, 100, 360);
+    await nextFrame();
+    expect(rowSash).toHaveAttribute('aria-valuenow', '360');
+
+    rerender(view({ panelId: 'b', seq: 1 }));
+    expect(root).not.toHaveAttribute('data-dock-resizing');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '300');
+    dispatchPointer('pointerup', window, 100, 360);
+    await flushTasks();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+
+    const saved = JSON.parse(storage.getItem(standaloneWorkspaceKeys('c9-same-row-reveal').current) ?? '{}') as {
+      layout?: { mode: string; rows: { px: number }[] };
+    };
+    expect(saved.layout?.rows.map(item => item.px)).toEqual([300, 350]);
+  });
+});
+
+describe('C10 · held Stack separator ARIA range on viewport cap change', () => {
+  it('clamps aria-valuenow immediately when rows.maximum drops below the held preview height', async () => {
+    const edits: DockEdit[] = [];
+    const panels = makePanels(['a', 'b']);
+    const tree = stackFixture(column([50, 50], group(['a']), group(['b'])));
+    const view = (maximum: number) => <I18nProvider>
+      <DockLayoutBase label="Stack" layout={tree} panels={panels}
+        rows={{ heights: [300, 300], minimums: [150, 150], maximum }}
+        onEdit={edit => { edits.push(edit); }} separatorLabel={label} minPanelSize={minPanelSize} />
+    </I18nProvider>;
+    const { container, rerender } = render(view(700));
+    await screen.findAllByRole('tab');
+    const rowSash = container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+
+    dispatchPointer('pointerdown', rowSash, 100, 300);
+    dispatchPointer('pointermove', rowSash, 100, 500);
+    await nextFrame();
+    expect(rowSash).toHaveAttribute('aria-valuenow', '500');
+    expect(rowSash).toHaveAttribute('aria-valuemax', '700');
+
+    // Drop cap while the pointer stays stationary: range must stay valid before any further pointer input.
+    rerender(view(420));
+    await nextFrame();
+    expect(rowSash).toHaveAttribute('aria-valuemin', '150');
+    expect(rowSash).toHaveAttribute('aria-valuemax', '420');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '420');
+
+    // Cap going back up restores the held preview from the last accepted pointer sample.
+    rerender(view(600));
+    await nextFrame();
+    expect(rowSash).toHaveAttribute('aria-valuemax', '600');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '500');
+
+    rerender(view(420));
+    await nextFrame();
+    expect(rowSash).toHaveAttribute('aria-valuenow', '420');
+    expect(rowSash).toHaveAttribute('aria-valuemax', '420');
+
+    dispatchPointer('pointerup', window, 100, 500);
+    await waitFor(() => expect(edits).toHaveLength(1));
+    expect(edits[0]).toEqual({ kind: 'resizeRow', index: 0, heights: [420, 300] });
+    expect(rowSash).toHaveAttribute('aria-valuemin', '150');
+    expect(rowSash).toHaveAttribute('aria-valuemax', '420');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '300');
+  });
+
+  it('keeps aria-valuenow within min/max if rows.maximum drops while settlement is pending', async () => {
+    vi.useFakeTimers();
+    const edits: DockEdit[] = [];
+    const panels = makePanels(['a', 'b']);
+    const tree = stackFixture(column([50, 50], group(['a']), group(['b'])));
+    const view = (maximum: number) => <I18nProvider>
+      <DockLayoutBase label="Stack" layout={tree} panels={panels}
+        rows={{ heights: [300, 300], minimums: [150, 150], maximum }}
+        onEdit={edit => { edits.push(edit); }} separatorLabel={label} minPanelSize={minPanelSize} />
+    </I18nProvider>;
+    const { container, rerender } = render(view(700));
+    const rowSash = container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+
+    dispatchPointer('pointerdown', rowSash, 100, 300);
+    dispatchPointer('pointermove', rowSash, 100, 500);
+    act(() => { vi.runOnlyPendingTimers(); });
+    dispatchPointer('pointerup', window, 100, 500);
+    expect(edits).toHaveLength(0);
+
+    rerender(view(420));
+    expect(Number(rowSash.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(Number(rowSash.getAttribute('aria-valuemax')));
+    expect(rowSash).toHaveAttribute('aria-valuemax', '420');
+    expect(rowSash).toHaveAttribute('aria-valuenow', '420');
+
+    act(() => { vi.runAllTimers(); });
+    expect(edits).toEqual([{ kind: 'resizeRow', index: 0, heights: [420, 300] }]);
   });
 });

@@ -63,6 +63,12 @@ export function bindRowGesture(params: {
     const minimum = current?.minimums[index] ?? 0;
     return Math.min(Math.max(maximum, startPx), Math.max(minimum, readPx(px)));
   };
+  const syncRange = (value: number) => {
+    const current = readLive().rows;
+    const min = current?.minimums[index] ?? 0;
+    const max = Math.max(current?.maximum ?? startPx, startPx);
+    writeRange(source, String(Math.round(min)), String(Math.round(max)), String(Math.round(value)));
+  };
   const applyRow = (next: number, paintLength: PaintLength) => {
     if (next === rowState.applied) return;
     const delta = next - startPx;
@@ -78,10 +84,7 @@ export function bindRowGesture(params: {
       if (baseTop !== undefined) paintLength(handle, 'top', baseTop + delta, baseTop + prevDelta);
     }
     paintLength(box, 'height', surfaceHeight + delta, surfaceHeight + prevDelta);
-    const current = readLive().rows;
-    const min = current?.minimums[index] ?? 0;
-    const max = Math.max(current?.maximum ?? startPx, startPx);
-    writeRange(source, String(Math.round(min)), String(Math.round(max)), String(Math.round(next)));
+    syncRange(next);
     rowState.applied = next;
   };
   const follow = (paintLength: PaintLength) => {
@@ -102,6 +105,13 @@ export function bindRowGesture(params: {
     previewAt: (point, paintLength) => {
       rowState.lastY = point.clientY;
       follow(paintLength);
+    },
+    reconcile: paintLength => {
+      follow(paintLength);
+      syncRange(rowState.applied);
+    },
+    reconcileRange: () => {
+      syncRange(clampRow(rowState.applied));
     },
     captureProposal: (): RowProposal => ({ height: rowState.applied }),
     materializeEdit: proposal => {

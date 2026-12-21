@@ -19,7 +19,7 @@ import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
 import { useDockMove, type DockMovePress } from './useDockMove';
 import { RESIZE_END } from './panelGeometry';
-import type { SeparatorDescriptor } from './dockSashGesture';
+import type { GestureKind, SeparatorDescriptor } from './dockSashGesture';
 import { useDockSash } from './useDockSash';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
@@ -49,7 +49,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   rows?: DockRows;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
-  readLayoutRevision?: () => number;
+  readLayoutRevision?: (kind: GestureKind) => number;
 };
 
 const directions = {

@@ -438,6 +438,5 @@
 .ap-dock :is(.dv-tab, .dv-void-container)[draggable="true"] { touch-action: none; }
 
 @scope ([data-dock-shield]) to ([data-dock-layout]) {
-  :scope { user-select: none; }
   iframe { pointer-events: none; }
 }
