@@ -4,9 +4,11 @@
 // A node-project test that reads a browser global (`typeof window`, `typeof DOMParser`, a destructured `document`,
 // `globalThis['localStorage']`) or a browser-only member on Node's `navigator` (`navigator.onLine`) takes its
 // no-browser branch and passes with the assertions behind that check skipped.
-// Every trapped read from workspace source throws and raises the same error as an unhandled rejection (which fake
-// timers cannot delay), so Vitest fails the run even when the caller catches the throw, reads at module load, or
-// skips every case of the file. A read from a library (`node_modules`, outside the repository) gets `undefined`.
+// Every trapped read from workspace source throws, records the first error for a Vitest `afterEach` hook, and raises the
+// same error as an unhandled rejection (which fake timers cannot delay). The `afterEach` hook fails the offending test
+// even when the caller catches the throw and registers its own `unhandledRejection` listener (which makes Vitest drop
+// unhandled rejections); the rejection still covers module-load reads and files where every case skips. A read from a
+// library (`node_modules`, outside the repository) gets `undefined`.
 // If a DOM (`window` or `document`) is already present when setup starts (e.g. `@vitest-environment jsdom` or
 // `@jest-environment jsdom` on a `*.node.test.*` file), setup fails immediately without parsing file text.
 //
@@ -41,8 +43,9 @@ const realpath = (dir) => {
  * @param {object} options
  * @param {string} options.repoRoot Repository root: a frame whose file is inside it and outside `node_modules` is workspace source.
  * @param {string} [options.setupFile=SETUP_FILE] File of this module; its own frames are skipped.
+ * @param {(error: Error) => void} [options.onTrapError] Optional callback invoked with the error each time a trapped read throws.
  */
-export function installBrowserGlobalTrap({ repoRoot, setupFile = SETUP_FILE }) {
+export function installBrowserGlobalTrap({ repoRoot, setupFile = SETUP_FILE, onTrapError }) {
   for (const name of DOM_SENTINELS) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
     if (descriptor && !descriptor.get?.[TRAP_MARKER]) {
@@ -89,6 +92,7 @@ export function installBrowserGlobalTrap({ repoRoot, setupFile = SETUP_FILE }) {
       const site = readerSite();
       if (site && isWorkspaceFile(site.getFileName())) {
         const error = new Error(message(label, site));
+        onTrapError?.(error);
         Promise.reject(error);
         throw error;
       }
@@ -108,4 +112,20 @@ export function installBrowserGlobalTrap({ repoRoot, setupFile = SETUP_FILE }) {
   }
 }
 
-installBrowserGlobalTrap({ repoRoot: path.resolve(path.dirname(SETUP_FILE), '..', '..') });
+let firstTrapError;
+installBrowserGlobalTrap({
+  repoRoot: path.resolve(path.dirname(SETUP_FILE), '..', '..'),
+  onTrapError: (error) => {
+    firstTrapError ??= error;
+  },
+});
+
+if (globalThis.__vitest_worker__) {
+  const { afterEach } = await import('vitest');
+  afterEach(() => {
+    if (firstTrapError === undefined) return;
+    const error = firstTrapError;
+    firstTrapError = undefined;
+    throw error;
+  });
+}

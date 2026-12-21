@@ -2,7 +2,7 @@
 // 1. Recomputes expected jsdom window globals and `navigator` members against committed Node exclusions, failing on any miss.
 // 2. Runs direct-process fixtures under the real setup file to verify every access form, unhandled rejection, and library pass-through.
 // 3. Runs real Vitest suites through `splitNodeAndJsdomProjects` (reading pass/fail/skip state from the JSON reporter):
-//    caught storage read, caught module-load read (including `it.skipIf`-skipped with a clean shared-worker sibling),
+//    caught storage read, caught read with a test `unhandledRejection` listener, caught module-load read (including `it.skipIf`-skipped with a clean shared-worker sibling),
 //    fake timers, `DOMParser` and `navigator.onLine` checks, `@vitest-environment jsdom` and `@jest-environment jsdom`
 //    directives (including after a long comment header), shared-worker isolation, and library-frame pass-through.
 import assert from 'node:assert/strict';
@@ -456,4 +456,53 @@ it('skips branch when navigator.onLine is undefined', () => {
   });
   assert.notEqual(result.status, 0, `expected navigator.onLine read to fail\n${result.output}`);
   assert.match(result.output, /"navigator\.onLine" was read/);
+});
+
+test('vitest: a caught read with a test unhandledRejection listener fails only the offending test in a shared worker', () => {
+  const result = runVitest(
+    {
+      'a-listener.node.test.ts': `
+import { expect, it } from 'vitest';
+import { readLocalStorage } from ${JSON.stringify(storageUtilPath)};
+
+it('swallows localStorage error while watching for another rejection', async () => {
+  const watched: unknown[] = [];
+  const onRejection = (reason: unknown) => {
+    if (reason instanceof Error && reason.message === 'refresh failed') watched.push(reason);
+  };
+  process.on('unhandledRejection', onRejection);
+  try {
+    const value = readLocalStorage('k', (raw) => raw ?? 'decoded', 'fallback');
+    expect(value).toBe('fallback');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(watched).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+it('stays clean after the prior test error is cleared', () => {
+  expect(1 + 1).toBe(2);
+});
+`,
+      'b-clean.node.test.ts': `
+import { expect, it } from 'vitest';
+it('is clean', () => {
+  expect(1 + 1).toBe(2);
+});
+`,
+    },
+    { nodeIsolate: false },
+  );
+  assert.notEqual(result.status, 0, `expected caught read with listener to fail\n${result.output}`);
+  assert.match(result.output, /"localStorage" was read/);
+  assert.match(result.output, /a-listener\.node\.test\.ts/);
+  const offender = result.report.testResults.find((entry) => entry.name.endsWith('a-listener.node.test.ts'));
+  assert.ok(offender, `missing a-listener.node.test.ts in JSON report\n${result.output}`);
+  assert.equal(offender.assertionResults[0]?.status, 'failed');
+  assert.equal(offender.assertionResults[1]?.status, 'passed');
+  const clean = result.report.testResults.find((entry) => entry.name.endsWith('b-clean.node.test.ts'));
+  assert.ok(clean, `missing b-clean.node.test.ts in JSON report\n${result.output}`);
+  assert.equal(clean.status, 'passed', `expected b-clean.node.test.ts to pass\n${JSON.stringify(clean)}`);
+  assert.ok(clean.assertionResults.every((assertion) => assertion.status === 'passed'));
 });
