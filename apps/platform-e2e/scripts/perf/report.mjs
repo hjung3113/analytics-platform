@@ -75,7 +75,7 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin,
   const originLine = origin
     ? (origin.ok
       ? 'Origin verdict: **ok** (0 foreign requests across all contexts).'
-      : `Origin verdict: **FAILED** — foreign: ${origin.foreign.slice(0, 5).join(', ')}${origin.residual.length ? `; residual: ${origin.residual.slice(0, 5).join(', ')}` : ''}.`)
+      : `Origin verdict: **FAILED** — foreign: ${origin.foreign.slice(0, 5).join(', ') || 'none'}${origin.residual.length ? `; residual: ${origin.residual.slice(0, 5).join(', ')}` : ''}${origin.gaps?.length ? `; gaps: ${origin.gaps.map(g => `segment ${g.segment}${g.actionId ? ` (${g.actionId})` : ''}: ${g.reason}`).join(', ')}` : ''}.`)
     : 'Origin verdict: pending.';
 
   const lines = [

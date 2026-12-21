@@ -1,15 +1,16 @@
-// Unit tests for awaitStop deadlines, OriginLedger/finish() through main, and report formatting (#4443).
+// Unit tests for awaitStop soft deadlines, OriginLedger/finish() through main (fake worker),
+// report formatting, C6/C7/C8, C9, and F10/F12 (#4443, design §7).
 // Run: node --test apps/platform-e2e/scripts/perf/*.test.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { actions as shippedActions } from './actions.mjs';
+import { analyze } from './analyze.mjs';
 import { finish, main, shouldRetry } from './measure.mjs';
 import { OriginLedger } from './origin.mjs';
-import { Site, StopTimeout, TraceSession, awaitStop, recordAction } from './record.mjs';
+import { StopTimeout, TraceSession, awaitStop } from './record.mjs';
 import { markdown, summarize } from './report.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -19,19 +20,136 @@ const FOREIGN_2 = 'http://cdn.other.test/font.woff2';
 
 const discreteFixture = JSON.parse(readFileSync(join(here, 'fixtures', 'discrete.json'), 'utf8'));
 
-// --- Acceptance #3: awaitStop deadline covers the read itself ---
-
-test('awaitStop throws StopTimeout when a single read hangs past the remaining deadline', async () => {
-  const hungPage = {
-    evaluate: () => new Promise(() => {}), // never resolves
+/** Creates an in-memory fake IPC worker child for supervisor tests (no Playwright, no real fork). */
+export function makeFakeWorker({ onCall, pid = 90001, browserPgid = 90002 } = {}) {
+  const openCalls = [];
+  const attemptCalls = [];
+  const spawnWorker = () => {
+    const child = new EventEmitter();
+    child.pid = pid;
+    child.connected = true;
+    child.stderr = new EventEmitter();
+    child.stderr.destroy = () => {};
+    child.stdout = { destroy() {} };
+    child.stdin = { destroy() {} };
+    child.unref = () => {};
+    child.disconnect = () => { child.connected = false; };
+    child.send = message => {
+      if (message.op === 'open') openCalls.push(message.args);
+      if (message.op === 'attempt') attemptCalls.push(message.args);
+      queueMicrotask(async () => {
+        try {
+          const response = onCall ? await onCall(message, child) : { ok: true, value: {} };
+          if (response === undefined) return; // caller deliberately omits or delays reply
+          child.emit('message', { id: message.id, ...response });
+        } catch (error) {
+          child.emit('message', {
+            id: message.id,
+            ok: false,
+            error: { name: error?.name ?? 'Error', message: String(error?.message ?? error) },
+          });
+        }
+      });
+      return true;
+    };
+    return child;
   };
-  const start = Date.now();
-  await assert.rejects(
-    () => awaitStop(hungPage, { kind: 'discrete', done: { role: 'dialog' } }, start + 30, { timeoutMs: 30, pollMs: 5 }),
-    err => err instanceof StopTimeout && err.phase === 'waiting-t0',
-  );
-  assert.ok(Date.now() - start < 500, 'deadline must interrupt hung read promptly');
-});
+  const psFn = () => [
+    { pid: process.pid, ppid: 1, pgid: process.pid },
+    { pid, ppid: process.pid, pgid: pid },
+    { pid: browserPgid, ppid: pid, pgid: browserPgid },
+  ];
+  const alive = new Set([pid, browserPgid]);
+  let lastChild = null;
+  const origSpawn = spawnWorker;
+  const wrappedSpawn = () => {
+    lastChild = origSpawn();
+    return lastChild;
+  };
+  const killFn = target => {
+    const wasWorkerAlive = alive.has(pid);
+    if (target < 0) {
+      const pgid = -target;
+      if (pgid === pid) alive.delete(pid);
+      if (pgid === browserPgid) alive.delete(browserPgid);
+    } else {
+      alive.delete(target);
+    }
+    if (wasWorkerAlive && !alive.has(pid) && lastChild) {
+      queueMicrotask(() => lastChild.emit('exit', null, 'SIGKILL'));
+    }
+  };
+  const aliveFn = targetPid => alive.has(targetPid);
+  return { spawnWorker: wrappedSpawn, psFn, killFn, aliveFn, openCalls, attemptCalls };
+}
+
+const runMainWithFakeWorker = async ({ actions, onAttempt, onClose, onOpen, siteArg = `a=${ORIGIN}`, extraArgs = [], writeFileFn: customWriteFile }) => {
+  const files = new Map();
+  const prevExitCode = process.exitCode;
+  process.exitCode = undefined;
+  let closed = false;
+  const fake = makeFakeWorker({
+    onCall: async (msg, child) => {
+      if (msg.op === 'open') {
+        if (onOpen) return onOpen(msg.args, child);
+        return { ok: true, value: { sites: [{ name: 'a', target: ORIGIN, url: ORIGIN }] } };
+      }
+      if (msg.op === 'attempt') {
+        return onAttempt(msg.args, child);
+      }
+      if (msg.op === 'close') {
+        closed = true;
+        child.emit('exit', 0, null);
+        if (onClose) return onClose(msg.args, child);
+        return { ok: true, value: { entries: [], error: null } };
+      }
+      return { ok: false, error: { message: `unexpected op: ${msg.op}` } };
+    },
+  });
+  // Emit exit after reply for clean close so both reply and K complete.
+  const origSpawn = fake.spawnWorker;
+  const spawnWorker = () => {
+    const child = origSpawn();
+    const origSend = child.send;
+    child.send = msg => {
+      if (msg.op === 'close') {
+        queueMicrotask(async () => {
+          closed = true;
+          const res = onClose ? await onClose(msg.args, child) : { ok: true, value: { entries: [], error: null } };
+          child.emit('message', { id: msg.id, ...res });
+          child.emit('exit', 0, null);
+        });
+        return true;
+      }
+      return origSend(msg);
+    };
+    return child;
+  };
+  try {
+    const result = await main(
+      ['--site', siteArg, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out', ...extraArgs],
+      {
+        actions,
+        spawnWorker,
+        psFn: fake.psFn,
+        killFn: fake.killFn,
+        aliveFn: fake.aliveFn,
+        writeFileFn: customWriteFile ?? (async (path, content) => { files.set(path, content); }),
+        mkdirFn: async () => {},
+        log: () => {},
+        logError: () => {},
+      },
+    );
+    const json = files.has('/virtual-out/results.json') ? JSON.parse(files.get('/virtual-out/results.json')) : null;
+    const md = files.get('/virtual-out/results.md') ?? '';
+    const exitCode = process.exitCode ?? result.exitCode;
+    return { result, json, md, files, exitCode, browserClosed: closed, openCalls: fake.openCalls, attemptCalls: fake.attemptCalls };
+  } finally {
+    process.exitCode = prevExitCode;
+  }
+};
+
+// --- awaitStop soft between-poll deadline (hard hung-read deadline is tested in lifecycle.test.mjs F1) ---
 
 test('awaitStop throws StopTimeout with phase and lastStatus when never ready', async () => {
   const neverReadyPage = {
@@ -59,59 +177,36 @@ test('awaitStop resolves only after quiet margin past later of done and lastChan
   assert.equal(status.lastChange, 250);
 });
 
-// --- Acceptance #6: OriginLedger + finish() through main with a fake browser ---
-
-const runMainWithFake = async ({ actions, runRecord, onSiteClose }) => {
-  const files = new Map();
-  const prevExitCode = process.exitCode;
-  process.exitCode = undefined;
-  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
-  const createSite = (site, browser, options, ledger) => ({
-    name: site.name,
-    target: site.target,
-    url: ORIGIN,
-    options,
-    ledger,
-    reactRegion: null,
-    async open() {},
-    async close() { if (onSiteClose) await onSiteClose(this, ledger); },
-  });
-  try {
-    const result = await main(
-      ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
-      {
-        launch: async () => fakeBrowser,
-        actions,
-        runRecord,
-        createSite,
-        writeFileFn: async (path, content) => { files.set(path, content); },
-        mkdirFn: async () => {},
-        fetchReactRegion: async () => new Map(),
-        log: () => {},
-        logError: () => {},
-      },
-    );
-    const json = JSON.parse(files.get('/virtual-out/results.json'));
-    const md = files.get('/virtual-out/results.md');
-    const exitCode = process.exitCode ?? result.exitCode;
-    return { result, json, md, exitCode, browserClosed: fakeBrowser.closed };
-  } finally {
-    process.exitCode = prevExitCode;
-  }
-};
-
-test('main + ledger: fresh-close foreign request fails attempt, blocks retry, and sets verdict/json/md/exitCode', async () => {
-  const ctx = {};
-  const { result, json, md, exitCode, browserClosed } = await runMainWithFake({
-    actions: [{ id: 'a.fresh', area: 'test', kind: 'discrete', fresh: true, done: { role: 'text' } }],
-    runRecord: async (site, _action, { ledger, attemptId }) => {
-      const from = ledger.cursor();
-      ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
-      // Fresh teardown request recorded before claim().
-      ledger.record(site.name, ctx, FOREIGN, ORIGIN);
-      const origin = ledger.claim(site.name, ctx, from, attemptId);
-      return { recording: null, absentBefore: true, origin, error: new Error('locator.waitFor: Timeout'), errors: [], screenshot: null, pageText: '' };
+test('awaitStop rejects a ready observation that resolves past the deadline', async () => {
+  let clock = 0;
+  const page = {
+    evaluate: async () => {
+      clock = 101;
+      return { status: { t0: 0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 };
     },
+  };
+  await assert.rejects(
+    () => awaitStop(page, { kind: 'discrete', done: { role: 'dialog' } }, 100, { timeoutMs: 100, pollMs: 5, nowFn: () => clock }),
+    err => err instanceof StopTimeout,
+  );
+});
+
+// --- F10: existing four ledger tests driven by fake worker replies, assertions unchanged ---
+
+test('F10 / main + ledger: fresh-close foreign request fails attempt, blocks retry, and sets verdict/json/md/exitCode', async () => {
+  const { result, json, md, exitCode, browserClosed } = await runMainWithFakeWorker({
+    actions: [{ id: 'a.fresh', area: 'test', kind: 'discrete', fresh: true, done: { role: 'text' } }],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'ctx-fresh',
+        entries: [
+          { site: 'a', contextId: 'ctx-fresh', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId },
+          { site: 'a', contextId: 'ctx-fresh', url: FOREIGN, baseURL: ORIGIN, attempt: args.attemptId },
+        ],
+        outcome: { ok: false, reason: 'locator.waitFor: Timeout', absentBefore: true, errors: [], screenshot: null, pageText: '' },
+      },
+    }),
   });
   assert.equal(browserClosed, true);
   assert.equal(result.origin.ok, false);
@@ -125,21 +220,26 @@ test('main + ledger: fresh-close foreign request fails attempt, blocks retry, an
   assert.equal(shouldRetry(json.records[0]), false);
 });
 
-test('main + ledger: warm teardown foreign request is residual in verdict, json, md, and exitCode', async () => {
-  const ctx1 = { name: 'c1' };
-  const ctx2 = { name: 'c2' };
-  const { result, json, md, exitCode } = await runMainWithFake({
-    actions: [{ id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-    runRecord: async (site, _action, { ledger, attemptId }) => {
-      const from = ledger.cursor();
-      ledger.record(site.name, ctx1, `${ORIGIN}/`, ORIGIN);
-      const origin = ledger.claim(site.name, ctx1, from, attemptId);
-      return { recording: discreteFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
-    },
-    onSiteClose: async (site, ledger) => {
-      // Second warm context emits foreign request while first context closes.
-      ledger.record(site.name, ctx2, FOREIGN_2, ORIGIN);
-    },
+test('F10 / main + ledger: warm teardown foreign request is residual in verdict, json, md, and exitCode', async () => {
+  const action = { id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
+  const { result, json, md, exitCode } = await runMainWithFakeWorker({
+    actions: [action],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'c1',
+        entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
+        outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 1, eventCount: 1 } },
+      },
+    }),
+    onClose: async () => ({
+      ok: true,
+      value: {
+        entries: [{ site: 'a', contextId: 'c2', url: FOREIGN_2, baseURL: ORIGIN, attempt: null }],
+        error: null,
+      },
+    }),
   });
   assert.equal(result.origin.ok, false);
   assert.deepEqual(result.origin.foreign, [FOREIGN_2]);
@@ -149,16 +249,19 @@ test('main + ledger: warm teardown foreign request is residual in verdict, json,
   assert.equal(exitCode, 1);
 });
 
-test('main + ledger: warm in-action foreign request is claimed once and never duplicated as residual', async () => {
-  const ctx = {};
-  const { result, json, exitCode } = await runMainWithFake({
-    actions: [{ id: 'a.warm', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-    runRecord: async (site, _action, { ledger, attemptId }) => {
-      const from = ledger.cursor();
-      ledger.record(site.name, ctx, FOREIGN, ORIGIN);
-      const origin = ledger.claim(site.name, ctx, from, attemptId);
-      return { recording: discreteFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
-    },
+test('F10 / main + ledger: warm in-action foreign request is claimed once and never duplicated as residual', async () => {
+  const action = { id: 'a.warm', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
+  const { result, json, exitCode } = await runMainWithFakeWorker({
+    actions: [action],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'c1',
+        entries: [{ site: 'a', contextId: 'c1', url: FOREIGN, baseURL: ORIGIN, attempt: args.attemptId }],
+        outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 1, eventCount: 1 } },
+      },
+    }),
   });
   assert.equal(result.origin.ok, false);
   assert.deepEqual(result.origin.foreign, [FOREIGN]);
@@ -167,20 +270,33 @@ test('main + ledger: warm in-action foreign request is claimed once and never du
   assert.equal(exitCode, 1);
 });
 
-test('main + ledger: locator retry keeps the first attempt as superseded in results.json', async () => {
-  const ctx = {};
+test('F10 / main + ledger: locator retry keeps the first attempt as superseded in results.json', async () => {
+  const action = { id: 'a.retry', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
   let calls = 0;
-  const { result, json, exitCode } = await runMainWithFake({
-    actions: [{ id: 'a.retry', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-    runRecord: async (site, _action, { ledger, attemptId }) => {
+  const { result, json, exitCode } = await runMainWithFakeWorker({
+    actions: [action],
+    onAttempt: async args => {
       calls += 1;
-      const from = ledger.cursor();
-      ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
-      const origin = ledger.claim(site.name, ctx, from, attemptId);
+      const entries = [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }];
       if (calls === 1) {
-        return { recording: null, absentBefore: true, origin, error: new Error('locator.waitFor: Timeout 12000ms exceeded.'), errors: [], screenshot: null, pageText: '' };
+        return {
+          ok: true,
+          value: {
+            contextId: 'c1',
+            entries,
+            outcome: { ok: false, reason: 'locator.waitFor: Timeout 12000ms exceeded.', absentBefore: true, errors: [], screenshot: null, pageText: '' },
+          },
+        };
       }
-      return { recording: discreteFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
+      return {
+        ok: true,
+        value: {
+          contextId: 'c1',
+          entries,
+          outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 1, eventCount: 1 } },
+        },
+      };
     },
   });
   assert.equal(calls, 2);
@@ -218,7 +334,7 @@ test('report labels diagnostics with ≈ and uses busy as primary metric for win
   assert.equal(summary.find(r => r.id === 'w').median, 42.5);
   assert.equal(summary.find(r => r.id === 'c').median, 33.2);
 
-  const md = markdown(summary, records, { rounds: 1, repeat: 1, cpu: 6, sites: [{ name: 'a', target: ORIGIN }], origin: { ok: true, foreign: [], residual: [] } });
+  const md = markdown(summary, records, { rounds: 1, repeat: 1, cpu: 6, sites: [{ name: 'a', target: ORIGIN }], origin: { ok: true, foreign: [], residual: [], gaps: [] } });
   assert.match(md, /mock ≈/);
   assert.match(md, /net ≈/);
   assert.match(md, /kb \/ req ≈/);
@@ -234,152 +350,39 @@ test('report labels diagnostics with ≈ and uses busy as primary metric for win
   assert.match(diagLine, /shift\(!ri\) ≈/);
 });
 
-// --- C1: setup, recording or analysis exception fails invocation; empty benchmark never exits 0 ---
+// --- C1 / F12: setup failures and empty benchmark ---
 
-test('C1: missing build directory error propagates through main(), records error, and exits non-zero', async () => {
-  const files = new Map();
-  const prevExitCode = process.exitCode;
-  process.exitCode = undefined;
-  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
-  try {
-    await assert.rejects(
-      () => main(
-        ['--site', 'a=/nonexistent/dist-dir-for-c1-test', '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
-        {
-          launch: async () => fakeBrowser,
-          actions: [{ id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-          createSite: (site, browser, options, ledger) => new Site(site, browser, options, ledger),
-          writeFileFn: async (path, content) => { files.set(path, content); },
-          mkdirFn: async () => {},
-          log: () => {},
-          logError: () => {},
-        },
-      ),
-      /index\.html/,
-    );
-    assert.equal(fakeBrowser.closed, true);
-    assert.equal(process.exitCode, 1);
-    const json = JSON.parse(files.get('/virtual-out/results.json'));
-    const md = files.get('/virtual-out/results.md');
-    assert.equal(json.records.length, 0);
-    assert.match(String(json.error ?? ''), /index\.html/);
-    assert.match(md, /Invocation status: \*\*FAILED\*\*/);
-  } finally {
-    process.exitCode = prevExitCode;
-  }
-});
-
-test('C1: exception after one successful attempt propagates, preserves partial results, and exits non-zero', async () => {
-  const files = new Map();
-  const prevExitCode = process.exitCode;
-  process.exitCode = undefined;
-  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
-  const ctx = {};
-  let calls = 0;
-  try {
-    await assert.rejects(
-      () => main(
-        ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
-        {
-          launch: async () => fakeBrowser,
-          actions: [
-            { id: 'a.first', area: 'test', kind: 'discrete', done: { role: 'text' } },
-            { id: 'a.boom', area: 'test', kind: 'discrete', done: { role: 'text' } },
-          ],
-          runRecord: async (site, _action, { ledger, attemptId }) => {
-            calls += 1;
-            if (calls === 2) throw new Error('recorder exploded mid-run');
-            const from = ledger.cursor();
-            ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
-            const origin = ledger.claim(site.name, ctx, from, attemptId);
-            return { recording: discreteFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
-          },
-          createSite: (site, browser, options, ledger) => ({
-            name: site.name,
-            target: site.target,
-            url: ORIGIN,
-            options,
-            ledger,
-            reactRegion: null,
-            async open() {},
-            async close() {},
-          }),
-          writeFileFn: async (path, content) => { files.set(path, content); },
-          mkdirFn: async () => {},
-          log: () => {},
-          logError: () => {},
-        },
-      ),
-      /recorder exploded mid-run/,
-    );
-    assert.equal(fakeBrowser.closed, true);
-    assert.equal(process.exitCode, 1);
-    const json = JSON.parse(files.get('/virtual-out/results.json'));
-    assert.equal(json.records.length, 1);
-    assert.equal(json.records[0].status, 'ok');
-    assert.match(String(json.error ?? ''), /recorder exploded mid-run/);
-  } finally {
-    process.exitCode = prevExitCode;
-  }
-});
-
-test('C1: empty benchmark (no matching actions) exits non-zero', async () => {
-  const { result, exitCode, json } = await runMainWithFake({
+test('C1 / F12: empty benchmark (no matching actions) exits non-zero', async () => {
+  const { result, exitCode, json } = await runMainWithFakeWorker({
     actions: [],
-    runRecord: async () => { throw new Error('should not be called'); },
+    onAttempt: async () => { throw new Error('should not be called'); },
   });
   assert.equal(json.records.length, 0);
   assert.equal(result.exitCode, 1);
   assert.equal(exitCode, 1);
 });
 
-test('C1: browser launch failure still writes results.json and results.md and exits non-zero', async () => {
-  const files = new Map();
+test('C1 / F12: rejected final write attaches reportError without replacing the original open error', async () => {
   const prevExitCode = process.exitCode;
   process.exitCode = undefined;
-  try {
-    await assert.rejects(
-      () => main(
-        ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
-        {
-          launch: async () => { throw new Error('chromium binary missing'); },
-          actions: [{ id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-          writeFileFn: async (path, content) => { files.set(path, content); },
-          mkdirFn: async () => {},
-          log: () => {},
-          logError: () => {},
-        },
-      ),
-      /chromium binary missing/,
-    );
-    assert.equal(process.exitCode, 1);
-    assert.ok(files.has('/virtual-out/results.json'), 'results.json must be written on launch failure');
-    assert.ok(files.has('/virtual-out/results.md'), 'results.md must be written on launch failure');
-    const json = JSON.parse(files.get('/virtual-out/results.json'));
-    const md = files.get('/virtual-out/results.md');
-    assert.equal(json.records.length, 0);
-    assert.match(String(json.error ?? ''), /chromium binary missing/);
-    assert.match(md, /Invocation status: \*\*FAILED\*\*/);
-    assert.match(md, /chromium binary missing/);
-  } finally {
-    process.exitCode = prevExitCode;
-  }
-});
-
-test('C1: rejected final write attaches reportError without replacing the original invocation error', async () => {
-  const prevExitCode = process.exitCode;
-  process.exitCode = undefined;
-  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
   const writeErr = new Error('disk full during final write');
+  const fake = makeFakeWorker({
+    onCall: async msg => {
+      if (msg.op === 'open') return { ok: false, error: { message: 'No built app: expected index.html' } };
+      return { ok: true, value: { entries: [], error: null } };
+    },
+  });
   try {
     let caught = null;
     try {
       await main(
-        ['--site', 'a=/nonexistent/dist-dir-for-c1-write-fail', '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
+        ['--site', 'a=/nonexistent/dist-dir', '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
         {
-          launch: async () => fakeBrowser,
           actions: [{ id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-          createSite: (site, browser, options, ledger) => new Site(site, browser, options, ledger),
+          spawnWorker: fake.spawnWorker,
+          psFn: fake.psFn,
+          killFn: fake.killFn,
+          aliveFn: fake.aliveFn,
           writeFileFn: async () => { throw writeErr; },
           mkdirFn: async () => {},
           log: () => {},
@@ -392,472 +395,10 @@ test('C1: rejected final write attaches reportError without replacing the origin
     assert.ok(caught, 'main must reject');
     assert.match(String(caught.message ?? caught), /index\.html/);
     assert.equal(caught.reportError, writeErr);
-    assert.equal(fakeBrowser.closed, true);
     assert.equal(process.exitCode, 1);
   } finally {
     process.exitCode = prevExitCode;
   }
-});
-
-// --- C2: deadlines cover late readiness, failure diagnostics, and Tracing.end ---
-
-test('C2: awaitStop rejects a ready observation that resolves past the deadline', async () => {
-  let clock = 0;
-  const page = {
-    evaluate: async () => {
-      clock = 101;
-      return { status: { t0: 0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 };
-    },
-  };
-  await assert.rejects(
-    () => awaitStop(page, { kind: 'discrete', done: { role: 'dialog' } }, 100, { timeoutMs: 100, pollMs: 5, nowFn: () => clock }),
-    err => err instanceof StopTimeout,
-  );
-});
-
-const withTestGuard = (promise, ms, label) => new Promise((resolvePromise, rejectPromise) => {
-  const timer = setTimeout(() => rejectPromise(new Error(`RED_HANG: ${label} exceeded ${ms} ms`)), ms);
-  promise.then(
-    value => { clearTimeout(timer); resolvePromise(value); },
-    error => { clearTimeout(timer); rejectPromise(error); },
-  );
-});
-
-const makeRealWaitPage = (overrides = {}) => ({
-  on() {},
-  off() {},
-  url: () => ORIGIN,
-  async goto() {},
-  async route() {},
-  async unroute() {},
-  getByRole: () => ({ getByRole: () => ({ first: () => ({ async waitFor() {} }) }) }),
-  waitForTimeout: ms => new Promise(done => setTimeout(done, ms)),
-  async screenshot() { return new Promise(() => {}); },
-  evaluate: async () => true,
-  ...overrides,
-});
-
-test('C2: recordAction bounds hung poll and hung catch-path diagnostics by deadline', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'perf-c2-poll-'));
-  const ledger = new OriginLedger();
-  const events = [];
-  const fakeCdp = {
-    on() {},
-    once() {},
-    async send(method) {
-      events.push(`cdp:${method}`);
-      if (method === 'Tracing.end') return new Promise(() => {});
-    },
-  };
-  let contextClosed = false;
-  let inputCalled = false;
-  let pollCalled = false;
-  let diagCalled = false;
-  const hungPage = makeRealWaitPage({
-    evaluate: fn => {
-      const src = String(fn);
-      if (src.includes('__perfProbe?.status')) { pollCalled = true; return new Promise(() => {}); }
-      if (src.includes('innerText')) { diagCalled = true; return new Promise(() => {}); }
-      if (src.includes('document.querySelector')) return Promise.resolve(10);
-      return Promise.resolve(true);
-    },
-  });
-  const session = new TraceSession(hungPage, fakeCdp, { cpu: 1, profile: false });
-  const fakeSite = {
-    name: 'a',
-    url: ORIGIN,
-    options: { timeout: 650, diagTimeoutMs: 40, traceEndTimeoutMs: 40, cleanupTimeoutMs: 40, out: outDir },
-    async context() {
-      return {
-        context: { async close() { contextClosed = true; } },
-        page: hungPage,
-        session,
-      };
-    },
-  };
-  try {
-    const start = Date.now();
-    const captured = await withTestGuard(
-      recordAction(
-        fakeSite,
-        { id: 'a.hung', kind: 'discrete', done: { role: 'dialog' }, async input() { inputCalled = true; } },
-        { round: 1, repeat: 1, ledger, attemptId: 1 },
-      ),
-      2500,
-      'recordAction hung poll',
-    );
-    assert.ok(Date.now() - start < 2200, `recordAction blocked for ${Date.now() - start} ms`);
-    assert.ok(events.includes('cdp:Tracing.start'), 'must reach Tracing.start');
-    assert.equal(inputCalled, true, 'must reach action.input');
-    assert.equal(pollCalled, true, 'must reach awaitStop poll');
-    assert.ok(captured.error instanceof StopTimeout);
-    assert.equal(captured.error.phase, 'waiting-t0');
-    assert.equal(diagCalled, true, 'must reach error diagnostics');
-    assert.ok(events.includes('cdp:Tracing.end'), 'must attempt Tracing.end cleanup');
-    assert.equal(captured.pageText, null);
-    assert.equal(contextClosed, true, 'poisoned warm context must close');
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test('C2: shipped shell.theme.toLight setup hang is bounded and triggers teardown', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'perf-c2-setup-'));
-  const action = shippedActions.find(a => a.id === 'shell.theme.toLight');
-  assert.ok(action?.setup, 'missing shell.theme.toLight setup');
-  const ledger = new OriginLedger();
-  let startTraceCalled = false;
-  let contextClosed = false;
-  const page = makeRealWaitPage({
-    evaluate: fn => {
-      const src = String(fn);
-      if (src.includes("dataset.theme = 'dark'")) return new Promise(() => {});
-      if (src.includes('document.querySelector')) return Promise.resolve(10);
-      return Promise.resolve(true);
-    },
-  });
-  const fakeSite = {
-    name: 'a',
-    url: ORIGIN,
-    options: { timeout: 650, diagTimeoutMs: 40, traceEndTimeoutMs: 40, cleanupTimeoutMs: 40, out: outDir },
-    async context() {
-      return {
-        context: { async close() { contextClosed = true; } },
-        page,
-        session: {
-          async startTrace() { startTraceCalled = true; },
-          async stopTrace() {},
-        },
-      };
-    },
-  };
-  try {
-    const captured = await withTestGuard(
-      recordAction(fakeSite, action, { round: 1, repeat: 1, ledger, attemptId: 1 }),
-      1200,
-      'shell.theme.toLight setup hang',
-    );
-    assert.ok(captured.error instanceof StopTimeout);
-    assert.equal(captured.error.phase, 'action-setup');
-    assert.equal(startTraceCalled, false);
-    assert.equal(contextClosed, true);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test('C2: shipped shell.theme.toDark input hang after startTrace stops trace and evicts context', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'perf-c2-input-'));
-  const action = shippedActions.find(a => a.id === 'shell.theme.toDark');
-  assert.ok(action?.input, 'missing shell.theme.toDark input');
-  const ledger = new OriginLedger();
-  let startTraceCalled = false;
-  let stopTraceCalled = false;
-  let contextClosed = false;
-  const page = makeRealWaitPage({
-    evaluate: fn => {
-      const src = String(fn);
-      if (src.includes("markInput('script')")) return new Promise(() => {});
-      if (src.includes('document.querySelector')) return Promise.resolve(10);
-      return Promise.resolve(true);
-    },
-  });
-  const fakeSite = {
-    name: 'a',
-    url: ORIGIN,
-    options: { timeout: 650, diagTimeoutMs: 40, traceEndTimeoutMs: 40, cleanupTimeoutMs: 40, out: outDir },
-    async context() {
-      return {
-        context: { async close() { contextClosed = true; } },
-        page,
-        session: {
-          async startTrace() { startTraceCalled = true; },
-          async stopTrace() { stopTraceCalled = true; },
-        },
-      };
-    },
-  };
-  try {
-    const captured = await withTestGuard(
-      recordAction(fakeSite, action, { round: 1, repeat: 1, ledger, attemptId: 1 }),
-      2200,
-      'shell.theme.toDark input hang',
-    );
-    assert.ok(captured.error instanceof StopTimeout);
-    assert.equal(captured.error.phase, 'action-input');
-    assert.equal(startTraceCalled, true);
-    assert.equal(stopTraceCalled, true);
-    assert.equal(contextClosed, true);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test('C2: shipped continuous action endContinuous hang is bounded and cleans up trace', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'perf-c2-cont-'));
-  const action = shippedActions.find(a => a.id === 'table.scroll');
-  assert.ok(action?.input, 'missing table.scroll input');
-  const ledger = new OriginLedger();
-  let stopTraceCalled = false;
-  let contextClosed = false;
-  const box = { x: 10, y: 10, width: 100, height: 40 };
-  const page = makeRealWaitPage({
-    mouse: { async move() {}, async wheel() {} },
-    getByRole: () => ({
-      getByRole: () => ({ first: () => ({ async waitFor() {} }) }),
-      locator: () => ({ nth: () => ({ async boundingBox() { return box; } }) }),
-    }),
-    evaluate: fn => {
-      const src = String(fn);
-      if (src.includes('endContinuous')) return new Promise(() => {});
-      if (src.includes('document.querySelector')) return Promise.resolve(10);
-      return Promise.resolve(true);
-    },
-  });
-  const fakeSite = {
-    name: 'a',
-    url: ORIGIN,
-    options: { timeout: 650, diagTimeoutMs: 40, traceEndTimeoutMs: 40, cleanupTimeoutMs: 40, out: outDir },
-    async context() {
-      return {
-        context: { async close() { contextClosed = true; } },
-        page,
-        session: {
-          async startTrace() {},
-          async stopTrace() { stopTraceCalled = true; },
-        },
-      };
-    },
-  };
-  try {
-    const captured = await withTestGuard(
-      recordAction(fakeSite, action, { round: 1, repeat: 1, ledger, attemptId: 1 }),
-      2200,
-      'table.scroll endContinuous hang',
-    );
-    assert.ok(captured.error instanceof StopTimeout);
-    assert.equal(captured.error.phase, 'action-input');
-    assert.equal(stopTraceCalled, true);
-    assert.equal(contextClosed, true);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test('C2: TraceSession.startTrace bounds a hung Tracing.start command by deadline', async () => {
-  const fakeCdp = {
-    on() {},
-    once() {},
-    async send(method) {
-      if (method === 'Tracing.start') return new Promise(() => {});
-    },
-  };
-  const session = new TraceSession({}, fakeCdp, { cpu: 1, profile: false });
-  const start = Date.now();
-  await assert.rejects(
-    () => withTestGuard(session.startTrace(25), 400, 'startTrace'),
-    err => err instanceof StopTimeout && err.phase === 'tracing-start',
-  );
-  assert.ok(Date.now() - start < 400, `startTrace blocked for ${Date.now() - start} ms`);
-});
-
-test('C2: hung fresh context.close in recordAction is bounded and returns teardownError', async () => {
-  const outDir = mkdtempSync(join(tmpdir(), 'perf-c2-fresh-close-'));
-  const ledger = new OriginLedger();
-  const page = makeRealWaitPage({
-    evaluate: fn => {
-      const src = String(fn);
-      if (src.includes('__perfProbe?.status')) {
-        return Promise.resolve({ status: { t0: 0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 });
-      }
-      return Promise.resolve(true);
-    },
-  });
-  const fakeSite = {
-    name: 'a',
-    url: ORIGIN,
-    options: { timeout: 200, diagTimeoutMs: 30, traceEndTimeoutMs: 30, cleanupTimeoutMs: 30, out: outDir },
-    async context() {
-      return {
-        context: { close: () => new Promise(() => {}) },
-        page,
-        session: {
-          async startTrace() {},
-          async stopTrace() { return { events: [], dataLossOccurred: false, traceEndMs: 1, eventCount: 0 }; },
-        },
-      };
-    },
-  };
-  try {
-    const captured = await withTestGuard(
-      recordAction(
-        fakeSite,
-        { id: 'a.fresh-hang', nav: true, fresh: true, start: '/home', done: 'settle' },
-        { round: 1, repeat: 1, ledger, attemptId: 1 },
-      ),
-      600,
-      'fresh context.close hang',
-    );
-    assert.ok(captured.teardownError instanceof StopTimeout);
-    assert.equal(captured.teardownError.phase, 'context-close');
-    assert.ok(captured.error instanceof StopTimeout);
-  } finally {
-    rmSync(outDir, { recursive: true, force: true });
-  }
-});
-
-test('C2: unverified fresh teardown fails the invocation through main() and blocks retry', async () => {
-  const files = new Map();
-  const prevExitCode = process.exitCode;
-  process.exitCode = undefined;
-  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
-  const ctx = {};
-  const teardownErr = new StopTimeout({ phase: 'context-close', timeoutMs: 30, lastStatus: null });
-  let calls = 0;
-  try {
-    await assert.rejects(
-      () => main(
-        ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
-        {
-          launch: async () => fakeBrowser,
-          actions: [{ id: 'a.fresh', area: 'test', kind: 'discrete', fresh: true, done: { role: 'text' } }],
-          runRecord: async (site, _action, { ledger, attemptId }) => {
-            calls += 1;
-            const from = ledger.cursor();
-            ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
-            const origin = ledger.claim(site.name, ctx, from, attemptId);
-            return {
-              recording: null,
-              absentBefore: true,
-              origin,
-              error: new Error('locator.waitFor: Timeout'),
-              teardownError: teardownErr,
-              errors: [],
-              screenshot: null,
-              pageText: '',
-            };
-          },
-          createSite: (site, browser, options, ledger) => ({
-            name: site.name,
-            target: site.target,
-            url: ORIGIN,
-            options,
-            ledger,
-            reactRegion: null,
-            async open() {},
-            async close() {},
-          }),
-          writeFileFn: async (path, content) => { files.set(path, content); },
-          mkdirFn: async () => {},
-          log: () => {},
-          logError: () => {},
-        },
-      ),
-      err => err === teardownErr,
-    );
-    assert.equal(calls, 1, 'must not retry when teardown failed');
-    assert.equal(fakeBrowser.closed, true);
-    assert.equal(process.exitCode, 1);
-    const json = JSON.parse(files.get('/virtual-out/results.json'));
-    assert.equal(json.records.length, 1);
-    assert.equal(json.records[0].status, 'failed');
-    assert.match(String(json.error ?? ''), /context-close/);
-  } finally {
-    process.exitCode = prevExitCode;
-  }
-});
-
-test('C2: Site.close bounds hung warm context.close, evicts context, and closes server', async () => {
-  let serverClosed = false;
-  const fakeBrowser = {
-    async newContext() {
-      return {
-        on() {},
-        async addInitScript() {},
-        async newPage() { return { setDefaultTimeout() {} }; },
-        async newCDPSession() { return { on() {}, once() {}, async send() {} }; },
-        close: () => new Promise(() => {}),
-      };
-    },
-  };
-  const site = new Site(
-    { name: 'a', target: ORIGIN },
-    fakeBrowser,
-    { cpu: 1, profile: false, cleanupTimeoutMs: 30 },
-    new OriginLedger(),
-  );
-  site.url = ORIGIN;
-  site.server = { async close() { serverClosed = true; } };
-  await site.context({ role: 'admin', fresh: false });
-  assert.equal(site.contexts.size, 1);
-  await assert.rejects(
-    () => withTestGuard(site.close(), 400, 'Site.close'),
-    err => err instanceof StopTimeout && err.phase === 'context-close',
-  );
-  assert.equal(site.contexts.size, 0);
-  assert.equal(serverClosed, true);
-});
-
-test('C2: finish() bounds hung browser.close() and fails invocation', async () => {
-  const files = new Map();
-  const res = await withTestGuard(
-    finish({
-      opened: [],
-      browser: { close: () => new Promise(() => {}) },
-      ledger: new OriginLedger(),
-      records: [],
-      options: { out: '/virtual-out', cpu: 1, cleanupTimeoutMs: 30 },
-      rounds: 1,
-      repeat: 1,
-      profileN: 0,
-      writeFileFn: async (path, content) => { files.set(path, content); },
-      mkdirFn: async () => {},
-    }),
-    400,
-    'finish browser.close',
-  );
-  assert.equal(res.exitCode, 1);
-  assert.match(String(res.error ?? ''), /browser-close/);
-});
-
-test('C2: TraceSession.stopTrace bounds a hung Tracing.end command by deadline', async () => {
-  const listeners = new Map();
-  const fakeCdp = {
-    on(event, fn) { listeners.set(event, fn); },
-    once() {},
-    async send(method) {
-      if (method === 'Tracing.end') return new Promise(() => {});
-    },
-  };
-  const session = new TraceSession({}, fakeCdp, { cpu: 1, profile: false });
-  await session.startTrace();
-  const start = Date.now();
-  await assert.rejects(
-    () => session.stopTrace(25),
-    err => err instanceof StopTimeout && err.phase === 'tracing-end',
-  );
-  assert.ok(Date.now() - start < 500, `stopTrace blocked for ${Date.now() - start} ms`);
-});
-
-test('C2: TraceSession.stopTrace shares one deadline across Tracing.end and Tracing.tracingComplete', async () => {
-  const fakeCdp = {
-    on() {},
-    once() {}, // Tracing.tracingComplete never fires
-    async send(method) {
-      if (method === 'Tracing.end') {
-        await new Promise(done => setTimeout(done, 40));
-      }
-    },
-  };
-  const session = new TraceSession({}, fakeCdp, { cpu: 1, profile: false });
-  await session.startTrace();
-  const start = Date.now();
-  await assert.rejects(
-    () => session.stopTrace(60),
-    err => err instanceof StopTimeout && err.phase === 'tracing-complete',
-  );
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed >= 50 && elapsed < 85, `expected ~60 ms shared deadline, got ${elapsed} ms`);
 });
 
 // --- C6 / C8: profile split labels approximate columns with ≈ without hand-shaped trace events ---
@@ -886,11 +427,10 @@ test('C6/C8: profiles.md labels sampled React, chart engine, and other script co
     meta: { loadavg: [1.0] },
   };
   const result = await finish({
-    opened: [{ name: 'a', target: ORIGIN, async close() {} }],
-    browser: { async close() {} },
     ledger: new OriginLedger(),
     records: [stubbedRecord],
     options: { cpu: 1, profile: true, out: '/virtual-out' },
+    sites: [{ name: 'a', target: ORIGIN }],
     rounds: 1,
     repeat: 1,
     profileN: 1,
@@ -906,22 +446,86 @@ test('C6/C8: profiles.md labels sampled React, chart engine, and other script co
   assert.match(profilesMd, /\| 12\.3 \| 8\.4 \| 19\.3 \|/);
 });
 
+// --- C9: CLI entry test for --profile forwarding + worker-side Tracing.start category check ---
+
+test('C9: --profile 1 forwards options.profile=true to worker and writes profiles.md and profile JSON', async () => {
+  const action = { id: 'a.prof', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
+  const { result, files, openCalls, exitCode } = await runMainWithFakeWorker({
+    actions: [action],
+    extraArgs: ['--profile', '1'],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'c1',
+        entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
+        outcome: metrics,
+      },
+    }),
+  });
+  assert.equal(exitCode, 0);
+  assert.equal(result.origin.ok, true);
+  assert.equal(openCalls.length, 1);
+  assert.equal(openCalls[0].options.profile, true);
+  const profilesMd = files.get('/virtual-out/profiles.md');
+  assert.ok(profilesMd, 'profiles.md must be written when --profile 1');
+  assert.match(profilesMd, /a\/a\.prof/);
+  assert.ok(files.has('/virtual-out/profiles/a--a.prof.json'), 'profiles/a--a.prof.json must exist');
+});
+
+test('C9 control: --profile 0 forwards options.profile=false and writes neither profile artifact', async () => {
+  const action = { id: 'a.prof', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
+  const { files, openCalls, exitCode } = await runMainWithFakeWorker({
+    actions: [action],
+    extraArgs: ['--profile', '0'],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'c1',
+        entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
+        outcome: metrics,
+      },
+    }),
+  });
+  assert.equal(exitCode, 0);
+  assert.equal(openCalls[0].options.profile, false);
+  assert.equal(files.has('/virtual-out/profiles.md'), false);
+  assert.equal(files.has('/virtual-out/profiles/a--a.prof.json'), false);
+});
+
+test('C9 worker: TraceSession.startTrace includes disabled-by-default-v8.cpu_profiler only when profile is true', async () => {
+  const seen = [];
+  const makeCdp = () => ({
+    on() {},
+    once() {},
+    async send(method, params) {
+      if (method === 'Tracing.start') seen.push(params.categories);
+    },
+  });
+  const sOff = new TraceSession({}, makeCdp(), { cpu: 1, profile: false });
+  await sOff.startTrace();
+  const sOn = new TraceSession({}, makeCdp(), { cpu: 1, profile: true });
+  await sOn.startTrace();
+  assert.equal(seen[0].includes('disabled-by-default-v8.cpu_profiler'), false);
+  assert.equal(seen[1].includes('disabled-by-default-v8.cpu_profiler'), true);
+});
+
 // --- C7: successful action rows carry only analyzer values; host/recorder metadata live in meta ---
 
 test('C7: successful action rows keep host load and recorder metadata inside meta', async () => {
-  const ctx = {};
-  const { json } = await runMainWithFake({
-    actions: [{ id: 'a.clean', area: 'test', kind: 'discrete', done: { role: 'text' } }],
-    runRecord: async (site, _action, { ledger, attemptId }) => {
-      const from = ledger.cursor();
-      ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
-      const origin = ledger.claim(site.name, ctx, from, attemptId);
-      const rec = {
-        events: discreteFixture.events,
-        meta: { ...discreteFixture.meta, traceEndMs: 12.3, eventCount: 456 },
-      };
-      return { recording: rec, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
-    },
+  const action = { id: 'a.clean', area: 'test', kind: 'discrete', done: { role: 'text' } };
+  const metrics = analyze(discreteFixture, action);
+  const { json } = await runMainWithFakeWorker({
+    actions: [action],
+    onAttempt: async args => ({
+      ok: true,
+      value: {
+        contextId: 'c1',
+        entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
+        outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 12.3, eventCount: 456 } },
+      },
+    }),
   });
   const row = json.records[0];
   assert.equal(row.status, 'ok');
@@ -930,6 +534,7 @@ test('C7: successful action rows keep host load and recorder metadata inside met
   }
   assert.equal(row.meta?.traceEndMs, 12.3);
   assert.equal(row.meta?.eventCount, 456);
+  assert.equal(row.meta?.segment, 1);
   assert.ok(Array.isArray(row.meta?.loadavg));
   assert.ok(Array.isArray(row.meta?.loadEnd));
 });
