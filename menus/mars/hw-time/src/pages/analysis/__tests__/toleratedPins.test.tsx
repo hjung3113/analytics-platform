@@ -192,6 +192,9 @@ describe('HW Time tolerated future pins (#4493 slice 4)', () => {
     const recover = warningButton();
     expect(recover).toBeTruthy();
     expect(requests).toHaveLength(0);
+    // The warning names the unknown value, never a tolerated one.
+    expect(document.body.textContent).toContain('unknown-panel');
+    expect(document.body.textContent).not.toMatch(/“motion-(distribution|equipment)”/);
 
     fireEvent.click(recover!);
     await settle();
