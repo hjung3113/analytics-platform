@@ -28,7 +28,9 @@
 //
 // Guide links: every tracked `AGENTS.md` has a tracked same-directory `CLAUDE.md` entry with mode 120000 whose link text is exactly `AGENTS.md`.
 //   Claude reads the guide only through that link, and both this check and the link checker skip symlink content, so a missing, plain-file or
-//   misdirected link would pass silently. The Git index is read once (`ls-files -s -z`); link blobs are read once per object ID.
+//   misdirected link would pass silently. The Git index is read once (`ls-files -s -z`) as raw bytes: only stage-zero records count, and
+//   paths are compared by their bytes, so an unmerged record is neither a guide nor a sibling, and two names that decode to the same
+//   U+FFFD string stay distinct (a byte that is not UTF-8 prints as `<hex>`). Link blobs are read once per object ID.
 //
 // Exit status: 0 = clean, 1 = at least one missing path, broken review rule, guide link or Claude-only document, 2 = usage / git error.
 
@@ -214,19 +216,29 @@ export function guideRules(documents) {
   return rules;
 }
 
-export function git(root, args, input) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, input });
+export function git(root, args, input, encoding = 'utf8') {
+  return execFileSync('git', args, { cwd: root, encoding, maxBuffer: 256 * 1024 * 1024, input });
 }
 
-/** Guides (`AGENTS.md`) that Claude cannot read through a sibling link. `index` is NUL-delimited `git ls-files -s -z` output; `readLink(oid)`
- * returns the text of a link blob. */
+// Git prints path bytes as they are. A path is kept as a latin1 string, which holds every byte, so two names that decode to the same
+// replacement character stay distinct. The header (mode, object ID, stage) is ASCII.
+const PATH_ENCODING = 'latin1';
+const shown = (file) => file.replace(/[\x80-\xff]+/g, (bytes) => {
+  const text = Buffer.from(bytes, PATH_ENCODING).toString('utf8');
+  return Buffer.from(text, 'utf8').equals(Buffer.from(bytes, PATH_ENCODING)) ? text : `<${Buffer.from(bytes, PATH_ENCODING).toString('hex')}>`;
+});
+
+/** Guides (`AGENTS.md`) that Claude cannot read through a sibling link. `index` is the raw bytes of `git ls-files -s -z`; only stage-zero
+ * records count. `readLink(oid)` returns the text of a link blob. */
 export function guideLinkProblems(index, readLink) {
-  const entries = new Map(); // path -> { mode, oid }
-  for (const record of index.split('\0')) {
-    if (!record) continue;
-    const tab = record.indexOf('\t');
-    const [mode, oid] = record.slice(0, tab).split(' ');
-    entries.set(record.slice(tab + 1), { mode, oid });
+  const entries = new Map(); // path bytes -> { mode, oid }
+  for (let start = 0; start < index.length;) {
+    const end = index.indexOf(0, start) < 0 ? index.length : index.indexOf(0, start);
+    const tab = index.indexOf(9, start);
+    if (tab < 0 || tab > end) { start = end + 1; continue; }
+    const [mode, oid, stage] = index.toString('latin1', start, tab).split(' ');
+    start = end + 1;
+    if (stage === '0') entries.set(index.toString(PATH_ENCODING, tab + 1, end), { mode, oid });
   }
   const problems = [];
   const targets = new Map(); // oid -> link text
@@ -234,11 +246,11 @@ export function guideLinkProblems(index, readLink) {
     if (path.posix.basename(file) !== 'AGENTS.md') continue;
     const link = path.posix.join(path.posix.dirname(file), 'CLAUDE.md');
     const entry = entries.get(link);
-    if (!entry) { problems.push({ file, problem: `missing link: no tracked ${link}` }); continue; }
-    if (entry.mode !== '120000') { problems.push({ file, problem: `wrong mode: ${link} is ${entry.mode}, not a symlink (120000)` }); continue; }
+    if (!entry) { problems.push({ file: shown(file), problem: `missing link: no tracked ${shown(link)}` }); continue; }
+    if (entry.mode !== '120000') { problems.push({ file: shown(file), problem: `wrong mode: ${shown(link)} is ${entry.mode}, not a symlink (120000)` }); continue; }
     if (!targets.has(entry.oid)) targets.set(entry.oid, readLink(entry.oid));
     const target = targets.get(entry.oid);
-    if (target !== 'AGENTS.md') problems.push({ file, problem: `wrong target: ${link} points to \`${target}\`, not \`AGENTS.md\`` });
+    if (target !== 'AGENTS.md') problems.push({ file: shown(file), problem: `wrong target: ${shown(link)} points to \`${target}\`, not \`AGENTS.md\`` });
   }
   return problems;
 }
@@ -391,24 +403,41 @@ function selfTest() {
   const lined = guideRules([{ file: 'a/AGENTS.md', text: ['## Invariants', '- **KRN-09** · `packages/sdk/a.ts:12-30` · x · check: `pnpm test`'].join('\n') }]);
   assert(lined.length === 1 && lined[0].target === 'packages/sdk/a.ts', 'guideRules drops a line suffix from the rule path');
   // Guide links: every tracked `AGENTS.md` needs a sibling `CLAUDE.md` symlink whose target is exactly `AGENTS.md`.
-  const entry = (mode, oid, file) => `${mode} ${oid} 0\t${file}\0`;
+  // Index records as Git writes them: raw path bytes, so a name that is not UTF-8 keeps its identity.
+  const entry = (mode, oid, file, stage = '0') => Buffer.concat([Buffer.from(`${mode} ${oid} ${stage}\t`, 'latin1'), Buffer.from(file, 'latin1'), Buffer.from([0])]);
   const linkProblems = (entries, targets = {}) =>
-    guideLinkProblems(entries, (oid) => targets[oid]).map(({ file, problem }) => `${file} ${problem}`);
-  const good = entry('100644', 'g1', 'AGENTS.md') + entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l1', 'CLAUDE.md') + entry('120000', 'l2', 'packages/sdk/CLAUDE.md');
+    guideLinkProblems(Buffer.concat(entries), (oid) => targets[oid]).map(({ file, problem }) => `${file} ${problem}`);
+  const good = [entry('100644', 'g1', 'AGENTS.md'), entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('120000', 'l1', 'CLAUDE.md'), entry('120000', 'l2', 'packages/sdk/CLAUDE.md')];
   assert(linkProblems(good, { l1: 'AGENTS.md', l2: 'AGENTS.md' }).length === 0, 'root and nested guides with correct links pass');
-  assert(linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md'))[0] === 'packages/sdk/AGENTS.md missing link: no tracked packages/sdk/CLAUDE.md', 'a missing link is reported');
-  assert(linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('100644', 'p', 'packages/sdk/CLAUDE.md'))[0]
+  assert(linkProblems([entry('100644', 'g2', 'packages/sdk/AGENTS.md')])[0] === 'packages/sdk/AGENTS.md missing link: no tracked packages/sdk/CLAUDE.md', 'a missing link is reported');
+  assert(linkProblems([entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('100644', 'p', 'packages/sdk/CLAUDE.md')])[0]
     === 'packages/sdk/AGENTS.md wrong mode: packages/sdk/CLAUDE.md is 100644, not a symlink (120000)', 'a plain file is reported');
-  const wrongTarget = linkProblems(entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l9', 'packages/sdk/CLAUDE.md'), { l9: '../AGENTS.md' });
+  const wrongTarget = linkProblems([entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('120000', 'l9', 'packages/sdk/CLAUDE.md')], { l9: '../AGENTS.md' });
   assert(wrongTarget.length === 1 && wrongTarget[0] === 'packages/sdk/AGENTS.md wrong target: packages/sdk/CLAUDE.md points to `../AGENTS.md`, not `AGENTS.md`', 'a misdirected link is reported');
-  assert(linkProblems(entry('100644', 'r', 'README.md') + entry('120000', 'l', 'CLAUDE.md'), { l: 'README.md' }).length === 0, 'a `CLAUDE.md` without a guide is not this check\'s problem');
+  assert(linkProblems([entry('100644', 'r', 'README.md'), entry('120000', 'l', 'CLAUDE.md')], { l: 'README.md' }).length === 0, 'a `CLAUDE.md` without a guide is not this check\'s problem');
   let blobReads = 0;
   const reads = () => { blobReads++; return 'AGENTS.md'; };
-  assert(guideLinkProblems(entry('100644', 'g1', 'AGENTS.md') + entry('100644', 'g2', 'packages/sdk/AGENTS.md') + entry('120000', 'l1', 'CLAUDE.md') + entry('120000', 'l1', 'packages/sdk/CLAUDE.md'), reads).length === 0 && blobReads === 1,
+  assert(guideLinkProblems(Buffer.concat([entry('100644', 'g1', 'AGENTS.md'), entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('120000', 'l1', 'CLAUDE.md'), entry('120000', 'l1', 'packages/sdk/CLAUDE.md')]), reads).length === 0 && blobReads === 1,
     'a link blob shared by several links is read once');
-  const indexText = git(root, ['ls-files', '-s', '-z']);
-  const realLinks = guideLinkProblems(indexText, (oid) => git(root, ['cat-file', '-p', oid]));
-  assert(realLinks.length === 0, `this checkout's guides all have a correct link, got ${JSON.stringify(realLinks)}`);
+  // Only stage-zero records count (#4488 C1): an unmerged record is not a guide and cannot satisfy a guide's required sibling.
+  const unmergedLink = linkProblems([entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('120000', 'l2', 'packages/sdk/CLAUDE.md', '3')], { l2: 'AGENTS.md' });
+  assert(unmergedLink.length === 1 && unmergedLink[0] === 'packages/sdk/AGENTS.md missing link: no tracked packages/sdk/CLAUDE.md',
+    `an unmerged sibling link does not satisfy a stage-zero guide, got ${JSON.stringify(unmergedLink)}`);
+  const unmergedGuide = linkProblems([entry('100644', 'g2', 'packages/sdk/AGENTS.md', '3')]);
+  assert(unmergedGuide.length === 0, `an unmerged guide is out of scope, got ${JSON.stringify(unmergedGuide)}`);
+  // Sibling paths match by bytes (#4488 C2): `ff` and `fe` each decode to U+FFFD, so they must not merge.
+  const feGuide = 'fixture-\xfe/AGENTS.md';
+  const feLink = 'fixture-\xfe/CLAUDE.md';
+  const ffGuide = 'fixture-\xff/AGENTS.md';
+  const merged = linkProblems([entry('100644', 'g2', ffGuide), entry('120000', 'l2', feLink)], { l2: 'AGENTS.md' });
+  assert(merged.length === 1 && merged[0] === 'fixture-<ff>/AGENTS.md missing link: no tracked fixture-<ff>/CLAUDE.md',
+    `a link under a different folder with the same decoded name is not a sibling, got ${JSON.stringify(merged)}`);
+  const distinct = linkProblems([entry('100644', 'g2', feGuide), entry('120000', 'l2', feLink), entry('100644', 'p', 'fixture-\xff/CLAUDE.md')], { l2: 'AGENTS.md' });
+  assert(distinct.length === 0, `a plain file under an undecodable folder name is nobody's sibling, got ${JSON.stringify(distinct)}`);
+  assert(linkProblems([entry('100644', 'g2', feGuide), entry('120000', 'l2', feLink)], { l2: 'AGENTS.md' }).length === 0, 'a correct pair under an undecodable folder name passes');
+  const korean = linkProblems([entry('100644', 'g2', '패키지/sdk/AGENTS.md'), entry('120000', 'l2', '패키지/sdk/CLAUDE.md')], { l2: 'AGENTS.md' });
+  assert(korean.length === 0, 'a correct pair with a multi-byte folder name passes');
+  assert(linkProblems([entry('100644', 'g2', 'a b/AGENTS.md')])[0] === 'a b/AGENTS.md missing link: no tracked a b/CLAUDE.md', 'a decodable path keeps its characters');
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -436,7 +465,7 @@ function main() {
   }
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
-  const guideLinks = guideLinkProblems(git(root, ['ls-files', '-s', '-z']), (oid) => git(root, ['cat-file', '-p', oid]));
+  const guideLinks = guideLinkProblems(git(root, ['ls-files', '-s', '-z'], undefined, 'buffer'), (oid) => git(root, ['cat-file', '-p', oid]));
   const legacySizes = JSON.parse(readFileSync(new URL('./guide-size-allowlist.json', import.meta.url), 'utf8'));
   const base = git(root, ['merge-base', 'origin/main', 'HEAD']).trim();
   const basePaths = new Set(git(root, ['ls-tree', '-r', '--name-only', '-z', base]).split('\0'));
