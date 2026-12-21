@@ -4,10 +4,11 @@ import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { discover } from './test-proof-sources.mjs';
 import {
@@ -40,6 +41,26 @@ const pairCli = join(scriptDir, 'test-faults-pair.mjs');
 const matrixCli = join(scriptDir, 'test-faults-matrix.mjs');
 const kernelNodeModules = join(repoRoot, 'packages/sdk/kernel/node_modules');
 const rootPnpmDir = realpathSync(join(repoRoot, 'node_modules/.pnpm'));
+
+function firstNodeTestFile(pkg) {
+  const pkgDir = join(repoRoot, pkg);
+  const req = createRequire(join(pkgDir, 'package.json'));
+  const vitestEntry = join(dirname(req.resolve('vitest/package.json')), 'vitest.mjs');
+  const res = spawnSync(
+    process.execPath,
+    [vitestEntry, 'list', '--no-cache', '--filesOnly', '--project', 'node'],
+    { cwd: pkgDir, encoding: 'utf8' },
+  );
+  assert.equal(res.status, 0, `vitest list failed for ${pkg}: ${res.stderr}`);
+  const files = res.stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.match(/^\[node\]\s+(.+)$/)?.[1])
+    .filter(Boolean)
+    .sort();
+  assert.ok(files.length > 0, `expected at least one node test file in ${pkg}`);
+  return files[0];
+}
 
 function makeTempDir(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -629,23 +650,23 @@ test('Stryker discovery includes static mutants, keeps killed + hit-limit edits 
   const { manifest, added } = await discoverStrykerFaults({
     root: repoRoot,
     pkg: 'packages/sdk/kernel',
-    group: 'size',
-    testFiles: ['src/notation/__tests__/size.test.ts'],
-    mutate: ['src/notation/size.ts'],
+    group: 'probe',
+    testFiles: [firstNodeTestFile('packages/sdk/kernel')],
+    mutate: ['src/**/*.ts'],
     executeRunner: async ({ config, reportFile, sandboxDir }) => {
       seenConfig = config;
       seenSandbox = sandboxDir;
-      const sizeSrc = readFileSync(join(repoRoot, 'packages/sdk/kernel/src/notation/size.ts'), 'utf8');
+      const targetFile = config.mutate[0];
       writeFileSync(reportFile, JSON.stringify({
         files: {
-          'src/notation/size.ts': {
-            source: sizeSrc,
+          [targetFile]: {
+            source,
             mutants: [{
               mutatorName: 'EqualityOperator',
               replacement: '<=',
               status: 'Killed',
               statusReason: 'AssertionError',
-              location: { start: { line: 11, column: 40 }, end: { line: 11, column: 41 } },
+              location: { start: { line: 1, column: 36 }, end: { line: 1, column: 37 } },
             }],
           },
         },
@@ -659,6 +680,60 @@ test('Stryker discovery includes static mutants, keeps killed + hit-limit edits 
   assert.equal(added, 1);
   assert.equal(manifest.faults.length, 1);
   assert.equal(existsSync(seenSandbox), false);
+});
+
+test('C9: Stryker sandbox sits at the target package depth so depth-2 and depth-3 split configs load', async () => {
+  const cases = [
+    {
+      pkg: 'platform/admin',
+      testFiles: [firstNodeTestFile('platform/admin')],
+      mutate: ['src/**/*.ts'],
+      expectedDepth: 2,
+    },
+    {
+      pkg: 'packages/sdk/kernel',
+      testFiles: [firstNodeTestFile('packages/sdk/kernel')],
+      mutate: ['src/**/*.ts'],
+      expectedDepth: 3,
+    },
+  ];
+  for (const item of cases) {
+    const pkgDir = join(repoRoot, item.pkg);
+    const realConfig = readFileSync(join(pkgDir, 'vitest.config.ts'), 'utf8');
+    let tempDirName = null;
+    let configLoaded = false;
+    await discoverStrykerFaults({
+      root: repoRoot,
+      pkg: item.pkg,
+      group: 'c9-depth-probe',
+      testFiles: item.testFiles,
+      mutate: item.mutate,
+      executeRunner: async ({ config }) => {
+        tempDirName = config.tempDirName;
+        const probeDir = mkdtempSync(join(tempDirName, 'sandbox-'));
+        try {
+          const probeRel = probeDir.slice(realpathSync(repoRoot).length + 1).replaceAll('\\', '/');
+          const ignoreCheck = spawnSync('git', ['check-ignore', '-q', probeRel], { cwd: repoRoot });
+          assert.equal(ignoreCheck.status, 0, `sandbox path ${probeRel} must be gitignored`);
+          symlinkSync(join(pkgDir, 'node_modules'), join(probeDir, 'node_modules'), 'dir');
+          const cfgPath = join(probeDir, 'vitest.config.ts');
+          writeFileSync(cfgPath, realConfig);
+          const loaded = await import(pathToFileURL(cfgPath).href);
+          assert.ok(Array.isArray(loaded.default?.test?.projects), `expected projects array for ${item.pkg}`);
+          const depth = probeRel.split('/').length;
+          assert.equal(depth, item.expectedDepth, `expected sandbox depth ${item.expectedDepth} for ${item.pkg}, got ${depth} (${probeRel})`);
+          configLoaded = true;
+        } finally {
+          rmSync(probeDir, { recursive: true, force: true });
+        }
+        return { code: 1, signal: null, stdout: '', stderr: 'C9_PROBE_DONE' };
+      },
+    }).catch((err) => {
+      if (!String(err?.message).includes('C9_PROBE_DONE')) throw err;
+    });
+    assert.ok(tempDirName, `expected tempDirName for ${item.pkg}`);
+    assert.equal(configLoaded, true, `expected config load probe to complete for ${item.pkg}`);
+  }
 });
 
 test('advisory matrix reads paired evidence and CLI usage prints cleanly', (t) => {

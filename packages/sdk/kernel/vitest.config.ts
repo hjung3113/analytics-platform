@@ -1,2 +1,12 @@
 import { defineConfig } from 'vitest/config';
-export default defineConfig({ test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] } });
+import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';
+
+
+export default defineConfig({
+  test: {
+    projects: splitNodeAndJsdomProjects({
+      nodeIsolate: false,
+      jsdom: { setupFiles: ['./src/test-setup.ts'] },
+    }),
+  },
+});

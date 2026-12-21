@@ -12,7 +12,7 @@ export type RowTotal = { value: number; partial: boolean; missing: string[] };
 
 /**
  * The fills a segment label colour is guaranteed for: every bar fill the chart palette offers (`ChartSeries.color`), each with the text
- * token that reads on it at 4.5:1 or more against the real token values (`chartValueLabels.test.ts` reads the token CSS and pins every pair).
+ * token that reads on it at 4.5:1 or more against the real token values (`chartValueLabels.node.test.ts` reads the token CSS and pins every pair).
  * A fill outside this set (any other `ThemeColorToken` is accepted by the type) gets `text-primary` on a surface-colour chip.
  */
 /* eslint-disable shadcn/no-raw-colors -- CSS variable names for token(), not classes */

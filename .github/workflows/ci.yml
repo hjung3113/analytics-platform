@@ -208,6 +208,8 @@ jobs:
           node --test tooling/scripts/show-and-pick.test.mjs
           # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
+          # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
+          node --test tooling/test-support/node-project-setup.test.mjs
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:

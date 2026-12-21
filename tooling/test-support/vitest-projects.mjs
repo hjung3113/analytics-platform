@@ -1,0 +1,77 @@
+// Shared Vitest project splitter for jsdom-default packages (#4451).
+// Moves DOM-free test files into a separate `node` project (with optional `isolate: false`), chosen by file name:
+// a test file that never touches the DOM or browser globals is named `*.node.{test,spec}.?(c|m)[jt]s?(x)`
+// (conventionally `*.node.test.ts(x)`). Everything else, and every newly added test file, stays in `jsdom`.
+//
+// `node` tests run under the runtime trap `tooling/test-support/node-project-setup.mjs` (always their first setup file):
+// a read of a browser global from workspace source throws, so a test cannot quietly take its no-browser branch.
+
+import { fileURLToPath } from 'node:url';
+
+const NODE_PROJECT_SETUP = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
+
+// Literal copy of pinned Vitest 5.1.2 `configDefaults.exclude` (this helper lives outside any package and cannot
+// import `vitest/config`). Self-tested against the installed `vitest/config` in `node-project-setup.test.mjs`.
+const DEFAULT_EXCLUDE = [
+  '**/node_modules/**',
+  '**/.git/**',
+];
+
+const TEST_FILE_SUFFIX = '.{test,spec}.?(c|m)[jt]s?(x)';
+
+export const NODE_TEST_PATTERN = `**/*.node${TEST_FILE_SUFFIX}`;
+
+// Exact complement of NODE_TEST_PATTERN for `*.{test,spec}.?(c|m)[jt]s?(x)` filenames (every basename that does not end
+// with `.node`). Picomatch 4 compiles `!(*.node)` as an unanchored lookahead (leaking `a.node1.test.ts` and
+// `a.node.other.test.ts` into `node`); the end-of-segment lookahead keeps the negation anchored to the basename.
+const NON_NODE_TEST_PATTERN = `**/(?!*.node${TEST_FILE_SUFFIX}(?![^/]))*${TEST_FILE_SUFFIX}`;
+
+/**
+ * Split a package's Vitest suite into a `node` project for DOM-free tests and a `jsdom` project for everything else.
+ * Both projects share the same `include` unchanged, use a base exclude of the pinned Vitest default
+ * (`configDefaults.exclude`) plus the package's `exclude`, and assign files strictly by the `.node.` suffix
+ * (limitation: a directory named like a test file is not partitioned because exclusions also apply to directories).
+ *
+ * @param {object} options
+ * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
+ * @param {string[]} [options.nodeSetupFiles=[]] Setup files for the `node` project, run after the runtime trap (defaults to none so jsdom setup is skipped).
+ * @param {string[]} [options.include] Optional shared `include` globs applied unchanged to both projects. Should match Vitest test files (`*.{test,spec}.?(c|m)[jt]s?(x)`).
+ * @param {string[]} [options.exclude] Optional extra `exclude` globs appended after the pinned Vitest defaults for both projects.
+ * @param {Record<string, unknown>} [options.jsdom={}] Additional Vitest `test` options for the `jsdom` project.
+ * @param {Record<string, unknown>} [options.node={}] Additional Vitest `test` options for the `node` project.
+ */
+export function splitNodeAndJsdomProjects({
+  nodeIsolate = true,
+  nodeSetupFiles = [],
+  include,
+  exclude = [],
+  jsdom = {},
+  node = {},
+}) {
+  const baseExclude = [...DEFAULT_EXCLUDE, ...exclude];
+  const sharedInclude = include ? { include } : {};
+  return [
+    {
+      extends: true,
+      test: {
+        ...node,
+        name: 'node',
+        environment: 'node',
+        isolate: nodeIsolate,
+        setupFiles: [NODE_PROJECT_SETUP, ...nodeSetupFiles],
+        ...sharedInclude,
+        exclude: [...baseExclude, NON_NODE_TEST_PATTERN],
+      },
+    },
+    {
+      extends: true,
+      test: {
+        ...jsdom,
+        name: 'jsdom',
+        environment: 'jsdom',
+        ...sharedInclude,
+        exclude: [...baseExclude, NODE_TEST_PATTERN],
+      },
+    },
+  ];
+}

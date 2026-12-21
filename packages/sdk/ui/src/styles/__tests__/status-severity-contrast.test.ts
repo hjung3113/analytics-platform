@@ -8,7 +8,7 @@ import fs from 'node:fs';
  * label text; the base token stays for the dot/tint. This test computes the
  * actual contrast ratio from tokens.css itself (not a hand-copied number),
  * so a future edit to any of these values gets caught here if it regresses
- * below AA — parsed with postcss, same technique as token-fidelity.test.ts.
+ * below AA — parsed with postcss, same technique as token-fidelity.node.test.ts.
  */
 import path from 'node:path';
 import { render } from '@testing-library/react';

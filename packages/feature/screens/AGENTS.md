@@ -17,7 +17,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 ## Entry and host rules
 
 - Public screen/core entries are libraries mounted by the platform bridge (#597, ADR-0097); there is no standalone runtime, generated route tree, login or app layout.
-- `package.json` `exports` is the one list of bridge entries (exact keys, no wildcard: a new folder must not become public by existing). The boundary lint (`featureBridgeMenuPreset`), its fixtures and `feature-entry-graph.test.ts` read it, so adding an entry means adding one `exports` key; an entry that departs from the default graph assertions is listed in that test's `ENTRY_ALLOWANCES`.
+- `package.json` `exports` is the one list of bridge entries (exact keys, no wildcard: a new folder must not become public by existing). The boundary lint (`featureBridgeMenuPreset`), its fixtures and `feature-entry-graph.node.test.ts` read it, so adding an entry means adding one `exports` key; an entry that departs from the default graph assertions is listed in that test's `ENTRY_ALLOWANCES`.
 - Test-local memory-router hosts live under `src/test`; private legacy feature components still using TanStack keep that dependency.
 - Build every API path that carries a value with `apiPath` from `src/lib/api/path.ts`. Ids from the URL and from responses alike. A detail read checks the response `id` against the requested one (`withRequestedId`). A success response with `Content-Disposition: attachment` is refused by the client (#2049).
 - Route ownership per feature: `docs/agents/feature-implementation.md` → Implementation Boundaries (canonical list, includes `voc-cluster`); Finding and Integration details in `features/findings/AGENTS.md` and `features/integration/AGENTS.md`.

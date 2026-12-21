@@ -294,7 +294,7 @@ describe('turbo inputs cover every file the package reads from outside itself', 
       const inputs = inputGlobs(task);
       expect(isCovered('packages/feature/screens/src/lib/api/tasks.ts', inputs)).toBe(true);
       expect(isCovered('packages/feature/screens/src/styles.css', inputs)).toBe(false);
-      expect(isCovered('packages/feature/screens/src/__tests__/ime-form-guard.test.ts', inputs)).toBe(false);
+      expect(isCovered('packages/feature/screens/src/__tests__/ime-form-guard.node.test.ts', inputs)).toBe(false);
       expect(isCovered('packages/feature/screens/src/ui/__tests__/pickers.test.tsx', inputs)).toBe(false);
     }
   });
