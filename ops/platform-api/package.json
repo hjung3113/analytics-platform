@@ -9,7 +9,7 @@
   "scripts": {
     "lint": "node scripts/lint-root.mjs",
     "format": "node scripts/lint-tools.mjs biome-format",
-    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:boundaries": "node ../../tooling/architecture/check-boundaries.mjs",
     "gate:db-migration-drift": "node scripts/gates/db-migration-drift-gate.mjs",
     "gate:fe-typecheck": "node scripts/gates/fe-typecheck-gate.mjs",
     "gate:fe-lint": "node scripts/gates/fe-biome-gate.mjs",

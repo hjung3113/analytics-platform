@@ -1,6 +1,6 @@
 import { useHostLang } from './host-seam';
 
-/** A user-visible string in both host languages; mirrors `Text` of `@ap/contracts`, which feature runtime source may not import (boundary rule 11 in `ops/platform-api/scripts/check-boundaries.mjs`). */
+/** A user-visible string in both host languages; mirrors `Text` of `@ap/contracts`, which feature runtime source may not import (boundary rule 11 in `tooling/architecture/check-boundaries.mjs`). */
 export type HostText = { ko: string; en: string };
 
 /** A `{ ko, en }` declaration read in the host language (`MenuQueryHost lang`). */

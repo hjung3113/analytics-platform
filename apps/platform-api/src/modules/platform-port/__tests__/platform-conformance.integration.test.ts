@@ -1,6 +1,6 @@
 // #674 — the platform's server conformance kit (@ap/server-conformance) against this backend, through
 // the real HTTP adapter (@ap/http-adapter) over `app.inject`. Test-only imports of both packages
-// (ADR-0073; src imports no `@ap/*` but `@ap/ui`, scripts/check-boundaries.mjs). Route-level against a
+// (ADR-0073; src imports no `@ap/*` but `@ap/ui`, tooling/architecture/check-boundaries.mjs). Route-level against a
 // real Postgres (throwaway DB only, apps/platform-api/AGENTS.md → Verification).
 //
 // The run is the readiness table of the real server: every port this backend does not implement

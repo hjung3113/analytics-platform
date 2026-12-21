@@ -53,6 +53,7 @@ stage_static() {
     exit 2
   fi
   step feature_ops feature:typecheck
+  step node "$FEATURE_REPO_ROOT/tooling/architecture/check-boundaries.test.mjs"
   step stage_static_extra
   step env FEATURE_LINT_BASE="${base:-${FEATURE_LINT_BASE:-origin/main}}" pnpm --filter @ap/platform-api-ops lint
 }
@@ -60,7 +61,6 @@ stage_static() {
 # Unified root typecheck/lint/test already cover package suites and production boundaries.
 # This stage contains only additional gates required by CI.
 stage_static_extra() {
-  step node "$FEATURE_OPS/scripts/check-boundaries.test.mjs"
   step node "$FEATURE_OPS/scripts/test-integration.test.mjs"
   step node "$FEATURE_OPS/scripts/release/release-identity.test.mjs"
   step node "$FEATURE_OPS/scripts/release/production-preflight.test.mjs"

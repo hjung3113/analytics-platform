@@ -36,14 +36,13 @@
 //  13. Non-test module source may import its own tables and explicit shared reads. Writes require ownership.
 //      Existing off-owner file/table/access triples are frozen in a separate, strictly shrink-only baseline.
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
-import { isFeaturePackage } from '../../../tooling/eslint/src/feature-packages.js';
+import { isFeaturePackage } from '../eslint/src/feature-packages.js';
 
 import {
   FEATURE_BACKEND,
@@ -51,12 +50,16 @@ import {
   FEATURE_OPS,
   FEATURE_SHARED,
   FEATURE_UI,
-} from '../paths.mjs';
+} from '../../ops/platform-api/paths.mjs';
+import { checkBaselineGrowth, loadBaseline, writeBaseline } from './baseline.mjs';
 import { collectSchemaAccess } from './check-schema-ownership.mjs';
 
 // Paths come from ops/platform-api/paths.mjs (the feature path map); the rules below name the same places by the
 // map's constants, and messages print repository-relative paths.
-const CHECKOUT_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const CHECKOUT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ARCH_DIR = 'tooling/architecture';
+// A merge-base from before the move (#4464) keeps the baselines at their old path.
+const OLD_ARCH_DIR = `${FEATURE_OPS}/scripts`;
 const BACKEND_MODULES = `${FEATURE_BACKEND}/src/modules`;
 // An app reaches its sibling app as `../../<folder>/…` (both live under apps/), so the pattern names the sibling by its
 // folder in the path map.
@@ -486,7 +489,7 @@ function checkRule(root, rule) {
   return violations;
 }
 
-// Rule 12: explicit list of approved cross-module surfaces (ops/platform-api/scripts/check-boundaries.surfaces.json;
+// Rule 12: explicit list of approved cross-module surfaces (tooling/architecture/check-boundaries.surfaces.json;
 // docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).
 const SURFACE_TARGET_PATTERN = /^[a-z0-9][a-z0-9_-]*\/.+$/;
 const DISALLOWED_SURFACE_EXTENSION = /\.(?:[jt]sx?|mts|cts)$/;
@@ -521,7 +524,7 @@ function findSurfaceFiles(modulesRoot, target) {
 }
 
 function loadSurfaces(root, requireSurfaceList) {
-  const path = join(root, FEATURE_OPS, 'scripts', 'check-boundaries.surfaces.json');
+  const path = join(root, ARCH_DIR, 'check-boundaries.surfaces.json');
   const rel = relative(root, path).split(sep).join('/');
   if (!existsSync(path)) {
     if (requireSurfaceList) {
@@ -650,90 +653,6 @@ function collectCrossModuleImports(root, surfaces) {
   return { pairs, usedSurfaces };
 }
 
-function loadBaseline(path) {
-  if (!existsSync(path)) return { pairs: null };
-  const { total, pairs } = JSON.parse(readFileSync(path, 'utf8'));
-  return { total, pairs: new Set(pairs) };
-}
-
-function writeBaseline(path, pairs) {
-  const sorted = [...pairs].sort();
-  writeFileSync(path, `${JSON.stringify({ total: sorted.length, pairs: sorted }, null, 2)}\n`);
-}
-
-// Baseline growth against the merge-base (#1675). Skipped on a main push and a manual release run: PRs are the gate, and
-// a squash commit has lost the PR commits' trailers. Base: FEATURE_LINT_BASE, as lint-root.mjs.
-const GROWTH_TRAILER_KEY = 'Boundary-Baseline-Growth';
-const GROWTH_TRAILER_VALUE = /^#\d+[ \t]+\S/;
-// Events that run after the PR gate. Any other event compares, so a future trigger is not exempt by default.
-const GROWTH_SKIPPED_EVENTS = new Set(['push', 'workflow_dispatch']);
-
-function checkBaselineGrowth(root, path, headPairs, { strict = false } = {}) {
-  if (GROWTH_SKIPPED_EVENTS.has(process.env.GITHUB_EVENT_NAME)) return 0;
-  const base = process.env.FEATURE_LINT_BASE || 'origin/main';
-  const git = (...args) =>
-    execFileSync('git', args, {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  let mergeBase;
-  try {
-    mergeBase = git('merge-base', base, 'HEAD').trim();
-  } catch {
-    if (process.env.CI) {
-      console.error(
-        `[boundary] cannot compare the baseline: no merge-base between ${base} and HEAD (fetch the base ref with full history)`,
-      );
-      return 1;
-    }
-    console.log(`boundaries: baseline growth check skipped (no merge-base with ${base})`);
-    return 0;
-  }
-  const rel = relative(root, path).split(sep).join('/');
-  let baseText;
-  try {
-    baseText = git('show', `${mergeBase}:${rel}`);
-  } catch {
-    return 0; // the merge-base has no baseline file: nothing to compare with
-  }
-  if (headPairs === null) {
-    console.error(
-      `[boundary] ${rel} exists at the merge-base but is missing here; deleting it would re-freeze every off-surface pair`,
-    );
-    return 1;
-  }
-  const basePairs = new Set(JSON.parse(baseText).pairs);
-  const added = [...headPairs].filter((pair) => !basePairs.has(pair));
-  if (added.length === 0) return 0;
-  if (strict) {
-    for (const pair of added) {
-      console.error(
-        `[boundary] ${rel}: schema baseline pair added since the merge-base (${pair}); the schema baseline may only shrink`,
-      );
-    }
-    return added.length;
-  }
-  // git parses the trailer block, so a matching line in the message body does not count.
-  const trailers = git(
-    'log',
-    `--format=%(trailers:key=${GROWTH_TRAILER_KEY},valueonly,unfold)`,
-    `${mergeBase}..HEAD`,
-  );
-  if (trailers.split('\n').some((value) => GROWTH_TRAILER_VALUE.test(value.trim()))) {
-    console.log(
-      `boundaries: ${added.length} baseline pair(s) added, approved by a Boundary-Baseline-Growth trailer`,
-    );
-    return 0;
-  }
-  for (const pair of added) {
-    console.error(
-      `[boundary] ${rel}: pair added since the merge-base (${pair}); the baseline may only shrink. Import an approved surface instead, or add a commit trailer \`Boundary-Baseline-Growth: #<issue> <reason>\`.`,
-    );
-  }
-  return added.length;
-}
-
 function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
   const init = flags.has('--init-baseline');
   const shrink = flags.has('--shrink-baseline');
@@ -753,7 +672,7 @@ function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
     }
   }
 
-  const path = join(root, FEATURE_OPS, 'scripts', 'check-boundaries.baseline.json');
+  const path = join(root, ARCH_DIR, 'check-boundaries.baseline.json');
   const { total, pairs: baseline } = loadBaseline(path);
   if (init) {
     if (surfaceErrors > 0) return surfaceErrors;
@@ -768,7 +687,14 @@ function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
     return 0;
   }
   const known = baseline ?? new Set();
-  let count = surfaceErrors + checkBaselineGrowth(root, path, baseline);
+  let count =
+    surfaceErrors +
+    checkBaselineGrowth(root, path, baseline, {
+      basePaths: [
+        `${ARCH_DIR}/check-boundaries.baseline.json`,
+        `${OLD_ARCH_DIR}/check-boundaries.baseline.json`,
+      ],
+    });
   if (baseline !== null && total !== baseline.size) {
     count++;
     console.error(
@@ -781,7 +707,7 @@ function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
     console.error(
       [
         `[boundary] ${pair.split(' -> ')[0]}:${line}: cross-module import is not an approved surface (${pair});`,
-        'import an entry listed in ops/platform-api/scripts/check-boundaries.surfaces.json',
+        'import an entry listed in tooling/architecture/check-boundaries.surfaces.json',
         '(docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).',
         'The baseline may only shrink: a pair added relative to the merge-base fails unless a commit carries',
         'a `Boundary-Baseline-Growth: #<issue> <reason>` trailer.',
@@ -845,7 +771,7 @@ function checkManifest(root, dir) {
 }
 
 function checkSchemaTables(root, requireLists) {
-  const scripts = join(root, FEATURE_OPS, 'scripts');
+  const scripts = join(root, ARCH_DIR);
   const ownershipPath = join(scripts, 'check-boundaries.schema-owners.json');
   const baselinePath = join(scripts, 'check-boundaries.schema-baseline.json');
   const backendSource = join(root, FEATURE_BACKEND, 'src');
@@ -940,7 +866,18 @@ function checkSchemaTables(root, requireLists) {
       );
     }
   }
-  return errors + checkBaselineGrowth(root, baselinePath, pairs, { strict: true });
+  return (
+    errors +
+    checkBaselineGrowth(root, baselinePath, pairs, {
+      strict: true,
+      basePaths: [
+        `${ARCH_DIR}/check-boundaries.schema-baseline.json`,
+        `${OLD_ARCH_DIR}/check-boundaries.schema-baseline.json`,
+      ],
+      pairLabel: 'schema baseline pair',
+      strictMessage: 'the schema baseline may only shrink',
+    })
+  );
 }
 
 function checkBoundaries(root, args, requireSurfaceList) {

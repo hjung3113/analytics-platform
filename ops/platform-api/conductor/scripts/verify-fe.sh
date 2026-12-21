@@ -30,9 +30,9 @@ run_check vitest "$log/vitest.log" run_vitest "$FEATURE_FRONTEND"
 run_check fe-typecheck "$log/fe-typecheck.log" feature_ops gate:fe-typecheck
 # Root typecheck also builds every feature package with its tests (gate:fe-typecheck covers only the frontend; #661).
 run_check root-typecheck "$log/root-typecheck.log" feature_ops feature:typecheck
-run_check boundaries "$log/boundaries.log" node "$FEATURE_OPS/scripts/check-boundaries.mjs"
+run_check boundaries "$log/boundaries.log" node tooling/architecture/check-boundaries.mjs
 run_check screens-lint "$log/screens-lint.log" pnpm -s --filter @ap/feature-screens run lint
-run_check boundaries-test "$log/boundaries-test.log" node "$FEATURE_OPS/scripts/check-boundaries.test.mjs"
+run_check boundaries-test "$log/boundaries-test.log" node tooling/architecture/check-boundaries.test.mjs
 run_check be-tsc "$log/be-tsc.log" pnpm --filter @ap/platform-api exec tsc --noEmit
 # FE→BE drift (DB-free): an FE call to a path no BE route registers fails CI's backend job (s78, PR #1157).
 run_check fe-be-drift "$log/fe-be-drift.log" env -u DATABASE_URL -u DATABASE_URL_MIGRATE \
