@@ -566,14 +566,29 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
+  const acceptedLayoutKey = useRef<string | null>(null);
+  const acceptedLayoutRev = useRef(0);
+  const readLayoutRevision = useCallback(() => acceptedLayoutRev.current, []);
+  const recordLayoutRevision = useCallback((layout: PaneView['state']['layout']) => {
+    const key = JSON.stringify(layout);
+    if (acceptedLayoutKey.current !== null && acceptedLayoutKey.current !== key) {
+      acceptedLayoutRev.current += 1;
+    }
+    acceptedLayoutKey.current = key;
+  }, []);
+  useLayoutEffect(() => {
+    recordLayoutRevision(state.layout);
+  }, [recordLayoutRevision, state.layout]);
   const onView = useCallback((next: PaneView, reopened: boolean) => {
+    // Structural equality lets an equivalent sibling reopen keep a held sash drag alive (RECHECK5-2).
+    recordLayoutRevision(next.state.layout);
     setView(next);
     if (reopened) {
       setCompactEdit(null);
       setMaximized(null);
       setPeek(null);
     }
-  }, []);
+  }, [recordLayoutRevision]);
   const live = useRef({ compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
   useLayoutEffect(() => { live.current = { compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
   const handleRef = useWorkspacePreference({
@@ -1198,6 +1213,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
               floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}
+              readLayoutRevision={readLayoutRevision}
               onEdit={edit => {
                 if (edit.kind === 'drop' && 'below' in edit.target) {
                   if (edit.panels[0]) moveBelow(edit.panels[0]);

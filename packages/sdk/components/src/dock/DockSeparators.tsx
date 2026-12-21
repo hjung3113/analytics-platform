@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { cn } from '@ap/ui';
 import { panelOrder } from './percent';
@@ -11,6 +11,13 @@ import { UNIT } from './engine/shares';
 import { layoutAddress } from './engineModel';
 import { DOCK_GAP, separatorKey } from './layoutGeometry';
 import type { DrawnSeparator, measureDock } from './layoutGeometry';
+import {
+  rowSeparatorIdentity,
+  splitSeparatorIdentity,
+  type RowSeparatorDescriptor,
+  type SeparatorDescriptor,
+  type SplitSeparatorDescriptor,
+} from './dockSashGesture';
 
 const STEP = 5;
 const HIT = 12;
@@ -22,7 +29,7 @@ export { EDGE_SCROLL_ZONE } from './useDockSash';
  * Row mode (`DockRows`): the boundary under each top-level row, the last one included (it is the row's own bottom edge). Each resizes only the row
  * above it, in px: rows below keep their px and move. The keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow }: {
+function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow, committedSources }: {
   layout: DockNode;
   rows: DockRows;
   readPx: (value: number) => number;
@@ -30,14 +37,48 @@ function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow 
   instanceId: string;
   label: (info: DockSeparatorInfo) => string;
   onRow?: (event: PointerEvent['nativeEvent'], index: number) => void;
+  committedSources?: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
 }) {
   const parts = topLevelRows(layout);
   const latest = useRef(rows);
   const latestEdit = useRef(onEdit);
+  const elements = useRef(new Map<number, HTMLElement>());
+  const owned = useRef(new Map<HTMLElement, SeparatorDescriptor>());
+  const descriptors: RowSeparatorDescriptor[] = parts.map((part, index) => {
+    const following = parts[index + 1];
+    return {
+      kind: 'row',
+      index,
+      identity: rowSeparatorIdentity(index, panelOrder(part), following ? panelOrder(following) : null),
+    };
+  });
   useLayoutEffect(() => {
     latest.current = rows;
     latestEdit.current = onEdit;
   });
+  useLayoutEffect(() => {
+    const map = committedSources?.current;
+    if (!map) return;
+    const next = new Map<HTMLElement, SeparatorDescriptor>();
+    for (const descriptor of descriptors) {
+      const element = elements.current.get(descriptor.index);
+      if (!element) continue;
+      map.set(element, descriptor);
+      next.set(element, descriptor);
+    }
+    for (const [element, previous] of owned.current) {
+      if (!next.has(element) && map.get(element) === previous) map.delete(element);
+    }
+    owned.current = next;
+  });
+  useLayoutEffect(() => () => {
+    const map = committedSources?.current;
+    if (!map) return;
+    for (const [element, descriptor] of owned.current) {
+      if (map.get(element) === descriptor) map.delete(element);
+    }
+    owned.current.clear();
+  }, [committedSources]);
   /** Keyboard resize commits immediately in the same frame as the dock height and shares. */
   const resize = (index: number, px: number, startPx: number) => {
     const current = latest.current;
@@ -57,7 +98,10 @@ function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow 
       const min = rows.minimums[index] ?? 0;
       const max = Math.max(rows.maximum, now);
       const controls = [dockGroups(part)[0]?.active, following && dockGroups(following)[0]?.active].filter(Boolean).map(id => `${instanceId}-panel-${id}`).join(' ');
-      return <div key={`row/${index}`} role="separator" tabIndex={0} data-dock-separator data-dock-row-separator={index}
+      return <div key={`row/${index}`} ref={node => {
+        if (node) elements.current.set(index, node);
+        else elements.current.delete(index);
+      }} role="separator" tabIndex={0} data-dock-separator data-dock-row-separator={index}
         aria-orientation="horizontal" aria-valuenow={Math.round(now)} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)}
         data-dock-sash-bounds={`${Math.round(min)} ${Math.round(max)} ${Math.round(now)}`}
         aria-label={label({ dir: 'column', before: ids, after: following ? panelOrder(following) : [] })} aria-controls={controls}
@@ -80,7 +124,7 @@ function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow 
 }
 
 /** The hit lanes use the split's drawn edges. Arrow keys change the adjacent pair by five percentage points. */
-export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, onSash, onRow, separators, render, enabled }: {
+export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, onSash, onRow, separators, render, enabled, committedSources }: {
   layout: DockNode;
   addressLayout: Layout;
   splits: ReturnType<typeof measureDock>['splits'];
@@ -98,8 +142,12 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
   separators: readonly DrawnSeparator[];
   render: (separators: ReadonlyMap<string, ReactNode>) => ReactNode;
   enabled: boolean;
+  committedSources?: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
 }) {
   const inner = new Map<string, ReactNode>();
+  const elements = useRef(new Map<string, HTMLElement>());
+  const owned = useRef(new Map<HTMLElement, SeparatorDescriptor>());
+  const descriptors: { key: string; descriptor: SplitSeparatorDescriptor }[] = [];
   const boxes = new Map(separators.map(separator => [separatorKey(separator.path, separator.index), separator.box]));
   const byPath = new Map(splits.map(split => [separatorKey(split.path, 0), split]));
   for (const boundary of enabled ? dockBoundaries(layout, minPanelSize, panelMinimums) : []) {
@@ -107,6 +155,15 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
     const key = separatorKey(boundary.path, boundary.index);
     const box = boxes.get(key);
     if (!address || !box) continue;
+    descriptors.push({
+      key,
+      descriptor: {
+        kind: 'split',
+        boundary,
+        address,
+        identity: splitSeparatorIdentity(address, boundary.dir, boundary.index, boundary.before, boundary.after),
+      },
+    });
     const split = byPath.get(separatorKey(boundary.path, 0));
     const pairPx = (split?.tracks[boundary.index] ?? 0) + (split?.tracks[boundary.index + 1] ?? 0);
     const bounds = pairBounds(boundary, pairPx, split?.tracks[boundary.index]);
@@ -116,7 +173,10 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
       const minAfter = ((100 - bounds.max) / 100) * boundary.pairPercent;
       onEdit({ kind: 'resizeBoundary', path: address, index: boundary.index, delta: Math.round((to - boundary.beforePercent) * UNIT), minimums: [Math.round(minBefore * UNIT), Math.round(minAfter * UNIT)] });
     };
-    inner.set(key, <div key={boundary.key} role="separator" tabIndex={0} data-dock-separator data-dock-sash-index={boundary.index}
+    inner.set(key, <div key={boundary.key} ref={node => {
+      if (node) elements.current.set(key, node);
+      else elements.current.delete(key);
+    }} role="separator" tabIndex={0} data-dock-separator data-dock-sash-index={boundary.index}
       onPointerDownCapture={onSash ? event => onSash(event.nativeEvent, boundary) : undefined}
       aria-orientation={row ? 'vertical' : 'horizontal'} aria-valuenow={bounds.now} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
       data-dock-sash-bounds={`${bounds.min} ${bounds.max} ${bounds.now}`}
@@ -144,8 +204,31 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
         'focus-visible:ring-2 focus-visible:ring-focus-ring',
       )} />);
   }
+  useLayoutEffect(() => {
+    const map = committedSources?.current;
+    if (!map) return;
+    const next = new Map<HTMLElement, SeparatorDescriptor>();
+    for (const { key, descriptor } of descriptors) {
+      const element = elements.current.get(key);
+      if (!element) continue;
+      map.set(element, descriptor);
+      next.set(element, descriptor);
+    }
+    for (const [element, previous] of owned.current) {
+      if (!next.has(element) && map.get(element) === previous) map.delete(element);
+    }
+    owned.current = next;
+  });
+  useLayoutEffect(() => () => {
+    const map = committedSources?.current;
+    if (!map) return;
+    for (const [element, descriptor] of owned.current) {
+      if (map.get(element) === descriptor) map.delete(element);
+    }
+    owned.current.clear();
+  }, [committedSources]);
   return <>
-    {enabled && rows && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} onEdit={onEdit} readPx={readPx} onRow={onRow} />}
+    {enabled && rows && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} onEdit={onEdit} readPx={readPx} onRow={onRow} committedSources={committedSources} />}
     {render(inner)}
   </>;
 }

@@ -19,6 +19,7 @@ import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
 import { useDockMove, type DockMovePress } from './useDockMove';
 import { RESIZE_END } from './panelGeometry';
+import type { SeparatorDescriptor } from './dockSashGesture';
 import { useDockSash } from './useDockSash';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
@@ -48,6 +49,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   rows?: DockRows;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
+  readLayoutRevision?: () => number;
 };
 
 const directions = {
@@ -62,6 +64,7 @@ export default function DockEngine(props: DockEngineProps) {
   const surface = useRef<HTMLDivElement>(null);
   const size = useRef<{ width: number; height: number } | null>(null);
   const slots = useRef(new Map<string, HTMLElement>());
+  const committedSources = useRef(new Map<HTMLElement, SeparatorDescriptor>());
   const [focusedGroup, setFocusedGroup] = useState<string>();
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
@@ -105,8 +108,9 @@ export default function DockEngine(props: DockEngineProps) {
   useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
   const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable, generation: nativeGeneration });
   const { pressSash, pressRow } = useDockSash({
-    root: containerRef, surface, size, geometry, addressLayout, rows,
-    scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration, enabled: movable, onEdit: edit,
+    root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
+    scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
+    enabled: movable, visible, readLayoutRevision: props.readLayoutRevision, onEdit: edit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope }),
@@ -173,7 +177,7 @@ export default function DockEngine(props: DockEngineProps) {
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedGroup(undefined);
       }}>
-      <MeasuredSeparators surface={surface} size={size} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
+      <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {panels.map(panel => {
         const owner = owners.get(panel.id);
@@ -193,9 +197,10 @@ export default function DockEngine(props: DockEngineProps) {
 
 /** The visual groups use CSS lengths. The observer supplies pixel values for
  * separator limits and gesture projection without re-rendering those groups. */
-function MeasuredSeparators({ surface, size, props, onEdit, onSash, onRow, enabled, separators, geometry, render }: {
+function MeasuredSeparators({ surface, size, committedSources, props, onEdit, onSash, onRow, enabled, separators, geometry, render }: {
   surface: RefObject<HTMLElement | null>;
   size: RefObject<{ width: number; height: number } | null>;
+  committedSources: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
   props: DockEngineProps;
   onEdit: DockEngineProps['onEdit'];
   onSash: ReturnType<typeof useDockSash>['pressSash'];
@@ -235,5 +240,5 @@ function MeasuredSeparators({ surface, size, props, onEdit, onSash, onRow, enabl
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
     panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
-    onSash={onSash} onRow={onRow} separators={separators} render={render} enabled={enabled} />;
+    onSash={onSash} onRow={onRow} separators={separators} render={render} enabled={enabled} committedSources={committedSources} />;
 }

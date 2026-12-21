@@ -38,7 +38,7 @@ export type PointerDrag<Preview, Reason> = {
   sameDrop?: (rendered: Preview | null, fresh: Preview | null) => boolean;
   /** `undefined` applies the drop. A reason is refused. `changed` retries. `skip` does neither. */
   onDrop: (rendered: Preview, point: DragPoint) => DropDecision<Reason>;
-  onEnd?: (reason: DragEnd, last: DragPoint) => void;
+  onEnd?: (reason: DragEnd, last: DragPoint, event?: Event) => void;
   /** Escape, blur, lost capture, pointercancel or source removal. Not called for the caller's own `cancel()`. */
   onCancel?: () => void;
   /** A release that had been dragging. `applied` is false for retry, refusal, skip and a missing source. */
@@ -165,7 +165,7 @@ export function usePointerDrag<Preview, Reason>() {
       releasePointer?.();
       releasePointer = undefined;
     };
-    const end = (reason: DragEnd) => { releaseOwner(); drag.onEnd?.(reason, last); };
+    const end = (reason: DragEnd, event?: Event) => { releaseOwner(); drag.onEnd?.(reason, last, event); };
     const show = (point: DragPoint) => {
       const next = drag.previewAt(point);
       if (drag.previewMode === 'imperative') latest = next;
@@ -190,7 +190,7 @@ export function usePointerDrag<Preview, Reason>() {
       if (source.hasPointerCapture?.(pointerId)) source.releasePointerCapture(pointerId);
     }
     // A cancel while the pointer may still be down keeps the release listener so its click cannot activate the source.
-    function holdCancel(programmatic = false, reason: DragEnd = 'cancel') {
+    function holdCancel(programmatic = false, reason: DragEnd = 'cancel', event?: Event) {
       if (phase === 'pending') { dispose(); return; }
       if (phase !== 'dragging') return;
       phase = 'cancelled';
@@ -198,7 +198,7 @@ export function usePointerDrag<Preview, Reason>() {
       removal.disconnect();
       if (active.current === holdCancel) active.current = null;
       if (drag.previewMode !== 'imperative') setPreview(null);
-      end(programmatic ? 'programmatic' : reason);
+      end(programmatic ? 'programmatic' : reason, event);
       if (!programmatic) drag.onCancel?.();
     }
     function schedule() {
@@ -295,7 +295,7 @@ export function usePointerDrag<Preview, Reason>() {
         applied = drop(rendered, up);
       } finally {
         if (drag.previewMode !== 'imperative') setPreview(null);
-        end('release');
+        end('release', up);
       }
       drag.onRelease?.(applied);
     }, capture);
@@ -307,21 +307,21 @@ export function usePointerDrag<Preview, Reason>() {
       dispose();
       if (!dragging) return;
       if (drag.previewMode !== 'imperative') setPreview(null);
-      end('pointercancel');
+      end('pointercancel', cancelled);
       drag.onCancel?.();
     }, capture);
     win.addEventListener('lostpointercapture', lost => {
       // Touch can transfer implicit capture from a child of the source when the drag starts.
-      if (lost.pointerId === pointerId && (lost.target === source || !drag.isSourceAvailable())) holdCancel();
+      if (lost.pointerId === pointerId && (lost.target === source || !drag.isSourceAvailable())) holdCancel(false, 'cancel', lost);
     }, capture);
-    win.addEventListener('blur', blur => { if (blur.target === blur.currentTarget) holdCancel(); }, capture);
+    win.addEventListener('blur', blur => { if (blur.target === blur.currentTarget) holdCancel(false, 'cancel', blur); }, capture);
     win.addEventListener('keydown', key => {
       if (key.key !== 'Escape' || phase !== 'dragging') return;
       key.preventDefault();
       key.stopImmediatePropagation();
-      holdCancel();
+      holdCancel(false, 'cancel', key);
     }, capture);
-    if (drag.endOnContextMenu) win.addEventListener('contextmenu', () => holdCancel(false, 'contextmenu'), capture);
+    if (drag.endOnContextMenu) win.addEventListener('contextmenu', event => holdCancel(false, 'contextmenu', event), capture);
     if (drag.immediate) activate();
     return true;
   }, []);

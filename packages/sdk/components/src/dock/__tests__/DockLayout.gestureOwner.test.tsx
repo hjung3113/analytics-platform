@@ -105,6 +105,10 @@ it('releases a held Stack row when gesture ownership changes within the same lay
   pointer('pointermove', sash, 100, 350);
   pointer('pointerup', sash, 100, 350);
   expect(edit).not.toHaveBeenCalled();
+  // Drain the deferred settlement task and verify no late pointer edit arrived.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(edit).not.toHaveBeenCalled();
+  expect(sash).toHaveAttribute('aria-valuenow', '300');
 });
 
 it.each(['reset', 'ArrowDown'])('ends a held Stack row when %s changes its height, and keeps the new height', async change => {
@@ -136,6 +140,10 @@ it.each(['reset', 'ArrowDown'])('ends a held Stack row when %s changes its heigh
   expect(sash).toHaveAttribute('aria-valuenow', expectedValue);
   pointer('pointermove', sash, 100, 340);
   pointer('pointerup', sash, 100, 340);
+  expect(screen.getByRole('status')).toHaveTextContent(changed);
+  expect(sash).toHaveAttribute('aria-valuenow', expectedValue);
+  // Drain the deferred settlement task and verify no late pointer edit overwrote the new height.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
   expect(screen.getByRole('status')).toHaveTextContent(changed);
   expect(sash).toHaveAttribute('aria-valuenow', expectedValue);
 });

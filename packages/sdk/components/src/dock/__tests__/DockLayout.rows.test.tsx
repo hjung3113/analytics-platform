@@ -659,14 +659,68 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       expect(drawnBounds(nativeGroup('c'), 900, surfaceHeight).height).toBe(400);
       expect(onHeightsChange).not.toHaveBeenCalled();
       fireEvent.pointerUp(separator, at(790));
+      // Sample immediately at release while deferred settlement is still pending.
+      const releasedAt = main.scrollTop;
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(main.scrollTop).toBe(releasedAt);
       await waitFor(() => expect(onHeightsChange).toHaveBeenCalledTimes(1));
       const committed = onHeightsChange.mock.calls[0]![0] as number[];
       expect(committed[0]!).toBeGreaterThan(300 + (790 - 500));
       // The untouched row never changes.
       expect(committed[1]).toBe(400);
-      const stopped = main.scrollTop;
+      expect(main.scrollTop).toBe(releasedAt);
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
-      expect(main.scrollTop).toBe(stopped);
+      expect(main.scrollTop).toBe(releasedAt);
+    });
+
+    it('stops edge scrolling before the deferred settlement task runs when frames are driven independently', async () => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      const onHeightsChange = vi.fn();
+      const { main } = mountScroll(onHeightsChange);
+      await ready();
+      const pendingTimers: (() => void)[] = [];
+      const pendingFrames: FrameRequestCallback[] = [];
+      const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (typeof fn === 'function' && (delay ?? 0) === 0) {
+          pendingTimers.push(() => { fn(...args); });
+          return pendingTimers.length as unknown as ReturnType<typeof setTimeout>;
+        }
+        return realSetTimeout(fn, delay, ...args);
+      }) as typeof setTimeout);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(cb => {
+        pendingFrames.push(cb);
+        return pendingFrames.length;
+      });
+      const flushFrames = () => {
+        const batch = pendingFrames.splice(0, pendingFrames.length);
+        act(() => { for (const cb of batch) cb(performance.now()); });
+      };
+      const separator = screen.getAllByRole('separator')[0]!;
+      fireEvent.pointerDown(separator, at(500));
+      fireEvent.pointerMove(separator, at(790));
+      flushFrames();
+      flushFrames();
+      expect(main.scrollTop).toBeGreaterThan(0);
+      expect(onHeightsChange).not.toHaveBeenCalled();
+
+      fireEvent.pointerUp(separator, at(790));
+      const releasedAt = main.scrollTop;
+      // Drive queued/pending animation frames while the settlement task is still pending.
+      flushFrames();
+      flushFrames();
+      expect(onHeightsChange).not.toHaveBeenCalled();
+      expect(main.scrollTop).toBe(releasedAt);
+
+      // Now drain the settlement task and verify exactly one edit and no further scroll.
+      act(() => {
+        const tasks = pendingTimers.splice(0, pendingTimers.length);
+        for (const run of tasks) run();
+      });
+      flushFrames();
+      expect(onHeightsChange).toHaveBeenCalledTimes(1);
+      expect(main.scrollTop).toBe(releasedAt);
     });
 
     it('does not scroll outside the edge zone, and stops when the row has reached its maximum', async () => {
