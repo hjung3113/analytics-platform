@@ -55,6 +55,7 @@ export function writeThroughStore(
 ): void {
   const handle = holdWorkspace(keys, storage, () => {});
   try {
+    // overlay-read: live store clock for the write this helper is about to stage
     const at = readWorkspaceRecord(keys, storage, scope).at;
     handle.present(testView(state, scope, { consumed: false }, declaredIds, at), testEnv(keys, declaredIds));
   } finally {
@@ -70,6 +71,7 @@ export function stageOnHandle(
   scope: Scope,
   declaredIds: readonly string[] = ['a', 'b', 'c'],
 ): void {
+  // overlay-read: live store clock for the edit this helper is about to stage
   const at = readWorkspaceRecord(keys, undefined, scope).at;
   handle.present(testView(state, scope, { consumed: false }, declaredIds, at), testEnv(keys, declaredIds));
 }

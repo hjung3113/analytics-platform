@@ -259,6 +259,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
 
         seedStart(start, keys, disk.storage, scope, decl);
         disk.resetWrites();
+        const seededRaw = readBackedRecord(disk.storage, keys, scope).raw;
 
         const initDecl = { identity: decl.id, ids: spec.panelIds };
         let authorView: PaneView = openScopePane(
@@ -283,23 +284,29 @@ describe('paneRoundTrip property (C11, #4443)', () => {
             expect(authorView.state.arranged === false && hasEvidence(authorView.state), `${label}: author evidence`).toBe(false);
             expect(siblingView.state.arranged === false && hasEvidence(siblingView.state), `${label}: sibling evidence`).toBe(false);
 
-            // overlay-read: live owed read; the author/sibling projections below compare against the overlay
-            const record = readWorkspaceRecord(keys, disk.storage, scope);
+            // overlay-read: live owed read; the author/sibling comparisons below project the owed (pending or written) record
+            const owed = readWorkspaceRecord(keys, disk.storage, scope).input;
+            // Physical boundary: the reload input is the backing storage, read without the store's overlay.
+            const durable = readBackedRecord(disk.storage, keys, scope);
+            const durableInput = durable.input;
             const hasWrite = authorView.edit !== null || acceptedWrites > 0;
-            if (record.input !== null && hasWrite) {
-              const raw = record.input as WorkspaceState;
-              expect(typeof raw.arranged, `${label}: written arranged must be boolean`).toBe('boolean');
 
-              // Verify physically flushed disk bytes right after a timer flush.
-              let durableInput: unknown = raw;
-              if (verifyDiskBytes) {
-                const diskRaw = readDiskRecord(keys, disk.data, scope);
-                expect(diskRaw, `${label}: flushed disk bytes exist`).not.toBeNull();
-                expect(typeof (diskRaw as WorkspaceState | null)?.arranged, `${label}: flushed disk arranged boolean`).toBe('boolean');
-                expect(diskRaw, `${label}: flushed disk matches owed readback`).toEqual(raw);
-                // Durable reload: open the backing storage, never the overlay.
-                durableInput = readBackedRecord(disk.storage, keys, scope).input;
-                expect(durableInput, `${label}: reloaded backing record exists`).not.toBeNull();
+            // Verify physically flushed disk bytes right after a timer flush.
+            if (verifyDiskBytes) {
+              const diskRaw = readDiskRecord(keys, disk.data, scope);
+              expect(diskRaw, `${label}: flushed disk bytes exist`).not.toBeNull();
+              expect(typeof (diskRaw as WorkspaceState | null)?.arranged, `${label}: flushed disk arranged boolean`).toBe('boolean');
+              expect(diskRaw, `${label}: flushed disk matches owed readback`).toEqual(owed);
+              expect(durableInput, `${label}: reloaded backing record exists`).not.toBeNull();
+              expect(durableInput, `${label}: reloaded backing record matches the flushed disk bytes`).toEqual(diskRaw);
+            }
+
+            // Reload: written marker and cold/warm opens come from the backing storage only.
+            if (durableInput !== null && hasWrite) {
+              const raw = durableInput as WorkspaceState;
+              // The written marker is a property of bytes the store wrote; seeded bytes may predate it.
+              if (durable.raw !== seededRaw) {
+                expect(typeof raw.arranged, `${label}: written arranged must be boolean`).toBe('boolean');
               }
 
               // Opening the same bytes twice gives the same state and writes nothing.
@@ -317,24 +324,37 @@ describe('paneRoundTrip property (C11, #4443)', () => {
 
               // Cold-settled reload and warm reload must always agree.
               expect(project(warm, spec, scope), `${label}: cold-settled vs warm reload`).toEqual(project(coldSettled, spec, scope));
+            }
 
-              // Compare author against cold reload while cold, and against settled/warm reload once measured.
+            // Pending-state comparisons: the live author and sibling are compared against the projection of the owed
+            // record, which holds bytes a verified flush wrote to disk and bytes still pending before the deadline.
+            if (owed !== null && hasWrite) {
+              const owedCold = openWorkspace(owed, { spec, viewport: null }).state;
+              const owedSettled = owedCold.layout.mode === 'stack'
+                ? settlePane(openScopePane(owed, { spec, viewport: null }, {
+                    scope, at: 0, declaration: { identity: decl.id, ids: spec.panelIds }, removedSeq: null,
+                  }), { spec, viewport: VIEWPORT }).state
+                : owedCold;
+              const owedWarm = openWorkspace(owed, { spec, viewport: VIEWPORT }).state;
+              expect(typeof (owed as WorkspaceState).arranged, `${label}: owed arranged must be boolean`).toBe('boolean');
+
+              // Compare author against the owed projection while cold, and against settled/warm once measured.
               if (authorViewport === null) {
-                expect(project(authorView.state, spec, scope), `${label}: cold author vs cold reload`)
-                  .toEqual(project(cold1.state, spec, scope));
+                expect(project(authorView.state, spec, scope), `${label}: cold author vs cold owed projection`)
+                  .toEqual(project(owedCold, spec, scope));
               } else {
                 const authorProj = project(authorView.state, spec, scope);
-                expect(project(coldSettled, spec, scope), `${label}: author vs cold-settled reload`).toEqual(authorProj);
-                expect(project(warm, spec, scope), `${label}: author vs warm reload`).toEqual(authorProj);
+                expect(project(owedSettled, spec, scope), `${label}: author vs cold-settled owed projection`).toEqual(authorProj);
+                expect(project(owedWarm, spec, scope), `${label}: author vs warm owed projection`).toEqual(authorProj);
               }
 
-              // Compare sibling against its corresponding reload view regardless of author's measurement state.
+              // Compare sibling against its corresponding owed projection regardless of author's measurement state.
               if (siblingViewport === null) {
-                expect(project(siblingView.state, spec, scope), `${label}: cold sibling vs cold reload`)
-                  .toEqual(project(cold1.state, spec, scope));
+                expect(project(siblingView.state, spec, scope), `${label}: cold sibling vs cold owed projection`)
+                  .toEqual(project(owedCold, spec, scope));
               } else {
-                expect(project(siblingView.state, spec, scope), `${label}: warm sibling vs warm reload`)
-                  .toEqual(project(warm, spec, scope));
+                expect(project(siblingView.state, spec, scope), `${label}: warm sibling vs warm owed projection`)
+                  .toEqual(project(owedWarm, spec, scope));
               }
 
               if (authorViewport !== null && siblingViewport !== null) {
@@ -342,8 +362,8 @@ describe('paneRoundTrip property (C11, #4443)', () => {
                   .toEqual(project(authorView.state, spec, scope));
               }
 
-              expect(followStatus(authorView.state, spec), `${label}: followStatus author vs reload`)
-                .toBe(followStatus(warm, spec));
+              expect(followStatus(authorView.state, spec), `${label}: followStatus author vs owed projection`)
+                .toBe(followStatus(owedWarm, spec));
             }
           };
 
@@ -369,6 +389,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
               // overlay-read: owed snapshot before the deadline: the overlay carries the pending bytes
               const owedBefore = readWorkspaceRecord(keys, disk.storage, scope).input;
               const physicalBefore = readDiskRecord(keys, disk.data, scope);
+              const pendingAtDeadline = authorView.edit !== null;
               vi.advanceTimersByTime(300);
               // Physical boundary: once the timer has fired, disk holds exactly the owed bytes, read before
               // any present or release can flush them. A byte-identical snapshot needs no write.
@@ -378,7 +399,8 @@ describe('paneRoundTrip property (C11, #4443)', () => {
               }
               authorHandle.present(authorView, { spec, viewport: authorViewport, keys, writable: true });
               siblingHandle.present(siblingView, { spec, viewport: siblingViewport, keys, writable: true });
-              flushedNow = disk.getWrites() > writesBeforeStep;
+              // A pending edit at the deadline is on disk now, written or byte-identical: the reload below is checked.
+              flushedNow = pendingAtDeadline;
             } else if (step.kind === 'decl') {
               const nextDecl = DECLS[step.index]!;
               if (nextDecl.id !== decl.id) {

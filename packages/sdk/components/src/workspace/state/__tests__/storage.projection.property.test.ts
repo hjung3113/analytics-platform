@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { standaloneWorkspaceKeys } from '../storage';
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
+import { readBackedRecord } from './backedRecord';
 import { stageOnHandle, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('projection');
@@ -30,8 +31,8 @@ it('projects the same preference as writing to a copy, with zero writes during t
       const projecting = copy(base, idx);
       const physical = copy(base, idx);
       writeThroughStore(keys, value, from, physical);
-      // overlay-read: projection oracle; the physical copy holds no held or refused bytes
-      const expected = readWorkspaceRecord(keys, physical, to).input;
+      // Physical oracle: a successful write to the copy, read from the adapter and never through the store.
+      const expected = readBackedRecord(physical, keys, to).input;
 
       const holder = holdWorkspace(keys, projecting, () => {});
       try {

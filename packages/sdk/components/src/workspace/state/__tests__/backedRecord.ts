@@ -19,5 +19,14 @@ export function readBackedRecord(
     }
     raw ??= storage.getItem(keys.current);
   }
-  return { raw, input: raw === null ? null : JSON.parse(raw) as unknown };
+  // Unreadable bytes read as absent, as they do for a reload through the store reader.
+  let input: unknown = null;
+  if (raw !== null) {
+    try {
+      input = JSON.parse(raw) as unknown;
+    } catch {
+      input = null;
+    }
+  }
+  return { raw, input };
 }

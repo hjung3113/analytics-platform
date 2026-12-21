@@ -62,7 +62,7 @@ it('inherits the legacy base and scope index until their tuple records take prec
   expect(readWorkspaceRecord(keys, storage, 'new').input).toEqual(edited);
   // overlay-read: reader contract: legacy entries stay readable beside promoted ones
   expect(readWorkspaceRecord(keys, storage, '0').input).toEqual(scoped);
-  // overlay-read: reader contract: promoted scope takes precedence over the legacy index
+  // overlay-read: reader contract: the evicted scope `7` falls back to the newly written base
   expect(readWorkspaceRecord(keys, storage, '7').input).toEqual(edited);
   // Physical: both writes reached the tuple record and its index.
   expect(readBackedRecord(storage, keys, 'new').input).toEqual(edited);
@@ -182,12 +182,15 @@ it('K15 persists a declared maximize snapshot and exits it on a structural comma
   const storage = memory();
 
   storage.setItem(keys.current, serializePreference(maximized, false));
-  // overlay-read: reader contract: bytes written straight to storage, read back through the key resolver
-  expect(readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx)).toEqual(shown);
+  // Reload inputs come from the backing storage: the persisted codec round trip is the subject.
+  const unflagged = readBackedRecord(storage, keys);
+  expect(unflagged.raw).toBe(serializePreference(maximized, false));
+  expect(readWorkspace(unflagged.input, maxCtx.spec, maxCtx)).toEqual(shown);
 
   storage.setItem(keys.current, serializePreference(maximized, true));
-  // overlay-read: reader contract: bytes written straight to storage, read back through the key resolver
-  const restored = readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx);
+  const flagged = readBackedRecord(storage, keys);
+  expect(flagged.raw).toBe(serializePreference(maximized, true));
+  const restored = readWorkspace(flagged.input, maxCtx.spec, maxCtx);
   expect(restored).toEqual(maximized);
   expect(readWorkspace(restored, maxCtx.spec, maxCtx)).toBe(restored);
   expect(restored.layout).toEqual(shown.layout);

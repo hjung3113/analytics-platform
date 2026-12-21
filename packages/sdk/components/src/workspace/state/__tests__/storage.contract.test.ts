@@ -56,6 +56,8 @@ it('retains eight distinct recent scopes, promotes rewrites and skips malformed 
   expect(readBackedRecord(storage, keys, 's1').input).toEqual(state('promoted'));
   expect(readBackedRecord(storage, keys, 's9').input).toEqual(state('new'));
   expect(readBackedRecord(storage, keys, 's2').input).toEqual(state('base'));
+  // Physical: the retained scope keeps its own payload, not the base or a neighbour's.
+  expect(readBackedRecord(storage, keys, 's3')).toEqual({ raw: serializePreference(state('p3')), input: state('p3') });
 });
 
 it('uses unscoped browser storage when scope data are corrupt or non-array', () => {
@@ -71,7 +73,11 @@ it('uses unscoped browser storage when scope data are corrupt or non-array', () 
   // overlay-read: reader contract: base is untouched by a scope write
   expect(readWorkspaceRecord(keys, localStorage, null).input).toEqual(state('base'));
   // Physical: the write reached browser storage.
-  expect(readBackedRecord(localStorage, keys, 'somewhere').input).toEqual(state('current'));
+  expect(readBackedRecord(localStorage, keys, 'somewhere')).toEqual({
+    raw: serializePreference(state('current')), input: state('current'),
+  });
+  // Physical: the scope write left the base record as written.
+  expect(readBackedRecord(localStorage, keys)).toEqual({ raw: serializePreference(state('base')), input: state('base') });
 });
 
 it('continues in memory when storage access is refused', () => {

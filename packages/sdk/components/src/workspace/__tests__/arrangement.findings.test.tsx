@@ -1345,7 +1345,7 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
       // Accepted scoped write for B carries held A over the other tab's value.
       hB.present(testView(editB, 'B', { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
       vi.advanceTimersByTime(300);
-      // overlay-read: live read of A carried by the accepted B write while still refused
+      // overlay-read: live read of A after the accepted B write carried the held A bytes to backing storage
       reads.aAfterBWrite = readWorkspaceRecord(keys, storageArg, 'A').input;
       // overlay-read: live read of B just written through the held handles
       reads.bAfterBWrite = readWorkspaceRecord(keys, storageArg, 'B').input;
@@ -1407,7 +1407,7 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     const tabC = screen.getByRole('tab', { name: 'c' });
     tabC.focus();
     fireEvent.keyDown(tabC, { key: 'Enter' });
-    // overlay-read: live owed read before the deadline; the pending alignment is the subject
+    // overlay-read: live owed read before the deadline; the pending edit is the tab activation of an unsettled viewport
     const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
     expect(preSettle?.layout.rows[0]?.px).toBe(300);
     // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
@@ -1457,7 +1457,7 @@ it('P3: swapping adapters drops refused puts held for the previous adapter', () 
     // overlay-read: live read of the refused write held on X
     expect(readWorkspaceRecord(keys, X, null).input).toEqual(editedFit('a'));
     holder.retarget(Y);
-    // overlay-read: reader contract; Y is not retargeted through the store yet
+    // overlay-read: reader contract; the holder has retargeted to Y and reads its seeded value
     expect(readWorkspaceRecord(keys, Y, null).input).toEqual(recordY);
     // overlay-read: reader contract; the retarget drops the held bytes from X
     expect(readWorkspaceRecord(keys, X, null).input).toBeNull();
