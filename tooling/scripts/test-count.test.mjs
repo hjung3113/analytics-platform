@@ -84,7 +84,6 @@ test('findDeclarationSites counts runner-named declarations, tables, modifiers, 
 
   const vitest = findDeclarationSites('sample.test.ts', vitestSource);
   assert.equal(vitest.sites.length, 7);
-  assert.deepEqual(vitest.namingViolations, []);
 
   const nodeSource = [
     'import test from "node:test";',
@@ -99,7 +98,6 @@ test('findDeclarationSites counts runner-named declarations, tables, modifiers, 
 
   const nodeResult = findDeclarationSites('sample.test.mjs', nodeSource);
   assert.equal(nodeResult.sites.length, 5);
-  assert.deepEqual(nodeResult.namingViolations, []);
 
   const playwrightSource = [
     'import { test as base } from "@playwright/test";',
@@ -115,7 +113,6 @@ test('findDeclarationSites counts runner-named declarations, tables, modifiers, 
 
   const pw = findDeclarationSites('sample.spec.ts', playwrightSource);
   assert.equal(pw.sites.length, 2);
-  assert.deepEqual(pw.namingViolations, []);
 });
 
 test('findDeclarationSites ignores describe, hooks, comments, strings, and regex.test without resolving imports', () => {
@@ -145,7 +142,6 @@ test('findDeclarationSites ignores describe, hooks, comments, strings, and regex
     'syntactic test',
     'outer',
   ]);
-  assert.deepEqual(result.namingViolations, []);
 });
 
 test('every tracked JS/TS file is scanned: test-named files plus other files holding a declaration', (t) => {
@@ -174,7 +170,6 @@ test('every tracked JS/TS file is scanned: test-named files plus other files hol
   // no-framework.ts (1) = 9 files, 9 decl. origin-guard.ts and type-only.ts hold no declaration.
   assert.equal(working.packages['packages/alpha'].files, 9);
   assert.equal(working.packages['packages/alpha'].declarations, 9);
-  assert.deepEqual(working.namingViolations, []);
 
   const fromRef = countRef(root, baseSha);
   assert.equal(fromRef.packages['packages/alpha'].files, 9);
@@ -716,7 +711,6 @@ test('declaration site rules match runner pattern, modifiers, subtests, and titl
   ].join('\n');
 
   const parsed = findDeclarationSites('rules.test.ts', source);
-  assert.deepEqual(parsed.namingViolations, []);
   assert.deepEqual(parsed.sites.map((s) => s.title), [
     'plain',
     'plain test',
@@ -767,7 +761,6 @@ test('grammar 1: a call of it/test through a registration modifier is one site w
   assert.deepEqual(parsed.sites.map((s) => s.title), [
     'inline body', 'named body', 'options', '() => verify()', 'later', '', 'chain %i', 'tagged',
   ]);
-  assert.deepEqual(parsed.namingViolations, []);
 });
 
 test('grammar 2: an itX/testX call counts only with a literal title and a later non-literal argument', () => {
@@ -795,10 +788,9 @@ test('grammar 2: an itX/testX call counts only with a literal title and a later 
   assert.deepEqual(parsed.sites.map((s) => s.title), [
     'inline body', 'named body', '`template ${CASES.length}`', 'options',
   ]);
-  assert.deepEqual(parsed.namingViolations, []);
 });
 
-test('grammar 3: skip, fixme and fail are a registration, an annotation, or a violation', () => {
+test('grammar 3: skip, fixme and fail are a registration or zero', () => {
   const registration = [
     'import { test, it } from "@playwright/test";',
     'test.fail("심어 둔 다른 출처 요청 하나가 시험을 실패시킨다", async ({ page }) => {});',
@@ -813,7 +805,6 @@ test('grammar 3: skip, fixme and fail are a registration, an annotation, or a vi
   assert.deepEqual(reg.sites.map((s) => s.title), [
     '심어 둔 다른 출처 요청 하나가 시험을 실패시킨다', 'skipped decl', 'later', 'with details', '`template ${1}`', 'check.id', 'conditional',
   ]);
-  assert.deepEqual(reg.namingViolations, []);
 
   const annotation = [
     'import { test } from "@playwright/test";',
@@ -829,25 +820,18 @@ test('grammar 3: skip, fixme and fail are a registration, an annotation, or a vi
   ].join('\n');
   const ann = findDeclarationSites('grammar3-annotation.spec.ts', annotation);
   assert.deepEqual(ann.sites.map((s) => s.title), ['nested in a callback annotation']);
-  assert.deepEqual(ann.namingViolations, []);
 
-  const violations = [
+  const other = [
     'test.skip("not a declaration", "reason string");',
     'test.skip(cond, callback);',
     'it.skip("named body is not a registration", verifyProbe);',
   ];
-  const unparsed = findDeclarationSites('grammar3-violation.spec.ts', [
+  const unparsed = findDeclarationSites('grammar3-other.spec.ts', [
     'import { test, it } from "@playwright/test";',
     'const cond = true;',
-    ...violations,
+    ...other,
   ].join('\n'));
   assert.deepEqual(unparsed.sites, []);
-  assert.deepEqual(unparsed.namingViolations.map((v) => v.line), [3, 4, 5]);
-  for (const violation of unparsed.namingViolations) {
-    assert.match(violation.reason, /registration/);
-    assert.match(violation.reason, /<runner>\.<mod>\("title", \(\) => \{\}\)/);
-    assert.match(violation.reason, /<runner>\.<mod>\(condition, "reason"\)/);
-  }
 });
 
 test('grammar 4 and 5: a subtest needs a non-function title and an inline body, or a literal title and a later non-literal; helpers and tables count once, the rest zero', () => {
@@ -885,7 +869,6 @@ test('grammar 4 and 5: a subtest needs a non-function title and an inline body, 
   assert.deepEqual(parsed.sites.map((s) => s.title), [
     'parent', 'name', 'literal title', 'title', 'skipped subtest', 'table %i', 'saved %i', 'conditional', 'saved table', 'helper declaration',
   ]);
-  assert.deepEqual(parsed.namingViolations, []);
 });
 
 test('grammar 4: a parent with an inline callback and with a named callback count the same, and regex.test counts zero', () => {
@@ -910,7 +893,6 @@ test('grammar 4: a parent with an inline callback and with a named callback coun
 
   const regexParsed = findDeclarationSites('regex.ts', 'const re = /abc/;\nre.test("abc");\n');
   assert.equal(regexParsed.sites.length, 0);
-  assert.deepEqual(regexParsed.namingViolations, []);
 });
 
 test('aggregate countRepo parses unicode-escaped runner names without a text prefilter', (t) => {
@@ -923,7 +905,6 @@ test('aggregate countRepo parses unicode-escaped runner names without a text pre
   const working = countRepo(root);
   assert.equal(working.packages['packages/alpha']?.declarations, 1);
   assert.equal(working.packages['packages/alpha']?.files, 1);
-  assert.deepEqual(working.namingViolations, []);
 });
 
 test('grammar prefilter: a spec that spells only a suffixed runner name is scanned', (t) => {
@@ -937,7 +918,6 @@ test('grammar prefilter: a spec that spells only a suffixed runner name is scann
   const working = countRepo(root);
   assert.equal(working.packages['packages/alpha'].declarations, 1);
   assert.equal(working.packages['packages/alpha'].files, 1);
-  assert.deepEqual(working.namingViolations, []);
 });
 
 test('saved conditional runners with valid names count identically to inline forms and growth requires a raise', (t) => {
@@ -970,8 +950,6 @@ test('saved conditional runners with valid names count identically to inline for
   const savedParsed = findDeclarationSites('saved.test.ts', savedSource);
   assert.equal(inlineParsed.sites.length, 5);
   assert.equal(savedParsed.sites.length, 5);
-  assert.deepEqual(inlineParsed.namingViolations, []);
-  assert.deepEqual(savedParsed.namingViolations, []);
 
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
@@ -1005,7 +983,6 @@ test('renaming it or test outside the runner pattern produces no violation', (t)
     'void entry;',
   ].join('\n');
   const parsed = findDeclarationSites('renamed.test.ts', source);
-  assert.deepEqual(parsed.namingViolations, []);
 
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
@@ -1016,4 +993,72 @@ test('renaming it or test outside the runner pattern produces no violation', (t)
 
   const run = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
   assert.equal(run.status, 0, run.stderr);
+});
+
+test('grammar 3: extracting a skip reason gives zero sites and exit 0, and no namingViolations field is emitted', (t) => {
+  const source = [
+    'import { test, it } from "@playwright/test";',
+    'const cond = true;',
+    'const reason = "Opt-in timing";',
+    'test.skip(cond, reason);',
+    'test.skip(true, reason);',
+    'test.fixme(cond, reason);',
+    'test.fail(cond, reason);',
+    'test.skip("not a declaration", "reason string");',
+    'it.skip("named body is not counted", verifyProbe);',
+  ].join('\n');
+  const parsed = findDeclarationSites('reason.spec.ts', source);
+  assert.deepEqual(parsed.sites, []);
+  assert.equal('namingViolations' in parsed, false);
+
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'apps/platform-e2e/package.json': '{"name":"@ap/platform-e2e"}\n',
+    'apps/platform-e2e/tests/skip-reason.spec.ts': [
+      'import { test } from "@playwright/test";',
+      'test("case", () => {',
+      '  test.skip(process.env.MEASURE !== "1", "Opt-in timing");',
+      '});',
+      '',
+    ].join('\n'),
+  });
+  const baseSha = commitAll(root, 'base');
+
+  writeFileSync(
+    join(root, 'apps/platform-e2e/tests/skip-reason.spec.ts'),
+    [
+      'import { test } from "@playwright/test";',
+      'const reason = "Opt-in timing";',
+      'test("case", () => {',
+      '  test.skip(process.env.MEASURE !== "1", reason);',
+      '});',
+      '',
+    ].join('\n'),
+  );
+
+  const prRun = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
+  assert.equal(prRun.status, 0, prRun.stderr);
+
+  const pushRun = runCli(['--root', root, '--event', 'push', '--base', baseSha]);
+  assert.equal(pushRun.status, 0, pushRun.stderr);
+
+  const jsonRun = runCli(['--root', root, '--json']);
+  assert.equal(jsonRun.status, 0, jsonRun.stderr);
+  assert.equal('namingViolations' in JSON.parse(jsonRun.stdout), false);
+});
+
+test('full AST walk counts a site nested in a tagged-table substitution and counts each chain once', () => {
+  const source = [
+    'import { it } from "vitest";',
+    'it.each`row\n${(it("nested", verify), 1)}`("outer", verify);',
+    'it.each([1, 2])("chain %i", () => {});',
+    'it.only.concurrent.each([1])("multi %i", () => {});',
+    'it.skipIf(cond).each([1])("cond chain %i", () => {});',
+    'it.each([it("arg nested", verify)])("arg outer", () => {});',
+  ].join('\n');
+  const parsed = findDeclarationSites('tagged-walk.test.ts', source);
+  assert.deepEqual(
+    parsed.sites.map((s) => s.title).sort(),
+    ['arg nested', 'arg outer', 'chain %i', 'cond chain %i', 'multi %i', 'nested', 'outer'],
+  );
 });

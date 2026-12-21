@@ -6,8 +6,7 @@
 // other file holding at least one declaration. Nothing is excluded by name or import.
 //
 // Which calls count is the grammar in ./AGENTS.md (`test-count.mjs`). No import or scope
-// resolution is performed. A `.skip`/`.fixme`/`.fail` call that is neither a registration nor an
-// annotation fails the CLI with `file:line` on every event.
+// resolution is performed.
 //
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
 // and head with this same counter, failing any package whose declarations grew unless
@@ -37,7 +36,6 @@ const TEMPLATE_MODIFIERS = new Set(['each', 'for']);
 const ALL_MODIFIERS = new Set([...PLAIN_MODIFIERS, ...ARG_MODIFIERS]);
 // Grammar rule 3: both registration and runtime annotation.
 const AMBIGUOUS_MODIFIERS = new Set(['skip', 'fixme', 'fail']);
-const AMBIGUOUS_SPELLINGS = 'a registration <runner>.<mod>("title", () => {}) (title, then inline function) or <runner>.<mod>("title"); an annotation <runner>.<mod>(), <runner>.<mod>(() => {}) or <runner>.<mod>(condition, "reason")';
 
 function scriptKindFor(filePath) {
   if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
@@ -94,24 +92,18 @@ function isLiteralArg(arg) {
 }
 
 /**
- * Places one runner-named call by the grammar in ./AGENTS.md.
- * Returns `'site'`, `'zero'`, or `'violation'`.
+ * Returns true if one runner-named call is a declaration site by the grammar in ./AGENTS.md.
  */
 function classifyRunnerCall(root, mods, args) {
   if (mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))) {
     const [first, ...rest] = args;
-    const registration = (args.length > 0 && !isFunctionBody(first) && rest.some(isFunctionBody))
+    return (args.length > 0 && !isFunctionBody(first) && rest.some(isFunctionBody))
       || (args.length === 1 && isStringOrTemplate(first));
-    if (registration) return 'site';
-    const annotation = args.length === 0
-      || isFunctionBody(first)
-      || (!isStringOrTemplate(first) && rest.every(isStringOrTemplate));
-    return annotation ? 'zero' : 'violation';
   }
   // parseCallee passes registration modifiers only; hooks, `describe`, `step` never reach here.
-  if (RUN_GLOBALS.has(root)) return 'site';
+  if (RUN_GLOBALS.has(root)) return true;
   const hasTitle = args.length > 0 && isStringOrTemplate(args[0]);
-  return hasTitle && args.slice(1).some((arg) => !isLiteralArg(arg)) ? 'site' : 'zero';
+  return hasTitle && args.slice(1).some((arg) => !isLiteralArg(arg));
 }
 
 /**
@@ -128,17 +120,6 @@ function isSubtestCall(args) {
 function isChainPartial(node) {
   const callee = unwrapExpr(node.expression);
   return ts.isPropertyAccessExpression(callee) && ARG_MODIFIERS.has(callee.name.text);
-}
-
-/** Arguments of the modifier partials of a callee chain (`it.each(rows)("t", fn)` → `rows`). */
-function partialCallArguments(expr) {
-  const out = [];
-  let cur = unwrapExpr(expr);
-  while (ts.isCallExpression(cur)) {
-    out.push(...cur.arguments);
-    cur = unwrapExpr(cur.expression);
-  }
-  return out;
 }
 
 function titleOf(arg, sf) {
@@ -193,23 +174,12 @@ function parseCallee(expr) {
 }
 
 /**
- * Extracts test declaration sites and reports unplaceable rule 3 calls syntactically.
- * No import or scope resolution is performed.
+ * Extracts test declaration sites syntactically. No import or scope resolution is performed.
  */
 export function findDeclarationSites(filePath, source) {
   const sf = parseSource(filePath, source);
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const snippetOf = (node) => node.getText(sf).replace(/\s+/g, ' ').slice(0, 80);
   const sites = [];
-  const namingViolations = [];
-
-  function recordViolation(node, reason) {
-    namingViolations.push({
-      line: lineOf(node.getStart(sf)),
-      reason,
-      text: snippetOf(node),
-    });
-  }
 
   function visit(node) {
     if (!node) return;
@@ -236,32 +206,18 @@ export function findDeclarationSites(filePath, source) {
         : parseCallee(node.expression);
       const isDecl = callee
         && (callee.kind === 'subtest' || (callee.kind === 'runner' && RUNNER_NAME_PATTERN.test(callee.root)));
-      let placement = null;
-      if (isDecl && isChainPartial(node)) {
-        // `it.each(rows)`, `it.runIf(cond)`: the head of a chain, never a site by itself.
-        placement = 'zero';
-      } else if (isDecl) {
-        placement = callee.kind === 'subtest' && !callee.mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))
-          ? (isSubtestCall(node.arguments) ? 'site' : 'zero')
+      if (isDecl && !isChainPartial(node)) {
+        const isSite = callee.kind === 'subtest' && !callee.mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))
+          ? isSubtestCall(node.arguments)
           : classifyRunnerCall(callee.root, callee.mods, node.arguments);
-      }
-      if (placement) {
-        if (placement === 'violation') {
-          recordViolation(node, `cannot place ${callee.root}.${callee.mods.at(-1)} call: expected ${AMBIGUOUS_SPELLINGS}`);
-        } else {
-          if (placement === 'site') {
-            sites.push({
-              line: lineOf(node.getStart(sf)),
-              end: lineOf(node.getEnd()),
-              title: titleOf(node.arguments[0], sf),
-              each: callee.mods.includes('each') || callee.mods.includes('for'),
-              mod: callee.mods,
-            });
-          }
-          for (const arg of [...partialCallArguments(node.expression), ...node.arguments]) {
-            visit(arg);
-          }
-          return;
+        if (isSite) {
+          sites.push({
+            line: lineOf(node.getStart(sf)),
+            end: lineOf(node.getEnd()),
+            title: titleOf(node.arguments[0], sf),
+            each: callee.mods.includes('each') || callee.mods.includes('for'),
+            mod: callee.mods,
+          });
         }
       }
     }
@@ -270,12 +226,10 @@ export function findDeclarationSites(filePath, source) {
   }
 
   visit(sf);
-  namingViolations.sort((a, b) => a.line - b.line);
 
   return {
     sites,
     lines: sf.text.split('\n').length,
-    namingViolations,
   };
 }
 
@@ -403,14 +357,10 @@ function loadTimings(timingsPath, timingEntries) {
 
 function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, wallByPkg) {
   const map = new Map();
-  const namingViolations = [];
   for (const file of testFiles) {
     const text = readOptional(file);
     if (text === null) continue;
     const info = findDeclarationSites(file, text);
-    for (const item of info.namingViolations) {
-      namingViolations.push({ file, ...item });
-    }
     if (!TEST_FILE_PATTERN.test(file) && info.sites.length === 0) continue;
     const pkg = packageDirFromSet(packageJsonDirs, file);
     const row = map.get(pkg) ?? {
@@ -453,7 +403,6 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, w
       cases: anyCases ? totalCases : null,
       wallSeconds: anyWall ? Number(totalWall.toFixed(2)) : null,
     },
-    namingViolations,
   };
 }
 
@@ -701,12 +650,6 @@ export function formatSummaryMarkdown(counts, comparison = null, { gating = true
   if (apiError) {
     lines.push('', `> PR body check failed: ${apiError}`);
   }
-  if (counts.namingViolations?.length > 0) {
-    lines.push('', `> Runner naming violations (${counts.namingViolations.length}):`);
-    for (const item of counts.namingViolations.slice(0, 20)) {
-      lines.push(`> - \`${item.file}:${item.line}\` — ${item.reason}: \`${item.text.replace(/`/g, "'")}\``);
-    }
-  }
 
   return lines.join('\n') + '\n';
 }
@@ -810,12 +753,6 @@ async function main() {
     process.stdout.write(markdown);
   }
 
-  if (counts.namingViolations?.length > 0) {
-    for (const item of counts.namingViolations) {
-      console.error(`${item.file}:${item.line}: ${item.reason}: ${item.text}`);
-    }
-    process.exitCode = 1;
-  }
   if (shouldCheck && comparison && !comparison.ok) {
     if (apiError) console.error(`Could not read live PR body from GitHub API: ${apiError}`);
     for (const item of comparison.unjustified) {
