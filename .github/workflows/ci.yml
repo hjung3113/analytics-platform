@@ -131,6 +131,47 @@ jobs:
           # Node 버전은 .nvmrc 한 곳에서 읽는다(#1951). 로컬 검증 환경과 같다.
           node-version-file: .nvmrc
           cache: pnpm
+      # #4464 PR 2 (option f): run the full verified-head architecture gate and its fixtures in one Node process
+      # on every non-docs-only PR (detached event-head worktree) and on push/dispatch (checked-out SHA).
+      # YAML only provides the checkout, operands, runtime, regular-file preflight and exit status.
+      - name: Architecture gate (verified head and approval)
+        if: ${{ env.DOCS_ONLY != 'true' }}
+        env:
+          ARCH_EVENT: ${{ github.event_name }}
+          ARCH_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ARCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARCH_PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ARCH_TREE=""
+          trap 'rc=$?; if [ -n "$ARCH_TREE" ]; then git worktree remove --force "$ARCH_TREE" >/dev/null 2>&1 || rm -rf "$ARCH_TREE"; fi; exit "$rc"' EXIT
+          check_regular_files() {
+            local dir="$1" rel
+            for rel in .nvmrc tooling/architecture/check-gate.mjs tooling/architecture/snapshot.mjs tooling/architecture/policy-approval.mjs tooling/architecture/check-gate.test.mjs; do
+              if [ -L "$dir/$rel" ] || [ ! -f "$dir/$rel" ]; then
+                echo "::error::Expected regular file in verified checkout: $rel"
+                exit 2
+              fi
+            done
+          }
+          if [ "$ARCH_EVENT" = pull_request ]; then
+            if [ -z "$ARCH_BASE_SHA" ] || [ -z "$ARCH_HEAD_SHA" ]; then
+              echo "::error::Missing PR base or head SHA for architecture gate"
+              exit 2
+            fi
+            if [ -L ".nvmrc" ] || [ ! -f ".nvmrc" ]; then
+              echo "::error::Expected regular .nvmrc in merge checkout"
+              exit 2
+            fi
+            MERGE_NVMRC="$PWD/.nvmrc"
+            ARCH_TREE="$(mktemp -d "${RUNNER_TEMP:-/tmp}/arch-head.XXXXXX")"
+            git worktree add --detach "$ARCH_TREE" "$ARCH_HEAD_SHA"
+            check_regular_files "$ARCH_TREE"
+            (cd "$ARCH_TREE" && node "$ARCH_TREE/tooling/architecture/check-gate.mjs" --root "$ARCH_TREE" --event pull_request --base "$ARCH_BASE_SHA" --head "$ARCH_HEAD_SHA" --merge-nvmrc "$MERGE_NVMRC" --fixtures tooling/architecture/check-gate.test.mjs)
+          else
+            check_regular_files "$PWD"
+            node "$PWD/tooling/architecture/check-gate.mjs" --root "$PWD" --event "$ARCH_EVENT" --head "$ARCH_PUSH_SHA" --fixtures tooling/architecture/check-gate.test.mjs
+          fi
       # Relative links and heading anchors in tracked Markdown (CLAUDE.md symlinks and vendored skills excluded); every PR; node builtins only, before install.
       - run: node .github/scripts/check-doc-links.mjs
       # #2284: repo paths in inline code of living Markdown still exist (part of `pnpm docs:links`); every document on every PR; node builtins only, before install.

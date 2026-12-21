@@ -64,7 +64,7 @@ What to run and when is in [PROFILE §Verify](../../.agents/conductor/PROFILE.md
 
 - Root `pnpm test` is DB-free and skips integration tests, so it proves nothing about stored data. DB-backed behavior needs `test:integration` on the isolated issue DB; port 5434 is the shared development DB and is never a test target. Reset grant, variables and recovery: [Test database reset authorization](../../apps/platform-api/docs/04-database-and-migrations.md#test-database-reset-authorization-4382).
 - Feature gates belong to `@ap/platform-api-ops`: `pnpm --filter @ap/platform-api-ops <script>` (`check:boundaries`, `gate:*`, `feature:*`). Read `ops/platform-api/scripts/gates/AGENTS.md` before changing a baseline or allowlist.
-- The feature packages lint with ESLint over the whole package. Biome covers only `ops/platform-api` and the feature documents listed in `ops/platform-api/paths.mjs`. It compares committed history with `origin/main`, so run it after committing. Screens CSS and JSON configs are covered by neither (not implemented).
+- The feature packages lint with ESLint over the whole package. Biome covers the paths listed in `FEATURE_BIOME_SCOPE` in `ops/platform-api/paths.mjs`. It compares committed history with `origin/main`, so run it after committing. Screens CSS and JSON configs are covered by neither (not implemented).
 - For a backend change, cover the permission, entity-link and audit effects it touches. For a screen change, check it on the platform host at desktop 1440.
 - A docs-only change needs `pnpm docs:links`, not a gate run.
 
