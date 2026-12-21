@@ -181,6 +181,7 @@ jobs:
           node .github/scripts/check-turbo-cross-reads.mjs --self-test
           node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs
           node --test apps/platform-e2e/contract-reporter.test.ts
+          node --test apps/platform-e2e/scripts/perf/measure.test.mjs
           # #1884: the scripts that decide which gates run are tested here too (node builtins and bash only, seconds).
           node .github/scripts/classify-changes.mjs --self-test
           node .github/scripts/pr-guard.mjs --self-test
