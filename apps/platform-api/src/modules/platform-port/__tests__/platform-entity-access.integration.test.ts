@@ -15,7 +15,10 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
-import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import {
+  grantCapability,
+  revokeCapabilityGrant,
+} from '../../../test-support/permissions-fixtures.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 
@@ -187,6 +190,7 @@ describe.skipIf(!runIntegration)('platform port entity + access reads (#623)', (
     await q('delete from voc.vocs where primary_managed_system_id = $1', [msId]);
     const allActorIds = [...actorIds, ...isolatedActorIds];
     if (allActorIds.length > 0) {
+      await q('delete from core.audit_log where actor_id = any($1::uuid[])', [allActorIds]);
       await q('delete from permission.permission_grants where actor_id = any($1::uuid[])', [
         allActorIds,
       ]);
@@ -370,6 +374,142 @@ describe.skipIf(!runIntegration)('platform port entity + access reads (#623)', (
         ).toBe('error');
       },
     );
+
+    it.each(KINDS)(
+      '%s: missing uuid and non-uuid id answer one forbidden body on entityAudit',
+      async (kind) => {
+        const missing = await call(
+          '/entity/audit',
+          { type: kind, id: randomUUID(), scopeId: null },
+          admin,
+        );
+        const malformed = await call(
+          '/entity/audit',
+          { type: kind, id: 'not-a-uuid', scopeId: null },
+          admin,
+        );
+        for (const body of [missing, malformed]) {
+          expect(body).toMatchObject({ outcome: 'forbidden', data: null, message: 'Not readable' });
+        }
+        expect({ ...missing, correlationId: '' }).toEqual({ ...malformed, correlationId: '' });
+      },
+    );
+
+    it('voc: reporter reads entityAudit (empty) and plain user is forbidden', async () => {
+      expect(await call('/entity/audit', entityOf().voc.ref(), reporter)).toMatchObject({
+        outcome: 'empty',
+        data: null,
+      });
+      expect(await call('/entity/audit', entityOf().voc.ref(), plainUser)).toMatchObject({
+        outcome: 'forbidden',
+        data: null,
+        message: 'Not readable',
+      });
+    });
+
+    it('unknown type on entityAudit → error envelope', async () => {
+      expect(
+        await call('/entity/audit', { type: 'equipment', id: randomUUID(), scopeId: null }, admin),
+      ).toMatchObject({ outcome: 'error', data: null, message: 'Unknown entity type' });
+    });
+
+    it('readable entityAudit returns recorded events and auditTrail includeLabels resolves titles only for registered readable kinds', async () => {
+      const eventTypes: Record<(typeof KINDS)[number], string> = {
+        voc: 'voc_created',
+        finding: 'finding_created_from_voc',
+        task: 'task_created_from_request',
+      };
+      for (const kind of KINDS) {
+        const ref = entityOf()[kind].ref();
+        await migrateHandle.pool.query(
+          `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+           values ($1, $2, $3, $4, $5, 'entity access characterization')`,
+          [WORKSPACE_ID, admin.id, eventTypes[kind], kind, ref.id],
+        );
+        const auditRes = await call('/entity/audit', ref, admin);
+        expect(auditRes.outcome).toBe('ok');
+        expect((auditRes.data?.events as Array<unknown>).length).toBeGreaterThanOrEqual(1);
+
+        const deniedWho = kind === 'voc' ? plainUser : grantedUser;
+        expect(await call('/entity/audit', ref, deniedWho)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+
+        const trail = await call(
+          '/audit-trail/search',
+          { type: kind, targetId: ref.id, includeLabels: true },
+          admin,
+        );
+        expect(trail.outcome).toBe('ok');
+        const items = trail.data?.items as Array<{ target: { label?: string } }>;
+        expect(items[0]?.target.label).toBe(entityOf()[kind].data().title);
+      }
+
+      const unknownId = randomUUID();
+      await migrateHandle.pool.query(
+        `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+         values ($1, $2, 'milestone_created', 'milestone', $3, 'unregistered label kind')`,
+        [WORKSPACE_ID, admin.id, unknownId],
+      );
+      const unknownTrail = await call(
+        '/audit-trail/search',
+        { type: 'milestone', targetId: unknownId, includeLabels: true },
+        admin,
+      );
+      expect(unknownTrail.outcome).toBe('ok');
+      const unknownItems = unknownTrail.data?.items as Array<{ target: { label?: string } }>;
+      expect(unknownItems[0]?.target.label).toBeUndefined();
+    });
+
+    it('scope revocation closes getEntity and entityAudit immediately for finding and task', async () => {
+      const scopedDev = await newPerson('developer', `${PREFIX} N7 scoped`);
+      actorIds.splice(actorIds.indexOf(scopedDev.id), 1);
+      isolatedActorIds.push(scopedDev.id);
+      const readGrant = await grantCapability(
+        migrateHandle,
+        WORKSPACE_ID,
+        scopedDev.id,
+        'finding.read',
+        msId,
+        admin.id,
+      );
+      const manageGrant = await grantCapability(
+        migrateHandle,
+        WORKSPACE_ID,
+        scopedDev.id,
+        'finding.manage',
+        msId,
+        admin.id,
+      );
+      try {
+        for (const kind of ['finding', 'task'] as const) {
+          expect(await call('/entity', entityOf()[kind].ref(), scopedDev)).toMatchObject({
+            outcome: 'ok',
+            data: entityOf()[kind].data(),
+          });
+          expect((await call('/entity/audit', entityOf()[kind].ref(), scopedDev)).outcome).toBe(
+            'ok',
+          );
+        }
+      } finally {
+        await revokeCapabilityGrant(migrateHandle, readGrant, admin.id);
+        await revokeCapabilityGrant(migrateHandle, manageGrant, admin.id);
+      }
+      for (const kind of ['finding', 'task'] as const) {
+        expect(await call('/entity', entityOf()[kind].ref(), scopedDev)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+        expect(await call('/entity/audit', entityOf()[kind].ref(), scopedDev)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+      }
+    });
   });
 
   describe('console access is independent of entity reads', () => {

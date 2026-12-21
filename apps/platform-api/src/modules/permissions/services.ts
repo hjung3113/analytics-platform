@@ -4,9 +4,14 @@ import { createGrantAdminService } from './grant-admin-service.js';
 import { createGroupService } from './group-service.js';
 import { createRequestService } from './request-service.js';
 import { createSelectedReadService } from './selected-read-service.js';
+import type { PermissionSourceSummaryRegistry } from './source-summary-provider.js';
 
 /** Module assembly seam: boot wiring chooses the sole Scope source and supplies its catalog. */
-export function createPermissionServices(deps: DecisionServiceDeps) {
+export function createPermissionServices(
+  deps: DecisionServiceDeps & {
+    sourceSummaryProviders?: PermissionSourceSummaryRegistry | undefined;
+  },
+) {
   return {
     requestService: createRequestService(deps),
     decisionService: createDecisionService(deps),

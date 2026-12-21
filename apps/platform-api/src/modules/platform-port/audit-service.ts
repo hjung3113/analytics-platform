@@ -11,7 +11,7 @@ import {
 import type { CheckService } from '../permissions/check-service.js';
 import { createSelectedReadService } from '../permissions/index.js';
 import { AUDIT_ACTION_BY_EVENT_TYPE, type PlatformAuditAction } from './audit-actions.js';
-import { ENTITY_READABLE_TYPES, isUuid, parseAuditQuery } from './audit-query.js';
+import { isUuid, parseAuditQuery } from './audit-query.js';
 import {
   ENTITY_AUDIT_PAGE_MAX,
   decodeEntityAuditCursor,
@@ -117,7 +117,7 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
     const labels = new Map<string, Promise<string | undefined>>();
     const items = await Promise.all(rows.map(async row => {
       const permissionRequest = row.subjectType === 'permission_request';
-      if (!query.includeLabels || (!permissionRequest && !(ENTITY_READABLE_TYPES as readonly string[]).includes(row.subjectType))) {
+      if (!query.includeLabels || (!permissionRequest && !deps.entityReader.hasType(row.subjectType))) {
         return toAuditEvent(row);
       }
       const key = `${row.subjectType}:${row.subjectId}`;

@@ -21,6 +21,7 @@ import {
   denyCapability,
   grantCapability,
   insertPermissionRequestRow,
+  revokeCapabilityGrant,
   revokeDeny,
   seedPermissionSelectedReadScale,
 } from '../../../test-support/permissions-fixtures.js';
@@ -955,6 +956,93 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
       );
     }
   });
+
+  it('VOC source summary honors reporter and scoped voc.read grants and closes on revocation', async () => {
+    const reporter = await actor('user');
+    const dev = await actor('developer');
+    const source = await insertVocDirectly(
+      migrate,
+      WORKSPACE_ID,
+      ms,
+      reporter.id,
+      'PRIVATE VOC TITLE',
+    );
+    const reporterReq = await request({ owner: reporter.id });
+    const devReq = await request({ owner: dev.id });
+    for (const reqId of [reporterReq.id, devReq.id]) {
+      await migrate.pool.query(
+        "update permission.permission_requests set source_object_type = 'voc', source_object_id = $2 where id = $1",
+        [reqId, source.id],
+      );
+    }
+    const reporterRes = await get(`/permission-requests/${reporterReq.id}`, reporter);
+    expect(reporterRes.statusCode).toBe(200);
+    expect(reporterRes.json().source_summary).toMatchObject({ type: 'voc', id: source.id });
+    expect(reporterRes.body).not.toContain('PRIVATE VOC TITLE');
+
+    expect((await get(`/permission-requests/${devReq.id}`, dev)).json().source_summary).toBeNull();
+    const vocGrant = await grantCapability(migrate, WORKSPACE_ID, dev.id, 'voc.read', ms, admin.id);
+    try {
+      expect((await get(`/permission-requests/${devReq.id}`, dev)).json().source_summary).toMatchObject({
+        type: 'voc',
+        id: source.id,
+      });
+    } finally {
+      await revokeCapabilityGrant(migrate, vocGrant, admin.id);
+    }
+    expect((await get(`/permission-requests/${devReq.id}`, dev)).json().source_summary).toBeNull();
+  });
+
+  it('Task source summary closes when finding.manage scope grant is revoked', async () => {
+    const dev = await actor('developer');
+    const source = await insertTaskRow(migrate, {
+      workspaceId: WORKSPACE_ID,
+      primaryManagedSystemId: ms,
+      createdBy: admin.id,
+    });
+    const { id } = await request({ owner: dev.id });
+    await migrate.pool.query(
+      "update permission.permission_requests set source_object_type = 'task', source_object_id = $2 where id = $1",
+      [id, source.id],
+    );
+    const manageGrant = await grantCapability(
+      migrate,
+      WORKSPACE_ID,
+      dev.id,
+      'finding.manage',
+      ms,
+      admin.id,
+    );
+    try {
+      expect((await get(`/permission-requests/${id}`, dev)).json().source_summary).toEqual({
+        type: 'task',
+        id: source.id,
+        display_id: source.display_id,
+        status: 'backlog',
+      });
+    } finally {
+      await revokeCapabilityGrant(migrate, manageGrant, admin.id);
+    }
+    expect((await get(`/permission-requests/${id}`, dev)).json().source_summary).toBeNull();
+  });
+
+  it.each([
+    ['unregistered type', 'equipment', randomUUID()],
+    ['missing voc', 'voc', randomUUID()],
+    ['missing task', 'task', randomUUID()],
+  ] as const)(
+    'source summary stays null for %s',
+    async (_label, sourceType, sourceId) => {
+      const { id } = await request();
+      await migrate.pool.query(
+        'update permission.permission_requests set source_object_type = $2, source_object_id = $3 where id = $1',
+        [id, sourceType, sourceId],
+      );
+      const response = await get(`/permissions/requests/${id}`);
+      expect(response.statusCode).toBe(200);
+      expect(response.json().source_summary).toBeNull();
+    },
+  );
 
   it('selected reads have no business writes, audits, links, notifications, queue or default-owner effects', async () => {
     const owner = await actor('user');
