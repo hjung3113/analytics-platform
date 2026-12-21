@@ -41,7 +41,9 @@ const spawnStub = (workerPath, env) => (_path, segEnv = {}) => fork(workerPath, 
 });
 
 // Startup cause attached to exit-code assertions: a wrong exit usually means open failed before the phase under test.
-const startupCause = res => JSON.stringify(res.thrown?.message ?? res.json?.error ?? res.result?.error ?? res.errors?.join('\n') ?? null);
+const errorText = e => (e instanceof Error ? e.message : e);
+const startupCause = (res, log = []) =>
+  JSON.stringify(res.thrown?.message ?? res.json?.error ?? errorText(res.result?.error) ?? res.errors?.join('\n') ?? (log.length ? log.join('\n') : null));
 
 const stubActions = [
   { id: 'a.test', area: 'test', kind: 'discrete', start: '/home', done: { role: 'dialog' } },
@@ -585,7 +587,7 @@ test('F13: SIGINT mid-attempt writes interrupted results, kills worker and stand
   const signals = new EventEmitter();
   const res = await runStubMeasure({
     env: { FAULT_MODE: 'hang-always' },
-    openTimeoutMs: 5_000,
+    openTimeoutMs: STARTUP_TIMEOUT_MS,
     attemptTimeoutMs: 5_000,
     closeTimeoutMs: 1_000,
     signalTarget: signals,
@@ -653,7 +655,7 @@ for (const fault of [
       assert.equal(
         exitCode,
         1,
-        `expected exit 1 on ${fault.mode}; startup error ${startupCause(res)}`,
+        `expected exit 1 on ${fault.mode}; startup error ${startupCause(res, errors)}`,
       );
       assert.equal(logs.some(line => /^OK /.test(line)), false, `must not print OK line: ${JSON.stringify(logs)}`);
       if (fault.expectNoPassFor) {
