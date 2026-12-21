@@ -100,7 +100,8 @@ export const RecentContext = createContext<readonly Recent[] | null>(null);
 
 /** `redirect`: replace an alias address by its canonical one (ADR-0093) — the same arrival, so a pending focus request and the address-bar hash survive. */
 export type AddressTransition = { from: string; to: string };
-export type ScreenNavigationOptions = NonNullable<Parameters<HostPlatform['navigate']>[1]> & {
+export type ScreenNavigationOptions = Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'via'> & {
+  via?: MainUsageVia | null;
   restoreHidden?: readonly Pair[];
   onWritten?: () => void;
 };

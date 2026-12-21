@@ -38,7 +38,7 @@ export function createMyMenuPick(request: Omit<MyMenuPick, 'take'>): MyMenuPick 
 
 export type OpenMyMenu = (menuId: string, viewId: string, href: string, options?: OpenMyMenuOptions) => void;
 
-type PickCommit = (next: string, how: 'push', options: { focus: 'page'; myMenuPick: MyMenuPick }) => boolean;
+type PickCommit = (next: string, how: 'push', options: { focus: 'page'; myMenuPick: MyMenuPick; via: 'my-menus' }) => boolean;
 type PickRoute = { menu: { id: string }; viaAlias?: boolean } | null | undefined;
 
 /**
@@ -72,10 +72,8 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
 
   /** The host's own step of a write: a pick whose session or permission ended is refused, and the write with it. */
   const admits = useCallback((request: MyMenuPick | undefined) => {
-    if (!request || (request.generation() && canOpen(request.menuId))) return true;
-    usageNav.current.via = null;
-    return false;
-  }, [canOpen, usageNav]);
+    return !request || (request.generation() && canOpen(request.menuId));
+  }, [canOpen]);
 
   /**
    * After an accepted write. A write that carries a pick makes it the live one. A write that only finishes or tidies the same address
@@ -125,9 +123,7 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
       for (const listener of listeners) listener();
       return;
     }
-    const prior = usageNav.current.via;
-    usageNav.current.via = 'my-menus';
-    if (!commit(href, 'push', { focus: 'page', myMenuPick: request })) usageNav.current.via = prior;
+    commit(href, 'push', { focus: 'page', myMenuPick: request, via: 'my-menus' });
   }, [isCurrentGeneration, canOpen, usageNav, listeners, setPick]);
 
   return { read, subscribe, admits, settle, drop, open };

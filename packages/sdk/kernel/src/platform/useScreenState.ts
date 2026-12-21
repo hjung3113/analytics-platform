@@ -196,7 +196,6 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   if (traversed !== undefined && traversed !== reducer.lastTraversal) {
     reducer = { ...reducer, lastTraversal: traversed, traversal: reducer.traversal + 1 };
   }
-  const { usageNav } = app.internal;
   const { matchRoute, menuById, safeReturnTo } = registry;
   const { url: visibleUrl, hidden, readAddress, navigation: pageNavigation, mode, paneId, origin, mintCarry } = source;
   // Single generation gate covering writers, draft live setters, Apply commit and lent outputs.
@@ -326,10 +325,7 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const menu = matchRoute(pathOf(address))?.menu.id;
     return menu === undefined ? null : { user: userId, deployment: app.pub.location.absoluteUrl('/'), menu };
   });
-  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, usageNav, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next, options) => {
-    const trail = usageNav.current;
-    const before = trail.via;
-    if (mode === 'main') trail.via = options?.via ?? null;
+  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next, options) => {
     let restoreHidden: readonly Pair[] | undefined;
     let onWritten: (() => void) | undefined;
     if (mode === 'main' && !addressStateMode) {
@@ -347,12 +343,13 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       if (origin !== null && origin === next) { const owner = returnOwner(origin); if (owner !== null) restoreHidden = readReturnHidden(origin, owner); }
     }
     if (next.split('?')[0] !== readAddress()?.url.split('?')[0]) next = stripDetailExpansion(next);
-    const goOptions = restoreHidden && restoreHidden.length > 0
-      ? { ...options, restoreHidden, ...(onWritten ? { onWritten } : {}) }
-      : onWritten ? { ...options, onWritten } : options;
-    const moved = go(next, goOptions);
-    if (mode === 'main' && !moved) trail.via = before;
-    return moved;
+    const goOptions = {
+      ...options,
+      ...(mode === 'main' ? { via: options?.via ?? null } : {}),
+      ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}),
+      ...(onWritten ? { onWritten } : {}),
+    };
+    return go(next, goOptions);
   });
 
   // A deliberate global-Context change drops the manifest's contextResetKeys (e.g. the result-set page index)

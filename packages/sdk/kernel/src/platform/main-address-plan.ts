@@ -1,4 +1,4 @@
-import type { Pair } from '@ap/contracts';
+import type { MainUsageVia, Pair } from '@ap/contracts';
 import { readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import type { PageFocus } from '../context/pageNavigation';
 import { stripDetailExpansion } from '../links/detail-expansion';
@@ -18,6 +18,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   keepFragment?: boolean;
   myMenuPick?: MyMenuPick;
   shareNotice?: ShareNotice;
+  /** Usage attribution published when this write is accepted. */
+  via?: MainUsageVia | null;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
 };
@@ -38,7 +40,7 @@ export type MemoChange =
 export type Acceptance = {
   entry: MainAddressEntry;
   memos: MemoChange[];
-  move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean } | { kind: 'traversal'; focus: Focus };
+  move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus };
 };
 export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean };
 export type WriteEnvironment = {
@@ -245,7 +247,7 @@ function planWritten(
   };
   return options.kind === 'failed-pop'
     ? traversalArrival(entry, from, next, target.focus, env)
-    : { ...next, move: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && rePresents } };
+    : { ...next, move: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && rePresents, via: options.via } };
 }
 
 function popFocus(from: string, to: string): PageFocus | undefined {

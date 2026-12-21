@@ -70,7 +70,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     }), [mainAddress, readAddress, isCurrentGeneration]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-    keepFragment: options?.keepFragment, onWritten: options?.onWritten,
+    keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
   }), [commit]);
 
   const runtime = useScreenRuntime(app);

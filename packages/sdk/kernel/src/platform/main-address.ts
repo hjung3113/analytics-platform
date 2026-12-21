@@ -99,6 +99,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       requestFocus(env.pageNavigation, plan.move.focus);
       env.usageNav.current.via = 'history';
       env.guard.dropRequest();
+    } else if (plan.move.via !== undefined) {
+      env.usageNav.current.via = plan.move.via;
     }
     applyMemos(plan.memos, env.originProofs);
     entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
@@ -182,13 +184,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return false;
       case 'held':
         if (!guard.pending()) {
-          const { via } = usageNav.current;
           const { request } = plan;
+          const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           guard.request({ change: plan.change, destination: env.menuFor(plan.raw)?.label ?? null, via, proceed: () => {
-            const prevVia = usageNav.current.via;
-            usageNav.current.via = via;
-            const moved = dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave' } } });
-            if (!moved) usageNav.current.via = prevVia;
+            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
         pageNavigation.cancel();
