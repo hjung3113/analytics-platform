@@ -9,7 +9,7 @@ import type { PermissionSourceSummaryRegistry } from './source-summary-provider.
 /** Module assembly seam: boot wiring chooses the sole Scope source and supplies its catalog. */
 export function createPermissionServices(
   deps: DecisionServiceDeps & {
-    sourceSummaryProviders?: PermissionSourceSummaryRegistry | undefined;
+    sourceSummaryProviders: PermissionSourceSummaryRegistry;
   },
 ) {
   return {

@@ -9,7 +9,7 @@ import {
   platformEntityAuditPage,
 } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
-import { createSelectedReadService } from '../permissions/index.js';
+import { createPermissionAdminTargetLabelReader } from '../permissions/index.js';
 import { AUDIT_ACTION_BY_EVENT_TYPE, type PlatformAuditAction } from './audit-actions.js';
 import { isUuid, parseAuditQuery } from './audit-query.js';
 import {
@@ -84,7 +84,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
 }
 
 export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
-  const { adminTargetLabel } = createSelectedReadService(deps);
+  const { adminTargetLabel } = createPermissionAdminTargetLabelReader(deps);
 
   async function auditTrail(
     actor: PlatformActor,

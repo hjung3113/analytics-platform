@@ -151,12 +151,12 @@
       "reason": "Permission request source-summary provider interface implemented by source-owning modules."
     },
     {
-      "target": "platform-notices/index",
-      "reason": "Public barrel for Platform Notices service factory and routes."
+      "target": "platform-entity-read/index",
+      "reason": "Dependency-leaf platform entity read provider contract, allowlisted projection, and refusal helper."
     },
     {
-      "target": "platform-port/entity-read-provider",
-      "reason": "Platform entity read provider contract and refusal helper implemented by entity-owning modules."
+      "target": "platform-notices/index",
+      "reason": "Public barrel for Platform Notices service factory and routes."
     },
     {
       "target": "platform-port/index",

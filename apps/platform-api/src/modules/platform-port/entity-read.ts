@@ -8,7 +8,8 @@ import type {
   PlatformEntity,
   PlatformEntityActor,
   PlatformEntityReadProviderRegistry,
-} from './entity-read-provider.js';
+} from '../platform-entity-read/index.js';
+import { projectPlatformEntity } from '../platform-entity-read/index.js';
 import type { Outcome } from './envelope.js';
 import type { PlatformActor } from './permissions.js';
 import { ROLE_LEVEL_VALUES } from '@ap/feature-shared';
@@ -35,7 +36,8 @@ export function createEntityReader(providers: PlatformEntityReadProviderRegistry
       workspace_id: actor.workspace_id,
       role_level: roleLevel,
     };
-    return provider.read(ctx, id);
+    const entity = await provider.read(ctx, id);
+    return entity ? projectPlatformEntity(entity, provider.extraFields) : null;
   }
 
   /**

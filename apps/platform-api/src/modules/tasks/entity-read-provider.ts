@@ -1,7 +1,7 @@
 import {
   type PlatformEntityReadProvider,
   nullOnEntityReadRefusal,
-} from '../platform-port/entity-read-provider.js';
+} from '../platform-entity-read/index.js';
 import type { TasksService } from './service.js';
 
 export function createTaskEntityReadProvider(
@@ -9,6 +9,7 @@ export function createTaskEntityReadProvider(
 ): PlatformEntityReadProvider {
   return {
     type: 'task',
+    extraFields: ['priority', 'managedSystemId', 'dueDate'],
     async read(actor, id) {
       try {
         const t = await tasksService.getTask({ actor, taskId: id });

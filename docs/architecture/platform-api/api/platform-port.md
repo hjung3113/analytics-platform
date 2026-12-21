@@ -2,7 +2,7 @@
 
 This file owns what the core server implements of the platform port: routes, supported types, gates and exclusions. Method meaning is [`real-server-checklist.md`](../../../integration/real-server-checklist.md) §2. The wire format is [`http-adapter-contract.md`](../../../integration/http-adapter-contract.md).
 
-`getEntity` and `entityAudit` answer the entity types registered in `PlatformEntityReadProviderRegistry` (`apps/platform-api/src/modules/platform-port/entity-read-provider.ts`, assembled in `apps/platform-api/src/entity-read-providers.ts`): currently `voc`, `finding`, and `task`. An unregistered type behaves as an unknown entity type (`error` "Unknown entity type").
+`getEntity` and `entityAudit` answer the entity types registered in `PlatformEntityReadProviderRegistry` (`apps/platform-api/src/modules/platform-entity-read/index.ts`, assembled in `apps/platform-api/src/entity-read-providers.ts`): currently `voc`, `finding`, and `task`. Each registration declares its allowlisted `extraFields` and the core copies only the base fields plus those. An unregistered type behaves as an unknown entity type (`error` "Unknown entity type").
 
 Implemented (#620): `GET /bootstrap` (session, permissions from the platform vocabulary table, `defaultRangeTo`, `sessionVersion`, `csrfToken`) and `GET /session-state` (`sessionVersion` only; does not touch `last_seen_at`). Server-wide: `X-Correlation-Id` is adopted when it matches `^[A-Za-z0-9._-]{1,128}$`, otherwise generated as `srv-<epoch-ms>-<random>`, echoed on every response and logged as `request_id`. `requireCsrf` (exported from the module) checks `X-CSRF-Token` against `core.sessions.csrf_token` and replies `403 { code: 'csrf.invalid' }`; the write routes below apply it.
 

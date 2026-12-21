@@ -1,7 +1,7 @@
 import {
   type PlatformEntityReadProvider,
   nullOnEntityReadRefusal,
-} from '../platform-port/entity-read-provider.js';
+} from '../platform-entity-read/index.js';
 import type { VocReadService } from './read-service.js';
 
 export function createVocEntityReadProvider(
@@ -9,6 +9,7 @@ export function createVocEntityReadProvider(
 ): PlatformEntityReadProvider {
   return {
     type: 'voc',
+    extraFields: [],
     async read(actor, id) {
       try {
         const ref = await vocReadService.resolveVocReference({ actor, vocId: id });

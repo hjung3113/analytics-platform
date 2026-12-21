@@ -8,7 +8,7 @@ import {
   type PlatformEntityReadProvider,
   createEntityReadProviderRegistry,
   nullOnEntityReadRefusal,
-} from '../entity-read-provider.js';
+} from '../../platform-entity-read/index.js';
 import type { PlatformActor } from '../permissions.js';
 
 const ACTOR: PlatformActor = {
@@ -18,7 +18,7 @@ const ACTOR: PlatformActor = {
 };
 
 describe('platform entity read provider registry', () => {
-  it('routes a registered synthetic provider through gateEntity and reports hasType', async () => {
+  it('routes a registered synthetic provider through gateEntity, projects only declared extra fields, and reports hasType', async () => {
     const id = randomUUID();
     const entity: PlatformEntity = {
       type: 'synthetic',
@@ -26,18 +26,42 @@ describe('platform entity read provider registry', () => {
       displayId: 'SYN-1',
       title: 'Synthetic record',
       status: 'open',
-      extraField: 'kept',
+      allowedExtra: 'kept',
+      unexpectedField: 'must-not-leak',
     };
     const read = vi.fn(async () => entity);
-    const provider: PlatformEntityReadProvider = { type: 'synthetic', read };
+    const provider: PlatformEntityReadProvider = {
+      type: 'synthetic',
+      extraFields: ['allowedExtra'],
+      read,
+    };
     const reader = createEntityReader(createEntityReadProviderRegistry([provider]));
 
     expect(reader.hasType('synthetic')).toBe(true);
-    expect(await reader.gateEntity(ACTOR, { type: 'synthetic', id, scopeId: null })).toEqual({
+    const result = await reader.gateEntity(ACTOR, { type: 'synthetic', id, scopeId: null });
+    expect(result).toEqual({
       ok: true,
       ref: { type: 'synthetic', id },
-      entity,
+      entity: {
+        type: 'synthetic',
+        id,
+        displayId: 'SYN-1',
+        title: 'Synthetic record',
+        status: 'open',
+        allowedExtra: 'kept',
+      },
     });
+    if (result.ok) {
+      expect(result.entity).not.toHaveProperty('unexpectedField');
+      expect(Object.keys(result.entity)).toEqual([
+        'type',
+        'id',
+        'displayId',
+        'title',
+        'status',
+        'allowedExtra',
+      ]);
+    }
     expect(read).toHaveBeenCalledWith(
       { actor_id: ACTOR.actor_id, workspace_id: ACTOR.workspace_id, role_level: 'admin' },
       id,
@@ -58,17 +82,64 @@ describe('platform entity read provider registry', () => {
   });
 
   it('rejects duplicate provider registrations', () => {
-    const first: PlatformEntityReadProvider = { type: 'synthetic', read: async () => null };
-    const second: PlatformEntityReadProvider = { type: 'synthetic', read: async () => null };
+    const first: PlatformEntityReadProvider = {
+      type: 'synthetic',
+      extraFields: [],
+      read: async () => null,
+    };
+    const second: PlatformEntityReadProvider = {
+      type: 'synthetic',
+      extraFields: [],
+      read: async () => null,
+    };
 
     expect(() => createEntityReadProviderRegistry([first, second])).toThrow(
       /Duplicate platform entity read provider: synthetic/,
     );
   });
 
+  it('copies declared extraFields at registration so later caller mutation cannot expose fields', async () => {
+    const id = randomUUID();
+    const extraFields = ['allowedExtra'];
+    const reader = createEntityReader(
+      createEntityReadProviderRegistry([
+        {
+          type: 'synthetic',
+          extraFields,
+          read: async () => ({
+            type: 'synthetic',
+            id,
+            displayId: 'SYN-2',
+            title: 'Immutable fields',
+            status: 'open',
+            allowedExtra: 'ok',
+            leakedLater: 'nope',
+          }),
+        },
+      ]),
+    );
+    extraFields.push('leakedLater');
+
+    const result = await reader.gateEntity(ACTOR, { type: 'synthetic', id, scopeId: null });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(Object.keys(result.entity)).toEqual([
+        'type',
+        'id',
+        'displayId',
+        'title',
+        'status',
+        'allowedExtra',
+      ]);
+      expect(result.entity).not.toHaveProperty('leakedLater');
+    }
+  });
+
   it('maps null and non-uuid ids to the same forbidden answer without calling the provider on non-uuid', async () => {
     const read = vi.fn(async () => null);
-    const reader = createEntityReader(createEntityReadProviderRegistry([{ type: 'synthetic', read }]));
+    const reader = createEntityReader(
+      createEntityReadProviderRegistry([{ type: 'synthetic', extraFields: [], read }]),
+    );
 
     const missing = await reader.gateEntity(ACTOR, {
       type: 'synthetic',
@@ -92,6 +163,7 @@ describe('platform entity read provider registry', () => {
       createEntityReadProviderRegistry([
         {
           type: 'synthetic',
+          extraFields: [],
           read: async () => {
             throw fault;
           },

@@ -3,7 +3,7 @@ import type { FindingsService } from './modules/findings/index.js';
 import {
   type PlatformEntityReadProviderRegistry,
   createEntityReadProviderRegistry,
-} from './modules/platform-port/entity-read-provider.js';
+} from './modules/platform-entity-read/index.js';
 import { createTaskEntityReadProvider } from './modules/tasks/entity-read-provider.js';
 import type { TasksService } from './modules/tasks/index.js';
 import { createVocEntityReadProvider } from './modules/voc/entity-read-provider.js';

@@ -96,10 +96,14 @@ describe('permission source summary provider registry', () => {
     );
   });
 
-  it('leaves source_summary null when providers are omitted', async () => {
+  it('leaves source_summary null when an explicit empty registry is supplied', async () => {
     const row = stubRequestRow();
     const { db } = stubDb(row);
-    const service = createSelectedReadService({ db, checkService: stubCheckService });
+    const service = createSelectedReadService({
+      db,
+      checkService: stubCheckService,
+      sourceSummaryProviders: createSourceSummaryProviderRegistry([]),
+    });
 
     const detail = await service.ownerDetail(
       { actor_id: row.requesterActorId, workspace_id: row.workspaceId, role_level: 'user' },

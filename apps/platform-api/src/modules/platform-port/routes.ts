@@ -18,7 +18,7 @@ import { createAccessDirectoryService } from './access-directory.js';
 import { createPlatformAuditService } from './audit-service.js';
 import { createPlatformClientErrorService, parseClientError } from './client-errors.js';
 import { requireCsrf } from './csrf.js';
-import type { PlatformEntityReadProviderRegistry } from './entity-read-provider.js';
+import type { PlatformEntityReadProviderRegistry } from '../platform-entity-read/index.js';
 import { createEntityReader } from './entity-read.js';
 import { envelope } from './envelope.js';
 import {

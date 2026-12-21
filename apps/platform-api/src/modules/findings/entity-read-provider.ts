@@ -1,7 +1,7 @@
 import {
   type PlatformEntityReadProvider,
   nullOnEntityReadRefusal,
-} from '../platform-port/entity-read-provider.js';
+} from '../platform-entity-read/index.js';
 import type { FindingsService } from './service.js';
 
 export function createFindingEntityReadProvider(
@@ -9,6 +9,7 @@ export function createFindingEntityReadProvider(
 ): PlatformEntityReadProvider {
   return {
     type: 'finding',
+    extraFields: ['severity', 'managedSystemId'],
     async read(actor, id) {
       try {
         const f = await findingsService.getFinding({ actor, findingId: id });

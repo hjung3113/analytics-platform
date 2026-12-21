@@ -25,24 +25,13 @@ import { getResolvedWorkspaceSettings } from '../workspace-settings/index.js';
 import { type ActorContext, type CheckService, applyAdminModuleBypass, capabilitiesOf } from './check-service.js';
 import { isSupportedScope, supportedScopeCandidates } from './supported-scope-policy.js';
 import { permissionGroupOrigin } from './group-service.js';
-import {
-  type PermissionSourceSummaryRegistry,
-  createSourceSummaryProviderRegistry,
-} from './source-summary-provider.js';
+import type { PermissionSourceSummaryRegistry } from './source-summary-provider.js';
 
 type RequestRow = typeof permissionRequests.$inferSelect;
 export type SelectedReadService = ReturnType<typeof createSelectedReadService>;
 
-const EMPTY_SOURCE_SUMMARIES = createSourceSummaryProviderRegistry([]);
-
-export function createSelectedReadService(deps: {
-  db: Db;
-  checkService: CheckService;
-  scopeCatalog?: ScopeCatalog | undefined;
-  sourceSummaryProviders?: PermissionSourceSummaryRegistry | undefined;
-}) {
+function createAdminTargetLabelHelper(deps: { db: Db; checkService: CheckService }) {
   const { db, checkService } = deps;
-  const sourceSummaryProviders = deps.sourceSummaryProviders ?? EMPTY_SOURCE_SUMMARIES;
 
   async function findSelected(tx: Tx, actor: ActorContext, id: string, { owner }: { owner: boolean }) {
     const [row] = await tx
@@ -56,12 +45,6 @@ export function createSelectedReadService(deps: {
         ),
       )
       .limit(1);
-    return row;
-  }
-
-  async function selected(tx: Tx, actor: ActorContext, id: string, options: { owner: boolean }) {
-    const row = await findSelected(tx, actor, id, options);
-    if (!row) throw new HttpError('not_found.record', 'permission request not found');
     return row;
   }
 
@@ -85,6 +68,31 @@ export function createSelectedReadService(deps: {
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+  }
+
+  return { adminTargetLabel, capabilities, findSelected, reviewAuthority };
+}
+
+/** Narrow audit-label factory with no source-summary provider dependency. */
+export function createPermissionAdminTargetLabelReader(deps: { db: Db; checkService: CheckService }) {
+  const { adminTargetLabel } = createAdminTargetLabelHelper(deps);
+  return { adminTargetLabel };
+}
+
+export function createSelectedReadService(deps: {
+  db: Db;
+  checkService: CheckService;
+  scopeCatalog?: ScopeCatalog | undefined;
+  sourceSummaryProviders: PermissionSourceSummaryRegistry;
+}) {
+  const { db, checkService, sourceSummaryProviders } = deps;
+  const { adminTargetLabel, capabilities, findSelected, reviewAuthority } =
+    createAdminTargetLabelHelper(deps);
+
+  async function selected(tx: Tx, actor: ActorContext, id: string, options: { owner: boolean }) {
+    const row = await findSelected(tx, actor, id, options);
+    if (!row) throw new HttpError('not_found.record', 'permission request not found');
+    return row;
   }
   /** ADR-0157 decision 7: a request for a declared-prefix name this server no longer declares (only withdraw/reject remain). */
   const isOrphan = (row: RequestRow) =>

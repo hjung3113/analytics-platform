@@ -1044,6 +1044,32 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
     },
   );
 
+  it.each(['voc', 'task'] as const)(
+    'selected detail with %s source type and null source_object_id performs no source read',
+    async (sourceType) => {
+      const owner = await actor('user');
+      const { id } = await request({ owner: owner.id });
+      await migrate.pool.query(
+        'update permission.permission_requests set source_object_type = $2, source_object_id = null where id = $1',
+        [id, sourceType],
+      );
+      for (const [path, who] of [
+        [`/permission-requests/${id}`, owner],
+        [`/permissions/requests/${id}`, admin],
+      ] as const) {
+        queries.length = 0;
+        const response = await get(path, who);
+        expect(response.statusCode).toBe(200);
+        expect(response.json().source_summary).toBeNull();
+        expect(
+          queries.filter((query) =>
+            /from\s+(?:"?voc"?\."?vocs"?|"?task"?\."?tasks"?)/i.test(query.sql),
+          ),
+        ).toEqual([]);
+      }
+    },
+  );
+
   it('selected reads have no business writes, audits, links, notifications, queue or default-owner effects', async () => {
     const owner = await actor('user');
     const { id } = await request({ owner: owner.id });

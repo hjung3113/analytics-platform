@@ -5,7 +5,7 @@ import { COOKIE, WORKSPACE, stubCheckService, stubDb, stubSessionService, transp
 import { menuQueryRoutes } from '../../menu-query/routes.js';
 import { createPlatformPermissionResolver, type PlatformPermissionResolver } from '../../platform-port/permissions.js';
 import { platformPortRoutes } from '../../platform-port/routes.js';
-import { createEntityReadProviderRegistry } from '../../platform-port/entity-read-provider.js';
+import { createEntityReadProviderRegistry } from '../../platform-entity-read/index.js';
 import { createSessionSnapshot } from '../../platform-port/session-snapshot.js';
 import { sessionVersionOf } from '../../platform-port/session-version.js';
 import { installAuthStore, installTokenGate } from '../../api-tokens/gate.js';
