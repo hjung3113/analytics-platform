@@ -244,6 +244,49 @@ describe('workspace', () => {
     expect(() => workspace({ ...base, compact: { below: 900, layout: tabs('a', 'b', 'a') } })).toThrow(/compact\.layout repeats role "a"/);
   });
 
+  it('rejects named layouts whose defaults are not emitted preset IDs or whose preset map is empty', () => {
+    const tree = split([50, tabs('a')], [50, tabs('b')]);
+    const base = {
+      key: 'valid',
+      label: text('유효'),
+      roles: { a: role('A'), b: role('B') },
+      primary: 'a' as const,
+    };
+
+    expect(() => workspace({
+      ...base,
+      layout: {
+        kind: 'named',
+        defaults: { fit: 'missing', stack: 'real' },
+        presets: {
+          first: { label: text('첫째'), tree },
+          real: { label: text('둘째'), tree },
+        },
+      },
+    })).toThrow(/named defaults\.fit names unknown preset "missing"/);
+
+    expect(() => workspace({
+      ...base,
+      layout: {
+        kind: 'named',
+        defaults: { fit: 'real', stack: 'missing' },
+        presets: {
+          first: { label: text('첫째'), tree },
+          real: { label: text('둘째'), tree },
+        },
+      },
+    })).toThrow(/named defaults\.stack names unknown preset "missing"/);
+
+    expect(() => workspace({
+      ...base,
+      layout: {
+        kind: 'named',
+        defaults: { fit: 'missing', stack: 'missing' },
+        presets: {},
+      },
+    })).toThrow(/named defaults\.fit names unknown preset "missing"/);
+  });
+
   it('enforces compile-time role, primary, preset, and arity constraints', () => {
     const valid = workspace({
       key: 'typed',
@@ -268,6 +311,9 @@ describe('workspace', () => {
       named({ fit: 'a', stack: 'missing' }, { a: { label: text('A'), tree: tabs('a') } });
       // @ts-expect-error wide Record<string, WorkspaceRole> keys are rejected
       workspace({ key: 'bad', label: text('x'), roles: {} as Record<string, WorkspaceRole>, primary: 'a', layout: tabs('a') });
+      const optionalRoles: { a: WorkspaceRole; b?: WorkspaceRole } = { a: role('A') };
+      // @ts-expect-error every key of roles must be required
+      workspace({ key: 'bad', label: text('x'), roles: optionalRoles, primary: 'b', layout: tabs('a', 'b') });
       // @ts-expect-error tabs requires at least one role
       tabs();
       // @ts-expect-error split requires at least two children

@@ -44,13 +44,14 @@ function compileTree(
 
 /**
  * Compiles a declarative fixed panel workspace directly into `PanelWorkspaceProps`.
- * Preserves role declaration order, preset declaration order, primary identity, and storage key semantics.
- * Checks only what TypeScript cannot: each declared role must appear exactly once per tree.
+ * Preserves role declaration order, JavaScript own-key preset order, primary identity, and storage key semantics.
+ * Checks only what TypeScript cannot: each declared role must appear exactly once per tree,
+ * and named layout defaults must reference emitted preset IDs.
  */
 export function workspace<const R extends Record<string, WorkspaceRole>>(value: {
   readonly key: string;
   readonly label: Text;
-  readonly roles: R & (string extends keyof R ? never : unknown);
+  readonly roles: R & (string extends keyof R ? never : unknown) & Required<R>;
   readonly primary: NoInfer<keyof R & string>;
   readonly layout: WorkspaceLayoutDeclaration<NoInfer<keyof R & string>>;
   readonly mode?: WorkspaceMode;
@@ -76,6 +77,13 @@ export function workspace<const R extends Record<string, WorkspaceRole>>(value: 
   let stackPreset: string | undefined;
 
   if (layout.kind === 'named') {
+    const presetIds = new Set(Object.keys(layout.presets));
+    if (!presetIds.has(layout.defaults.fit)) {
+      throw new Error(`[workspace] named defaults.fit names unknown preset "${layout.defaults.fit}"`);
+    }
+    if (!presetIds.has(layout.defaults.stack)) {
+      throw new Error(`[workspace] named defaults.stack names unknown preset "${layout.defaults.stack}"`);
+    }
     presets = Object.entries(layout.presets).map(([id, presetValue]) => ({
       id,
       label: presetValue.label,
