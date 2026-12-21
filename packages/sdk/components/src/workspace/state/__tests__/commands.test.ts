@@ -93,7 +93,7 @@ it('restores a moved panel without rewriting the unrelated one-unit floor branch
   };
   const reduced = { ...declared, panelIds: ['a', 'b', 'd'] };
   const away = applyCommand(initial, { type: 'stage' }, { ...context, spec: reduced });
-  expect(readWorkspace(preferences(away), declared, context)).toEqual({ ...initial, arranged: true });
+  expect(readWorkspace(preferences(away), declared, context)).toEqual(initial);
   expect(readWorkspace(away, declared, context).layout).toEqual(initial.layout);
 });
 
@@ -183,7 +183,7 @@ it('keeps a canonical fitted preference byte-identical to full stage reconciliat
     const root = { ...layout, sizes, children };
     const declared = { ...spec, panelIds: [...panelIds, 'tab', 'nested'], primaryId: panelIds[0]! };
     const context = { ...ctx, spec: declared };
-    const state: WorkspaceState = { version: 2, preset: 'base', arranged: true, layout: { mode: 'fit', root } };
+    const state: WorkspaceState = { version: 2, preset: 'base', layout: { mode: 'fit', root } };
     const resolved = readWorkspace(state, declared, context);
     expect(resolved).toBe(state);
     expect(JSON.stringify(resolved)).toBe(JSON.stringify(reconcileStage(state, context)));
@@ -306,7 +306,7 @@ it.each([
   const declared = { ...spec, features: { returnTo: 'slot' as const } };
   const context = { ...ctx, spec: declared };
   const root = { type: 'branch' as const, dir: 'column' as const, sizes: [13, 7], children: [group('b'), group('a')] };
-  const start: WorkspaceState = { version: 2, preset: 'base', arranged: false, layout: { mode: 'fit', root } };
+  const start: WorkspaceState = { version: 2, preset: 'base', layout: { mode: 'fit', root } };
   expect(readWorkspace(start, declared, context)).toBe(start);
   const absent = applyCommand(start, away, context);
   expect(absent.layout).toEqual({ mode: 'fit', root: group('a') });

@@ -22,7 +22,7 @@ function checkpoint(mode: Layout['mode'], weight: number, height: number) {
     viewport: null,
   };
   const start: WorkspaceState = {
-    version: 2, preset: 'base', arranged: true,
+    version: 2, preset: 'base',
     layout: mode === 'fit' ? { mode, root: branch('column', [73, 27], row, group('c')) }
       : { mode, rows: [{ node: row, px: height }, { node: group('c'), px: 360 }] },
     memory: { marked: ['d'] },

@@ -1,16 +1,15 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { buildDefault, followStatus } from './follow';
-import { normalizeWorkspace, openWorkspace, settle, type ScopeOpening } from './read';
+import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
-export type { ScopeOpening };
+export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
 
 /** Settles row heights once, preserving any edit made before the first measurement. */
 export function settleViewport(state: WorkspaceState, opened: ScopeOpening, ctx: Ctx): WorkspaceState {
-  if (!ctx.viewport) return state;
-  return settle(state, opened, { spec: ctx.spec, viewport: ctx.viewport });
+  if (opened.hasStoredState) return applyCommand(state, { type: 'restoreRows' }, ctx);
+  return state === opened.state ? initializedWorkspace(ctx) : applyCommand(state, { type: 'measure' }, ctx);
 }
 
 type RowProjection = Readonly<{ state: WorkspaceState; caps: RowCaps | null }>;
@@ -20,32 +19,21 @@ export function settleOpeningRows(
   opened: ScopeOpening,
   ctx: Ctx & { viewport: Viewport },
 ): RowProjection & { opened: ScopeOpening } {
-  const state = settle(current, opened, ctx);
+  const state = settleViewport(current, opened, ctx);
   const untouched = current === opened.state;
-  const opening = untouched || !opened.hasStoredState ? state : settle(opened.state, opened, ctx);
+  const opening = untouched || !opened.hasStoredState ? state : settleViewport(opened.state, opened, ctx);
   const caps = opened.hasStoredState ? openingRowCaps(opening.layout, ctx.viewport.visible) : null;
   return {
     state,
-    opened: untouched ? { ...opened, state, settled: true } : { ...opened, settled: true },
+    opened: untouched ? { ...opened, state } : opened,
     caps: carryRowCaps(caps, opening.layout, state.layout, ctx.spec),
   };
 }
 
-export function reconcileWorkspaceDeclaration(
-  previous: RowProjection,
-  ctx: Ctx,
-  seen?: Layout,
-): RowProjection & { rebuilt: boolean } {
-  if (followStatus(previous.state, ctx.spec) === 'moved') {
-    return {
-      state: buildDefault(previous.state, ctx, previous.state.layout.mode, { fronts: seen ?? previous.state.layout }),
-      caps: null,
-      rebuilt: true,
-    };
-  }
+export function reconcileWorkspaceDeclaration(previous: RowProjection, ctx: Ctx, seen?: Layout): RowProjection {
   const state = normalizeWorkspace(previous.state, ctx, 'live', seen);
   const caps = carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec);
-  return { state, caps, rebuilt: false };
+  return { state, caps };
 }
 
 export function applyWorkspaceCommands(
@@ -91,5 +79,5 @@ export function isFitDrop(state: WorkspaceState, commands: readonly Command[]): 
 
 /** Opens the incoming scope over the provided stored input. */
 export function openScope(ctx: Ctx, input: unknown): ScopeOpening {
-  return openWorkspace(input, ctx);
+  return restoreWorkspace(input, ctx);
 }

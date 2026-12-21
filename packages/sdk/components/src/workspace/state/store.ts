@@ -1,6 +1,4 @@
-import { openWorkspace } from './read';
-import { openingRowCaps, type RowCaps } from './rows';
-import { applyWorkspaceCommands, isFitDrop, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
+import { applyWorkspaceCommands, isFitDrop, openScope, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
 import {
   browserWorkspaceStorage,
   currentBase,
@@ -13,6 +11,7 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
+import type { RowCaps } from './rows';
 import type { Command, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type Scope = string | null;
@@ -20,6 +19,7 @@ export type Scope = string | null;
 export type Declaration = Readonly<{
   identity: string;
   ids: readonly string[];
+  defaultLayoutRevision?: string;
 }>;
 
 export type Opening = Readonly<{
@@ -193,20 +193,12 @@ function reopenReader(
   const prevView = reader.pane.view;
   const env = reader.env;
   if (!prevView || !env) return;
-  const opened = openWorkspace(input, { spec: env.spec, viewport: env.viewport });
-  const caps = opened.settled && opened.hasStoredState && env.viewport
-    ? openingRowCaps(opened.state.layout, env.viewport.visible)
-    : null;
+  const opened = openScope({ spec: env.spec, viewport: env.viewport }, input);
   const nextView: PaneView = {
     rev: ++nextRev,
-    opening: {
-      scope,
-      opened,
-      ...(opened.settled ? { viewportSettled: true as const } : {}),
-      at: stamp,
-    },
+    opening: { scope, opened, at: stamp },
     state: opened.state,
-    caps,
+    caps: null,
     edit: null,
     declaration: options?.declaration ?? prevView.declaration,
     removedSeq: prevView.removedSeq,
@@ -481,27 +473,17 @@ export function holdWorkspace(
         state.scope = scope;
         addReader(heldEntry, scope, state);
       }
-      const stamp = heldEntry.editedAt.get(scope) ?? 0;
       if (!samePaneScope) {
         pane.at = view.opening.at;
         pane.view = view;
         pane.pendingRaw = null;
       } else if (pane.pendingRaw && view.declaration.identity !== pane.pendingRaw.openedWithIdentity) {
-        // Normalize the accepted follower opening against the incoming declaration rather than an outdated spec,
-        // unless a newer edit on this scope has already superseded pendingRaw.
+        // Normalize the accepted follower opening against the incoming declaration rather than an outdated spec.
         const pendingRaw = pane.pendingRaw;
-        if (stamp > pendingRaw.at) {
-          const pending = heldEntry.pending.get(scope);
-          const input = pending
-            ? (JSON.parse(serializePreference(pending.state)) as unknown)
-            : readWorkspaceRecord(env.keys, heldEntry.target, scope).input;
-          reopenReader(scope, state, input, stamp, { declaration: view.declaration, pendingRaw: null });
-        } else {
-          reopenReader(scope, state, pendingRaw.input, pendingRaw.at, {
-            declaration: view.declaration,
-            pendingRaw: null,
-          });
-        }
+        reopenReader(scope, state, pendingRaw.input, pendingRaw.at, {
+          declaration: view.declaration,
+          pendingRaw: null,
+        });
         return;
       } else if (view.rev !== prevView.rev) {
         return;
@@ -510,6 +492,7 @@ export function holdWorkspace(
         pane.view = view;
         if (pane.pendingRaw) pane.pendingRaw = null;
       }
+      const stamp = heldEntry.editedAt.get(scope) ?? 0;
       if (stamp > pane.at) {
         const pending = heldEntry.pending.get(scope);
         const input = pending

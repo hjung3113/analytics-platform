@@ -25,7 +25,7 @@ it('replays at the reopen viewport whether first measurement came before or afte
   };
   const measured = { ...unmeasured, viewport: { visible: 900, fitBaseline: 850, oneRow: 500 } };
   const initial = readWorkspace({ version: 2, preset: 'base', layout: { mode: 'stack', rows } }, unmeasured.spec, unmeasured);
-  const opened = { state: initial, hasStoredState: true, built: false, settled: false };
+  const opened = { state: initial, hasStoredState: true };
   const hide = (state: WorkspaceState, panelId: string, ctx: Ctx) => applyCommand(state, { type: 'hide', panelId }, ctx);
   const measure = (state: WorkspaceState) => settleViewport(state, opened, measured);
   const reload = (state: WorkspaceState) => readWorkspace(JSON.parse(JSON.stringify(state)) as unknown, measured.spec, measured);

@@ -1,21 +1,41 @@
+import { CAP, sumWeights } from '../../dock/engine/shares';
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
-import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
-import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, markFollowing, presetOf, presetRoot } from './follow';
+import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { weightFromPercent } from '../../dock/schema';
+import { validPreferred } from '../../dock/workspaceGeometry';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
-import { reconcileStage } from './stage';
-import type { Ctx, RowHeightOrigin, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import { reconcileStage, singleGroup } from './stage';
+import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
-export { presetOf, presetRoot };
+function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
+  const { sizes } = branch;
+  if (!Array.isArray(sizes) || sizes.length !== count) return undefined;
+  let largest = 0;
+  for (const size of sizes) {
+    if (!validPreferred(size)) return undefined;
+    largest = Math.max(largest, size);
+  }
+  const scaled = sizes.map(size => size / largest);
+  const total = scaled.reduce((sum, size) => sum + size, 0);
+  for (const [index, size] of scaled.entries()) {
+    const share = size / total * 100;
+    if (share === 0) return undefined;
+    scaled[index] = weightFromPercent(share);
+  }
+  return sumWeights(scaled) <= CAP ? scaled : undefined;
+}
 
-export type ScopeOpening = Readonly<{
-  state: WorkspaceState;
-  hasStoredState: boolean;
-  built: boolean;
-  settled: boolean;
-}>;
+export function presetRoot(preset: WorkspacePreset | undefined, ids: readonly string[], fallback: string): FreeNode {
+  try {
+    return normalizeTree(preset?.layout, new Set(ids), declaredWeights) ?? singleGroup(fallback);
+  } catch {
+    // A malformed preset falls back to the primary group. The stage places the other panels.
+    return singleGroup(fallback);
+  }
+}
 
 function repairedLayout(layout: Layout): Layout | null {
   if (layout.mode === 'fit') {
@@ -36,12 +56,15 @@ function repairedLayout(layout: Layout): Layout | null {
     ? layout : { mode: 'stack', rows };
 }
 
+export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
+  return spec.presets.find((preset) => preset.id === id)
+    ?? spec.presets.find((preset) => preset.id === spec.initialPreset)
+    ?? spec.presets[0];
+}
+
 export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 'stack', presetId }: { mode?: Layout['mode']; presetId?: string } = {}): WorkspaceState {
   const { spec } = ctx;
-  if (presetId === undefined || presetId === defaultPresetId(spec, mode)) {
-    return buildDefault(null, ctx, mode, { fronts: null });
-  }
-  const preset = presetOf(spec, presetId);
+  const preset = presetOf(spec, presetId ?? (mode === 'stack' ? spec.stackPreset ?? spec.initialPreset : spec.initialPreset));
   const root = presetRoot(preset, spec.panelIds, spec.primaryId);
   const raw: WorkspaceState = {
     version: 2, preset: preset?.id ?? spec.initialPreset,
@@ -98,60 +121,13 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-/** Settle Stack row heights once; only an untouched freshly built opening gets declared preset weights. */
-export function settle(current: WorkspaceState, opening: ScopeOpening, ctx: Ctx & { viewport: Viewport }): WorkspaceState {
-  if (current.layout.mode !== 'stack') return current;
-  const asBuilt = opening.built && current === opening.state;
-  return allocateStackRows(current, ctx, asBuilt ? { entering: defaultRowWeights(current, ctx.spec) } : undefined);
-}
-
-function settleOpening(cold: ScopeOpening, ctx: Ctx & { viewport: Viewport }): ScopeOpening {
-  if (cold.state.layout.mode !== 'stack') return cold;
-  const state = settle(cold.state, cold, ctx);
-  return { ...cold, state, settled: true };
-}
-
-function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpening {
-  if (!saved) {
-    return {
-      state: buildCold(null, spec, spec.initialMode ?? 'stack', { fronts: null }),
-      hasStoredState: false,
-      built: true,
-      settled: false,
-    };
-  }
-  switch (followStatus(saved, spec)) {
-    case 'moved':
-      return {
-        state: buildCold(saved, spec, saved.layout.mode, { fronts: saved.layout }),
-        hasStoredState: true,
-        built: true,
-        settled: false,
-      };
-    case 'current':
-      return {
-        state: markFollowing(normalizeWorkspace(saved, { spec, viewport: null }, 'stored'), spec),
-        hasStoredState: true,
-        built: false,
-        settled: false,
-      };
-    case 'arranged':
-      return {
-        state: asArranged(normalizeWorkspace(saved, { spec, viewport: null }, 'stored')),
-        hasStoredState: true,
-        built: false,
-        settled: false,
-      };
-  }
-}
-
-/** Single opening path: resolves cold first, then settles if a viewport is available. */
-export function openWorkspace(input: unknown, ctx: Ctx): ScopeOpening {
-  const cold = resolve(parseStoredWorkspace(input, ctx), ctx.spec);
-  return ctx.viewport ? settleOpening(cold, { spec: ctx.spec, viewport: ctx.viewport }) : cold;
+export function restoreWorkspace(input: unknown, ctx: Ctx): { state: WorkspaceState; hasStoredState: boolean } {
+  const saved = parseStoredWorkspace(input, ctx);
+  if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
+  return { state: normalizeWorkspace(saved, ctx, 'stored'), hasStoredState: true };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {
   const ctx = context.spec === spec ? context : { ...context, spec };
-  return openWorkspace(input, ctx).state;
+  return restoreWorkspace(input, ctx).state;
 }

@@ -74,8 +74,7 @@ function stageFixture(state: Fixture, spec: WorkspaceSpec, _previousBelow: reado
   return observe(applyCommand(state.engine ?? migrate(state)!, { type: 'stage' }, ctx), spec);
 }
 function stackFixture(state: Fixture, mode: 'fit' | 'stack', rows?: number[]) {
-  const raw = state.engine!;
-  const engine = rows === undefined ? raw : (({ arranged: _arranged, ...rest }) => rest)(raw);
+  const engine = state.engine!;
   const root = dockRoot(engine.layout);
   const layout: WorkspaceState['layout'] = mode === 'stack'
     ? { mode, rows: (isColumn(root) ? root.children : [root]).map((node, index) => {
@@ -242,7 +241,7 @@ describe('normalizeWorkspaceState', () => {
   });
 
   it('falls back to the initial preset for an unknown one and keeps the layout', () => {
-    const state = readFixture(workspacePreferenceRecord({ ...spec, presets: [{ ...focus, id: 'gone' }] }, { preset: 'gone', mode: 'fit', commands: [{ type: 'preset', id: 'gone' }] }), spec);
+    const state = readFixture(workspacePreferenceRecord({ ...spec, presets: [{ ...focus, id: 'gone' }] }, { preset: 'gone', mode: 'fit' }), spec);
     expect(state.preset).toBe('balanced');
     expect(groupsOf(state.layout)).toEqual([['trend'], ['selector', 'detail', 'kpi']]);
   });
@@ -509,7 +508,7 @@ describe('height mode and rows (#686)', () => {
     const state = stackFixture(base, 'stack', [300, 300, 600]);
     expect(state.layout).toMatchObject({ sizes: [25, 25, 50] });
     expect(Object.keys(state.engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
-    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout', 'arranged']); // O-1 owner decision + #4443 written arranged marker
+    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
   });
 
   describe('row lineage after commands', () => {
@@ -588,23 +587,16 @@ describe('default start and stackPreset (ADR-0130)', () => {
     expect(back.mode).toBeUndefined();
   });
 
-  it('resized splits, reordered tabs, and unmarked old records count as arranged; marked following active tab does not (#4443)', () => {
+  it('sizes, the active tab and the tab order do not make an arrangement the user\'s', () => {
     const tweaked = readFixture(workspacePreferenceRecord(withStack, {
       mode: 'fit', layout: { ...balanced.layout, sizes: [9, 1, 5] } as PanelWorkspaceLayout,
     }), withStack);
-    expect(arrangeMode(tweaked, 'stack', withStack, env).preset).toBe('balanced');
+    expect(arrangeMode(tweaked, 'stack', withStack, env).preset).toBe('column');
     const spec2 = { ...withStack, presets: [{ id: 'balanced', layout: group(['trend', 'selector', 'detail', 'kpi']) }, column] };
     const reordered = readFixture(workspacePreferenceRecord(spec2, {
       mode: 'fit', layout: group(['kpi', 'detail', 'selector', 'trend'], 'detail'),
     }), spec2);
-    expect(arrangeMode(reordered, 'stack', spec2, env).preset).toBe('balanced');
-    const unmarkedActiveOnly = readFixture(workspacePreferenceRecord(spec2, {
-      mode: 'fit', layout: group(['trend', 'selector', 'detail', 'kpi'], 'detail'),
-    }), spec2);
-    expect(arrangeMode(unmarkedActiveOnly, 'stack', spec2, env).preset).toBe('balanced');
-    const markedBase = readFixture(workspacePreferenceRecord(spec2, { mode: 'fit' }), spec2);
-    const markedActiveOnly = editFixture(markedBase, { type: 'activate', panelId: 'detail' }, spec2, env);
-    expect(arrangeMode(markedActiveOnly, 'stack', spec2, env).preset).toBe('column');
+    expect(arrangeMode(reordered, 'stack', spec2, env).preset).toBe('column');
   });
 
   it('hidden panels: the layout is compared with the preset arranged over the panels now shown', () => {

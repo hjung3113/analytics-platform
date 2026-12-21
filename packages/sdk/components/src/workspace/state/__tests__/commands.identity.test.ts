@@ -102,7 +102,7 @@ const p = { type: 'group' as const, panels: ['p'], active: 'p' };
 const a = { type: 'group' as const, panels: ['a'], active: 'a' };
 const ctx: Ctx = { spec: { panelIds: ['p', 'a'], primaryId: 'p', initialPreset: 'base', presets: [] }, viewport: null };
 const fit: WorkspaceState = { version: 2, preset: 'base', layout: { mode: 'fit', root: p } };
-const stack: WorkspaceState = { ...fit, arranged: true, layout: { mode: 'stack', rows: [{ node: p }, { node: a, px: 415 }] } };
+const stack: WorkspaceState = { ...fit, layout: { mode: 'stack', rows: [{ node: p }, { node: a, px: 415 }] } };
 
 it('keeps distinct hidden intent fields until a declared delete clears each of them', () => {
   const fields = [
