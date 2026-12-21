@@ -459,7 +459,7 @@ test('C9: --profile 1 forwards options.profile=true to worker and writes profile
       value: {
         contextId: 'c1',
         entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
-        outcome: metrics,
+        outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 1, eventCount: 1 } },
       },
     }),
   });
@@ -484,7 +484,7 @@ test('C9 control: --profile 0 forwards options.profile=false and writes neither 
       value: {
         contextId: 'c1',
         entries: [{ site: 'a', contextId: 'c1', url: `${ORIGIN}/`, baseURL: ORIGIN, attempt: args.attemptId }],
-        outcome: metrics,
+        outcome: { ok: true, metrics, absentBefore: true, errors: [], screenshot: null, pageText: null, meta: { traceEndMs: 1, eventCount: 1 } },
       },
     }),
   });

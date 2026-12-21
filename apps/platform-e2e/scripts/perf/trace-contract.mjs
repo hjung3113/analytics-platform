@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_DEADLINES, openSegment } from './supervise.mjs';
+import { DEFAULT_DEADLINES, SIGNAL_EXIT_CODES, openSegment } from './supervise.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WORKER_PATH = join(here, 'trace-contract.worker.mjs');
@@ -117,6 +117,31 @@ export function checkAnalyzed(analyze, recording, scenario, cpu, profile = false
   return { result, profileChunks };
 }
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const validateContractReply = (op, value) => {
+  if (!isPlainObject(value)) return `${op} reply must be an object`;
+  if (op === 'open') {
+    if (typeof value.url !== 'string' || !value.url) return 'open.url must be a non-empty string';
+    if (typeof value.version !== 'string' || !value.version) return 'open.version must be a non-empty string';
+    return null;
+  }
+  if (op === 'scenario') {
+    if (!isPlainObject(value.recording)) return 'scenario.recording must be an object';
+    if (!Array.isArray(value.recording.events)) return 'scenario.recording.events must be an array';
+    if (!isPlainObject(value.recording.meta)) return 'scenario.recording.meta must be an object';
+    if (typeof value.recording.meta.dataLossOccurred !== 'boolean') {
+      return 'scenario.recording.meta.dataLossOccurred must be a boolean';
+    }
+    return null;
+  }
+  if (op === 'close') {
+    if (value.closed !== true) return 'close.closed must be true';
+    return null;
+  }
+  return `unexpected op: ${String(op)}`;
+};
+
 const formatWorkerFailure = (label, res) => {
   if (res.failed === 'deadline') {
     return `${label} deadline exceeded in phase=${res.phase ?? 'unknown'}`;
@@ -124,6 +149,9 @@ const formatWorkerFailure = (label, res) => {
   if (res.failed === 'exit') {
     const tail = res.stderrTail?.trim().slice(-200);
     return `${label} worker exit code=${res.exit?.code ?? 'null'} signal=${res.exit?.signal ?? 'null'}${tail ? ` stderr=${tail}` : ''}`;
+  }
+  if (res.failed === 'protocol') {
+    return `${label} protocol error: ${res.error?.message ?? 'unknown'}`;
   }
   return `${label}: ${res.error?.message ?? 'worker error'}`;
 };
@@ -148,6 +176,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     closeTimeoutMs = DEFAULT_DEADLINES.close,
     killWaitMs = DEFAULT_DEADLINES.killWait,
     requireBrowserGroup = true,
+    signalTarget = process,
     log = message => console.log(message),
     logError = message => console.error(message),
   } = deps;
@@ -184,92 +213,127 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     ...(nowFn ? { nowFn } : {}),
     ...(setTimer ? { setTimer } : {}),
     ...(clearTimer ? { clearTimer } : {}),
+    validateReply: validateContractReply,
     killWaitMs,
   };
 
-  const segment = openSegment(workerPath, segmentDeps);
   let primaryError = null;
   let cleanupError = null;
+  let interruptedSignal = null;
+  let interruptExitCode = null;
   let passed = 0;
   let total = cpus.length * SCENARIOS.length;
   let closeSent = false;
   let segmentBroken = false;
+  const segment = openSegment(workerPath, segmentDeps);
+
+  const onSignal = signal => {
+    if (interruptedSignal) return;
+    interruptedSignal = signal;
+    interruptExitCode = SIGNAL_EXIT_CODES[signal] ?? 1;
+    primaryError ??= new Error(`interrupted by ${signal}`);
+    void segment.end();
+  };
+
+  const handledSignals = Object.keys(SIGNAL_EXIT_CODES);
+  for (const sig of handledSignals) {
+    signalTarget.on?.(sig, onSignal);
+  }
 
   try {
-    const openRes = await segment.call('open', { profile: useProfile }, openTimeoutMs);
-    if (!('reply' in openRes)) {
-      segmentBroken = true;
-      throw new Error(formatWorkerFailure('open', openRes));
-    }
-    const snap = segment.snapshotGroups();
-    if (requireBrowserGroup && !snap.groups.length) {
-      throw new Error('no browser process group found after open');
-    }
-    log(`chromium ${openRes.reply?.version ?? 'unknown'} cpus=${cpus.join(',')} categories=${useProfile ? 'profile' : 'default'} browserGroups=${JSON.stringify(snap.groups)}`);
-
-    if (values['write-fixtures']) await mkdir(FIXTURES_DIR, { recursive: true });
-    for (const cpu of cpus) {
-      for (const scenario of SCENARIOS) {
-        const res = await segment.call('scenario', { scenario, cpu }, scenarioTimeoutMs);
-        if (!('reply' in res)) {
-          segmentBroken = true;
-          throw new Error(formatWorkerFailure(`scenario cpu=${cpu} ${scenario}`, res));
-        }
-        const recording = res.reply?.recording;
-        checkRawEventShapes(recording, scenario);
-        if (values['write-fixtures'] && cpu === 1) {
-          const outPath = join(FIXTURES_DIR, `${scenario}.json`);
-          const serialized = JSON.stringify(recording);
-          await writeFile(outPath, serialized);
-          log(`wrote fixture ${outPath} (${recording.events.length} events, ${(serialized.length / 1024).toFixed(1)} KB)`);
-        }
-        let summary = `events=${recording.events.length} traceEndMs=${recording.meta.traceEndMs}`;
-        if (analyze) {
-          const { result, profileChunks } = checkAnalyzed(analyze, recording, scenario, cpu, useProfile);
-          if (useProfile) summary += ` profileChunks=${profileChunks} cpu=${result.cpu}`;
-          summary += ` done=${result.done} busy=${result.busy} longest=${result.longestTask} shift=${result.shift} req=${result.requests} kb=${result.kb}`;
-        }
-        passed += 1;
-        log(`PASS cpu=${cpu} ${scenario.padEnd(10)} ${summary}`);
+    try {
+      const openRes = await segment.call('open', { profile: useProfile }, openTimeoutMs);
+      if (interruptedSignal) throw new Error(`interrupted by ${interruptedSignal}`);
+      if (!('reply' in openRes)) {
+        segmentBroken = true;
+        throw new Error(formatWorkerFailure('open', openRes));
       }
-    }
-    closeSent = true;
-    const closeRes = await segment.call('close', {}, closeTimeoutMs);
-    if (!('reply' in closeRes)) {
-      segmentBroken = true;
-      cleanupError = new Error(formatWorkerFailure('close', closeRes));
-    }
-  } catch (error) {
-    primaryError = error;
-    if (!closeSent && !segmentBroken && !segment.ended) {
+      const snap = segment.snapshotGroups();
+      if (requireBrowserGroup && (snap.error || !snap.groups.length)) {
+        throw new Error(snap.error
+          ? `browser process group snapshot failed: ${snap.error}`
+          : 'no browser process group found after open');
+      }
+      log(`chromium ${openRes.reply.version} cpus=${cpus.join(',')} categories=${useProfile ? 'profile' : 'default'} browserGroups=${JSON.stringify(snap.groups)}`);
+
+      if (values['write-fixtures']) await mkdir(FIXTURES_DIR, { recursive: true });
+      for (const cpu of cpus) {
+        for (const scenario of SCENARIOS) {
+          if (interruptedSignal) throw new Error(`interrupted by ${interruptedSignal}`);
+          const res = await segment.call('scenario', { scenario, cpu }, scenarioTimeoutMs);
+          if (interruptedSignal) throw new Error(`interrupted by ${interruptedSignal}`);
+          if (!('reply' in res)) {
+            segmentBroken = true;
+            throw new Error(formatWorkerFailure(`scenario cpu=${cpu} ${scenario}`, res));
+          }
+          const recording = res.reply.recording;
+          checkRawEventShapes(recording, scenario);
+          if (values['write-fixtures'] && cpu === 1) {
+            const outPath = join(FIXTURES_DIR, `${scenario}.json`);
+            const serialized = JSON.stringify(recording);
+            await writeFile(outPath, serialized);
+            log(`wrote fixture ${outPath} (${recording.events.length} events, ${(serialized.length / 1024).toFixed(1)} KB)`);
+          }
+          let summary = `events=${recording.events.length} traceEndMs=${recording.meta.traceEndMs}`;
+          if (analyze) {
+            const { result, profileChunks } = checkAnalyzed(analyze, recording, scenario, cpu, useProfile);
+            if (useProfile) summary += ` profileChunks=${profileChunks} cpu=${result.cpu}`;
+            summary += ` done=${result.done} busy=${result.busy} longest=${result.longestTask} shift=${result.shift} req=${result.requests} kb=${result.kb}`;
+          }
+          passed += 1;
+          log(`PASS cpu=${cpu} ${scenario.padEnd(10)} ${summary}`);
+        }
+      }
+      if (interruptedSignal) throw new Error(`interrupted by ${interruptedSignal}`);
+      closeSent = true;
       const closeRes = await segment.call('close', {}, closeTimeoutMs);
-      if (!('reply' in closeRes)) {
+      if (interruptedSignal) {
+        primaryError ??= new Error(`interrupted by ${interruptedSignal}`);
+      } else if (!('reply' in closeRes)) {
         segmentBroken = true;
         cleanupError = new Error(formatWorkerFailure('close', closeRes));
       }
+    } catch (error) {
+      primaryError ??= error;
+      if (!closeSent && !segmentBroken && !segment.ended && !interruptedSignal) {
+        const closeRes = await segment.call('close', {}, closeTimeoutMs);
+        if (interruptedSignal) {
+          primaryError ??= new Error(`interrupted by ${interruptedSignal}`);
+        } else if (!('reply' in closeRes)) {
+          segmentBroken = true;
+          cleanupError = new Error(formatWorkerFailure('close', closeRes));
+        }
+      }
+    } finally {
+      const k = await segment.end();
+      if (k.verified) {
+        log('kill verified');
+      } else {
+        const detail = k.error ? `; ${k.error}` : '';
+        const msg = `teardown unverified: surviving PIDs [${k.survivingPids.join(', ')}]${detail}`;
+        cleanupError = cleanupError ? new Error(`${cleanupError.message}; ${msg}`) : new Error(msg);
+        logError(msg);
+      }
     }
-  } finally {
-    const k = await segment.end();
-    if (k.verified) {
-      log('kill verified');
-    } else {
-      const msg = `teardown unverified: surviving PIDs [${k.survivingPids.join(', ')}]`;
-      cleanupError = cleanupError ? new Error(`${cleanupError.message}; ${msg}`) : new Error(msg);
-      logError(msg);
-    }
-  }
 
-  const finalError = primaryError ?? cleanupError;
-  if (finalError) {
-    logError(`FAIL: ${primaryError ? primaryError.message : cleanupError.message}`);
-    if (primaryError && cleanupError) {
-      logError(`CLEANUP FAIL: ${cleanupError.message}`);
+    const finalError = primaryError ?? cleanupError;
+    if (finalError) {
+      logError(`FAIL: ${primaryError ? primaryError.message : cleanupError.message}`);
+      if (primaryError && cleanupError) {
+        logError(`CLEANUP FAIL: ${cleanupError.message}`);
+      }
+      const exitCode = interruptExitCode ?? 1;
+      process.exitCode = exitCode;
+      return { exitCode, passed, total, error: finalError, cleanupError };
     }
-    process.exitCode = 1;
-    return { exitCode: 1, passed, total, error: finalError, cleanupError };
+    log(`OK (${passed}/${total} scenarios, kill verified)`);
+    return { exitCode: 0, passed, total, error: null, cleanupError: null };
+  } finally {
+    // C11: Keep signal handlers registered until K and final output finish.
+    for (const sig of handledSignals) {
+      signalTarget.off?.(sig, onSignal);
+    }
   }
-  log(`OK (${passed}/${total} scenarios, kill verified)`);
-  return { exitCode: 0, passed, total, error: null, cleanupError: null };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

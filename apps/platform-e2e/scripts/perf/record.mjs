@@ -1,10 +1,33 @@
 // Browser recording layer for the trace-based benchmark (#4443, design §7).
 // Runs inside an isolated worker process: plain `await` and `try/finally`, NO deadline-race wrappers.
 // The supervisor owns every hard deadline and kills the worker + browser process group on hang/exit.
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serveStatic } from './serve.mjs';
 import { installProbe, QUIET_MS } from './probe.mjs';
 import { PRE_INPUT_MS } from './analyze.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
+
+/**
+ * Returns Playwright `chromium.launch()` options that route launch through `launch-browser.sh`
+ * so the supervisor owns the detached browser process group from creation (design §7, C2).
+ */
+export function guardedLaunchOptions(browserType) {
+  const pgidDir = process.env.AP_BENCH_PGID_DIR;
+  const stopFlag = process.env.AP_BENCH_STOP_FLAG;
+  if (!pgidDir || !stopFlag) return {};
+  return {
+    executablePath: LAUNCH_WRAPPER_PATH,
+    env: {
+      ...process.env,
+      AP_BENCH_REAL_CHROME: browserType.executablePath(),
+      AP_BENCH_PGID_DIR: pgidDir,
+      AP_BENCH_STOP_FLAG: stopFlag,
+    },
+  };
+}
 
 export const VIEWPORT = { width: 1440, height: 900 };
 export const FIRST_VISIT_NETWORK = { latency: 40, bitsPerSecond: 10_000_000 };

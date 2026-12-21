@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { actions as actionList } from './actions.mjs';
 import { OriginLedger, formatOriginReason } from './origin.mjs';
 import { markdown, primaryMetricOf, summarize } from './report.mjs';
-import { DEFAULT_DEADLINES, attemptDeadline, openSegment } from './supervise.mjs';
+import { DEFAULT_DEADLINES, SIGNAL_EXIT_CODES, attemptDeadline, openSegment } from './supervise.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WORKER_PATH = join(here, 'measure.worker.mjs');
@@ -66,16 +66,84 @@ const formatFailureReason = res => {
   return String(res.error?.message ?? 'worker error').split('\n')[0].slice(0, 400);
 };
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const validateLedgerEntries = entries => {
+  if (!Array.isArray(entries)) return 'entries must be an array';
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!isPlainObject(entry)) return `entries[${i}] must be an object`;
+    if (typeof entry.site !== 'string' || !entry.site) return `entries[${i}].site must be a non-empty string`;
+    if (typeof entry.url !== 'string' || !entry.url) return `entries[${i}].url must be a non-empty string`;
+    const ctx = entry.contextId !== undefined ? entry.contextId : entry.context;
+    if (ctx !== null && typeof ctx !== 'string') return `entries[${i}].contextId must be string or null`;
+    if (entry.baseURL !== undefined && entry.baseURL !== null && typeof entry.baseURL !== 'string') {
+      return `entries[${i}].baseURL must be string or null`;
+    }
+    if (entry.attempt !== undefined && entry.attempt !== null && !Number.isInteger(entry.attempt)) {
+      return `entries[${i}].attempt must be integer or null`;
+    }
+  }
+  return null;
+};
+
+const actionKindOf = action => (action.nav ? 'nav' : (action.kind ?? (action.download ? 'download' : 'discrete')));
+
+const createMeasureReplyValidator = actionsById => (op, value, args) => {
+  if (!isPlainObject(value)) return `${op} reply must be an object`;
+  if (op === 'open') {
+    if (!Array.isArray(value.sites) || value.sites.length === 0) return 'open.sites must be a non-empty array';
+    for (let i = 0; i < value.sites.length; i++) {
+      const site = value.sites[i];
+      if (!isPlainObject(site)) return `open.sites[${i}] must be an object`;
+      if (typeof site.name !== 'string' || !site.name) return `open.sites[${i}].name must be a non-empty string`;
+      if (typeof site.url !== 'string' || !site.url) return `open.sites[${i}].url must be a non-empty string`;
+    }
+    return null;
+  }
+  if (op === 'attempt') {
+    if (value.contextId !== null && typeof value.contextId !== 'string') return 'attempt.contextId must be string or null';
+    const entriesErr = validateLedgerEntries(value.entries);
+    if (entriesErr) return `attempt.${entriesErr}`;
+    if (!isPlainObject(value.outcome)) return 'attempt.outcome must be an object';
+    if (typeof value.outcome.ok !== 'boolean') return 'attempt.outcome.ok must be a boolean';
+    if (value.outcome.ok === true) {
+      if (!isPlainObject(value.outcome.metrics)) return 'attempt.outcome.metrics must be an object';
+      const action = actionsById.get(args?.actionId);
+      const kind = action ? actionKindOf(action) : 'discrete';
+      const primary = primaryMetricOf({ kind, ...value.outcome.metrics });
+      if (!Number.isFinite(primary)) return `attempt.outcome primary metric for kind=${kind} must be finite`;
+    } else {
+      if (typeof value.outcome.reason !== 'string' || !value.outcome.reason) {
+        return 'attempt.outcome.reason must be a non-empty string';
+      }
+      if (value.outcome.errors !== undefined && !Array.isArray(value.outcome.errors)) {
+        return 'attempt.outcome.errors must be an array';
+      }
+    }
+    return null;
+  }
+  if (op === 'close') {
+    const entriesErr = validateLedgerEntries(value.entries);
+    if (entriesErr) return `close.${entriesErr}`;
+    if (value.error !== null && (!isPlainObject(value.error) || typeof value.error.message !== 'string')) {
+      return 'close.error must be null or { message: string }';
+    }
+    return null;
+  }
+  return `unexpected op: ${String(op)}`;
+};
+
 function buildRecordFromReply(site, action, { round, repeat, segmentNumber, origin, outcome }) {
   const record = {
     site: site.name,
     id: action.id,
     area: action.area,
     role: action.role ?? 'admin',
-    kind: action.nav ? 'nav' : (action.kind ?? (action.download ? 'download' : 'discrete')),
+    kind: actionKindOf(action),
     round,
     repeat,
-    absentBefore: outcome?.absentBefore ?? null,
+    absentBefore: outcome.absentBefore ?? null,
     origin,
     meta: {
       loadavg: loadavg().map(round1),
@@ -84,18 +152,17 @@ function buildRecordFromReply(site, action, { round, repeat, segmentNumber, orig
   };
 
   let actionReason = null;
-  if (outcome && outcome.ok === false) {
-    actionReason = String(outcome.reason ?? 'action failed').split('\n')[0].slice(0, 400);
+  if (outcome.ok === false) {
+    actionReason = String(outcome.reason).split('\n')[0].slice(0, 400);
     record.status = 'failed';
     record.reason = actionReason;
     record.pageErrors = outcome.errors ?? [];
     record.pageText = outcome.pageText ?? null;
     if (outcome.screenshot) record.screenshot = outcome.screenshot;
   } else {
-    const metrics = outcome?.metrics ?? outcome ?? {};
-    Object.assign(record, { status: 'ok', ...metrics });
-    if (outcome?.meta?.traceEndMs !== undefined) record.meta.traceEndMs = outcome.meta.traceEndMs;
-    if (outcome?.meta?.eventCount !== undefined) record.meta.eventCount = outcome.meta.eventCount;
+    Object.assign(record, { status: 'ok', ...outcome.metrics });
+    if (outcome.meta?.traceEndMs !== undefined) record.meta.traceEndMs = outcome.meta.traceEndMs;
+    if (outcome.meta?.eventCount !== undefined) record.meta.eventCount = outcome.meta.eventCount;
   }
 
   if (!origin.ok) {
@@ -288,6 +355,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let interruptExitCode = null;
   let finalized = null;
 
+  const actionsById = new Map(actions.map(action => [action.id, action]));
   const segmentDeps = {
     ...(spawnWorker ? { spawnWorker } : {}),
     ...(psFn ? { psFn } : {}),
@@ -297,11 +365,11 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     ...(nowFn ? { nowFn } : {}),
     ...(setTimer ? { setTimer } : {}),
     ...(clearTimer ? { clearTimer } : {}),
+    validateReply: createMeasureReplyValidator(actionsById),
     killWaitMs,
   };
 
   const appendEntries = (entries, fallbackSite) => {
-    if (!Array.isArray(entries)) return;
     for (const entry of entries) {
       ledger.record(
         entry.site ?? fallbackSite?.name,
@@ -315,23 +383,57 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const closeActiveSegment = async ({ reason = null, failedAttempt = null, expectCloseReply = false } = {}) => {
     const seg = activeSegment;
-    if (!seg) return { verified: true, survivingPids: [] };
-    activeSegment = null;
+    if (!seg) return { verified: true, survivingPids: [], error: null };
     let closeError = null;
-    if (expectCloseReply) {
-      const closeRes = await seg.call('close', {}, closeTimeoutMs);
-      if ('reply' in closeRes) {
-        onStage?.('close-reply');
-        appendEntries(closeRes.reply?.entries, openedSites[0]);
-        if (closeRes.reply?.error) {
-          closeError = new Error(closeRes.reply.error.message ?? 'worker close error');
+    let gapAdded = false;
+    let k = { verified: false, survivingPids: [], error: null };
+    try {
+      if (expectCloseReply && !interruptedSignal) {
+        const closeRes = await seg.call('close', {}, closeTimeoutMs);
+        if (interruptedSignal) {
+          const msg = `interrupted by ${interruptedSignal}`;
+          ledger.addGap({ segment: seg.number, attemptId: null, site: null, actionId: null, reason: msg });
+          gapAdded = true;
+          closeError = new Error(msg);
+        } else if ('reply' in closeRes) {
+          onStage?.('close-reply');
+          try {
+            appendEntries(closeRes.reply.entries, openedSites[0]);
+            if (closeRes.reply.error) {
+              closeError = new Error(closeRes.reply.error.message ?? 'worker close error');
+            }
+          } catch (procErr) {
+            const msg = `close reply processing error: ${procErr?.message ?? procErr}`;
+            ledger.addGap({ segment: seg.number, attemptId: null, site: null, actionId: null, reason: msg });
+            gapAdded = true;
+            closeError = new Error(msg);
+          }
+        } else {
+          const msg = `close failed: ${formatFailureReason(closeRes)}`;
+          ledger.addGap({ segment: seg.number, attemptId: null, site: null, actionId: null, reason: msg });
+          gapAdded = true;
+          closeError = new Error(msg);
         }
-      } else {
-        const msg = `close failed: ${formatFailureReason(closeRes)}`;
-        ledger.addGap({ segment: seg.number, attemptId: null, site: null, actionId: null, reason: msg });
-        closeError = new Error(msg);
+      } else if (reason) {
+        ledger.addGap({
+          segment: seg.number,
+          attemptId: failedAttempt?.attemptId ?? null,
+          site: failedAttempt?.site ?? null,
+          actionId: failedAttempt?.actionId ?? null,
+          reason,
+        });
+        gapAdded = true;
       }
-    } else if (reason) {
+    } finally {
+      // C10/C11/C12: Keep `activeSegment` reachable until K returns so signals during close still hit K,
+      // and always execute K even if reply processing throws.
+      try {
+        k = await seg.end();
+      } finally {
+        if (activeSegment === seg) activeSegment = null;
+      }
+    }
+    if (!gapAdded && reason && !expectCloseReply) {
       ledger.addGap({
         segment: seg.number,
         attemptId: failedAttempt?.attemptId ?? null,
@@ -340,14 +442,11 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         reason,
       });
     }
-    const k = await seg.end();
     if (k.verified) onStage?.('k-verified');
     if (!k.verified) {
-      const msg = `teardown unverified: surviving PIDs [${k.survivingPids.join(', ')}]`;
-      closeError ??= new Error(msg);
-      if (k.survivingPids.length && !String(closeError.message).includes('teardown unverified')) {
-        closeError = new Error(`${closeError.message}; ${msg}`);
-      }
+      const detail = k.error ? `; ${k.error}` : '';
+      const msg = `teardown unverified: surviving PIDs [${k.survivingPids.join(', ')}]${detail}`;
+      closeError = closeError ? new Error(`${closeError.message}; ${msg}`) : new Error(msg);
     }
     return { ...k, error: closeError };
   };
@@ -368,34 +467,36 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     }
     if (requireBrowserGroup) {
       const snap = seg.snapshotGroups();
-      if (!snap.groups.length) {
-        const k = await closeActiveSegment({ reason: 'no browser process group found after open' });
+      if (snap.error || !snap.groups.length) {
+        const reason = snap.error
+          ? `browser process group snapshot failed: ${snap.error}`
+          : 'no browser process group found after open';
+        const k = await closeActiveSegment({ reason });
         if (!k.verified && k.error) {
-          throw new Error(`no browser process group found after open; ${k.error.message}`);
+          throw new Error(`${reason}; ${k.error.message}`);
         }
-        throw new Error('no browser process group found after open');
+        throw new Error(reason);
       }
     }
-    if (Array.isArray(openRes.reply?.sites) && openRes.reply.sites.length) {
-      openedSites = openRes.reply.sites;
-    }
+    openedSites = openRes.reply.sites;
     return seg;
   };
 
   const onSignal = signal => {
     if (interruptedSignal) return;
     interruptedSignal = signal;
-    interruptExitCode = signal === 'SIGINT' ? 130 : 143;
+    interruptExitCode = SIGNAL_EXIT_CODES[signal] ?? 1;
     invocationError ??= new Error(`interrupted by ${signal}`);
     if (activeSegment) {
-      const seg = activeSegment;
-      // Trigger K immediately so any in-flight call resolves and the loop exits into finally.
-      void seg.end();
+      // Trigger K immediately so any in-flight call (including close) resolves into finalization (C11).
+      void activeSegment.end();
     }
   };
 
-  signalTarget.on?.('SIGINT', onSignal);
-  signalTarget.on?.('SIGTERM', onSignal);
+  const handledSignals = Object.keys(SIGNAL_EXIT_CODES);
+  for (const sig of handledSignals) {
+    signalTarget.on?.(sig, onSignal);
+  }
 
   try {
     await mkdirFn(options.out, { recursive: true });
@@ -450,6 +551,18 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
               return { rec, killed: true, fatal: false, reason, failedAttempt: { attemptId: currentAttemptId, site: site.name, actionId: action.id } };
             };
 
+            const handleKilledAttempt = async result => {
+              // C10: Record the ledger gap and complete K BEFORE any intermediate report I/O.
+              const k = await closeActiveSegment({ reason: result.reason, failedAttempt: result.failedAttempt });
+              deadSegments += 1;
+              if (!k.verified) throw k.error;
+              if (deadSegments >= maxDeadSegments) {
+                throw new Error(`aborted after ${deadSegments} dead segments: ${result.reason}`);
+              }
+              onStage?.('write-intermediate');
+              await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
+            };
+
             const first = await runOnce(false);
             if (!first.killed && shouldRetry(first.rec)) {
               first.rec.superseded = true;
@@ -459,14 +572,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
               logError(`[${iteration}.${round}] ${site.name} ${action.id} (retried): ${second.rec.status === 'ok' ? `done ${second.rec.done} busy ${second.rec.busy} shift ${second.rec.shift}` : `FAILED ${second.rec.reason}`}`);
               if (second.killed) {
                 if (second.fatal) break outer;
-                onStage?.('write-intermediate');
-                await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
-                const k = await closeActiveSegment({ reason: second.reason, failedAttempt: second.failedAttempt });
-                deadSegments += 1;
-                if (!k.verified) throw k.error;
-                if (deadSegments >= maxDeadSegments) {
-                  throw new Error(`aborted after ${deadSegments} dead segments: ${second.reason}`);
-                }
+                await handleKilledAttempt(second);
               } else {
                 onStage?.('write-intermediate');
                 await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
@@ -476,14 +582,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
               logError(`[${iteration}.${round}] ${site.name} ${action.id}: ${first.rec.status === 'ok' ? `done ${first.rec.done} busy ${first.rec.busy} shift ${first.rec.shift}` : `FAILED ${first.rec.reason}`}`);
               if (first.killed) {
                 if (first.fatal) break outer;
-                onStage?.('write-intermediate');
-                await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
-                const k = await closeActiveSegment({ reason: first.reason, failedAttempt: first.failedAttempt });
-                deadSegments += 1;
-                if (!k.verified) throw k.error;
-                if (deadSegments >= maxDeadSegments) {
-                  throw new Error(`aborted after ${deadSegments} dead segments: ${first.reason}`);
-                }
+                await handleKilledAttempt(first);
               } else {
                 onStage?.('write-intermediate');
                 await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
@@ -499,63 +598,68 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   } catch (error) {
     invocationError = error;
   } finally {
-    signalTarget.off?.('SIGINT', onSignal);
-    signalTarget.off?.('SIGTERM', onSignal);
-    // L4: Close active segment cleanly (or K if interrupted) and verify K BEFORE verdict/writes.
-    if (activeSegment) {
-      const k = await closeActiveSegment({
-        expectCloseReply: !interruptedSignal,
-        reason: interruptedSignal ? `interrupted by ${interruptedSignal}` : null,
-      });
-      if (k.error && !invocationError) {
-        invocationError = k.error;
-      }
-    }
+    // C11: Keep signal handlers registered until close, K, and final outputs complete.
     try {
-      finalized = await finish({
-        ledger,
-        records,
-        options,
-        sites: openedSites,
-        rounds,
-        repeat,
-        profileN,
-        error: invocationError,
-        writeFileFn,
-        mkdirFn,
-        onStage,
-      });
-    } catch (finishErr) {
-      if (invocationError && finishErr !== invocationError) {
-        attachReportError(invocationError, finishErr);
-      } else if (!invocationError) {
-        invocationError = finishErr;
+      // L4: Close active segment cleanly (or K if interrupted) and verify K BEFORE verdict/writes.
+      if (activeSegment) {
+        const k = await closeActiveSegment({
+          expectCloseReply: !interruptedSignal,
+          reason: interruptedSignal ? `interrupted by ${interruptedSignal}` : null,
+        });
+        if (k.error && !invocationError) {
+          invocationError = k.error;
+        }
       }
-      process.exitCode = interruptExitCode ?? 1;
-      const reportErr = invocationError?.reportError ?? (finishErr !== invocationError ? finishErr : null);
-      if (reportErr) {
-        logError(`final report write FAILED: ${reportErr?.message ?? reportErr}`);
+      try {
+        finalized = await finish({
+          ledger,
+          records,
+          options,
+          sites: openedSites,
+          rounds,
+          repeat,
+          profileN,
+          error: invocationError,
+          writeFileFn,
+          mkdirFn,
+          onStage,
+        });
+      } catch (finishErr) {
+        if (invocationError && finishErr !== invocationError) {
+          attachReportError(invocationError, finishErr);
+        } else if (!invocationError) {
+          invocationError = finishErr;
+        }
+        process.exitCode = interruptExitCode ?? 1;
+        const reportErr = invocationError?.reportError ?? (finishErr !== invocationError ? finishErr : null);
+        if (reportErr) {
+          logError(`final report write FAILED: ${reportErr?.message ?? reportErr}`);
+        }
       }
-    }
-    if (finalized) {
-      const active = records.filter(record => !record.superseded);
-      log(finalized.report.split('\n').slice(0, 6).join('\n'));
-      log(`\n${active.filter(record => record.status === 'ok').length}/${active.length} runs ok (origin ok=${finalized.origin.ok}) → ${options.out}/results.md`);
-      if (!finalized.origin.ok) {
-        logError(`origin verdict FAILED (#2897): foreign=${finalized.origin.foreign.join(' ')} residual=${finalized.origin.residual.join(' ')} gaps=${finalized.origin.gaps.length}`);
+      if (finalized) {
+        const active = records.filter(record => !record.superseded);
+        log(finalized.report.split('\n').slice(0, 6).join('\n'));
+        log(`\n${active.filter(record => record.status === 'ok').length}/${active.length} runs ok (origin ok=${finalized.origin.ok}) → ${options.out}/results.md`);
+        if (!finalized.origin.ok) {
+          logError(`origin verdict FAILED (#2897): foreign=${finalized.origin.foreign.join(' ')} residual=${finalized.origin.residual.join(' ')} gaps=${finalized.origin.gaps.length}`);
+        }
+        if (finalized.error) {
+          logError(`invocation FAILED: ${finalized.error}`);
+        }
+        if (interruptExitCode !== null) {
+          process.exitCode = interruptExitCode;
+          finalized.exitCode = interruptExitCode;
+        } else if (finalized.exitCode !== 0) {
+          process.exitCode = 1;
+        }
+      } else if (invocationError) {
+        logError(`invocation FAILED: ${invocationError?.message ?? invocationError}`);
+        process.exitCode = interruptExitCode ?? 1;
       }
-      if (finalized.error) {
-        logError(`invocation FAILED: ${finalized.error}`);
+    } finally {
+      for (const sig of handledSignals) {
+        signalTarget.off?.(sig, onSignal);
       }
-      if (interruptExitCode !== null) {
-        process.exitCode = interruptExitCode;
-        finalized.exitCode = interruptExitCode;
-      } else if (finalized.exitCode !== 0) {
-        process.exitCode = 1;
-      }
-    } else if (invocationError) {
-      logError(`invocation FAILED: ${invocationError?.message ?? invocationError}`);
-      process.exitCode = interruptExitCode ?? 1;
     }
   }
   if (invocationError) throw invocationError;

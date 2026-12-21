@@ -30,10 +30,10 @@ const readPids = pidFile => {
     .filter(n => Number.isInteger(n) && n > 0);
 };
 
-const spawnStub = (workerPath, env) => () => fork(workerPath, [], {
+const spawnStub = (workerPath, env) => (_path, segEnv = {}) => fork(workerPath, [], {
   detached: true,
   stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-  env: { ...process.env, ...env },
+  env: { ...process.env, ...segEnv, ...env },
 });
 
 const stubActions = [

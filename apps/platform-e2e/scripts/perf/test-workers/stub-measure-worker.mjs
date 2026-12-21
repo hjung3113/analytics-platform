@@ -18,7 +18,11 @@ const mode = process.env.FAULT_MODE ?? 'ok';
 const phase = process.env.FAULT_PHASE ?? '';
 const stateFile = process.env.STATE_FILE ?? '';
 const standinPidFile = process.env.STANDIN_PID_FILE ?? '';
+const workerPidFile = process.env.WORKER_PID_FILE ?? '';
+const markerFile = process.env.MARKER_FILE ?? '';
 const origin = process.env.ORIGIN ?? 'http://app.test';
+if (workerPidFile) writeFileSync(workerPidFile, `${process.pid}\n`);
+const mark = label => { if (markerFile) writeFileSync(markerFile, `${label}\n`, { flag: 'a' }); };
 
 const readCount = () => {
   if (!stateFile || !existsSync(stateFile)) return 0;
@@ -216,7 +220,10 @@ const makeFakeBrowser = () => {
     },
     async close() {
       const f = faultFor('browser-close');
-      if (f) await f;
+      if (f) {
+        mark('browser-close-entered');
+        await f;
+      }
     },
   };
 };
@@ -265,6 +272,10 @@ const handlers = createHandlers({
     bumpCount();
     await spawnStandin();
     if (mode === 'open-launch-reject') throw new Error('chromium binary missing');
+    if (mode === 'open-hang-ready') {
+      mark('open-entered');
+      await never();
+    }
     const f = faultFor('open');
     if (f) await f;
     return makeFakeBrowser();

@@ -1,6 +1,6 @@
 // Real stub worker for trace-contract lifecycle tests (#4443, design §7, F14).
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContractHandlers } from '../trace-contract.worker.mjs';
@@ -18,6 +18,10 @@ const fixtures = {
 
 const mode = process.env.FAULT_MODE ?? 'ok';
 const standinPidFile = process.env.STANDIN_PID_FILE ?? '';
+const workerPidFile = process.env.WORKER_PID_FILE ?? '';
+const markerFile = process.env.MARKER_FILE ?? '';
+if (workerPidFile) writeFileSync(workerPidFile, `${process.pid}\n`);
+const mark = label => { if (markerFile) writeFileSync(markerFile, `${label}\n`, { flag: 'a' }); };
 const never = () => new Promise(() => {});
 
 const spawnStandin = async () => {
@@ -46,6 +50,10 @@ const handlers = createContractHandlers({
   }),
   launch: async () => {
     await spawnStandin();
+    if (mode === 'open-hang-ready') {
+      mark('open-entered');
+      await never();
+    }
     return {
       version: () => 'fake-chromium',
       async newContext() {
@@ -68,7 +76,10 @@ const handlers = createContractHandlers({
         };
       },
       async close() {
-        if (mode === 'hang-browser-close') await never();
+        if (mode === 'hang-browser-close') {
+          mark('browser-close-entered');
+          await never();
+        }
       },
     };
   },
