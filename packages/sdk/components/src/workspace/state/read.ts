@@ -1,7 +1,7 @@
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
-import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, markFollowing, presetOf, presetRoot } from './follow';
+import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, isLegacy, markFollowing, presetOf, presetRoot } from './follow';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
@@ -122,7 +122,7 @@ function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpenin
       settled: false,
     };
   }
-  const legacy = typeof saved.arranged !== 'boolean';
+  const legacy = isLegacy(saved);
   switch (followStatus(saved, spec)) {
     case 'moved':
       return {

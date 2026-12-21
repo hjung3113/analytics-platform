@@ -33,6 +33,11 @@ export function markFollowing(state: WorkspaceState, spec: WorkspaceSpec): Works
   };
 }
 
+/** True when `state` lacks a boolean `arranged` marker (written before #4443 or hand-built). */
+export function isLegacy(state: WorkspaceState): boolean {
+  return typeof state.arranged !== 'boolean';
+}
+
 /**
  * Single classifier for whether a workspace state is arranged, following the current default,
  * or following a moved default. Never consults geometry on a marked record.
