@@ -37,7 +37,7 @@
 
 - 기능은 이 저장소의 일반 코드다(서브모듈 아님, [ADR-0066](../adr/0066-feedbackops-merges-into-platform.md), #592). 기능 `develop` `c73c55c5`의 이력을 그대로 합쳤다(디렉터리 내용은 그 커밋과 같다).
 - 원본 저장소 `https://github.com/hjung3113/FeedbackOps`는 `c73c55c5`에서 동결되고 은퇴한다(#597). 이후 기능 변경은 이 저장소의 PR(`feat/<n>-<slug>`, `main`)로만 한다.
-- 도구는 통일했다(1b단계, #642): 기능은 루트 pnpm workspace의 일부이고 Node 26.7·pnpm 11·루트 `pnpm-lock.yaml`·루트 turbo를 쓰며 `@ap/ui`는 `workspace:*`로 받는다. 런타임은 기능 패키지 집합과 `@ap/ui`를 허용하고, 코어 서버만 새 포트 검증용 `@ap/contract-schemas`를 직접 import할 수 있다(ADR-0097). 백엔드 테스트(실서버 적합성 #674)만 `@ap/server-conformance`·`@ap/http-adapter`·`@ap/contracts`를 `devDependencies`로 받는다([ADR-0073](../adr/0073-feedbackops-backend-tests-may-import-conformance-and-http-adapter.md), `ops/platform-api/scripts/check-boundaries.mjs` 규칙 11이 import와 `package.json`을 함께 검사).
+- 도구는 통일했다(1b단계, #642): 기능은 루트 pnpm workspace의 일부이고 Node 26.7·pnpm 11·루트 `pnpm-lock.yaml`·루트 turbo를 쓰며 `@ap/ui`는 `workspace:*`로 받는다. 런타임은 기능 패키지 집합과 `@ap/ui`를 허용하고, 코어 서버만 새 포트 검증용 `@ap/contract-schemas`를 직접 import할 수 있다(ADR-0097). 백엔드 테스트(실서버 적합성 #674)만 `@ap/server-conformance`·`@ap/http-adapter`·`@ap/contracts`를 `devDependencies`로 받는다([ADR-0073](../adr/0073-feedbackops-backend-tests-may-import-conformance-and-http-adapter.md), `tooling/architecture/check-boundaries.mjs` 규칙 11이 import와 `package.json`을 함께 검사).
 
 ## 설치와 검증
 
@@ -47,7 +47,7 @@
 
 `ci.yml`이 정적·단위·통합 게이트를 함께 소유한다. 정적 Job은 루트 lint/typecheck/build와 추가 경계 fixture·통합 실행기 guard·migration drift·FE typecheck를, test Job은 루트 단위 suite를, 통합 Job은 Postgres16+pgvector의 격리 DB에서 backend 적합성까지 검사한다. 필수 `Platform workspace (pnpm monorepo)`는 세 결과가 성공해야 통과한다(의도한 docs-only 또는 비서버 PR 통합 생략 제외). classifier 오류는 전체 검사로 간다. E2E 선택·필수 상태명·main push만 cache 저장하는 정책은 유지한다.
 
-`platform-api`·`feature-shared`·`feature-screens`는 패키지 `lint`(ESLint 전체 소스, #1102 a·b)를 루트 lint가 turbo로 돌린다. 루트 lint의 ops leaf는 경계 검사와 변경 파일 Biome allowlist(docs·ops 범위만)를 사용한다. `FEATURE_LINT_BASE`(기본 `origin/main`)와 전체 이력이 필요하며 기준 계산 실패는 실패로 끝난다. PR은 base SHA, push는 before SHA, 수동 실행은 `HEAD^`를 기준으로 제공한다. 비교 기준이 turbo 입력 해시에 없으므로 ops lint는 캐시하지 않는다. 전체 Biome `lint:all`·`format`도 같은 잔여 범위(docs·ops)만 본다. Oxlint 디자인 패스는 없다. 대응 규칙표: [platform-packages §6](platform-packages.md#6-경계-강제와-도구). `gate.sh static --base <ref>`, `unit`, `integration`은 명시적 운영 진입점이며 CI는 루트가 이미 증명하는 suite를 중복 실행하지 않고 `static-extra`만 추가한다.
+`platform-api`·`feature-shared`·`feature-screens`는 패키지 `lint`(ESLint 전체 소스, #1102 a·b)를 루트 lint가 turbo로 돌린다. 루트 lint의 ops leaf는 경계 검사와 변경 파일 Biome allowlist(docs·ops·`tooling/architecture` 범위만)를 사용한다. `FEATURE_LINT_BASE`(기본 `origin/main`)와 전체 이력이 필요하며 기준 계산 실패는 실패로 끝난다. PR은 base SHA, push는 before SHA, 수동 실행은 `HEAD^`를 기준으로 제공한다. 비교 기준이 turbo 입력 해시에 없으므로 ops lint는 캐시하지 않는다. 전체 Biome `lint:all`·`format`도 같은 잔여 범위(docs·ops·`tooling/architecture`)만 본다. Oxlint 디자인 패스는 없다. 대응 규칙표: [platform-packages §6](platform-packages.md#6-경계-강제와-도구). `gate.sh static --base <ref>`, `unit`, `integration`은 명시적 운영 진입점이며 CI는 루트가 이미 증명하는 suite를 중복 실행하지 않고 경계 fixture(`tooling/architecture/check-boundaries.test.mjs`) 단계와 `static-extra`만 추가한다.
 
 mock build의 lazy 검사와 SDK 산출물 검사를 먼저 끝낸 뒤 DB-free `build:real-prod` 성공 경로를 실행한다. 강제 mock graph/build 실패 guard도 유지한다. 같은 dist를 쓰므로 이 순서를 바꾸지 않는다.
 

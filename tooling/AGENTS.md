@@ -1,6 +1,6 @@
 # tooling/ — shared development tool configuration
 
-Configuration packages shared by workspace packages. Hold no runtime code.
+Configuration packages shared by workspace packages. No runtime code. Architecture gates: [architecture/](architecture/AGENTS.md).
 
 ## Invariants
 
@@ -41,11 +41,11 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## scripts/test-proof.mjs (`pnpm --config.verify-deps-before-run=false test:proof <spec.json>`)
 
-Copy `변이 증명:` into the PR. Use ` > ` in names. Options: `--json`, `--keep`. Requires installed deps, same lockfile and DB-free tests.
+Copy `변이 증명:` into the PR. Use ` > ` in names. Flags: `--json`, `--keep`. Needs installed deps, same lockfile, DB-free tests.
 
-Discovery loads config in source package before snapshots. Oracle overlays `before` and is hashed: tests, active/inherited configs, setup, and test-dir helpers/data/snapshots unless product code imports them. Other config imports stay product. Faults exclude oracle, tests, manifests.
+Discovery loads config in the source package first. Hashed oracle overlays `before`: tests, active/inherited configs, setup, test-dir helpers/data/snapshots unless product imports them. Other config imports stay product. Faults skip oracle, tests, manifests.
 
-Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matches default. Failed pre-steps stop green, annotate red/faults; clean ones reset build output. Cwd/TMPDIR: snapshot; Git env stripped; absolute/parent writes escape.
+Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matches default. Failed pre-steps stop green, annotate red/faults; clean ones reset build. Cwd/TMPDIR: snapshot; Git env stripped; absolute/parent writes escape.
 
 ```json
 {

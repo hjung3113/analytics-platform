@@ -111,6 +111,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       # 'false' only for a Markdown-only PR; empty (changes failed) or 'true' runs every step.
       FEATURE_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
@@ -200,10 +203,28 @@ jobs:
           node --test tooling/scripts/test-proof.test.mjs
           # #4451: paired fault replay, the proof a test-removal PR runs.
           node --test tooling/scripts/test-faults.test.mjs
+          node --test tooling/scripts/test-count.test.mjs
           # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
           node --test tooling/scripts/show-and-pick.test.mjs
           # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
+      - name: Check test count ratchet
+        if: ${{ env.DOCS_ONLY != 'true' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"
+          else
+            node tooling/scripts/test-count.mjs --event "$EVENT_NAME"
+          fi
+      # #4464: fixtures of the server boundary and schema ownership checks, moved to tooling/architecture (needs the install for TypeScript).
+      - name: Server boundary fixtures
+        if: ${{ env.DOCS_ONLY != 'true' }}
+        run: node tooling/architecture/check-boundaries.test.mjs
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates
