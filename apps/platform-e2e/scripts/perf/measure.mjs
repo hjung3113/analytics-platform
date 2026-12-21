@@ -13,6 +13,7 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { serveStatic } from './serve.mjs';
+import { foreignRequests } from '../../tests/origin-guard.ts';
 import { installProbe, QUIET_MS } from './probe.mjs';
 import { actions as actionList } from './actions.mjs';
 
@@ -108,6 +109,9 @@ class Site {
     const key = `${role}:${fresh}`;
     if (!fresh && this.contexts.has(key)) return this.contexts.get(key);
     const context = await this.browser.newContext({ viewport: VIEWPORT, locale: 'ko-KR' });
+    // Every request the context makes, from before its first page: an action fails when one of its own leaves the site's origin.
+    const requests = [];
+    context.on('request', request => { requests.push(request.url()); });
     await context.addInitScript(installProbe);
     await context.addInitScript(role => localStorage.setItem('platform:role', JSON.stringify(role)), role);
     // Every action starts from the same app state: Korean, and nothing an earlier action persisted (language, sidebar,
@@ -122,7 +126,7 @@ class Site {
     const cdp = await context.newCDPSession(page);
     const session = new Session(page, cdp, this.options);
     await session.init({ firstVisit: fresh });
-    const entry = { context, page, session, fresh };
+    const entry = { context, page, session, fresh, requests };
     if (!fresh) this.contexts.set(key, entry);
     return entry;
   }
@@ -137,7 +141,7 @@ async function networkOff(session) {
 }
 
 /** Waits until `predicate(snapshot)` holds: the page-side probe decides, this only reads. */
-async function until(page, predicate, { timeout = 60_000, label } = {}) {
+export async function until(page, predicate, { timeout = 60_000, label } = {}) {
   const start = Date.now();
   let last;
   do {
@@ -154,6 +158,12 @@ const gapStats = (frames, baseline) => {
   const sorted = gaps.slice().sort((a, b) => a - b);
   return { n: frames.length, median: median(gaps), p95: quantile(sorted, .95), longest: Math.max(0, (sorted.at(-1) ?? baseline) - baseline) };
 };
+
+/** A synchronous predicate: `until` reads its Boolean, so a Promise here would end the poll on the first snapshot. */
+export const windowReached = windowMs => state => state.t0 !== null && state.frames.at(-1) - state.t0 >= windowMs;
+
+/** The snapshot that ended a fixed window, with `done` at the first frame on or after the window's end: the window's end frame. */
+export const endOfWindow = (snapshot, windowMs) => ({ ...snapshot, done: snapshot.frames.find(frame => frame - snapshot.t0 >= windowMs) ?? snapshot.frames.at(-1) });
 
 /** Self-time of the sampled JS in `[from, to]` (page clock, ms), split by what the running code is. */
 function splitScript(profile, session, from, to, reactRegion) {
@@ -274,7 +284,8 @@ function mockWait(timers, from, to, busy) {
  * closes when the page-side probe reports `done`, and the record is cut when the screen has been quiet for `QUIET_MS`.
  */
 async function runAction(site, action, { round, repeat, trace }) {
-  const { context, page, session } = await site.context({ role: action.role ?? 'admin', fresh: action.fresh === true });
+  const { context, page, session, requests } = await site.context({ role: action.role ?? 'admin', fresh: action.fresh === true });
+  const requestsFrom = requests.length;
   const record = { site: site.name, id: action.id, area: action.area, role: action.role ?? 'admin', kind: action.kind ?? 'discrete', round, repeat, loadavg: loadavg().map(round1) };
   const failures = `${site.options.out}/failures`;
   let armed = false;
@@ -327,15 +338,18 @@ async function runAction(site, action, { round, repeat, trace }) {
     }
     // A `window` action has no painted observable of its own (a theme flip repaints canvases without touching the DOM):
     // its window is the `windowMs` after the input, and what it reports is the work inside that time.
-    const snapshot = action.kind === 'window'
-      ? await until(page, async state => state.t0 !== null && state.frames.at(-1) - state.t0 >= action.windowMs ? { ...state, done: state.frames.find(frame => frame - state.t0 >= action.windowMs) } : false, { label: `${action.id} window`, timeout: action.windowMs + 10_000 })
+    let snapshot = action.kind === 'window'
+      ? await until(page, windowReached(action.windowMs), { label: `${action.id} window`, timeout: action.windowMs + 10_000 })
       : await until(page, state => state.done !== null, { label: `${action.id} done`, timeout: site.options.timeout });
+    if (action.kind === 'window') snapshot = endOfWindow(snapshot, action.windowMs);
     // The observable is up; the final state is the last painted change before a quiet spell.
     let quiet = snapshot;
-    if (action.kind === 'window') quiet = { ...snapshot, lastChange: snapshot.t0 + action.windowMs };
     if (action.kind !== 'continuous' && action.kind !== 'window') {
       quiet = await until(page, state => state.lastChange !== null && state.frames.at(-1) - state.lastChange >= QUIET_MS, { timeout: 30_000, label: `${action.id} quiet` }).catch(() => snapshot);
     }
+    // Same-origin rule as the E2E specs (#2897): the assembled app makes no request beyond its own server.
+    const foreign = foreignRequests(requests.slice(requestsFrom), site.url);
+    if (foreign.length) throw new Error(`requests to another origin (#2897): ${foreign.slice(0, 3).join(' ')}`);
     const profile = await session.stopProfile();
     // The page is idle here: the clock offset between CDP and the page is read when nothing delays either side.
     await session.calibrate();
