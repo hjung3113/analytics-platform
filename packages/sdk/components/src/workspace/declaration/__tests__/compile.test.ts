@@ -371,6 +371,22 @@ describe('workspace', () => {
         // @ts-expect-error union members with template-literal index signatures in roles are rejected
         workspace({ key: 'bad', label: text('x'), roles, primary: 'main', layout: tabs('main') });
       void unionRoles;
+      type DiffKeyUnion =
+        | { main: WorkspaceRole; detail: WorkspaceRole }
+        | { main: WorkspaceRole; chart: WorkspaceRole };
+      const diffKeyUnionRoles = (roles: DiffKeyUnion) =>
+        // @ts-expect-error union members with different role keys are rejected
+        workspace({ key: 'bad', label: text('x'), roles, primary: 'main', layout: tabs('main') });
+      void diffKeyUnionRoles;
+      type SameKeyUnion =
+        | { main: WorkspaceRole; detail: WorkspaceRole & { minWidth: 300 } }
+        | { main: WorkspaceRole; detail: WorkspaceRole & { minWidth: 400 } };
+      const sameKeyUnionRoles = (roles: SameKeyUnion) =>
+        workspace({ key: 'ok', label: text('x'), roles, primary: 'main', layout: split([50, tabs('main')], [50, tabs('detail')]) });
+      void sameKeyUnionRoles;
+      // @ts-expect-error numeric literal role keys are rejected
+      workspace({ key: 'bad', label: text('x'), roles: { main: role('Main'), 1: role('One') }, primary: 'main', layout: tabs('main') });
+      workspace({ key: 'ok', label: text('x'), roles: { main: role('Main'), '1': role('One') }, primary: 'main', layout: split([50, tabs('main')], [50, tabs('1')]) });
       workspace({ key: 'ok', label: text('x'), roles: { main: role('Main'), 'chart-a': role('Chart A') }, primary: 'main', layout: tabs('main', 'chart-a') });
       const optionalRoles: { a: WorkspaceRole; b?: WorkspaceRole } = { a: role('A') };
       // @ts-expect-error every key of roles must be required

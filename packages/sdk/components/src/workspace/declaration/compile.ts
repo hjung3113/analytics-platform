@@ -15,6 +15,11 @@ type FiniteKeysOnly<K extends PropertyKey> =
     ? never
     : unknown;
 
+type FixedRoleKeys<R, AllRoleKeys extends PropertyKey = R extends unknown ? keyof R : never> =
+  [Exclude<AllRoleKeys, keyof R & string>] extends [never]
+    ? FiniteKeysOnly<AllRoleKeys>
+    : never;
+
 function compileTree(
   tree: WorkspaceTree,
   roleIds: readonly string[],
@@ -60,7 +65,7 @@ function compileTree(
 export function workspace<const R extends Record<string, WorkspaceRole>>(value: {
   readonly key: string;
   readonly label: Text;
-  readonly roles: R & FiniteKeysOnly<R extends unknown ? keyof R : never> & Required<R>;
+  readonly roles: R & FixedRoleKeys<R> & Required<R>;
   readonly primary: NoInfer<keyof R & string>;
   readonly layout: WorkspaceLayoutDeclaration<NoInfer<keyof R & string>>;
   readonly mode?: WorkspaceMode;
