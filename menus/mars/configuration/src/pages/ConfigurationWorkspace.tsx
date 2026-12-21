@@ -151,7 +151,7 @@ function useLending(mappingItem: string | null, state: TargetState) {
     ? mappingReason ?? (mappingItem === null || (mapping && !values) ? m('hwTimeComparisonNeedsMotion') : null)
     : null;
   const waiting = enabled && mapping === null;
-  const denied = !waiting && !gate.switching && (
+  const denied = mappingItem !== null && !waiting && !gate.switching && (
     mappingFailed
     || (mapping !== null && !values)
     || verdict.reason?.kind === 'permission'
