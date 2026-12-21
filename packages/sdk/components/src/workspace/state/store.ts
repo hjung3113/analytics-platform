@@ -48,6 +48,41 @@ export type PaneEnv = Readonly<{
 
 export type MintPolicy = 'always' | 'ifTouched';
 
+/** Opaque per-pane identity token retained across handle replacement (Suspense/Activity reconnect, StrictMode replay). */
+export type PaneOwner = Readonly<Record<string, never>>;
+
+export function createPaneOwner(): PaneOwner {
+  return Object.freeze({});
+}
+
+type PendingRawOpening = Readonly<{
+  input: unknown;
+  at: number;
+  openedWithIdentity: string;
+}>;
+
+type PaneState = {
+  key: string | null;
+  view: PaneView | null;
+  at: number;
+  envIdentity: string | null;
+  pendingRaw: PendingRawOpening | null;
+};
+
+const paneStates = new WeakMap<PaneOwner, PaneState>();
+
+function getOrCreatePaneState(owner: PaneOwner | undefined, key: string | null): PaneState {
+  if (!owner) {
+    return { key, view: null, at: 0, envIdentity: null, pendingRaw: null };
+  }
+  let pane = paneStates.get(owner);
+  if (!pane || pane.key !== key) {
+    pane = { key, view: null, at: 0, envIdentity: null, pendingRaw: null };
+    paneStates.set(owner, pane);
+  }
+  return pane;
+}
+
 type WorkspaceRecord = Readonly<{
   input: unknown;
   at: number;
@@ -71,9 +106,8 @@ type Pending = {
 
 type HandleState = {
   scope: Scope | typeof NOT_ENTERED;
-  at: number;
-  view: PaneView | null;
   env: PaneEnv | null;
+  pane: PaneState;
   onView: (view: PaneView, reopened: boolean) => void;
 };
 
@@ -149,8 +183,14 @@ function removeReader(entry: Entry, scope: Scope, reader: HandleState): boolean 
   return false;
 }
 
-function reopenReader(scope: Scope, reader: HandleState, input: unknown, stamp: number): void {
-  const prevView = reader.view;
+function reopenReader(
+  scope: Scope,
+  reader: HandleState,
+  input: unknown,
+  stamp: number,
+  options?: { declaration?: Declaration; pendingRaw?: PendingRawOpening | null },
+): void {
+  const prevView = reader.pane.view;
   const env = reader.env;
   if (!prevView || !env) return;
   const opened = openScope({ spec: env.spec, viewport: env.viewport }, input);
@@ -160,11 +200,12 @@ function reopenReader(scope: Scope, reader: HandleState, input: unknown, stamp: 
     state: opened.state,
     caps: null,
     edit: null,
-    declaration: prevView.declaration,
+    declaration: options?.declaration ?? prevView.declaration,
     removedSeq: prevView.removedSeq,
   };
-  reader.view = nextView;
-  reader.at = stamp;
+  reader.pane.view = nextView;
+  reader.pane.at = stamp;
+  reader.pane.pendingRaw = options?.pendingRaw ?? null;
   reader.onView(nextView, true);
 }
 
@@ -173,7 +214,12 @@ function reopenSiblings(entry: Entry, scope: Scope, author: HandleState, state: 
   if (!set) return;
   const input = JSON.parse(serializePreference(state)) as unknown;
   for (const reader of [...set]) {
-    if (reader !== author) reopenReader(scope, reader, input, stamp);
+    if (reader !== author) {
+      const pendingRaw: PendingRawOpening | null = reader.pane.envIdentity === null
+        ? null
+        : { input, at: stamp, openedWithIdentity: reader.pane.envIdentity };
+      reopenReader(scope, reader, input, stamp, { pendingRaw });
+    }
   }
 }
 
@@ -242,7 +288,7 @@ function schedulePending(
 }
 
 function updateAuthorAt(author: HandleState, stamp: number): void {
-  author.at = stamp;
+  author.pane.at = stamp;
 }
 
 function announce(
@@ -267,7 +313,7 @@ function announce(
 }
 
 function oweView(entry: Entry, scope: Scope, author: HandleState): void {
-  const view = author.view;
+  const view = author.pane.view;
   const env = author.env;
   if (!view || !env || !env.writable || !env.keys || !view.edit || view.edit.consumed) return;
   const declaredIds = env.spec.panelIds;
@@ -322,41 +368,45 @@ export function readWorkspaceRecord(
 
 export function createMemoryHandle(
   onView?: (view: PaneView, reopened: boolean) => void,
+  owner?: PaneOwner,
 ): WorkspaceHandle {
-  let currentView: PaneView | null = null;
+  const pane = getOrCreatePaneState(owner, null);
   let currentEnv: PaneEnv | null = null;
   return {
     present(view, env) {
       currentEnv = env;
-      if (!currentView || view.opening.scope !== currentView.opening.scope || view.rev === currentView.rev) {
-        currentView = view;
+      pane.envIdentity = view.declaration.identity;
+      const prevView = pane.view;
+      if (!prevView || view.opening.scope !== prevView.opening.scope || view.rev === prevView.rev) {
+        pane.view = view;
       }
     },
     dispatch(commands, measure, mint = 'always') {
-      if (!currentView || !currentEnv) return;
+      const base = pane.view;
+      if (!base || !currentEnv) return;
       const spec = narrowSpecForDeletes(currentEnv.spec, commands);
       if (spec !== currentEnv.spec) {
         currentEnv = { ...currentEnv, spec };
       }
-      const viewport = isFitDrop(currentView.state, commands) ? null : measure();
+      const viewport = isFitDrop(base.state, commands) ? null : measure();
       const next = applyWorkspaceCommands(
-        { state: currentView.state, caps: currentView.caps },
+        { state: base.state, caps: base.caps },
         commands,
         { spec, viewport },
       );
-      if (next.state === currentView.state && next.caps === currentView.caps) return;
-      const changed = next.state !== currentView.state;
+      if (next.state === base.state && next.caps === base.caps) return;
+      const changed = next.state !== base.state;
       const shouldMint = changed && (mint === 'always'
-        || currentView.edit !== null
-        || currentView.opening.opened.hasStoredState);
+        || base.edit !== null
+        || base.opening.opened.hasStoredState);
       const nextView: PaneView = {
-        ...currentView,
+        ...base,
         rev: ++nextRev,
         state: next.state,
         caps: next.caps,
-        edit: shouldMint ? { consumed: false } : currentView.edit,
+        edit: shouldMint ? { consumed: false } : base.edit,
       };
-      currentView = nextView;
+      pane.view = nextView;
       onView?.(nextView, false);
     },
     retarget: () => {},
@@ -368,8 +418,9 @@ export function holdWorkspace(
   keys: WorkspaceKeys | null,
   storage: PanelWorkspaceStorage | undefined,
   onView: (view: PaneView, reopened: boolean) => void,
+  owner?: PaneOwner,
 ): WorkspaceHandle {
-  if (!keys) return createMemoryHandle(onView);
+  if (!keys) return createMemoryHandle(onView, owner);
   const key = keys.current;
   let entry = registry.get(key);
   if (!entry) {
@@ -397,38 +448,52 @@ export function holdWorkspace(
     window.addEventListener('pagehide', heldEntry.onPagehide);
   }
 
+  const pane = getOrCreatePaneState(owner, key);
   const state: HandleState = {
     scope: NOT_ENTERED,
-    at: 0,
-    view: null,
     env: null,
+    pane,
     onView,
   };
 
   return {
     present(view, env) {
       state.env = env;
+      pane.envIdentity = view.declaration.identity;
       const scope = view.opening.scope;
-      const prevView = state.view;
+      const prevView = pane.view;
+      const samePaneScope = prevView !== null && prevView.opening.scope === scope;
       const sameScope = state.scope === scope;
-      if (!prevView || !sameScope) {
-        if (!sameScope && state.scope !== NOT_ENTERED) {
+      if (!sameScope) {
+        if (state.scope !== NOT_ENTERED) {
           if (removeReader(heldEntry, state.scope, state)) {
             flushPending(heldEntry, state.scope, env.keys);
           }
         }
         state.scope = scope;
-        state.at = view.opening.at;
-        state.view = view;
         addReader(heldEntry, scope, state);
-      } else if (view.rev !== prevView.rev && prevView.rev !== 0) {
+      }
+      if (!samePaneScope) {
+        pane.at = view.opening.at;
+        pane.view = view;
+        pane.pendingRaw = null;
+      } else if (pane.pendingRaw && view.declaration.identity !== pane.pendingRaw.openedWithIdentity) {
+        // Normalize the accepted follower opening against the incoming declaration rather than an outdated spec.
+        const pendingRaw = pane.pendingRaw;
+        reopenReader(scope, state, pendingRaw.input, pendingRaw.at, {
+          declaration: view.declaration,
+          pendingRaw: null,
+        });
+        return;
+      } else if (view.rev !== prevView.rev) {
         return;
       } else {
-        state.at = Math.max(state.at, view.opening.at);
-        state.view = view;
+        pane.at = Math.max(pane.at, view.opening.at);
+        pane.view = view;
+        if (pane.pendingRaw) pane.pendingRaw = null;
       }
       const stamp = heldEntry.editedAt.get(scope) ?? 0;
-      if (stamp > state.at) {
+      if (stamp > pane.at) {
         const pending = heldEntry.pending.get(scope);
         const input = pending
           ? (JSON.parse(serializePreference(pending.state)) as unknown)
@@ -439,7 +504,7 @@ export function holdWorkspace(
       oweView(heldEntry, scope, state);
     },
     dispatch(commands, measure, mint = 'always') {
-      const base = state.view;
+      const base = pane.view;
       const env = state.env;
       if (!base || !env) return;
       const spec = narrowSpecForDeletes(env.spec, commands);
@@ -465,11 +530,12 @@ export function holdWorkspace(
         caps: next.caps,
         edit: minted ?? base.edit,
       };
-      state.view = nextView;
+      pane.view = nextView;
+      pane.pendingRaw = null;
       if (minted && env.writable && env.keys && state.scope !== NOT_ENTERED) {
         announce(heldEntry, state.scope, minted, nextView.state, spec.panelIds, env.keys, state);
       }
-      state.onView(state.view, false);
+      state.onView(pane.view, false);
     },
     retarget(nextStorage) {
       setTarget(heldEntry, nextStorage);

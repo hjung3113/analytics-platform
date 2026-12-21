@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { PanelWorkspaceStorage, WorkspaceKeys } from './state/storage';
 import {
   createMemoryHandle,
+  createPaneOwner,
   holdWorkspace,
   type PaneEnv,
   type PaneView,
@@ -22,17 +23,18 @@ export function useWorkspacePreference({
   onView: (view: PaneView, reopened: boolean) => void;
 }) {
   const keyId = keys?.current ?? null;
+  const [owner] = useState(createPaneOwner);
   const handleRef = useRef<WorkspaceHandle | null>(null);
 
   // 1. H: hold the entry while mounted.
   useLayoutEffect(() => {
-    const handle = keys ? holdWorkspace(keys, storage, onView) : createMemoryHandle(onView);
+    const handle = keys ? holdWorkspace(keys, storage, onView, owner) : createMemoryHandle(onView, owner);
     handleRef.current = handle;
     return () => {
       handle.release();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `keyId` keeps the entry identity across new `keys` object or `storage` adapter identities for the same key.
-  }, [keyId, onView]);
+  }, [keyId, onView, owner]);
 
   // 2. T: update the entry's write target without touching pending edits or opening identity.
   useLayoutEffect(() => {
