@@ -9,7 +9,8 @@
 // - the frame timestamps between input and done give `longest` (largest gap between two frames minus the idle frame interval)
 //   and, for continuous gestures, the frame-time median and 95th percentile.
 // The rAF callback that sees a change runs before that frame's style, layout and paint, and its timestamp is the frame's start, which
-// can even precede the input whose handler held the thread. So a painted time is `paints[i]`: the first task after frame `i` rendered.
+// can even precede the input whose handler held the thread. Each frame observation pairs its rAF start (`at`) with its painted
+// time (`paint`, filled by the first task after frame `i` rendered, or `null` until observed).
 export const QUIET_MS = 300;
 
 export function installProbe() {
@@ -92,11 +93,12 @@ export function installProbe() {
     return hits > 0;
   };
 
-  const frames = [];
-  const paints = [];
+  const observations = [];
   const afterPaint = new MessageChannel();
   let epoch = 0; // a window's frames restart at 0: a late message of the window before must not write into this one
-  afterPaint.port1.onmessage = ({ data }) => { if (data.epoch === epoch) paints[data.index] = performance.now(); };
+  afterPaint.port1.onmessage = ({ data }) => {
+    if (data.epoch === epoch && observations[data.index]) observations[data.index].paint = performance.now();
+  };
   const idleGaps = [];
   let previousFrame = null;
   let pending = null; // a change seen since the previous frame: `{ at, inMain }`
@@ -119,27 +121,46 @@ export function installProbe() {
   observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   const tick = now => {
-    afterPaint.port2.postMessage({ epoch, index: frames.push(now) - 1 });
     if (!armed && previousFrame !== null) { idleGaps.push(now - previousFrame); if (idleGaps.length > 240) idleGaps.shift(); }
     previousFrame = now;
     if (armed) {
+      const index = observations.length;
+      observations.push({ at: now, paint: null, changed: false });
+      afterPaint.port2.postMessage({ epoch, index });
       const next = stamp();
       if (next !== lastStamp && (armed.t0 !== null || armed.nav)) pending = { ...(pending ?? { at: now }), inMain: armed.nav || pending?.inMain || false };
       lastStamp = next;
       if (pending) {
         armed.changes += 1;
+        observations[index].changed = true;
         // Outside a document load the first answer may be a dialog or a shell change, not necessarily inside `main`.
-        if (armed.first === null && armed.t0 !== null && armed.firstSpec === undefined && (pending.inMain || !armed.nav)) armed.first = now;
+        if (armed.firstFrame === null && armed.t0 !== null && armed.firstSpec === undefined && (pending.inMain || !armed.nav)) {
+          armed.firstFrame = index;
+          armed.first = now;
+        }
         // Outside a document load a dialog or a shell change is part of the screen's final state too.
-        if (pending.inMain || !armed.nav) armed.lastChange = now;
+        if (pending.inMain || !armed.nav) {
+          armed.lastChangeFrame = index;
+          armed.lastChange = now;
+        }
         pending = null;
       }
       // With a named first observable (a screen's heading), the first answer is the first frame that shows it.
-      if (armed && armed.first === null && armed.t0 !== null && armed.firstSpec !== undefined && present(armed.firstSpec)) armed.first = now;
-      if (armed.t0 !== null && armed.done === null) {
+      if (armed && armed.firstFrame === null && armed.t0 !== null && armed.firstSpec !== undefined && present(armed.firstSpec)) {
+        armed.firstFrame = index;
+        armed.first = now;
+      }
+      if (armed.t0 !== null && armed.doneFrame === null && armed.closed === null) {
         // A document load is quiet while its scripts download: the final state only counts once the screen's first answer is up.
-        if (armed.doneSpec === 'settle') { if (armed.first !== null && armed.lastChange !== null && now - armed.lastChange >= QUIET_MS) armed.done = armed.lastChange; }
-        else if (present(armed.doneSpec)) armed.done = now;
+        if (armed.doneSpec === 'settle') {
+          if (armed.firstFrame !== null && armed.lastChangeFrame !== null && now - armed.lastChange >= QUIET_MS) {
+            armed.doneFrame = armed.lastChangeFrame;
+            armed.done = armed.lastChange;
+          }
+        } else if (present(armed.doneSpec)) {
+          armed.doneFrame = index;
+          armed.done = now;
+        }
       }
     }
     requestAnimationFrame(tick);
@@ -166,12 +187,28 @@ export function installProbe() {
     present,
     /** Starts a window. `done` is an observable, `'settle'`, or absent for a continuous gesture; `first` names the first painted answer; `nav` measures a document load from its start; `anywhere` counts shell changes too. */
     arm({ done = null, first = undefined, nav = false, anywhere = false, hover = false } = {}) {
-      frames.length = 0;
-      paints.length = 0;
+      observations.length = 0;
       epoch += 1;
       lastStamp = stamp();
       pending = null;
-      armed = { t0: nav ? 0 : null, first: null, done: null, doneSpec: done, firstSpec: first, nav, anywhere, hover, origin: null, lastChange: null, changes: 0, inputType: null, closed: null };
+      armed = {
+        t0: nav ? 0 : null,
+        first: null,
+        firstFrame: null,
+        done: null,
+        doneFrame: null,
+        doneSpec: done,
+        firstSpec: first,
+        nav,
+        anywhere,
+        hover,
+        origin: null,
+        lastChange: null,
+        lastChangeFrame: null,
+        changes: 0,
+        inputType: null,
+        closed: null,
+      };
       probe.armed = armed;
       probe.lastInput = null;
       return true;
@@ -179,10 +216,24 @@ export function installProbe() {
     /** Input time for a gesture the harness drives programmatically (no trusted event). */
     markInput(type = 'script') { if (armed && armed.t0 === null) { armed.t0 = performance.now(); armed.inputType = type; } return armed?.t0 ?? null; },
     /** Ends the window from outside the page (an observable the browser, not the page, reports, such as a download). */
-    markDone() { if (armed && armed.done === null) { armed.closed = performance.now(); armed.done = performance.now(); } return armed?.done ?? null; },
+    markDone() {
+      if (armed && armed.done === null && armed.closed === null) {
+        const now = performance.now();
+        armed.closed = now;
+        armed.done = now;
+      }
+      return armed?.done ?? null;
+    },
     /** Ends a continuous gesture: frames are taken from the input to this call. */
     endContinuous() { if (armed) { armed.closed = performance.now(); armed.done = armed.t0; } return armed?.closed ?? null; },
-    snapshot() { return armed ? { ...armed, lastInput: probe.lastInput ?? null, frames: frames.slice(), paints: paints.slice(), timers: timers.filter(timer => !timer.cancelled && timer.start >= armed.t0 - 50) } : null; },
+    snapshot() {
+      return armed ? {
+        ...armed,
+        lastInput: probe.lastInput ?? null,
+        observations: observations.map(obs => ({ at: obs.at, paint: obs.paint, changed: obs.changed })),
+        timers: armed.t0 === null ? [] : timers.filter(timer => !timer.cancelled && timer.start >= armed.t0 - 50).map(timer => ({ ms: timer.ms, start: timer.start, fire: timer.fire })),
+      } : null;
+    },
     /** Median gap between two frames while nothing was measured: the display interval, subtracted from a stop. */
     get idleGap() { const sorted = idleGaps.slice().sort((a, b) => a - b); return sorted.length ? (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2 : 16.7; },
   });
