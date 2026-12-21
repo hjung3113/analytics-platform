@@ -49,7 +49,8 @@ const runStubMeasure = async ({
   env = {},
   actions = stubActions,
   siteArgs = [`a=${ORIGIN}`],
-  openTimeoutMs = 1_500,
+  // Startup gets more than the stub worker's 2 s stand-in readiness wait, so a slow start reaches the phase under test.
+  openTimeoutMs = 5_000,
   attemptTimeoutMs = 400,
   closeTimeoutMs = 300,
   killWaitMs = 2_000,
@@ -578,6 +579,7 @@ test('F13: SIGINT mid-attempt writes interrupted results, kills worker and stand
   const signals = new EventEmitter();
   const res = await runStubMeasure({
     env: { FAULT_MODE: 'hang-always' },
+    openTimeoutMs: 5_000,
     attemptTimeoutMs: 5_000,
     closeTimeoutMs: 1_000,
     signalTarget: signals,
@@ -588,7 +590,11 @@ test('F13: SIGINT mid-attempt writes interrupted results, kills worker and stand
     },
   });
   try {
-    assert.equal(res.exitCode, 130);
+    assert.equal(
+      res.exitCode,
+      130,
+      `exit ${res.exitCode} before or without SIGINT: startup error ${JSON.stringify(res.thrown?.message ?? res.json?.error ?? res.result?.error ?? null)}`,
+    );
     assert.ok(res.json, 'results.json must be written on SIGINT');
     assert.ok(res.md, 'results.md must be written on SIGINT');
     assert.match(String(res.json.error ?? ''), /interrupted/);

@@ -1,8 +1,8 @@
 // Regression test for FINAL27 C15 (#4443, design §7): the guarded launcher runs the browser binary
 // Playwright selects by default, so overhead and trace checks compare the same Chromium.
 // Needs the pinned Playwright browser: CI runs it in the E2E shard job (Playwright image) on PRs that change the benchmark scripts;
-// Platform static excludes it from `node --test apps/platform-e2e/scripts/perf/*.test.mjs`.
-// Local: node --test apps/platform-e2e/scripts/perf/launch.test.mjs
+// Platform static runs only `*.test.mjs` there (Node expands the glob itself), which this name avoids.
+// Local: node --test apps/platform-e2e/scripts/perf/launch.live.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readlinkSync, realpathSync } from 'node:fs';

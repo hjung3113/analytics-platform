@@ -15,7 +15,7 @@ const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
  * The executable Playwright's default `chromium.launch()` (headless, no channel) runs: the
  * `chromium-headless-shell` registry entry (FINAL27 C15). `browserType.executablePath()` names the
  * full Chromium instead, which is the headed default. The shell lives in the registry directory
- * beside the full build of the same revision; `launch.test.mjs` proves this against a real launch
+ * beside the full build of the same revision; `launch.live.mjs` proves this against a real launch
  * (it runs in the Playwright image job of CI; `record.test.mjs` covers the path lookup without a browser).
  */
 export function defaultChromiumExecutable(browserType) {

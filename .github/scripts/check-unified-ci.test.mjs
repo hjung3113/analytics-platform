@@ -1,10 +1,9 @@
 // Exercise workflow verdicts and ordering without services or builds; the inventory guard reads tracked paths.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { basename, delimiter, dirname, join, matchesGlob } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
 import { test } from 'node:test';
 import { matrixParallel, maxPrE2eShards } from './select-e2e.mjs';
@@ -442,8 +441,8 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookOnly.outputs), false);
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookAndBase), true);
 
-  // #4443: `launch.test.mjs` needs the Playwright image's browser, so it runs on shard 1 of a PR that changes the benchmark scripts,
-  // and the required verdict then needs that shard's result; Platform static excludes the file from its glob.
+  // #4443: `launch.live.mjs` needs the Playwright image's browser, so it runs on shard 1 of a PR that changes the benchmark scripts,
+  // and the required verdict then needs that shard's result. Platform static runs `*.test.mjs` under scripts/perf only.
   const perfOnly = resolveChangesJob(workflow, { classify: { code: 'true', server: 'false' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
   assert.equal(perfOnly.outputs.e2e_perf, 'true', 'the shard job and the verdict must see the benchmark launch selection');
   assert.equal(perfOnly.outputs.e2e_shards, '[1]', 'a benchmark-script-only PR runs one shard');
@@ -453,7 +452,7 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   const perfServer = resolveChangesJob(workflow, { classify: { code: 'true', server: 'true' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
   assertPrBudget(jobs, JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8')).maxParallelPrJobs, perfServer.outputs);
   const launchStep = parsed.jobs['platform-contracts-e2e-shard'].steps.find(step => step.name === 'Action-speed benchmark launch check');
-  assert.ok(launchStep?.run.includes('apps/platform-e2e/scripts/perf/launch.test.mjs'), 'the launch check runs in the Playwright image job');
+  assert.match(launchStep?.run ?? '', /node --test apps\/platform-e2e\/scripts\/perf\/launch\.live\.mjs/, 'the launch check runs in the Playwright image job');
   // The launch check runs on shard 1 after the image guard, and in the full E2E fallback (a failed Changes job, like the Storybook step) so the
   // required verdict cannot pass without it.
   const launchGuard = "${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' && ";
@@ -469,28 +468,17 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   const staticJob = parsed.jobs['platform-static'].steps.flatMap(step => typeof step.run === 'string' ? step.run.split('\n') : []);
   const perfLines = staticJob.filter(line => line.includes('node --test') && line.includes('apps/platform-e2e/scripts/perf/'));
   assert.equal(perfLines.length, 1, 'Platform static runs the benchmark unit tests once');
-  assert.ok(!staticJob.some(line => /^\s*node --test .*launch\.test\.mjs/.test(line)), 'Platform static must not run the live-browser launch test');
-  // Run the committed selection with a stub `node`: `node --test` must receive each unit test as its own argument and never the launch test.
-  // (C19: a quoted `"$(ls …)"` joined the paths into one argument and the step failed before running a test.)
-  const stubDir = mkdtempSync(join(tmpdir(), 'platform-static-node-'));
-  try {
-    const captured = join(stubDir, 'node-args');
-    writeFileSync(join(stubDir, 'node'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${captured}'\n`);
-    chmodSync(join(stubDir, 'node'), 0o755);
-    const run = spawnSync('bash', ['-e', '-c', perfLines[0].trim()], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${stubDir}${delimiter}${process.env.PATH}` },
-    });
-    assert.equal(run.status, 0, run.stderr);
-    const args = readFileSync(captured, 'utf8').split('\n').filter(Boolean);
-    assert.deepEqual(args[0], '--test');
-    assert.ok(args.slice(1).every(arg => /^apps\/platform-e2e\/scripts\/perf\/[\w.-]+\.test\.mjs$/.test(arg)), JSON.stringify(args));
-    assert.deepEqual(
-      args.slice(1).map(arg => basename(arg)).sort(),
-      readdirSync(new URL('../../apps/platform-e2e/scripts/perf', import.meta.url)).filter(name => name.endsWith('.test.mjs') && name !== 'launch.test.mjs').sort(),
-      'Platform static passes every benchmark unit test except launch.test.mjs, one argument each',
-    );
-  } finally {
-    rmSync(stubDir, { recursive: true, force: true });
+  // C19: the step is Node's own quoted glob. No shell expansion and no filter: a shell command that selects test files failed CI twice.
+  assert.equal(perfLines[0].trim(), "node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'", 'Platform static runs the quoted glob and nothing else');
+  assert.ok(!staticJob.some(line => line.includes('launch.live.mjs') && !line.trimStart().startsWith('#')), 'Platform static must not run the live-browser launch file');
+  // The glob is safe only while no file it matches launches a browser: the live check keeps a name outside `*.test.mjs`.
+  const perfDir = new URL('../../apps/platform-e2e/scripts/perf/', import.meta.url);
+  const perfFiles = readdirSync(perfDir);
+  assert.ok(existsSync(new URL('launch.live.mjs', perfDir)), 'launch.live.mjs exists beside the unit tests');
+  assert.match(readFileSync(new URL('launch.live.mjs', perfDir), 'utf8'), /from '@playwright\/test'/, 'launch.live.mjs is the browser-launching check');
+  const launchesBrowser = source => /from ['"]@playwright\/test['"]|chromium\.launch\(/.test(source);
+  for (const name of perfFiles.filter(file => file.endsWith('.test.mjs'))) {
+    assert.equal(launchesBrowser(readFileSync(new URL(name, perfDir), 'utf8')), false, `${name} matches the Platform static glob and must not launch a browser`);
   }
 
   // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.

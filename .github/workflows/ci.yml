@@ -182,8 +182,8 @@ jobs:
           node .github/scripts/check-turbo-cross-reads.mjs --self-test
           node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs
           node --test apps/platform-e2e/contract-reporter.test.ts
-          # launch.test.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf.
-          files=(); for f in apps/platform-e2e/scripts/perf/*.test.mjs; do [[ "$(basename "$f")" != launch.test.mjs ]] && files+=("$f"); done; node --test "${files[@]}"
+          # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
+          node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'
           # #1884: the scripts that decide which gates run are tested here too (node builtins and bash only, seconds).
           node .github/scripts/classify-changes.mjs --self-test
           node .github/scripts/pr-guard.mjs --self-test
@@ -785,7 +785,7 @@ jobs:
       # run in Platform static; the job runs for it alone on a PR that changes the benchmark scripts (e2e_perf).
       - name: Action-speed benchmark launch check
         if: ${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' && ((needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '') == 'true' || (needs.changes.result == 'success' && needs.changes.outputs.e2e || '') == '') }}
-        run: node --test apps/platform-e2e/scripts/perf/launch.test.mjs
+        run: node --test apps/platform-e2e/scripts/perf/launch.live.mjs
       - name: Start kit browser check
         if: ${{ matrix.shard == 1 && (needs.changes.result == 'success' && needs.changes.outputs.e2e_kit || '') != 'false' && github.event_name != 'pull_request' }}
         run: |

@@ -6,7 +6,7 @@
 //                  '<a.spec.ts> …'  space-separated spec file names under apps/platform-e2e/tests/ (all exist; never base-path.spec.ts)
 //   e2e_base_path  'true' | 'false'  whether the base-path run (`pnpm e2e:base-path`) runs
 //   e2e_storybook  'true' | 'false'  whether shard 1 runs the Storybook browser suite
-//   e2e_perf       'true' | 'false'  whether shard 1 runs the benchmark launch check (`launch.test.mjs`; it needs the Playwright image's browser)
+//   e2e_perf       'true' | 'false'  whether shard 1 runs the benchmark launch check (`launch.live.mjs`; it needs the Playwright image's browser)
 //   e2e_shards     JSON matrix: 8 for 'all'; for a PR spec selection one shard per SHARD_BUDGET_SECONDS of estimated test time (1..8, #3471)
 //   e2e_total      number of shards in the matrix
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
@@ -87,7 +87,7 @@ const STORYBOOK_INPUTS = [
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:classify-changes\.mjs|select-e2e\.mjs|e2e-verdict\.sh))$/,
 ];
-// #4443: the benchmark launch check (`launch.test.mjs`) needs the pinned browser, so it runs in the Playwright image job, never in Platform static.
+// #4443: the benchmark launch check (`launch.live.mjs`) needs the pinned browser, so it runs in the Playwright image job, never in Platform static.
 const PERF_INPUTS = [
   /^apps\/platform-e2e\/scripts\/perf\/(?!.*\.md$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:select-e2e\.mjs|e2e-verdict\.sh))$/,
@@ -532,7 +532,7 @@ function selfTest() {
         .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
       ['e2e=none', 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     check('storybook: unrelated PR', readStorySelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
-    // #4443: a PR that changes the benchmark launch scripts runs `launch.test.mjs` on the one shard the selection gives it.
+    // #4443: a PR that changes the benchmark launch scripts runs `launch.live.mjs` on the one shard the selection gives it.
     const readPerfSelection = env => cli(env).out.match(/^e2e_perf=(.*)$/m)?.[1];
     const perfCommit = commit('benchmark launcher', ['apps/platform-e2e/scripts/perf/record.mjs']);
     check('perf: launcher-only PR selects one shard and the launch check',
