@@ -5,6 +5,12 @@ import type { PanelWorkspacePanel } from '../PanelWorkspace';
 
 export type WorkspaceMode = 'fit' | 'stack';
 
+export type WorkspaceMenuItem = {
+  readonly id: string;
+  readonly label: Text;
+  readonly onSelect: () => void;
+};
+
 export type WorkspaceRole = {
   title: Text;
   render: () => ReactNode;
@@ -14,7 +20,22 @@ export type WorkspaceRole = {
   /** Preferred body height in px (below the 40px tab strip); compiles to `preferredHeight`. */
   height?: number;
   badge?: PanelWorkspacePanel['badge'];
+  /** Where the panel joins when the layout does not hold it yet; compiles to `placement`. */
+  placement?: PanelWorkspacePanel['placement'];
+  /** Declared analysis selection source hosted in this slot; compiles to `analysisSelectionSourceId`. */
+  selectionSourceId?: string;
+  /** Removal handler for user-added or closable panels; compiles to `onRemove`. */
+  onRemove?: () => void;
+  /** Menu-declared panel menu items; roles without items produce an empty list when any role declares items. */
+  menuItems?: () => readonly WorkspaceMenuItem[];
 };
+
+export type WorkspaceConditionalRole = WorkspaceRole & {
+  readonly conditional: true;
+  readonly enabled: boolean;
+};
+
+export type WorkspaceRoleEntry = WorkspaceRole | WorkspaceConditionalRole;
 
 export type WorkspacePart<K extends string = string> = readonly [weight: number, tree: WorkspaceTree<K>];
 
@@ -52,6 +73,10 @@ export type WorkspaceCompactDeclaration<K extends string = string> = {
   readonly below: number;
   readonly layout?: WorkspaceTree<K>;
 };
+
+export function conditional(role: WorkspaceRole, enabled = true): WorkspaceConditionalRole {
+  return { ...role, conditional: true, enabled };
+}
 
 export function tabs<const K extends string>(...roles: NonEmptyRoles<K>): WorkspaceTree<K> {
   return { kind: 'tabs', roles };
