@@ -43,9 +43,9 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 Copy `변이 증명:` into the PR. Use ` > ` in names. Flags: `--json`, `--keep`. Needs installed deps, same lockfile, DB-free tests.
 
-The oracle overlays `before` (hashed): tests, default config, literal setup, and test-dir helpers/data/snapshots unless product code imports them. Faults exclude oracle, tests, manifests.
+Discovery loads config in the source package first. Hashed oracle overlays `before`: tests, active/inherited configs, setup, test-dir helpers/data/snapshots unless product imports them. Other config imports stay product. Faults skip oracle, tests, manifests.
 
-Scripts: `&&` chains ending in `[prefix] vitest run [flags]`. Loaded config must match the default; pre-step failures stop green and annotate red/faults; clean pre-steps reset build output. Cwd/TMPDIR are the snapshot's; Git env is stripped; absolute and parent writes can escape.
+Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matches default. Failed pre-steps stop green, annotate red/faults; clean ones reset build. Cwd/TMPDIR: snapshot; Git env stripped; absolute/parent writes escape.
 
 ```json
 {
