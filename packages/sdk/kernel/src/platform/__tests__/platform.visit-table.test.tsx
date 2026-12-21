@@ -672,6 +672,8 @@ describe('P12 & P15: session generation gate and lent binding alive()', () => {
     const retainedSetDraftPage = host.queryDraft.setDraftPage;
 
     await act(async () => { ui.rerender(tree('hidden')); });
+    act(() => { retainedSetDraftPage({ page: '6' }); });
+    expect(currentUrl()).toBe('/mars/menu-a?v=1&scopeId=scope-a&from=2026-01-01T00%3A00%3A00&to=2026-01-02T00%3A00%3A00&page=6');
     await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
     act(() => { retainedSetDraftPage({ page: '7' }); });
     expect(currentUrl()).toContain('page=7');
