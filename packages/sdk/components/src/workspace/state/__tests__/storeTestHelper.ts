@@ -36,7 +36,7 @@ export function testView(
 ): PaneView {
   return {
     rev,
-    opening: { scope, opened: { state: dummyBase, hasStoredState: false }, at },
+    opening: { scope, opened: { state: dummyBase, hasStoredState: false, built: true, legacy: false, settled: false }, at },
     state,
     caps: null,
     edit,

@@ -216,8 +216,8 @@ function convertMode<M extends Layout['mode']>(state: WorkspaceState, mode: M, c
     return mode === 'stack' ? withDeclaredPreferencesSeen(updated, ctx.spec) : updated;
   }
   const root = state.layout.mode === 'fit' ? state.layout.root : fitFromStack(state.layout.rows);
-  if (mode === 'fit') return { ...state, layout: { mode, root } };
-  const layout = { mode, rows: fitRows(root) } as const;
+  if (mode === 'fit') return { ...state, layout: { mode: 'fit', root } };
+  const layout: { mode: 'stack'; rows: ReturnType<typeof fitRows> } = { mode: 'stack', rows: fitRows(root) };
   return allocateStackRows(withDeclaredPreferencesSeen(projectDeparturesToStack(state, layout), ctx.spec), ctx, {
     entering: enteringStackWeights(layout, root),
   });

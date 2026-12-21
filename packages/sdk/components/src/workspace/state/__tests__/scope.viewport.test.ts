@@ -58,7 +58,7 @@ it('preserves fixed heights and shared memory during first measurement', () => {
   const saved = applyCommand(initializedWorkspace(measured), { type: 'resizeRow', index: 0, px: 900 }, measured);
   const smaller: Ctx = { ...unmeasured, viewport: { visible: 800, fitBaseline: 760, oneRow: 760 } };
 
-  const settled = settleViewport(saved, { state: saved, hasStoredState: true }, smaller);
+  const settled = settleViewport(saved, { state: saved, hasStoredState: true, built: false, legacy: false, settled: false }, smaller);
   expect(settled.layout).toMatchObject({ mode: 'stack', rows: [{ px: 900 }, { px: 750 }] });
   expect(layoutForDisplay(settled, smaller, openingRowCaps(saved.layout, 800))).toMatchObject({
     mode: 'stack', rows: [{ px: 800 }, { px: 750 }],
@@ -72,7 +72,7 @@ it('preserves a restored shared row when it exceeds the first viewport', () => {
     ...measured, spec: { ...measured.spec, sharedRows: [{ id: 'comparison', panels: ['c'] }] },
     viewport: { visible: 600, fitBaseline: 600, oneRow: 600 },
   };
-  const settled = settleViewport(saved, { state: saved, hasStoredState: true }, ctx);
+  const settled = settleViewport(saved, { state: saved, hasStoredState: true, built: false, legacy: false, settled: false }, ctx);
   expect(settled.layout).toMatchObject({ mode: 'stack', rows: [{ px: 250 }, { px: 900 }] });
   expect(settled.sharedRows).toEqual({ comparison: { height: 900 } });
 });

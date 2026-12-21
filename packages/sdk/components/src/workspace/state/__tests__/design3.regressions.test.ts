@@ -25,7 +25,7 @@ const row = (sizes: number[], ...children: FreeNode[]) => branch('row', sizes, .
 const vp = (h: number): Viewport => ({ visible: h, fitBaseline: h, oneRow: h });
 
 function makeKeys(tag: string) {
-  return { current: `platform:workspace:preference:v2:["u","m","${tag}"]`, legacy: null };
+  return { current: `platform:workspace:preference:v2:["u","m","${tag}"]` };
 }
 
 function rowHeights(state: WorkspaceState): Array<number | undefined> {
@@ -205,7 +205,7 @@ describe('design 3 regressions (#4443)', () => {
     // Make it arranged via a boundary resize edit.
     const arranged = applyCommand(opened.state, {
       type: 'engineEdit',
-      edit: { kind: 'resizeBoundary', path: [], index: 0, delta: 50000, minimums: [10000, 10000, 10000, 10000] },
+      edit: { kind: 'resizeBoundary', path: { row: 0, path: [] }, index: 0, delta: 50000, minimums: [10000, 10000, 10000, 10000] },
     }, { spec: baseSpec, viewport });
     expect(arranged.arranged).not.toBe(false);
     // B goes away, then C goes away.
