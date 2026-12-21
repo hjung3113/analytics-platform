@@ -614,7 +614,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     }
   }, [readViewport, handleRef]);
   const projectMove = (edit: MoveEdit) => projectFitDrop(view, { spec, viewport: null }, edit);
-  const moveScope = useMemo(() => ({ dragScope, opening, panelIdentity }), [dragScope, opening, panelIdentity]);
+  const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
     const { compactKey, narrow, derived, compactCtx, panels: livePanels, primaryId: livePrimary } = live.current;
     if (id === livePrimary) return;
