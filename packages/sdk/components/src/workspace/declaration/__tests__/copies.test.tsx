@@ -1109,5 +1109,249 @@ describe('useLinkedCopies', () => {
     expect(latestPage('ovr')).toBeNull();
     expect(purge).toHaveBeenCalledTimes(1);
     expect(latest.originalItem).toBeNull();
+
+    // Closing an already-null original must not strand focus suppression for the next selection.
+    await act(async () => latest.followSelection('item-b', true));
+    expect(latestPage('ovr')).toBe('item-b');
+  });
+
+  it('recheck 1: stale guarded closeOriginal writes nothing when a held copy is added while pending', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true, dirty: true });
+    const purge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    expect(latest.comparison?.mode).toBe('hold');
+    await act(async () => latestLeaveRequest!.confirm());
+
+    expect(latestPage('ovr')).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+    expect(latestMappingItem).toBe('item-a');
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(purge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+  });
+
+  it('recheck 2 / G11: same-item reveal preserves Save lifetime for PF, PU, and O- slots', async () => {
+    const startDelayedSave = async (store: ReturnType<typeof createFakeSavedViewStore>, name: string) => {
+      let resolveSave!: () => void;
+      const originalSave = store.save.bind(store);
+      vi.spyOn(store, 'save').mockImplementationOnce(draft => {
+        const resultPromise = originalSave(draft);
+        return new Promise(resolve => { resultPromise.then(result => { resolveSave = () => resolve(result); }); });
+      });
+      let pending!: Promise<unknown>;
+      await act(async () => { pending = latestViews.saveAs({ name, kind: 'menu-view' }); });
+      await vi.waitFor(() => expect(resolveSave).toBeDefined());
+      return async () => {
+        let result: unknown;
+        await act(async () => { resolveSave(); result = await pending; });
+        return result;
+      };
+    };
+
+    const unreadable = testSavedView({
+      id: 'v-unreadable-save',
+      kind: 'menu-view',
+      menuId: 'demo',
+      menuSchemaVersion: 1,
+      context: { from: RANGE.from, to: RANGE.to },
+      page: [['local', 'item-a']],
+      chartOptions: {},
+      layout: null,
+      panels: null,
+      panelsUnreadable: true,
+    } as Parameters<typeof testSavedView>[0]);
+    const originalOnly = testSavedView({
+      id: 'v-orig-only',
+      kind: 'menu-view',
+      menuId: 'demo',
+      menuSchemaVersion: 1,
+      context: { from: RANGE.from, to: RANGE.to },
+      page: [['local', 'item-a']],
+      chartOptions: {},
+      layout: null,
+      panels: {
+        version: 1,
+        instances: [
+          { id: 'pub', source: { kind: 'declared', panel: 'pub' }, inputs: [], outputs: [] },
+          { id: 'orig', source: { kind: 'declared', panel: 'src/view' }, inputs: [], outputs: [] },
+        ],
+      },
+    });
+    const store = createFakeSavedViewStore([unreadable, originalOnly]);
+    await mount(`${BASE}&local=item-a`, { savedViews: store });
+
+    // PU
+    await act(async () => { expect(await latestViews.select(unreadable.id)).toMatchObject({ ok: true }); });
+    expect(latest.comparison).toEqual({ mode: 'unreadable' });
+    const finishPU = await startDelayedSave(store, 'SavePU');
+    await act(async () => latest.openLocal('item-a', true));
+    expect(await finishPU()).toMatchObject({ ok: true });
+    expect(latestViews.selected?.view.name).toBe('SavePU');
+
+    // PF
+    await act(async () => { expect(await latestViews.select(unreadable.id)).toMatchObject({ ok: true }); });
+    await act(async () => latest.follow());
+    expect(latest.comparison).toEqual({ mode: 'follow' });
+    const finishPF = await startDelayedSave(store, 'SavePF');
+    await act(async () => latest.openLocal('item-a', true));
+    expect(await finishPF()).toMatchObject({ ok: true });
+    expect(latestViews.selected?.view.name).toBe('SavePF');
+
+    // O-
+    await act(async () => { expect(await latestViews.select(originalOnly.id)).toMatchObject({ ok: true }); });
+    expect(latest.comparison).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+    const finishO = await startDelayedSave(store, 'SaveO');
+    await act(async () => latest.openLocal('item-a', true));
+    expect(await finishO()).toMatchObject({ ok: true });
+    expect(latestViews.selected?.view.name).toBe('SaveO');
+  });
+
+  it('rejects stale closeOriginal after same-turn Hold -> confirm and after owner A -> B -> A', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { owner: 'A', ready: true, dirty: true });
+    const sameTurnPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(sameTurnPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    const pendingSameTurn = latestLeaveRequest!;
+    await act(async () => {
+      latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' });
+      pendingSameTurn.confirm();
+    });
+    expect(latestPage('ovr')).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(sameTurnPurge).not.toHaveBeenCalled();
+
+    // Owner A -> B -> A
+    await act(async () => latest.closeComparison());
+    expect(latest.comparison).toBeNull();
+    const abaPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(abaPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    const pendingAba = latestLeaveRequest!;
+    await rerender({ owner: 'B' });
+    await rerender({ owner: 'A' });
+    await act(async () => pendingAba.confirm());
+    expect(latestPage('ovr')).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+    expect(abaPurge).not.toHaveBeenCalled();
+  });
+
+  it('defers closeLocal, closeComparison, and openLocal effects until guarded write acceptance', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true, dirty: true });
+
+    // Cancelled closeLocal
+    const localPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeLocal(localPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.cancel());
+    expect(latestPage('local')).toBe('item-a');
+    expect(localPurge).not.toHaveBeenCalled();
+    expect(localCloseCalls).toBe(0);
+    expect(focusCalls).toBe(0);
+    await act(async () => latest.followSelection('item-b', true));
+    expect(latestPage('ovr')).toBe('item-b');
+
+    // Cancelled closeComparison when !B (XH)
+    await act(async () => latestSetPage({ ovr: null }, { replace: true }));
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    await act(async () => latest.closeOriginal());
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(latest.originalItem).toBeNull();
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(latestPage('ovr')).toBe('item-a');
+
+    const copyPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeComparison(copyPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.cancel());
+    expect(latestPage('ovr')).toBe('item-a');
+    expect(latest.originalItem).toBeNull();
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(copyPurge).not.toHaveBeenCalled();
+
+    // Cancelled openLocal on copy-only A
+    const revealBefore = latest.revealRequest;
+    await act(async () => latest.openLocal('item-b', true));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.cancel());
+    expect(latestPage('local')).toBe('item-a');
+    expect(latestPage('ovr')).toBe('item-a');
+    expect(latest.originalItem).toBeNull();
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(latest.revealRequest).toBe(revealBefore);
+  });
+
+  it('rejects a retained followSelection callback after an explicit closeOriginal', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true });
+    const staleFollow = latest.followSelection;
+    await act(async () => latest.closeOriginal());
+    expect(latestPage('ovr')).toBe('off');
+    await act(async () => staleFollow('item-b', true));
+    expect(latestPage('ovr')).toBe('off');
+    expect(latest.originalItem).toBeNull();
+  });
+
+  it('does not push when openLocal sees identical owned raw keys under a noncanonical query', async () => {
+    await mount('/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00:00:00&to=2026-11-02T00:00:00&local=item-a', { ready: true, dirty: true });
+    const push = vi.spyOn(window.history, 'pushState');
+    try {
+      await act(async () => latest.openLocal('item-a', true));
+      expect(latestLeaveRequest).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      push.mockRestore();
+    }
+  });
+
+  it('vetoes guarded closeLocal when keepTarget flips from pending to ready before confirm', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: false, dirty: true });
+    const purge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeLocal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await rerender({ ready: true, dirty: true });
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(latestPage('local')).toBe('item-a');
+    expect(latestPage('ovr')).toBeNull();
+    expect(purge).not.toHaveBeenCalled();
+    expect(localCloseCalls).toBe(0);
+  });
+
+  it('vetoes stale closeOriginal when originalOpen flips false via local removal before confirm', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true, dirty: true });
+    const purge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    const pendingClose = latestLeaveRequest!;
+    await act(async () => latestSetPage({ local: null }, { replace: true }));
+    expect(latest.originalItem).toBeNull();
+    await act(async () => pendingClose.confirm());
+    expect(latestPage('ovr')).toBeNull();
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it('rejects a retained addition.onAdd after readiness is lost or owner changes', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { owner: 'A', ready: true });
+    const staleAdd = latest.addition!.onAdd;
+    await rerender({ owner: 'A', ready: false });
+    expect(await act(async () => staleAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }))).toBeUndefined();
+    expect(latest.comparison).toBeNull();
+
+    await rerender({ owner: 'B', ready: true });
+    expect(await act(async () => staleAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }))).toBeUndefined();
+    expect(latest.comparison).toBeNull();
+  });
+
+  it('rejects followSelection invoked after unmount', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true });
+    const detachedFollow = latest.followSelection;
+    act(() => root.unmount());
+    root = createRoot(host);
+    detachedFollow('item-b', true);
+    expect(new URLSearchParams(window.location.search).get('ovr')).toBeNull();
   });
 });

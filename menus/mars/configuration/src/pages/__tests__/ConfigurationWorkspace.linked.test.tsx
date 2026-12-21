@@ -7,7 +7,7 @@ import { Settings } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, spaceId, type ApiResponse, type GlobalContext } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery, usePlatform, useUnsavedGuard, type LentPanelProps } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { createFakeSavedViewStore, memoryStorage, registerLentPanel, settleQueries, testAdapter, testMenu, testSession, testSpace, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import type { PageFilterField } from '@ap/components';
 import { configurationHistoryEndpoint, configurationLendingEndpoint, type ConfigurationLending, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../../endpoints';
 import { manifests } from '../../index';
@@ -423,5 +423,211 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     await settleQueries();
     expect(slot('trend')).toBe(trendAfterItemChange);
     expect(trendNode).not.toBeNull();
+  });
+
+  it('recheck 1 (G08): stale guarded closeOriginal does not commit ovr=off after a held copy is added', async () => {
+    await mountPage(LINKED_URL);
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+
+    await act(async () => setDirty(true));
+    await act(async () => workspaceButton('HW Time 추세 닫기')!.click());
+    expect(leaveRequest).not.toBeNull();
+
+    await addHeldTrend();
+    await act(async () => leaveRequest!.confirm());
+    await settleQueries();
+
+    expect(param('hwTrendItem')).toBeNull();
+    expect(slot(LIVE)).not.toBeNull();
+    expect(slot(COPY)).not.toBeNull();
+  });
+
+  it('G08: cancelling a guarded local Trend close keeps Trend mounted, placement mark, and next passive selection', async () => {
+    seedOriginalPlacement();
+    await mountPage(LINKED_URL);
+    await vi.waitFor(() => expect(slot('trend')).not.toBeNull());
+
+    await act(async () => setDirty(true));
+    await act(async () => workspaceButton('추세 닫기')!.click());
+    expect(leaveRequest).not.toBeNull();
+
+    await act(async () => leaveRequest!.cancel());
+    await settleQueries();
+
+    expect(param('trendItem')).toBe('cfg-000000');
+    expect(slot('trend')).not.toBeNull();
+    await select('cfg-000001');
+    expect(param('hwTrendItem')).toBe('cfg-000001');
+
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const saved = JSON.parse(storage.getItem(PREF_KEY)!) as { memory?: { marked?: string[] } };
+    expect(saved.memory?.marked ?? []).toContain('trend');
+  });
+
+  it('G08: cancelling guarded removal of the last comparison copy via body close preserves copy and mark', async () => {
+    const copyOnly = testSavedView({
+      id: 'v-copy-only-body',
+      kind: 'menu-view',
+      menuId: 'configuration',
+      menuSchemaVersion: manifests[0]!.savedViewSupport!.menuSchemaVersion,
+      name: 'CopyOnlyBody',
+      context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', roomNames: ['PHOTO'] },
+      page: [['status', 'all'], ['trendItem', 'cfg-000000'], ['hwTrendItem', 'cfg-000000']],
+      chartOptions: {},
+      layout: null,
+      panels: {
+        version: 1,
+        instances: [
+          { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] },
+          { id: COPY, source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [{ key: 'time', mode: 'hold', from: 'matrix#time', value: { shape: 'range', from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00' } }], outputs: [] },
+        ],
+      },
+    });
+    const store = createFakeSavedViewStore([copyOnly]);
+    seedOriginalPlacement();
+    await mountPage(LINKED_URL, { savedViews: store });
+    await act(async () => { await views.select(copyOnly.id); });
+    await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
+    expect(slot(LIVE)).toBeNull();
+    expect(param('hwTrendItem')).toBe('cfg-000000');
+
+    // Capture baseline mark state after XH is mounted, then verify cancelling body close preserves it.
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const before = JSON.parse(storage.getItem(PREF_KEY)!) as { memory?: { marked?: string[] } };
+    expect(before.memory?.marked ?? []).toContain(COPY);
+
+    await act(async () => setDirty(true));
+    await act(async () => workspaceButton('HW Time 비교 닫기')!.click());
+    expect(leaveRequest).not.toBeNull();
+    await act(async () => leaveRequest!.cancel());
+    await settleQueries();
+    expect(slot(COPY)).not.toBeNull();
+    expect(slot(LIVE)).toBeNull();
+    expect(param('hwTrendItem')).toBe('cfg-000000');
+
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const saved = JSON.parse(storage.getItem(PREF_KEY)!) as { memory?: { marked?: string[] } };
+    expect(saved.memory?.marked ?? []).toContain(COPY);
+  });
+
+  it('G08: cancelling guarded removal of the last comparison copy via menu Delete preserves copy and mark', async () => {
+    const copyOnly = testSavedView({
+      id: 'v-copy-only-menu',
+      kind: 'menu-view',
+      menuId: 'configuration',
+      menuSchemaVersion: manifests[0]!.savedViewSupport!.menuSchemaVersion,
+      name: 'CopyOnlyMenu',
+      context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', roomNames: ['PHOTO'] },
+      page: [['status', 'all'], ['trendItem', 'cfg-000000'], ['hwTrendItem', 'cfg-000000']],
+      chartOptions: {},
+      layout: null,
+      panels: {
+        version: 1,
+        instances: [
+          { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] },
+          { id: COPY, source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [{ key: 'time', mode: 'hold', from: 'matrix#time', value: { shape: 'range', from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00' } }], outputs: [] },
+        ],
+      },
+    });
+    const store = createFakeSavedViewStore([copyOnly]);
+    seedOriginalPlacement();
+    await mountPage(LINKED_URL, { savedViews: store });
+    await act(async () => { await views.select(copyOnly.id); });
+    await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
+    expect(slot(LIVE)).toBeNull();
+    expect(param('hwTrendItem')).toBe('cfg-000000');
+
+    const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const copyTab = tabs.find(el => el.dataset.tabPanelId === COPY);
+    expect(copyTab, `tabs=${tabs.map(t => t.dataset.tabPanelId).join(',')}`).toBeDefined();
+    await act(async () => {
+      copyTab!.focus();
+      copyTab!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const before = JSON.parse(storage.getItem(PREF_KEY)!) as { memory?: { marked?: string[] } };
+
+    await act(async () => setDirty(true));
+    await openPanelMenu(COPY);
+    await pickMenuItem('삭제');
+    expect(leaveRequest).not.toBeNull();
+    await act(async () => leaveRequest!.cancel());
+    await settleQueries();
+    expect(slot(COPY)).not.toBeNull();
+    expect(slot(LIVE)).toBeNull();
+    expect(param('hwTrendItem')).toBe('cfg-000000');
+
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const saved = JSON.parse(storage.getItem(PREF_KEY)!) as { memory?: { marked?: string[] } };
+    expect(saved.memory?.marked ?? []).toEqual(before.memory?.marked ?? []);
+
+    // Confirming menu Delete closes COPY and commits ovr=off.
+    await openPanelMenu(COPY);
+    await pickMenuItem('삭제');
+    expect(leaveRequest).not.toBeNull();
+    await act(async () => leaveRequest!.confirm());
+    await settleQueries();
+    await vi.waitFor(() => expect(slot(COPY)).toBeNull());
+    expect(param('hwTrendItem')).toBe('off');
+  });
+
+  it('G08: cancelling guarded reopen of another item from copy-only state keeps original closed', async () => {
+    await mountPage(LINKED_URL);
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+    await addHeldTrend();
+    await act(async () => workspaceButton('HW Time 추세 닫기')!.click());
+    await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
+
+    await act(async () => setDirty(true));
+    // Dispatch dblclick directly so passive focus selection does not overwrite hwTrendItem first.
+    await act(async () => { cellOf('cfg-000001').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+    expect(leaveRequest).not.toBeNull();
+    await act(async () => leaveRequest!.cancel());
+    await settleQueries();
+
+    expect(param('trendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBe('cfg-000000');
+    expect(slot(LIVE)).toBeNull();
+    expect(slot(COPY)).not.toBeNull();
+  });
+
+  it('ignores a delayed Next-difference answer after closing the original to Off', async () => {
+    let resolveNav!: () => void;
+    const lendingCalls: string[] = [];
+    await mountPage(LINKED_URL, {
+      respond: async request => {
+        if (request.endpoint === configurationLendingEndpoint.id) {
+          lendingCalls.push((request.params as LendingParams).itemId);
+          return undefined;
+        }
+        if (request.endpoint === 'configuration.tree-navigation') {
+          return new Promise(resolve => {
+            resolveNav = () => resolve(ok({
+              focus: 'cfg-000001',
+              expanded: ['fixture-group'],
+              offset: 0,
+              ordinal: 2,
+              linkedMotion: linkedMotionForItem('cfg-000001'),
+            }));
+          });
+        }
+      },
+    });
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+    lendingCalls.length = 0;
+
+    await act(async () => workspaceButton('다음 차이')!.click());
+    await vi.waitFor(() => expect(resolveNav).toBeDefined());
+
+    await act(async () => workspaceButton('HW Time 추세 닫기')!.click());
+    await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
+    expect(param('hwTrendItem')).toBe('off');
+
+    await act(async () => resolveNav());
+    await settleQueries();
+
+    expect(param('hwTrendItem')).toBe('off');
+    expect(slot(LIVE)).toBeNull();
+    expect(lendingCalls).not.toContain('cfg-000001');
   });
 });
