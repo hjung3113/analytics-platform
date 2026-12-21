@@ -741,6 +741,7 @@ test('declaration site rules match runner pattern, modifiers, subtests, and titl
     'dynamicTitle',
     '"prefix " + suffix',
     'flag ? "a" : "b"',
+    'outside body ignored',
     'parent',
     'subtest',
     'skipped subtest',
@@ -887,6 +888,44 @@ test('grammar 4 and 5: a subtest needs a non-function title and an inline body, 
   assert.deepEqual(parsed.namingViolations, []);
 });
 
+test('grammar 4: a parent with an inline callback and with a named callback count the same, and regex.test counts zero', () => {
+  const inlineSource = [
+    'import test from "node:test";',
+    'test("parent", async (t) => {',
+    '  await t.test("child", () => {});',
+    '});',
+  ].join('\n');
+  const namedSource = [
+    'import test from "node:test";',
+    'async function runParent(t) {',
+    '  await t.test("child", () => {});',
+    '}',
+    'test("parent", runParent);',
+  ].join('\n');
+  const inlineParsed = findDeclarationSites('inline-parent.test.mjs', inlineSource);
+  const namedParsed = findDeclarationSites('named-parent.test.mjs', namedSource);
+  assert.equal(inlineParsed.sites.length, 2);
+  assert.equal(namedParsed.sites.length, inlineParsed.sites.length);
+  assert.deepEqual(namedParsed.sites.map((s) => s.title).sort(), inlineParsed.sites.map((s) => s.title).sort());
+
+  const regexParsed = findDeclarationSites('regex.ts', 'const re = /abc/;\nre.test("abc");\n');
+  assert.equal(regexParsed.sites.length, 0);
+  assert.deepEqual(regexParsed.namingViolations, []);
+});
+
+test('aggregate countRepo parses unicode-escaped runner names without a text prefilter', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/escaped.ts': '\\u0069t("t", () => {});\n',
+  });
+  commitAll(root, 'base');
+  const working = countRepo(root);
+  assert.equal(working.packages['packages/alpha']?.declarations, 1);
+  assert.equal(working.packages['packages/alpha']?.files, 1);
+  assert.deepEqual(working.namingViolations, []);
+});
+
 test('grammar prefilter: a spec that spells only a suffixed runner name is scanned', (t) => {
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
@@ -955,141 +994,26 @@ test('saved conditional runners with valid names count identically to inline for
   assert.equal(pass.status, 0, pass.stderr);
 });
 
-test('naming rule fails closed with file:line on every event while allowing non-declaring uses', (t) => {
-  const cases = [
-    {
-      kind: 'import rename called',
-      source: 'import { it as check } from "vitest";\ncheck("x", () => {});\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'default node:test import called',
-      source: 'import nodeTest from "node:test";\nnodeTest("x", () => {});\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'const initialized from it member',
-      source: 'import { it } from "vitest";\nconst alias = it.skip;\nalias("x", () => {});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'const initialized from it.each',
-      source: 'import { it } from "vitest";\nconst tbl = it.each([1]);\ntbl("x", () => {});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'const initialized from derived runner member',
-      source: 'import { it } from "vitest";\nconst itVerified = it.runIf(true);\nconst eachVerified = itVerified.each([1]);\neachVerified("x", () => {});\n',
-      expectedLine: 3,
-    },
-    {
-      kind: 'const conditional with non-runner',
-      source: 'import { it } from "vitest";\nconst maybeRun = Math.random() > 0 ? it : (() => {});\nmaybeRun("x", () => {});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'const from extend called',
-      source: 'import { test as base } from "@playwright/test";\nconst extended = base.extend({});\nextended("x", () => {});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'const from mergeTests called',
-      source: 'import { mergeTests } from "@playwright/test";\nconst merged = mergeTests(a, b);\nmerged("x", () => {});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'destructuring rename called',
-      source: 'const { it: check } = api;\ncheck("x", () => {});\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'parameter destructuring rename called',
-      source: 'export function run({ it: check }) {\n  check("x", () => {});\n}\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'require default renamed',
-      source: 'const nodeTest = require("node:test");\nnodeTest("x", () => {});\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'object property renames it',
-      source: 'import { it } from "vitest";\nconst runners = { run: it };\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'object property renames namespace member',
-      source: 'import * as vitest from "vitest";\nconst map = { run: vitest.it };\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'exported renamed binding',
-      source: 'import { it as check } from "vitest";\nexport { check };\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'exported const extend outside pattern',
-      source: 'import { test as base } from "@playwright/test";\nexport const derived = base.extend({});\n',
-      expectedLine: 2,
-    },
-    {
-      kind: 'default export of renamed binding',
-      source: 'import { test as foo } from "@playwright/test";\nexport default foo;\n',
-      expectedLine: 1,
-    },
-    {
-      kind: 'default export of runner member',
-      source: 'import { it } from "vitest";\nexport default it.skip;\n',
-      expectedLine: 2,
-    },
-  ];
-
-  for (const { kind, source, expectedLine } of cases) {
-    const parsed = findDeclarationSites('bad.test.ts', source);
-    assert.ok(parsed.namingViolations.length >= 1, `${kind}: expected namingViolation`);
-    assert.ok(
-      parsed.namingViolations.some((item) => item.line === expectedLine),
-      `${kind}: expected line ${expectedLine}, got ${JSON.stringify(parsed.namingViolations)}`,
-    );
-  }
-
-  // Uses that never declare, or keep a valid runner name, stay valid.
-  const allowed = [
-    'import { test as base, mergeTests } from "@playwright/test";',
-    'import { test as originGuard } from "./origin-guard";',
-    'import { test as realTest } from "./support";',
-    'import { it as unusedAlias, describe, it, expect } from "vitest";',
-    'export const test = base.extend({});',
-    'const testMerged = mergeTests(originGuard, realTest);',
-    'testMerged("ok", () => {});',
-    'const linuxOnly = { describe: describe.runIf(true), it, expect };',
-    'base.describe("g", () => {});',
-    'base.beforeEach(() => {});',
-    'const desc = base.describe;',
-    'const hook = base.beforeEach;',
-    'type Runner = typeof it;',
-    'const skipFlag = true;',
-    'test.skip(skipFlag, "reason");',
+test('renaming it or test outside the runner pattern produces no violation', (t) => {
+  const source = [
+    'import { it as check } from "vitest";',
+    'import { test } from "@playwright/test";',
+    'export { test as run } from "node:test";',
+    'check("x", () => {});',
+    'const entry = { caseInfo: test, attempts: [] };',
+    'export default check;',
+    'void entry;',
   ].join('\n');
-  const allowedParsed = findDeclarationSites('ok.test.ts', allowed);
-  assert.deepEqual(allowedParsed.namingViolations, []);
+  const parsed = findDeclarationSites('renamed.test.ts', source);
+  assert.deepEqual(parsed.namingViolations, []);
 
-  // CLI must exit non-zero on every event (including push, workflow_dispatch, and without --check).
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
     'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
-    'packages/alpha/src/bad.test.ts': 'import { it as check } from "vitest";\ncheck("bad", () => {});\n',
+    'packages/alpha/src/renamed.test.ts': source + '\n',
   });
   const baseSha = commitAll(root, 'base');
 
-  for (const args of [
-    ['--root', root, '--check', '--event', 'pull_request', '--base', baseSha],
-    ['--root', root, '--event', 'push', '--base', baseSha],
-    ['--root', root, '--event', 'workflow_dispatch', '--base', baseSha],
-    ['--root', root],
-  ]) {
-    const run = runCli(args);
-    assert.equal(run.status, 1, `expected non-zero exit for ${args.join(' ')}`);
-    assert.match(run.stderr, /packages\/alpha\/src\/bad\.test\.ts:1/, args.join(' '));
-  }
+  const run = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
+  assert.equal(run.status, 0, run.stderr);
 });

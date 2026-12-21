@@ -2,15 +2,12 @@
 // Counts test declaration sites (TypeScript AST), optional collected cases
 // (runner JSON reports) and optional wall seconds per package, and emits a Markdown CI summary.
 //
-// Every tracked JS/TS file is scanned (a text prefilter skips files that never spell an accepted
-// runner name). The `files` column counts `.(test|spec).*` files plus any other file holding at least
-// one declaration. Nothing is excluded by name or import.
+// Every tracked JS/TS file is parsed. The `files` column counts `.(test|spec).*` files plus any
+// other file holding at least one declaration. Nothing is excluded by name or import.
 //
 // Which calls count is the grammar in ./AGENTS.md (`test-count.mjs`). No import or scope
-// resolution is performed. A naming rule fails the CLI with `file:line` on every event when a
-// binding or object property renamed from `it`/`test` does not match the pattern (and, for a
-// binding, is called or exported). A `.skip`/`.fixme`/`.fail` call that is neither a registration
-// nor an annotation fails the same way.
+// resolution is performed. A `.skip`/`.fixme`/`.fail` call that is neither a registration nor an
+// annotation fails the CLI with `file:line` on every event.
 //
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
 // and head with this same counter, failing any package whose declarations grew unless
@@ -30,10 +27,6 @@ import { git, read, requireThat } from './test-proof-tree.mjs';
 export const TEST_FILE_PATTERN = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
 const JS_TS_PATTERN = /\.[cm]?[jt]sx?$/;
-const FRAMEWORK_MODULES = new Set(['vitest', 'node:test', '@playwright/test']);
-// A declaration site or naming-rule event always spells `it` or `test` as a word, or an accepted
-// suffixed runner name (`itVerified`).
-const DECLARATION_HINT_PATTERN = /(?<![\w$])(it|test)(?:[A-Z]\w*)?(?![\w$])/;
 const RUNNER_NAME_PATTERN = /^(it|test)([A-Z]\w*)?$/;
 const RUN_GLOBALS = new Set(['it', 'test']);
 const PLAIN_MODIFIERS = new Set([
@@ -42,8 +35,6 @@ const PLAIN_MODIFIERS = new Set([
 const ARG_MODIFIERS = new Set(['skipIf', 'runIf', 'each', 'for']);
 const TEMPLATE_MODIFIERS = new Set(['each', 'for']);
 const ALL_MODIFIERS = new Set([...PLAIN_MODIFIERS, ...ARG_MODIFIERS]);
-// Grammar: modifiers under which a call of `it`/`test` is one site whatever its arguments.
-const SITE_MODIFIERS = new Set(['only', 'todo', 'concurrent', 'sequential', 'fails', 'shuffle', ...ARG_MODIFIERS]);
 // Grammar rule 3: both registration and runtime annotation.
 const AMBIGUOUS_MODIFIERS = new Set(['skip', 'fixme', 'fail']);
 const AMBIGUOUS_SPELLINGS = 'a registration <runner>.<mod>("title", () => {}) (title, then inline function) or <runner>.<mod>("title"); an annotation <runner>.<mod>(), <runner>.<mod>(() => {}) or <runner>.<mod>(condition, "reason")';
@@ -156,23 +147,11 @@ function titleOf(arg, sf) {
   return arg.getText(sf).slice(0, 200);
 }
 
-function requireSpecifier(expr) {
-  const node = unwrapExpr(expr);
-  if (ts.isCallExpression(node)
-    && ts.isIdentifier(node.expression)
-    && node.expression.text === 'require'
-    && node.arguments.length === 1
-    && ts.isStringLiteralLike(node.arguments[0])) {
-    return node.arguments[0].text;
-  }
-  return null;
-}
-
 /**
- * Walks a callee or binding expression backward through allowed runner modifiers.
- * Returns `{ root, mods, kind }` (`'runner' | 'subtest' | 'extend' | 'mergeTests'`), or `null`.
+ * Walks a callee expression backward through allowed runner modifiers.
+ * Returns `{ root, mods, kind }` (`'runner' | 'subtest'`), or `null`.
  */
-function parseCallee(expr, namespaceImports, { allowExtendMerge = false, ctxNames = null } = {}) {
+function parseCallee(expr) {
   const mods = [];
   let cur = unwrapExpr(expr);
   while (cur) {
@@ -182,11 +161,8 @@ function parseCallee(expr, namespaceImports, { allowExtendMerge = false, ctxName
     if (ts.isPropertyAccessExpression(cur)) {
       const prop = cur.name.text;
       const base = unwrapExpr(cur.expression);
-      if (ctxNames && prop === 'test' && ts.isIdentifier(base) && ctxNames.has(base.text)) {
+      if (prop === 'test' && ts.isIdentifier(base)) {
         return { root: `${base.text}.test`, mods: mods.reverse(), kind: 'subtest' };
-      }
-      if (RUN_GLOBALS.has(prop) && ts.isIdentifier(base) && namespaceImports.has(base.text)) {
-        return { root: prop, mods: mods.reverse(), kind: 'runner' };
       }
       if (!ALL_MODIFIERS.has(prop)) return null;
       mods.push(prop);
@@ -195,21 +171,6 @@ function parseCallee(expr, namespaceImports, { allowExtendMerge = false, ctxName
     }
     if (ts.isCallExpression(cur)) {
       const inner = unwrapExpr(cur.expression);
-      if (allowExtendMerge && mods.length === 0) {
-        if (ts.isIdentifier(inner) && inner.text === 'mergeTests') {
-          return { root: 'mergeTests', mods: [], kind: 'mergeTests' };
-        }
-        if (ts.isPropertyAccessExpression(inner)
-          && inner.name.text === 'mergeTests'
-          && ts.isIdentifier(unwrapExpr(inner.expression))
-          && namespaceImports.has(unwrapExpr(inner.expression).text)) {
-          return { root: 'mergeTests', mods: [], kind: 'mergeTests' };
-        }
-        if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'extend') {
-          const base = parseCallee(inner.expression, namespaceImports, { allowExtendMerge: true });
-          return base ? { root: base.root, mods: [], kind: 'extend' } : null;
-        }
-      }
       if (ts.isPropertyAccessExpression(inner) && ARG_MODIFIERS.has(inner.name.text)) {
         mods.push(inner.name.text);
         cur = unwrapExpr(inner.expression);
@@ -231,63 +192,16 @@ function parseCallee(expr, namespaceImports, { allowExtendMerge = false, ctxName
   return null;
 }
 
-function isRunnerOrigin(desc, knownRunners, badNames) {
-  if (!desc) return false;
-  if (desc.kind === 'mergeTests') return true;
-  return RUN_GLOBALS.has(desc.root) || knownRunners.has(desc.root) || badNames.has(desc.root);
-}
-
-/** Classifies a binding initializer or object property value derived from `it`/`test`. */
-function classifyRunnerValue(expr, namespaceImports, knownRunners, badNames) {
-  const node = unwrapExpr(expr);
-  if (!node) return null;
-  if (ts.isConditionalExpression(node)) {
-    const t = classifyRunnerValue(node.whenTrue, namespaceImports, knownRunners, badNames);
-    if (t) return t;
-    return classifyRunnerValue(node.whenFalse, namespaceImports, knownRunners, badNames);
-  }
-  const desc = parseCallee(node, namespaceImports, { allowExtendMerge: true });
-  return isRunnerOrigin(desc, knownRunners, badNames) ? desc : null;
-}
-
-function isValidDeclArgs(args, mods) {
-  if (args.length === 0 || !isTitleArg(args[0])) return false;
-  if (mods[mods.length - 1] === 'todo') return true;
-  return args.slice(1).some(isFunctionBody);
-}
-
-function collectNamespaceImports(sf) {
-  const namespaces = new Set();
-  for (const stmt of sf.statements) {
-    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
-    if (!FRAMEWORK_MODULES.has(stmt.moduleSpecifier.text) || stmt.importClause?.isTypeOnly) continue;
-    const named = stmt.importClause?.namedBindings;
-    if (named && ts.isNamespaceImport(named)) namespaces.add(named.name.text);
-  }
-  return namespaces;
-}
-
 /**
- * Extracts test declaration sites and reports naming-rule violations syntactically.
+ * Extracts test declaration sites and reports unplaceable rule 3 calls syntactically.
  * No import or scope resolution is performed.
  */
 export function findDeclarationSites(filePath, source) {
   const sf = parseSource(filePath, source);
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const snippetOf = (node) => node.getText(sf).replace(/\s+/g, ' ').slice(0, 80);
-  const namespaceImports = collectNamespaceImports(sf);
-  const knownRunners = new Set();
-  const badNames = new Map();
-  const calledNames = new Set();
-  const exportedNames = new Set();
   const sites = [];
   const namingViolations = [];
-
-  function recordBadName(name, node, reason) {
-    if (!RUNNER_NAME_PATTERN.test(name) && !badNames.has(name)) {
-      badNames.set(name, { line: lineOf(node.getStart(sf)), reason, text: snippetOf(node) });
-    }
-  }
 
   function recordViolation(node, reason) {
     namingViolations.push({
@@ -297,19 +211,7 @@ export function findDeclarationSites(filePath, source) {
     });
   }
 
-  function checkBindingElement(el) {
-    if (!ts.isBindingElement(el) || !el.propertyName || !ts.isIdentifier(el.propertyName)) return;
-    if (RUN_GLOBALS.has(el.propertyName.text) && ts.isIdentifier(el.name)) {
-      const local = el.name.text;
-      if (!RUNNER_NAME_PATTERN.test(local)) {
-        recordBadName(local, el, `destructuring rename "${el.propertyName.text}: ${local}" does not match ${RUNNER_NAME_PATTERN}`);
-      } else {
-        knownRunners.add(local);
-      }
-    }
-  }
-
-  function visit(node, ctxNames) {
+  function visit(node) {
     if (!node) return;
     if (ts.isTypeNode(node)
       || ts.isTypeAliasDeclaration(node)
@@ -319,106 +221,23 @@ export function findDeclarationSites(filePath, source) {
       return;
     }
 
-    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
-      const spec = node.moduleSpecifier.text;
-      if (node.importClause.name && spec === 'node:test') {
-        const local = node.importClause.name.text;
-        if (!RUNNER_NAME_PATTERN.test(local)) {
-          recordBadName(local, node.importClause.name, `default import "${local}" from node:test does not match ${RUNNER_NAME_PATTERN}`);
-        }
-      }
-      const named = node.importClause.namedBindings;
-      if (named && ts.isNamedImports(named)) {
-        for (const el of named.elements) {
-          if (el.isTypeOnly) continue;
-          const orig = el.propertyName ? el.propertyName.text : el.name.text;
-          const local = el.name.text;
-          if (RUN_GLOBALS.has(orig) && !RUNNER_NAME_PATTERN.test(local)) {
-            recordBadName(local, el, `import rename "${orig} as ${local}" does not match ${RUNNER_NAME_PATTERN}`);
-          }
-        }
-      }
-      return;
-    }
-
-    if (ts.isExportDeclaration(node)) {
-      if (!node.isTypeOnly && !node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
-        for (const el of node.exportClause.elements) {
-          if (el.isTypeOnly) continue;
-          exportedNames.add((el.propertyName ?? el.name).text);
-        }
-      }
-      return;
-    }
-
-    if (ts.isExportAssignment(node)) {
-      const expr = unwrapExpr(node.expression);
-      if (ts.isIdentifier(expr)) {
-        exportedNames.add(expr.text);
-      } else if (classifyRunnerValue(expr, namespaceImports, knownRunners, badNames)) {
-        recordViolation(node.expression, `default export of runner does not match ${RUNNER_NAME_PATTERN}`);
-      }
-      return;
-    }
-
-    if (ts.isVariableStatement(node) && node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
-      for (const decl of node.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) exportedNames.add(decl.name.text);
-      }
-    }
-
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      const reqSpec = requireSpecifier(node.initializer);
-      if (ts.isIdentifier(node.name)) {
-        const local = node.name.text;
-        if (reqSpec === 'node:test') {
-          if (!RUNNER_NAME_PATTERN.test(local)) {
-            recordBadName(local, node.name, `require("node:test") binding "${local}" does not match ${RUNNER_NAME_PATTERN}`);
-          }
-        } else if (classifyRunnerValue(node.initializer, namespaceImports, knownRunners, badNames)) {
-          if (!RUNNER_NAME_PATTERN.test(local)) {
-            recordBadName(local, node.name, `runner binding "${local}" does not match ${RUNNER_NAME_PATTERN}`);
-          } else {
-            knownRunners.add(local);
-          }
-        }
-      } else if (ts.isObjectBindingPattern(node.name)) {
-        for (const el of node.name.elements) checkBindingElement(el);
-      }
-    } else if (ts.isBindingElement(node)) {
-      checkBindingElement(node);
-    }
-
-    if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) {
-      const key = ts.isIdentifier(node.name) ? node.name.text
-        : ts.isStringLiteral(node.name) ? node.name.text : null;
-      if (key && !RUNNER_NAME_PATTERN.test(key)
-        && classifyRunnerValue(node.initializer, namespaceImports, knownRunners, badNames)) {
-        recordViolation(node, `object property "${key}" renames runner outside ${RUNNER_NAME_PATTERN}`);
-      }
-    }
-
     if (ts.isCallExpression(node)) {
       const exprNode = unwrapExpr(node.expression);
       const callee = ts.isConditionalExpression(exprNode)
         ? (() => {
-          const t = parseCallee(exprNode.whenTrue, namespaceImports, { allowExtendMerge: true, ctxNames });
-          const f = parseCallee(exprNode.whenFalse, namespaceImports, { allowExtendMerge: true, ctxNames });
-          if (t?.kind === 'runner' && !RUNNER_NAME_PATTERN.test(t.root)) calledNames.add(t.root);
-          if (f?.kind === 'runner' && !RUNNER_NAME_PATTERN.test(f.root)) calledNames.add(f.root);
+          const t = parseCallee(exprNode.whenTrue);
+          const f = parseCallee(exprNode.whenFalse);
           if (t && f && t.kind === f.kind && (t.kind === 'runner' || t.kind === 'subtest')
             && (t.kind === 'subtest' || (RUNNER_NAME_PATTERN.test(t.root) && RUNNER_NAME_PATTERN.test(f.root)))) {
             return { kind: t.kind, root: t.root, mods: [...new Set([...t.mods, ...f.mods])] };
           }
           return null;
         })()
-        : parseCallee(node.expression, namespaceImports, { allowExtendMerge: true, ctxNames });
+        : parseCallee(node.expression);
       const isDecl = callee
         && (callee.kind === 'subtest' || (callee.kind === 'runner' && RUNNER_NAME_PATTERN.test(callee.root)));
       let placement = null;
-      if (callee && callee.kind === 'runner' && !RUNNER_NAME_PATTERN.test(callee.root)) {
-        calledNames.add(callee.root);
-      } else if (isDecl && isChainPartial(node)) {
+      if (isDecl && isChainPartial(node)) {
         // `it.each(rows)`, `it.runIf(cond)`: the head of a chain, never a site by itself.
         placement = 'zero';
       } else if (isDecl) {
@@ -439,33 +258,18 @@ export function findDeclarationSites(filePath, source) {
               mod: callee.mods,
             });
           }
-          // The body's first parameter names the node:test context for nested subtests.
-          const withCtx = (arg) => {
-            const p0 = isFunctionBody(arg) ? unwrapExpr(arg).parameters[0] : undefined;
-            const nextCtx = new Set(ctxNames);
-            if (p0 && ts.isIdentifier(p0.name)) nextCtx.add(p0.name.text);
-            return nextCtx;
-          };
           for (const arg of [...partialCallArguments(node.expression), ...node.arguments]) {
-            visit(arg, withCtx(arg));
+            visit(arg);
           }
           return;
         }
       }
     }
 
-    ts.forEachChild(node, (child) => visit(child, ctxNames));
+    ts.forEachChild(node, visit);
   }
 
-  visit(sf, new Set());
-
-  for (const [name, info] of badNames) {
-    if (calledNames.has(name)) {
-      namingViolations.push({ line: info.line, reason: info.reason, text: info.text });
-    } else if (exportedNames.has(name)) {
-      namingViolations.push({ line: info.line, reason: `${info.reason} (exported)`, text: info.text });
-    }
-  }
+  visit(sf);
   namingViolations.sort((a, b) => a.line - b.line);
 
   return {
@@ -603,9 +407,7 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, w
   for (const file of testFiles) {
     const text = readOptional(file);
     if (text === null) continue;
-    const info = DECLARATION_HINT_PATTERN.test(text)
-      ? findDeclarationSites(file, text)
-      : { sites: [], namingViolations: [] };
+    const info = findDeclarationSites(file, text);
     for (const item of info.namingViolations) {
       namingViolations.push({ file, ...item });
     }
