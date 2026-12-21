@@ -447,7 +447,7 @@ describe('default-following owner (#4443)', () => {
     });
   });
 
-  it('T14: following pane without a revision receives a late panel, saves, and reloads with the same placement', () => {
+  it('T14: following pane without a revision receives a late panel and decodes back to the same placement', () => {
     const baseSpec = twoRowSpec({
       panelIds: ['a', 'b'],
       initialMode: 'fit',
@@ -472,6 +472,7 @@ describe('default-following owner (#4443)', () => {
       mode: 'fit',
       root: row([400_000, 600_000], { type: 'group', panels: ['a', 'c'], active: 'a' }, group('b')),
     });
+    // Decoder round trip of the live state's JSON; physical write and reopen are covered by the pane round-trip property.
     const saved = JSON.parse(JSON.stringify(arrived)) as WorkspaceState;
     const reloaded = openWorkspace(saved, { spec: withLateSpec, viewport: vp(900) }).state;
     expect(reloaded).toEqual(arrived);

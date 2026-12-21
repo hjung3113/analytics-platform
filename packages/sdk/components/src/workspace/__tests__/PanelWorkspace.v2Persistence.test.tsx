@@ -9,6 +9,7 @@ import { column, group, installResizeObserver } from '../../dock/__tests__/harne
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { workspaceStorageKeys } from '../state/storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../state/store';
+import { readBackedRecord } from '../state/__tests__/backedRecord';
 import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
@@ -124,9 +125,9 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
     handle.release();
   }
 
-  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(base);
-  expect(readWorkspaceRecord(keys, storage, 'saved-view').input).toEqual(saved);
-  expect(readWorkspaceRecord(keys, storage, 'old').input).toEqual(base);
+    expect(readBackedRecord(storage, keys).input).toEqual(base);
+    expect(readBackedRecord(storage, keys, 'saved-view').input).toEqual(saved);
+    expect(readBackedRecord(storage, keys, 'old').input).toEqual(base);
   expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:') && !key.startsWith('platform:workspace:v1:'))).toBe(true);
 });
 

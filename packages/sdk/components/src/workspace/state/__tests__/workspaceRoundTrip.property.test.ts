@@ -4,6 +4,7 @@ import { followStatus } from '../follow';
 import { normalizeWorkspace, readWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readWorkspaceRecord } from '../store';
+import { readBackedRecord } from './backedRecord';
 import { writeThroughStore } from './storeTestHelper';
 import type { Ctx, PlacementMemory, WorkspaceState } from '../types';
 
@@ -54,6 +55,8 @@ it('normalizes live and persisted workspaces to the same state', () => {
     const expected = typeof live.arranged === 'boolean'
       ? live
       : { ...live, arranged: followStatus(live, spec) === 'arranged' };
-    expect(expected).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
+    // Reload from the backing storage: the write above was released, so only its bytes may answer.
+    expect(readBackedRecord(storage, keys).raw).not.toBeNull();
+    expect(expected).toStrictEqual(readWorkspace(readBackedRecord(storage, keys).input, spec, ctx));
   }), { seed: 3548, numRuns: 300 });
 });

@@ -7,6 +7,7 @@ import { openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from '../
 import type { PanelWorkspaceStorage } from '../storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
 import type { Ctx, Viewport, WorkspaceSpec, WorkspaceState } from '../types';
+import { readBackedRecord } from './backedRecord';
 
 function createTestStorage(): PanelWorkspaceStorage {
   const data = new Map<string, string>();
@@ -47,6 +48,7 @@ describe('design 3 regressions (#4443)', () => {
   });
 
   it('T-C8a: explicit pick of mode default writes arranged: true and keeps split across author, sibling, and reload on revision', () => {
+    vi.useFakeTimers();
     const storage = createTestStorage();
     const keys = makeKeys('tc8a');
     const baseSpec: WorkspaceSpec = {
@@ -106,7 +108,11 @@ describe('design 3 regressions (#4443)', () => {
     expect(viewA.state.arranged).toBe(true);
     expect(viewB.state.arranged).toBe(true);
 
-    const record = readWorkspaceRecord(keys, storage, null);
+    // Durable boundary: let the write deadline pass and read the backing storage while both handles are still held.
+    // The store's overlay would answer with the pending dispatch even when nothing was written.
+    vi.advanceTimersByTime(300);
+    const record = readBackedRecord(storage, keys);
+    expect(record.raw, 'saved base record in storage').not.toBeNull();
     expect((record.input as WorkspaceState | null)?.arranged).toBe(true);
 
     const authorNext = reconcileWorkspaceDeclaration({ state: viewA.state, caps: viewA.caps }, { spec: nextSpec, viewport });
@@ -434,7 +440,9 @@ describe('design 3 regressions (#4443)', () => {
 
     // Measure author after the timer flush.
     const measuredAuthor = settlePane(authorView, { spec: v2Spec, viewport });
-    const reloaded = openWorkspace(readWorkspaceRecord(keys, storage, null).input, { spec: v2Spec, viewport }).state;
+    const reloaded = openWorkspace(readBackedRecord(storage, keys).input, { spec: v2Spec, viewport }).state;
+    // A queued edit would surface as a write once the handles go; the no-write claim holds through release.
+    releases.unshift(() => expect(writeCount, 'writes after release').toBe(0));
 
     expect(rowHeights(measuredAuthor.state)).toEqual([360, 360]);
     expect(rowHeights(siblingView.state)).toEqual([360, 360]);
@@ -661,7 +669,9 @@ describe('design 3 regressions (#4443)', () => {
 
     // Show B in the live pane and after reload: exact 70/30 geometry must survive.
     const liveShown = applyCommand(view.state, { type: 'show', panelId: 'b' }, { spec: v2Spec, viewport });
-    const reloaded = openWorkspace(readWorkspaceRecord(keys, storage, null).input, { spec: v2Spec, viewport }).state;
+    const reloaded = openWorkspace(readBackedRecord(storage, keys).input, { spec: v2Spec, viewport }).state;
+    // A queued edit would surface as a write once the handle goes; the no-write claim holds through release.
+    releases.unshift(() => expect(writeCount, 'writes after release').toBe(0));
     const reloadedShown = applyCommand(reloaded, { type: 'show', panelId: 'b' }, { spec: v2Spec, viewport });
 
     const rootSizes = (s: WorkspaceState) =>
