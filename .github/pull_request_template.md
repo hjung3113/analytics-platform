@@ -32,7 +32,7 @@ Closes #
 <!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (현재 PR 변경을 검토한 통과 판정 필요. 여러 판정은 오래된 것부터. 수정 요구는 그 아래에 적힌, 현재 head를 덮는 통과 판정으로만 닫을 수 있음.) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->
 <!-- 변이 증명: <무엇을 깨뜨림 → 어느 시험이 실패>. Vitest는 `pnpm --config.verify-deps-before-run=false test:proof <명세.json>`의 결과 줄을 붙일 수 있다. -->
-<!-- 시험 예산을 올리거나 새 패키지를 추가할 때는 `node tooling/scripts/test-count.mjs --write-budget`으로 `tooling/test-budget.json`도 함께 다시 쓴 뒤 아래 주석을 지우고 채운다. -->
-<!-- Test-Budget-Raise: <package> : <이유> -->
+<!-- 패키지별 테스트 선언 수나 표 행 수가 base 대비 늘거나 새 패키지가 추가될 때는 아래 주석을 지우고 같은 줄에 이유를 채운다. (저장된 예산 파일 없음; CI가 GitHub API로 최신 PR 본문을 읽는다.) -->
+<!-- Test-Budget-Raise: <package>: <이유> -->
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

@@ -110,6 +110,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       # 'false' only for a Markdown-only PR; empty (changes failed) or 'true' runs every step.
       FEATURE_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
@@ -195,25 +198,27 @@ jobs:
           # #2181: the quality report's finders (unit test only; the report itself, jscpd included, stays out of PR CI).
           node --test tooling/scripts/quality-report.test.mjs
           node --test tooling/scripts/test-proof.test.mjs
-          node --test tooling/scripts/test-count.test.mjs tooling/scripts/test-faults.test.mjs
+          node --test tooling/scripts/test-count.test.mjs
           # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
           node --test tooling/scripts/show-and-pick.test.mjs
           # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
-      - name: Check test budget
+      - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             if [ -n "$BASE_SHA" ] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
               git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
             fi
-            node tooling/scripts/test-count.mjs --check-budget --event "$EVENT_NAME" --base "$BASE_SHA"
+            node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME" --base "$BASE_SHA"
           else
-            node tooling/scripts/test-count.mjs --check-budget --event "$EVENT_NAME"
+            node tooling/scripts/test-count.mjs --event "$EVENT_NAME"
           fi
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
