@@ -2,16 +2,15 @@
 // Counts test declaration sites (TypeScript AST), optional collected cases
 // (runner JSON reports) and optional wall seconds per package, and emits a Markdown CI summary.
 //
-// Every tracked JS/TS file is scanned (a text prefilter skips files that never spell `it` or `test`
-// as a word). The `files` column counts `.(test|spec).*` files plus any other file holding at least
+// Every tracked JS/TS file is scanned (a text prefilter skips files that never spell an accepted
+// runner name). The `files` column counts `.(test|spec).*` files plus any other file holding at least
 // one declaration. Nothing is excluded by name or import.
 //
-// Declaration sites are recognized syntactically by runner name `^(it|test)([A-Z]\w*)?$` (or
-// `<ctx>.test(...)` inside a test body for `node:test` subtests) through runner modifiers only,
-// with a title argument and a function argument (`todo` needs the title only). No import or scope
+// Which calls count is the grammar in ./AGENTS.md (`test-count.mjs`). No import or scope
 // resolution is performed. A naming rule fails the CLI with `file:line` on every event when a
 // binding or object property renamed from `it`/`test` does not match the pattern (and, for a
-// binding, is called or exported). Uses that never declare (`base.extend`, `mergeTests`) stay valid.
+// binding, is called or exported). A `.skip`/`.fixme`/`.fail` call that is neither a registration
+// nor an annotation fails the same way.
 //
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
 // and head with this same counter, failing any package whose declarations grew unless
@@ -32,8 +31,9 @@ export const TEST_FILE_PATTERN = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
 const JS_TS_PATTERN = /\.[cm]?[jt]sx?$/;
 const FRAMEWORK_MODULES = new Set(['vitest', 'node:test', '@playwright/test']);
-// A declaration site or naming-rule event always spells `it` or `test` as a whole word.
-const DECLARATION_HINT_PATTERN = /(?<![\w$])(it|test)(?![\w$])/;
+// A declaration site or naming-rule event always spells `it` or `test` as a word, or an accepted
+// suffixed runner name (`itVerified`).
+const DECLARATION_HINT_PATTERN = /(?<![\w$])(it|test)(?:[A-Z]\w*)?(?![\w$])/;
 const RUNNER_NAME_PATTERN = /^(it|test)([A-Z]\w*)?$/;
 const RUN_GLOBALS = new Set(['it', 'test']);
 const PLAIN_MODIFIERS = new Set([
@@ -42,6 +42,11 @@ const PLAIN_MODIFIERS = new Set([
 const ARG_MODIFIERS = new Set(['skipIf', 'runIf', 'each', 'for']);
 const TEMPLATE_MODIFIERS = new Set(['each', 'for']);
 const ALL_MODIFIERS = new Set([...PLAIN_MODIFIERS, ...ARG_MODIFIERS]);
+// Grammar: modifiers under which a call of `it`/`test` is one site whatever its arguments.
+const SITE_MODIFIERS = new Set(['only', 'todo', 'concurrent', 'sequential', 'fails', 'shuffle', ...ARG_MODIFIERS]);
+// Grammar rule 3: both registration and runtime annotation.
+const AMBIGUOUS_MODIFIERS = new Set(['skip', 'fixme', 'fail']);
+const AMBIGUOUS_SPELLINGS = 'a registration <runner>.<mod>("title", () => {}) (title, then inline function) or <runner>.<mod>("title"); an annotation <runner>.<mod>(), <runner>.<mod>(() => {}) or <runner>.<mod>(condition, "reason")';
 
 function scriptKindFor(filePath) {
   if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
@@ -76,9 +81,68 @@ function isFunctionBody(arg) {
   return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
 }
 
-function isTitleArg(arg) {
+function isStringOrTemplate(arg) {
   if (!arg) return false;
-  return !isFunctionBody(arg);
+  const node = unwrapExpr(arg);
+  return ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
+}
+
+/** Grammar literal: string, template, number, boolean, null, object, array. */
+function isLiteralArg(arg) {
+  if (!arg) return false;
+  const node = unwrapExpr(arg);
+  return ts.isStringLiteralLike(node)
+    || ts.isTemplateExpression(node)
+    || ts.isNumericLiteral(node)
+    || node.kind === ts.SyntaxKind.BigIntLiteral
+    || node.kind === ts.SyntaxKind.TrueKeyword
+    || node.kind === ts.SyntaxKind.FalseKeyword
+    || node.kind === ts.SyntaxKind.NullKeyword
+    || ts.isObjectLiteralExpression(node)
+    || ts.isArrayLiteralExpression(node);
+}
+
+/**
+ * Places one runner-named call by the grammar in ./AGENTS.md.
+ * Returns `'site'`, `'zero'`, or `'violation'`.
+ */
+function classifyRunnerCall(root, mods, args) {
+  if (mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))) {
+    const [first, ...rest] = args;
+    const registration = (args.length > 0 && !isFunctionBody(first) && rest.some(isFunctionBody))
+      || (args.length === 1 && isStringOrTemplate(first));
+    if (registration) return 'site';
+    const annotation = args.length === 0
+      || isFunctionBody(first)
+      || (!isStringOrTemplate(first) && rest.every(isStringOrTemplate));
+    return annotation ? 'zero' : 'violation';
+  }
+  // parseCallee passes registration modifiers only; hooks, `describe`, `step` never reach here.
+  if (RUN_GLOBALS.has(root)) return 'site';
+  const hasTitle = args.length > 0 && !isFunctionBody(args[0]);
+  return hasTitle && args.slice(1).some((arg) => !isLiteralArg(arg)) ? 'site' : 'zero';
+}
+
+/** Grammar rule 4: `<identifier>.test(title literal, ..., body)` with at least two arguments. */
+function isSubtestCall(args) {
+  return args.length >= 2 && isStringOrTemplate(args[0]) && args.slice(1).some(isFunctionBody);
+}
+
+/** True for `it.each(rows)`, `it.skipIf(cond)`: the head of a modifier chain, which a following call completes. */
+function isChainPartial(node) {
+  const callee = unwrapExpr(node.expression);
+  return ts.isPropertyAccessExpression(callee) && ARG_MODIFIERS.has(callee.name.text);
+}
+
+/** Arguments of the modifier partials of a callee chain (`it.each(rows)("t", fn)` → `rows`). */
+function partialCallArguments(expr) {
+  const out = [];
+  let cur = unwrapExpr(expr);
+  while (ts.isCallExpression(cur)) {
+    out.push(...cur.arguments);
+    cur = unwrapExpr(cur.expression);
+  }
+  return out;
 }
 
 function titleOf(arg, sf) {
@@ -346,23 +410,40 @@ export function findDeclarationSites(filePath, source) {
         : parseCallee(node.expression, namespaceImports, { allowExtendMerge: true, ctxNames });
       const isDecl = callee
         && (callee.kind === 'subtest' || (callee.kind === 'runner' && RUNNER_NAME_PATTERN.test(callee.root)));
+      let placement = null;
       if (callee && callee.kind === 'runner' && !RUNNER_NAME_PATTERN.test(callee.root)) {
         calledNames.add(callee.root);
-      } else if (isDecl && isValidDeclArgs(node.arguments, callee.mods)) {
-        sites.push({
-          line: lineOf(node.getStart(sf)),
-          end: lineOf(node.getEnd()),
-          title: titleOf(node.arguments[0], sf),
-          each: callee.mods.includes('each') || callee.mods.includes('for'),
-          mod: callee.mods,
-        });
-        const fnArg = node.arguments.slice(1).find(isFunctionBody);
-        if (fnArg) {
-          const p0 = unwrapExpr(fnArg).parameters[0];
-          const nextCtx = new Set(ctxNames);
-          if (p0 && ts.isIdentifier(p0.name)) nextCtx.add(p0.name.text);
-          visit(node.expression, ctxNames);
-          for (const arg of node.arguments) visit(arg, arg === fnArg ? nextCtx : ctxNames);
+      } else if (isDecl && isChainPartial(node)) {
+        // `it.each(rows)`, `it.runIf(cond)`: the head of a chain, never a site by itself.
+        placement = 'zero';
+      } else if (isDecl) {
+        placement = callee.kind === 'subtest' && !callee.mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))
+          ? (isSubtestCall(node.arguments) ? 'site' : 'zero')
+          : classifyRunnerCall(callee.root, callee.mods, node.arguments);
+      }
+      if (placement) {
+        if (placement === 'violation') {
+          recordViolation(node, `cannot place ${callee.root}.${callee.mods.at(-1)} call: expected ${AMBIGUOUS_SPELLINGS}`);
+        } else {
+          if (placement === 'site') {
+            sites.push({
+              line: lineOf(node.getStart(sf)),
+              end: lineOf(node.getEnd()),
+              title: titleOf(node.arguments[0], sf),
+              each: callee.mods.includes('each') || callee.mods.includes('for'),
+              mod: callee.mods,
+            });
+          }
+          // The body's first parameter names the node:test context for nested subtests.
+          const withCtx = (arg) => {
+            const p0 = isFunctionBody(arg) ? unwrapExpr(arg).parameters[0] : undefined;
+            const nextCtx = new Set(ctxNames);
+            if (p0 && ts.isIdentifier(p0.name)) nextCtx.add(p0.name.text);
+            return nextCtx;
+          };
+          for (const arg of [...partialCallArguments(node.expression), ...node.arguments]) {
+            visit(arg, withCtx(arg));
+          }
           return;
         }
       }

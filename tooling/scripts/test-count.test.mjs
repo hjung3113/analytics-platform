@@ -299,7 +299,6 @@ test('Playwright modifier declarations count while annotations do not, using the
       '  test.skip();',
       '  test.fail();',
       '  test.fixme();',
-      '  test.skip("not a declaration", "reason string");',
       '  test("plain", async () => { expect(true).toBe(true); });',
       '  test.fail("expected fail", async ({ page }) => { await page.goto("/"); });',
       '  test.skip("skipped decl", async () => {});',
@@ -735,6 +734,7 @@ test('declaration site rules match runner pattern, modifiers, subtests, and titl
     'tagged each',
     'tagged for',
     'todo with title',
+    '',
     'skipped with body',
     'fixme with body',
     'fail with body',
@@ -745,6 +745,150 @@ test('declaration site rules match runner pattern, modifiers, subtests, and titl
     'subtest',
     'skipped subtest',
   ]);
+});
+
+// Grammar: tooling/scripts/AGENTS.md. One test per rule; each is red with its rule switched off.
+test('grammar 1: a call of it/test through a registration modifier is one site whatever its arguments', () => {
+  const source = [
+    'import { it, test } from "vitest";',
+    'it("inline body", () => {});',
+    'it("named body", verifyProbe);',
+    'it("options", { timeout: 1000 }, () => {});',
+    'test(() => verify());',
+    'it.todo("later");',
+    'it.todo();',
+    'it.only.concurrent.each([1])("chain %i", () => {});',
+    'it.each`a\n${1}`("tagged", () => {});',
+    'it.use({ locale: "ko" });',
+    'it.setTimeout(1000);',
+  ].join('\n');
+  const parsed = findDeclarationSites('grammar1.test.ts', source);
+  assert.deepEqual(parsed.sites.map((s) => s.title), [
+    'inline body', 'named body', 'options', '() => verify()', 'later', '', 'chain %i', 'tagged',
+  ]);
+  assert.deepEqual(parsed.namingViolations, []);
+});
+
+test('grammar 2: an itX/testX call counts only with a title and a later non-literal argument', () => {
+  const source = [
+    'import { itVerified, testSmoke } from "./verified-runners";',
+    'const CASES = [1, 2];',
+    'itVerified("inline body", () => {});',
+    'itVerified("named body", verifyProbe);',
+    'testSmoke("options", { tag: "x" }, () => {});',
+    'itVerified(CASES, "title after a table", () => {});',
+    'itVerified("title only");',
+    'itVerified();',
+    'itVerified(() => {});',
+    'itVerified("all literals", { timeout: 1 }, "x", 3, true, null, [1]);',
+    'itVerified.describe("group", () => {});',
+    'itVerified.beforeEach(() => {});',
+    'it_bad("underscore after it", () => {});',
+    'testfoo("lowercase after test", () => {});',
+  ].join('\n');
+  const parsed = findDeclarationSites('grammar2.test.ts', source);
+  assert.deepEqual(parsed.sites.map((s) => s.title), [
+    'inline body', 'named body', 'options', 'CASES',
+  ]);
+  assert.deepEqual(parsed.namingViolations, []);
+});
+
+test('grammar 3: skip, fixme and fail are a registration, an annotation, or a violation', () => {
+  const registration = [
+    'import { test, it } from "@playwright/test";',
+    'test.fail("심어 둔 다른 출처 요청 하나가 시험을 실패시킨다", async ({ page }) => {});',
+    'test.skip("skipped decl", async () => {});',
+    'test.fixme("later");',
+    'test.fail("with details", { annotation: [] }, async () => {});',
+    'test.fail(`template ${1}`, async () => {});',
+    'it.skip(check.id, () => {});',
+    '(flag ? it.skip : it)("conditional", () => {});',
+  ].join('\n');
+  const reg = findDeclarationSites('grammar3-registration.spec.ts', registration);
+  assert.deepEqual(reg.sites.map((s) => s.title), [
+    '심어 둔 다른 출처 요청 하나가 시험을 실패시킨다', 'skipped decl', 'later', 'with details', '`template ${1}`', 'check.id', 'conditional',
+  ]);
+  assert.deepEqual(reg.namingViolations, []);
+
+  const annotation = [
+    'import { test } from "@playwright/test";',
+    'const cond = true;',
+    'test.skip();',
+    'test.fail();',
+    'test.fixme();',
+    'test.skip(({ browserName }) => browserName === "webkit", "callback skip");',
+    'test.skip(cond, "runtime skip annotation");',
+    `test.skip(process.env.AP_ADDRESS_STATE_MEASURE !== '1', 'Opt-in timing and outbox measurement');`,
+    'it.skip(flag, "reason", "second reason");',
+    'test.skip(() => { it("nested in a callback annotation", () => {}); });',
+  ].join('\n');
+  const ann = findDeclarationSites('grammar3-annotation.spec.ts', annotation);
+  assert.deepEqual(ann.sites.map((s) => s.title), ['nested in a callback annotation']);
+  assert.deepEqual(ann.namingViolations, []);
+
+  const violations = [
+    'test.skip("not a declaration", "reason string");',
+    'test.skip(cond, callback);',
+    'it.skip("named body is not a registration", verifyProbe);',
+  ];
+  const unparsed = findDeclarationSites('grammar3-violation.spec.ts', [
+    'import { test, it } from "@playwright/test";',
+    'const cond = true;',
+    ...violations,
+  ].join('\n'));
+  assert.deepEqual(unparsed.sites, []);
+  assert.deepEqual(unparsed.namingViolations.map((v) => v.line), [3, 4, 5]);
+  for (const violation of unparsed.namingViolations) {
+    assert.match(violation.reason, /registration/);
+    assert.match(violation.reason, /<runner>\.<mod>\("title", \(\) => \{\}\)/);
+    assert.match(violation.reason, /<runner>\.<mod>\(condition, "reason"\)/);
+  }
+});
+
+test('grammar 4 and 5: subtests need a literal title and a body; helpers and tables count once, the rest zero', () => {
+  const source = [
+    'import test from "node:test";',
+    'const names = ["a", "b"];',
+    'test("parent", async (t) => {',
+    '  for (const name of names) { await t.test(name, () => {}); }',
+    '  await t.test("literal title", () => {});',
+    '  await t.test("one argument");',
+    '  await t.test("no body", "ignored");',
+    '  await t.test.skip("skipped subtest", () => {});',
+    '});',
+    'it.each([1, 2, 3])("table %i", () => {});',
+    'const itSaved = it.each([1, 2]);',
+    'const itVerified = it.skipIf(true);',
+    'itSaved("saved %i", () => {});',
+    'itVerified("conditional", () => {});',
+    'itVerified.each([1])("saved table", () => {});',
+    'export function runSuite() { return it("helper declaration", () => {}); }',
+    'runSuite(); runSuite();',
+    'describe("group", () => {});',
+    'beforeEach(() => {});',
+    'test.step("step ignored", async () => {});',
+    'export const extended = base.extend({});',
+    'export const testMerged = mergeTests(a, b);',
+  ].join('\n');
+  const parsed = findDeclarationSites('grammar45.test.ts', source);
+  assert.deepEqual(parsed.sites.map((s) => s.title), [
+    'parent', 'literal title', 'skipped subtest', 'table %i', 'saved %i', 'conditional', 'saved table', 'helper declaration',
+  ]);
+  assert.deepEqual(parsed.namingViolations, []);
+});
+
+test('grammar prefilter: a spec that spells only a suffixed runner name is scanned', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/tests/verified-runners.ts': 'export const itVerified = makeRunner();\n',
+    'packages/alpha/src/only-suffixed.spec.ts': 'import { itVerified } from "../tests/verified-runners";\nitVerified("empties rows", () => {});\n',
+  });
+  commitAll(root, 'base');
+  const working = countRepo(root);
+  assert.equal(working.packages['packages/alpha'].declarations, 1);
+  assert.equal(working.packages['packages/alpha'].files, 1);
+  assert.deepEqual(working.namingViolations, []);
 });
 
 test('saved conditional runners with valid names count identically to inline forms and growth requires a raise', (t) => {
