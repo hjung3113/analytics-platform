@@ -630,7 +630,7 @@ test('Stryker discovery includes static mutants, keeps killed + hit-limit edits 
     root: repoRoot,
     pkg: 'packages/sdk/kernel',
     group: 'size',
-    testFiles: ['src/notation/__tests__/size.test.ts'],
+    testFiles: ['src/notation/__tests__/size.node.test.ts'],
     mutate: ['src/notation/size.ts'],
     executeRunner: async ({ config, reportFile, sandboxDir }) => {
       seenConfig = config;
