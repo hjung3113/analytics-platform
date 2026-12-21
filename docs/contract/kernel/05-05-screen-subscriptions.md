@@ -30,21 +30,21 @@
 - **구조 비교는 도착 경계에만 둔다:** 연속된 두 수락 주소가 같은 방문을 잇는지 판정할 때만 메뉴·파라미터·Scope를 비교한다. A → B → A나 같은 URL로의 뒤로·앞으로 이동은 새 방문이다.
 
 예외는 둘이다.
-1. **주소 쓰기 함수**(주 화면의 여섯 함수, 칸의 다섯 함수, 라이브 드래프트의 두 함수, 빌려 준 패널 출력): 래핑된 화면 쓰기 함수(주 화면의 여섯 함수, 칸의 다섯 함수)는 받은 방문의 마지막 게시 클로저를 그대로 실행한다. 라이브 드래프트의 두 함수(`setDraftPage`, `setDraftGlobal`)는 렌더링 시점 클로저 함수를 그대로 돌려준다. 세션 세대 권한은 하나(`isCurrentGeneration`)이며 단계별로 확인한다: 주 화면 쓰기 입구·주소 항목(`MainScreenProvider.commit`/`readAddress`, `deriveScreenState`)이 즉시 쓰기 때 검사하고, 주소 소유자(`main-address.ts` `admitWrite`)가 출발 시점 `authority`를 진입 때와 `options.run` 이후에 다시 검사한다(보류된 이동 재생과 `failed-pop` 포함). 이전 어댑터·세션·리비전의 쓰기는 거절한다. 칸에 속한 쓰기 함수는 해당 칸 인스턴스가 살아 있는 동안만 쓰며, 다른 칸 ID로 교체되면 은퇴한다. 화면을 벗어나거나 제거해도 클로저 자체는 비우지 않는다. 따라서 경로를 검사하는 `setPage`, `setGlobal`, `resetContext`, `setDetailExpanded`는 다른 경로로 이동한 뒤 쓰지 않지만, 이동 함수 `navigate`와 `switchSpace`는 세대가 유효한 동안 마지막 게시의 이동 클로저를 그대로 실행한다. 보드의 칸이나 미리보기에서 읽은 `switchSpace`도 주 화면 방문이 소유한 함수 그대로다. `<Activity>`로 숨겨진 동안 `visit.isCurrent()`는 `false`를 반환하며, 다시 표시하면 같은 방문 식별자와 쓰기 함수가 그대로 살아난다. 복귀 숨김 필터(`sessionStorage`)는 떠나기 쓰기가 수락된 뒤(`onWritten`)에만 기록하고, 활용률 이동 경로(`via`)는 주소 수락(`accept()`)이 기록하므로 거절·취소된 이동과 실패한 보류 재생은 기존 기록이나 수락된 중첩 이동의 `via`를 바꾸지 않는다.
+1. **주소 쓰기 함수**(주 화면의 여섯 함수, 칸의 다섯 함수, 라이브 드래프트의 두 함수, 빌려 준 패널 출력): 래핑된 화면 쓰기 함수(주 화면의 여섯 함수, 칸의 다섯 함수)는 받은 방문의 마지막 게시 클로저를 그대로 실행한다. 라이브 드래프트의 두 함수(`setDraftPage`, `setDraftGlobal`)는 렌더링 시점 클로저 함수를 그대로 돌려준다. 세션 세대 권한은 하나(`isCurrentGeneration`)이며 단계별로 확인한다: 즉시 쓰기 래퍼(`deriveScreenState`의 `commit`/`go`)가 `isCurrentGeneration()`을 직접 호출하고, `MainScreenProvider.readAddress`는 주소 상태 정책(`addressState.isCurrent`)을 검사하며, `MainScreenProvider.commit`은 출발 시점 `authority`를 디스패치에 실어 주소 소유자(`main-address.ts` `admitWrite`)가 진입 때와 `options.run` 이후에 다시 검사한다(보류된 이동 재생과 `failed-pop` 포함). 이전 어댑터·세션·리비전의 쓰기는 거절한다. 칸에 속한 쓰기 함수는 해당 칸 인스턴스(`committedEntry.current?.instance === entry.instance`)가 살아 있는 동안 수락된 이동을 거쳐 계속 쓰며, 다른 칸 ID로 교체되면 은퇴한다. 화면을 벗어나거나 제거해도 클로저 자체는 비우지 않는다. 따라서 경로를 검사하는 `setPage`, `setGlobal`, `resetContext`, `setDetailExpanded`는 다른 경로로 이동한 뒤 쓰지 않지만, 이동 함수 `navigate`와 `switchSpace`는 세대가 유효한 동안 마지막 게시의 이동 클로저를 그대로 실행한다. 보드의 칸이나 미리보기에서 읽은 `switchSpace`도 주 화면 방문이 소유한 함수 그대로다. `<Activity>`로 숨겨진 동안 `visit.isCurrent()`는 `false`를 반환하며, 다시 표시하면 같은 방문 식별자와 쓰기 함수가 그대로 살아난다. 복귀 숨김 필터(`sessionStorage`)는 떠나기 쓰기가 수락된 뒤(`onWritten`)에만 기록하고, 활용률 이동 경로(`via`)는 주소 이동 수락(`accept()`)과 같은 메뉴 My Menus 선택(`useMyMenuPick`)이 모두 단일 발행 함수 `mainAddress.publishVia()`로 기록하므로(`takeNavigation`은 소비만 담당) 거절·취소된 이동과 실패한 보류 재생은 기존 기록이나 수락된 중첩 이동의 `via`를 바꾸지 않는다.
 2. **키 기반 읽기**(차트 채널, Scope 검증, 공유 도착, 드래프트 저장소, 빌려 준 패널 출력 바인딩, `draft-state` 적용·이력 태그): 값이 묻는 키(세대, 조건, 판정 회차, 어댑터·세션·리비전 튜플)로 식별되므로 구조 키를 유지한다. 다만 읽기가 끝난 뒤 화면이나 크롬을 바꾸는 후속 동작은 방문 소유다.
 
 소유자별 단일 검사:
 
 | 상태 종류 | 단일 소유자 | 단일 검사 |
 | --- | --- | --- |
-| 주소 쓰기 함수·라이브 드래프트·내부 `commit` 호출자 | 세션 세대(안쪽: 화면 인스턴스) | 하나의 `isCurrentGeneration`을 즉시 쓰기 입구(`commit`/`go`/`readAddress`)와 주소 소유자 `admitWrite`(진입·`run` 뒤·보류 재생)에서 확인, 칸의 `readAddress()` 인스턴스 비교 |
-| 쓰기 부수 효과(복귀 숨김 필터·이동 경로 `via`) | 주소 소유자 | 쓰기 수락 후 `onWritten`·`accept()`(보류된 이동 재생 시에도 출발 세대의 `authority` 재검사, 실패 시 롤백 없음) |
-| 제어된 칸 스테이징 버퍼·미리보기 주소 | 수락된 주소 항목(`AddressEntry`) | `generation`·`registry`·`instanceId`·`url` 변경 시 교체, `committedEntry.current === entry` |
+| 주소 쓰기 함수·라이브 드래프트·내부 `commit` 호출자 | 세션 세대(안쪽: 화면 인스턴스) | 하나의 `isCurrentGeneration`을 즉시 쓰기 래퍼(`deriveScreenState`의 `commit`/`go`)와 주소 소유자 `admitWrite`(진입·`run` 뒤·보류 재생, `MainScreenProvider.commit`이 전달한 `authority`)에서 확인하고 `readAddress`는 주소 상태 정책을 확인; 칸 쓰기는 `readAddress()` 인스턴스 비교(`committedEntry.current?.instance === entry.instance`) |
+| 쓰기 부수 효과(복귀 숨김 필터·이동 경로 `via`) | 주소 소유자 | 쓰기 수락 후 `onWritten`·단일 발행 함수 `mainAddress.publishVia()`(주소 이동 `accept()`와 같은 메뉴 My Menus 선택 공유; 보류된 이동 재생 시 출발 세대의 `authority` 재검사, 실패 시 롤백 없음) |
+| 제어된 칸 스테이징 버퍼·미리보기 주소 | 수락된 주소 항목(`AddressEntry`) | 미수락 제안 버퍼는 `generation`·`registry`·`instanceId`·`url` 변경 시 새 항목으로 교체(`committedEntry.current === entry`). 보관된 칸 쓰기 함수는 `instance` 비교로 같은 칸 인스턴스 내 수락된 이동을 넘어서도 유지하고 칸 교체 시 은퇴 |
 | 방문 이벤트(`retryScope`, 거절된 나누기 기준 안내) | 방문 | `post`에서 `visit.isCurrent()`(리듀서 머리말은 하한 방어) |
 | 저장된 거절 안내 | 해당 방문 + URL | 렌더링 시점 식별자·값 비교 |
 | 키 기반 읽기(예외 2) | 구조 키 | 기존 키 비교 유지 |
 | 출발 적용 주소 일치 여부 | 방문의 주소 소유자 | `visit.isCurrentAt(appliedUrl)` |
-| 표시 중인 승인 검토·`approved` 토글·지연 포커스 | 셸 검토 슬롯(셸 인스턴스 단일 저장소, `useSyncExternalStore`) | 설치된 `slot.id` 일치·가시성(`visible`)·소유 셸의 `main` 참조(렌더링은 쓰지 않고 표시만 유도; 자격 상실·숨김 중 완료도 같은 저장소에서 슬롯 은퇴, 포커스만 `visible`과 `main`으로 별도 제한) |
+| 표시 중인 승인 검토·`approved` 토글·지연 포커스 | 셸 검토 슬롯(셸 인스턴스 단일 저장소, `useSyncExternalStore`) | 설치된 `slot.id` 일치·가시성(`visible`)·소유 셸의 `main` 참조(렌더링은 쓰지 않고 표시만 유도; 저장소가 `useSubscribeScreen`으로 화면 소스 변경을 구독해 숨김 중에도 자격 상실 시 즉시 은퇴하고, 숨김 중 자격이 유지되면 다시 표시할 때 슬롯 유지; 포커스만 `visible`과 `main`으로 별도 제한) |
 | 승인 수락·닫기 후 포커스 | 검토 출발점 | 이벤트 시점 `origin.visit.isCurrentAt(origin.entry)` |
 | 승인 검토 열기 전 대기 읽기 | 컨트롤의 시도 | `alive && attempt === latest && origin.visit.isCurrent()` |
 | 검토가 열린 뒤의 결과(완료 토스트·동작 전제) | 셸 검토 슬롯 | `handle.isOpen()` |
@@ -61,4 +61,6 @@
 
 `useReadHostPlatform()`은 이벤트에서 프로바이더의 현재 커밋된 최신 스냅샷을 읽는 함수를 반환한다. 이 함수는 프로바이더 수명을 가진다. 같은 프로바이더 안에서 스냅샷이나 화면이 바뀌어도 함수의 참조는 유지되며, 화면이 바뀐 뒤 이전에 받은 함수를 호출하면 바뀐 화면의 최신 커밋 스냅샷과 동작을 반환한다. 프로바이더가 제거되면 이전에 받은 함수를 불러도 값을 읽을 수 없으며 오류가 발생한다.
 
-`useReadLiveScreenScope()`(`@ap/kernel/host`)는 가장 가까운 화면 소스의 현재 `{ route, scope }`를 커밋 전이라도 이벤트 시점에 바로 읽는 함수를 반환한다. 수명은 가장 가까운 화면에 묶여 같은 화면 안에서는 함수 참조가 유지되며, 화면이 바뀌어 새 `committed`가 공급되면 그 화면을 읽는다. 커밋된 스냅샷 전체를 읽는 `useReadHostPlatform()`과 달리 `retryScope()` 직후 같은 동기 배치 안의 재검증 상태처럼 아직 React에 커밋되지 않은 Scope 판정도 반영한다. `PlatformProvider` 밖에서 호출하면 오류를 던지며, 해당 화면이 제거된 뒤 반환된 함수를 호출해도 오류를 던진다.
+`useReadLiveScreenScope()`(`@ap/kernel/host`)는 가장 가까운 소유자(`NearestOwner`) 화면 소스의 현재 `{ route, scope }`를 커밋 전이라도 이벤트 시점에 바로 읽는 함수를 반환한다. 빌려 준 패널의 머리글(`actions`)은 받는 화면 소유자를 되살려 넘기며, 중첩된 `PlatformProvider`나 `SavedViewPreview`는 바깥 칸·빌려 준 소스를 가리고 자기 소유자를 읽는다. 수명은 가장 가까운 화면에 묶여 같은 화면 안에서는 함수 참조가 유지되며, 화면이 바뀌어 새 `committed`가 공급되면 그 화면을 읽는다. 커밋된 스냅샷 전체를 읽는 `useReadHostPlatform()`과 달리 `retryScope()` 직후 같은 동기 배치 안의 재검증 상태처럼 아직 React에 커밋되지 않은 Scope 판정도 반영한다. `PlatformProvider` 밖에서 호출하면 오류를 던지며, 해당 화면이 제거된 뒤 반환된 함수를 호출해도 바깥 화면이 남아 있어도 오류를 던진다.
+
+`useSubscribeScreen()`(`@ap/kernel/host`)은 가장 가까운 소유자(`NearestOwner`)의 화면 소스 변경을 구독하는 함수를 반환한다. `<Activity>`로 숨겨진 동안에도 삽입 효과에서 연결한 구독은 유지되므로, 셸 검토 슬롯처럼 숨김 중 커밋된 자격 상실(주소·방문·필수 Scope 변화)을 이벤트로 즉시 반영해야 하는 저장소가 사용한다.
