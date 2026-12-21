@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { ArrowRight, ChartColumn, Gauge, ListFilter, RotateCw } from 'lucide-react';
 import { formatNumber, periodHours, type GlobalContext, type Pair } from '@ap/contracts';
 import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatformSelector, useSavedViewSupport } from '@ap/kernel';
-import { PanelWorkspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
+import { PanelWorkspace, column, named, split, tabs, workspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
 import {
   CYCLE_VERSION_NOTE, PAGE_METRIC_ID, bucketEnd, cycleDistEndpoint, cycleExportEndpoint, cycleKpiEndpoint, cycleSlowPageEndpoint,
@@ -22,6 +22,12 @@ import { CYCLE_EQUIPMENT_OUTPUT } from '../panels';
 import { CYCLE_TIME_SAVED_VIEW } from '../saved-view';
 
 const NO_PARAMS = {};
+const CYCLE_LAYOUT = named({ fit: 'balanced', stack: 'column' }, {
+  balanced: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownBalanced, tree: split([68, tabs('trend')], [32, column([38, tabs('summary')], [62, tabs('distribution', 'slow')])]) },
+  focus: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownFocus, tree: split([70, tabs('trend')], [30, tabs('summary', 'distribution', 'slow')]) },
+  // A natural start for the stacked height mode (#686): one row per question, the summary and the distribution side by side.
+  column: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownStacked, tree: column([34, tabs('trend')], [33, split([40, tabs('summary')], [60, tabs('distribution')])], [33, tabs('slow')]) },
+});
 
 function filterVocabulary(lang: 'ko' | 'en') {
   return {
@@ -235,29 +241,13 @@ export default function CycleTimeDrilldown(_: PageProps) {
   >
     {invalidPage ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : kpi.status === 'idle' ? <QueryView query={kpi}>{() => null}</QueryView>
-        : <PanelWorkspace
-          persistKey="drilldown"
-          label={ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeWorkspace}
-          initialPreset="balanced"
-          stackPreset="column"
-          presets={[
-            { id: 'balanced', label: ANALYTICS_MESSAGES.cycleTimeDrilldownBalanced, layout: { type: 'branch', dir: 'row', sizes: [68, 32], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'branch', dir: 'column', sizes: [38, 62], children: [{ type: 'group', panels: ['summary'] }, { type: 'group', panels: ['distribution', 'slow'] }] },
-            ] } },
-            { id: 'focus', label: ANALYTICS_MESSAGES.cycleTimeDrilldownFocus, layout: { type: 'branch', dir: 'row', sizes: [70, 30], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'group', panels: ['summary', 'distribution', 'slow'] },
-            ] } },
-            // A natural start for the stacked height mode (#686): one row per question, the summary and the distribution side by side.
-            { id: 'column', label: ANALYTICS_MESSAGES.cycleTimeDrilldownStacked, layout: { type: 'branch', dir: 'column', sizes: [34, 33, 33], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'branch', dir: 'row', sizes: [40, 60], children: [{ type: 'group', panels: ['summary'] }, { type: 'group', panels: ['distribution'] }] },
-              { type: 'group', panels: ['slow'] },
-            ] } },
-          ]}
-          panels={[
-          { id: 'summary', icon: Gauge, preferredHeight: 360, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeSummary, render: () => <div className="space-y-3 p-3">
+        : <PanelWorkspace {...workspace({
+          key: 'drilldown',
+          label: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeWorkspace,
+          primary: 'trend',
+          layout: CYCLE_LAYOUT,
+          roles: {
+            summary: { icon: Gauge, height: 360, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeSummary, render: () => <div className="space-y-3 p-3">
           <div className="relative" data-testid="cycle-kpi">
             <QueryView widgetName={m('cycleTimeDrilldownCycleTimeSummary2')} query={kpi}>
               {data => <div className="grid grid-cols-2 gap-3">
@@ -274,7 +264,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
           <p className="text-xs text-text-muted">{m('cycleTimeDrilldownAppliedPopulationCompletedSyntheticJobs')}</p>
           <p className="text-xs text-text-muted">{m('cycleTimeDrilldownRoundedTo01MinCompletedJobs')}</p>
           </div> },
-            { id: 'trend', primary: true, minWidth: 480, minHeight: 320, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeTrend, render: () =>
+            trend: { minWidth: 480, minHeight: 320, height: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeTrend, render: () =>
             <QueryView widgetName={m('cycleTimeDrilldownCycleTimeTrend2')} query={trend} skeletonHeight={280}>
               {(data, response) => <AnalysisChartFrame
                 chartId="cycle-time-trend"
@@ -314,7 +304,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
               />}
             </QueryView>
             },
-            { id: 'distribution', icon: ChartColumn, preferredHeight: 440, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeDistribution, badge: distributionBadge, render: () =>
+            distribution: { icon: ChartColumn, height: 440, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeDistribution, badge: distributionBadge, render: () =>
             <QueryView widgetName={m('cycleTimeDrilldownCycleTimeDistribution2')} query={dist} skeletonHeight={220}>
               {(data, response) => <AnalysisChartFrame
                 chartId="cycle-time-distribution"
@@ -332,13 +322,13 @@ export default function CycleTimeDrilldown(_: PageProps) {
               />}
             </QueryView>
             },
-          { id: 'slow', icon: ListFilter, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
+            slow: { icon: ListFilter, height: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
           {slowTable}
           <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
           {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
           </div> },
-          ]}
-        />}
+          },
+        })} />}
   </CycleTimeFrame>;
 }
 

@@ -90,6 +90,8 @@ export { ManagementLayout, type ManagementLayoutProps } from './archetypes/Manag
 
 export { badgeCountText } from './workspace/PanelBadge';
 export { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, type PanelWorkspacePersistence, type PanelWorkspacePreset, type PanelWorkspaceProps, type PanelWorkspaceSelectionDrop, type PanelWorkspaceStorage, type WorkspacePanelSplit } from './workspace/PanelWorkspace';
+export { workspace } from './workspace/declaration/compile';
+export { column, named, preset, split, tabs, type WorkspaceRole, type WorkspaceTree } from './workspace/declaration/schema';
 export { PANEL_RECIPE_ITEM, panelRecipe, type PanelRecipe, type PanelRecipeCode, type PanelRecipeFeature, type PanelRecipeFeatureState, type PanelRecipeHost, type PanelRecipeInput, type PanelRecipeKey } from './panel-recipe/panelRecipe';
 export { PanelRecipeBack, PanelRecipeFrame } from './panel-recipe/PanelRecipeBack';
 export { changedPanelOptions, PANEL_OPTIONS_COLLAPSE_BELOW, PanelOptionChips, PanelOptions, usePanelOptions, type PanelOption, type PanelOptionChipsProps, type PanelOptionChoice, type PanelOptionsProps, type PanelOptionValues } from './workspace/PanelOptions';
