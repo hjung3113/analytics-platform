@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -54,6 +54,73 @@ function DocumentTitle({ productName }: { productName: string | undefined }) {
   return null;
 }
 
+type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number };
+
+function createReviewSlotStore() {
+  let slot: ReviewSlot | null = null;
+  let visible = false;
+  let seq = 0;
+  let focusFrame: number | null = null;
+  let main: HTMLElement | null = null;
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  const cancelFocusFrame = () => {
+    if (focusFrame !== null) {
+      cancelAnimationFrame(focusFrame);
+      focusFrame = null;
+    }
+  };
+  const setSlot = (next: ReviewSlot | null) => {
+    cancelFocusFrame();
+    if (slot === next) return;
+    slot = next;
+    notify();
+  };
+  return {
+    getSnapshot: () => slot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setVisible(next: boolean) {
+      visible = next;
+      if (!next) cancelFocusFrame();
+    },
+    bindMain(el: HTMLElement | null) { main = el; },
+    unbindMain(el: HTMLElement | null) { if (main === el) main = null; },
+    open(review: ApprovalReview, readLiveScope: () => Pick<HostPlatform, 'route' | 'scope'>): ReviewHandle | null {
+      if (!visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
+      const installed: ReviewSlot = { review, approved: false, id: ++seq };
+      setSlot(installed);
+      return {
+        isOpen: () => visible && slot?.id === installed.id
+          && originLive(review.origin) && reviewShowable(readLiveScope()),
+      };
+    },
+    retire(expectedId: number) {
+      if (slot?.id === expectedId) setSlot(null);
+    },
+    toggleApproved(expectedId: number) {
+      if (!visible || !slot || slot.id !== expectedId) return;
+      setSlot({ ...slot, approved: !slot.approved });
+    },
+    close(expectedId?: number) {
+      const current = slot;
+      if (!current) return;
+      if (expectedId !== undefined && current.id !== expectedId) return;
+      setSlot(null);
+      const target = main;
+      if (!visible || !target || !originLive(current.review.origin)) return;
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = null;
+        if (visible && main === target && target.isConnected && originLive(current.review.origin)) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    },
+  };
+}
+
 function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
@@ -62,84 +129,30 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
   const readLiveScope = useReadLiveScreenScope();
-  type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number };
-  type ReviewSlotOwner = {
-    visible: boolean;
-    slot: ReviewSlot | null;
-    seq: number;
-    focusFrame: number | null;
-    main: HTMLElement | null;
-  };
-  const [slot, setSlot] = useState<ReviewSlot | null>(null);
-  const [reviewOwner] = useState<ReviewSlotOwner>(() => ({
-    visible: false, slot: null, seq: 0, focusFrame: null, main: null,
-  }));
-  const cancelFocusFrame = useCallback(() => {
-    if (reviewOwner.focusFrame !== null) {
-      cancelAnimationFrame(reviewOwner.focusFrame);
-      reviewOwner.focusFrame = null;
-    }
-  }, [reviewOwner]);
-  const changeSlot = useCallback((next: ReviewSlot | null) => {
-    cancelFocusFrame();
-    reviewOwner.slot = next;
-    setSlot(next);
-  }, [reviewOwner, cancelFocusFrame]);
+  const [reviewStore] = useState(() => createReviewSlotStore());
+  const slot = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot, reviewStore.getSnapshot);
   useLayoutEffect(() => {
-    reviewOwner.visible = true;
-    return () => {
-      reviewOwner.visible = false;
-      cancelFocusFrame();
-    };
-  }, [reviewOwner, cancelFocusFrame]);
+    reviewStore.setVisible(true);
+    return () => { reviewStore.setVisible(false); };
+  }, [reviewStore]);
   const bindMain = useCallback((el: HTMLElement | null) => {
-    reviewOwner.main = el;
+    reviewStore.bindMain(el);
     const cleanup = bindMainScrollReset(el);
     return () => {
-      if (reviewOwner.main === el) reviewOwner.main = null;
+      reviewStore.unbindMain(el);
       cleanup?.();
     };
-  }, [reviewOwner]);
-  const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => {
-    if (!reviewOwner.visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
-    const installed: ReviewSlot = { review, approved: false, id: ++reviewOwner.seq };
-    changeSlot(installed);
-    return {
-      isOpen: () => reviewOwner.visible && reviewOwner.slot?.id === installed.id
-        && originLive(review.origin) && reviewShowable(readLiveScope()),
-    };
-  }, [reviewOwner, readLiveScope, changeSlot]);
+  }, [reviewStore]);
+  const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => reviewStore.open(review, readLiveScope), [reviewStore, readLiveScope]);
   const review = useHostPlatformSelector(platform =>
     slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
   const invalidatedSlotId = slot && !review ? slot.id : null;
-  if (invalidatedSlotId !== null) setSlot(null);
   useLayoutEffect(() => {
-    if (invalidatedSlotId !== null && reviewOwner.slot?.id === invalidatedSlotId) {
-      cancelFocusFrame();
-      reviewOwner.slot = null;
-    }
-  }, [reviewOwner, invalidatedSlotId, cancelFocusFrame]);
+    if (invalidatedSlotId !== null) reviewStore.retire(invalidatedSlotId);
+  }, [reviewStore, invalidatedSlotId]);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = slot?.approved ? review?.approved : review?.proposal;
-  const closeReview = (expectedId?: number) => {
-    const current = reviewOwner.slot;
-    if (!current) return;
-    if (expectedId !== undefined && current.id !== expectedId) return;
-    const target = reviewOwner.main;
-    if (!target) {
-      cancelFocusFrame();
-      reviewOwner.slot = null;
-      return;
-    }
-    changeSlot(null);
-    if (!reviewOwner.visible || !originLive(current.review.origin)) return;
-    reviewOwner.focusFrame = requestAnimationFrame(() => {
-      reviewOwner.focusFrame = null;
-      if (reviewOwner.visible && reviewOwner.main === target && target.isConnected && originLive(current.review.origin)) {
-        target.focus({ preventScroll: true });
-      }
-    });
-  };
+  const closeReview = (expectedId?: number) => reviewStore.close(expectedId);
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
   const metric = review?.proposal.view.chartOptions.metricVersion;
@@ -243,7 +256,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
-        approved={review.approved && slot ? { shown: slot.approved, toggle: () => { const current = reviewOwner.slot; if (reviewOwner.visible && current && current.id === slot.id) changeSlot({ ...current, approved: !current.approved }); } } : undefined} />
+        approved={review.approved && slot ? { shown: slot.approved, toggle: () => reviewStore.toggleApproved(slot.id) } : undefined} />
     </aside>}
     {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
     </div>
