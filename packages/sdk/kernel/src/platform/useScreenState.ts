@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
@@ -112,23 +112,52 @@ function tagVisitEvent(body: VisitEventBody, visit: ScreenVisit): TaggedVisitEve
 
 export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
   const i18n = useI18n();
-  const [scopeCheck, setScopeCheck] = useState<ScopeCheck | null>(null);
+  const [scopeCheck, setScopeCheckState] = useState<ScopeCheck | null>(null);
+  const [scopeInput] = useState(() => {
+    let current: ScopeCheck | null = null;
+    const captureListeners = new Set<() => void>();
+    const notifyListeners = new Set<() => void>();
+    return {
+      get: () => current,
+      subscribe(listener: () => void, captureOnly?: () => void) {
+        if (captureOnly) captureListeners.add(captureOnly);
+        notifyListeners.add(listener);
+        return () => {
+          if (captureOnly) captureListeners.delete(captureOnly);
+          notifyListeners.delete(listener);
+        };
+      },
+      set(next: ScopeCheck | null) {
+        if (current === next) return;
+        current = next;
+        for (const listener of captureListeners) listener();
+      },
+      notify() {
+        for (const listener of notifyListeners) listener();
+      },
+    };
+  });
+  const setScopeCheck = useCallback((next: ScopeCheck | null) => {
+    scopeInput.set(next);
+    setScopeCheckState(next);
+  }, [scopeInput]);
+  useLayoutEffect(() => { scopeInput.notify(); }, [scopeInput, scopeCheck]);
   const [entry] = useState(() => createEntryRunner(app.internal.currentRevision));
   const [localDraft] = useState(createDraftStore);
   const active = useRef(true);
   const draftStore = paneDraft ?? localDraft;
-  const inputs = useMemo(() => [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }] as const, [draftStore, entry]);
+  const inputs = useMemo(() => [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }, scopeInput] as const, [draftStore, entry, scopeInput]);
   return useMemo(() => ({
-    i18n, scopeCheck, setScopeCheck, entry, draftStore, active, inputs,
-  }), [i18n, scopeCheck, setScopeCheck, entry, draftStore, active, inputs]);
+    i18n, setScopeCheck, entry, draftStore, active, inputs,
+  }), [i18n, setScopeCheck, entry, draftStore, active, inputs]);
 }
 
 type ScreenRuntime = ReturnType<typeof useScreenRuntime>;
 type RuntimeInputs = [ReturnType<ScreenRuntime['draftStore']['get']>,
-  ReturnType<ScreenRuntime['draftStore']['history']['get']>, ReturnType<ScreenRuntime['entry']['settled']>];
+  ReturnType<ScreenRuntime['draftStore']['history']['get']>, ReturnType<ScreenRuntime['entry']['settled']>, ScopeCheck | null];
 
 export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: ScreenRuntime,
-  [draftInput, historyInput, settledKey]: readonly [...RuntimeInputs],
+  [draftInput, historyInput, settledKey, scopeCheck]: readonly [...RuntimeInputs],
   previous: { cells: Derivation; reducer: ScreenReducerState } | undefined,
   event: ScreenEvent | undefined, dispatch: (event: ScreenEvent) => void, committedEntry: EntryKey | undefined, chart: ChartInput,
   published: () => ScreenVisit | null, traversed?: symbol,
@@ -449,7 +478,6 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   })();
 
   const { scopeRetry, traversal } = reducer;
-  const { scopeCheck } = runtime;
   const retryScope = derive('retryScope', [post], () => () => { post({ kind: 'retryScope' }); });
   // A Scope, session, adapter change or explicit retry masks the old verdict before the validation effect runs.
   const currentCheck = scopeCheck?.adapter === adapter && scopeCheck.scope.validatedFor === session

@@ -65,7 +65,7 @@ function prepare(publication: ScreenPublication, favorites: string[], mainReads:
   };
 }
 
-type ScreenInput = { get: () => unknown; subscribe: (listener: () => void) => () => void };
+type ScreenInput = { get: () => unknown; subscribe: (listener: () => void, captureOnly?: () => void) => () => void };
 type InputValues<I extends readonly ScreenInput[]> = { [K in keyof I]: ReturnType<I[K]['get']> };
 
 type Availability = ScreenState['analysisSelectionAvailability'];
@@ -77,13 +77,13 @@ type ScreenDefinition<I extends readonly ScreenInput[], P extends ScreenPublicat
   derive: (values: InputValues<I>, previous: P | undefined, event: E | undefined, dispatch: (event: E) => void, committedEntry: EntryKey | undefined, chart: ChartInput, published: () => ScreenVisit | null) => P;
 };
 
-type ScreenConnection = { store: { get: () => Snapshot; getPlatform: () => HostPlatform; subscribe: ScreenInput['subscribe'] }; committed: CommittedScreen };
+type ScreenConnection = { epoch: number; store: { get: () => Snapshot; getPlatform: () => HostPlatform; subscribe: ScreenInput['subscribe'] }; committed: CommittedScreen };
 
 function createSource<I extends readonly ScreenInput[], P extends ScreenPublication, E>(
   definition: ScreenDefinition<I, P, E>, favorites: AppInternal['favorites'], committed: CommittedScreen,
-  active: { readonly current: ScreenConnection | null }, dispatch: (event: E) => void, published: () => ScreenVisit | null, prior?: { derived: P; snapshot: Snapshot },
+  active: { readonly current: ScreenConnection | null }, dispatch: (event: E) => void, published: () => ScreenVisit | null,
+  listeners: Set<() => void>, epoch: number, prior?: { derived: P; snapshot: Snapshot },
 ) {
-  const listeners = new Set<() => void>();
   let current = prior;
   let chart: Availability | undefined;
   let channels: ChartChannels;
@@ -171,19 +171,24 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
     return live?.mainReads === mainReads && live ? live.publication.snapshot : read().snapshot.publication.snapshot;
   }
 
-  return {
-    definition, favorites, committed, read, readDerived: () => read().derived,
+  const connection: ScreenConnection = {
+    epoch,
     store: {
-      get: () => read().snapshot,
-      getPlatform: () => read().snapshot.platform,
+      get: () => (active.current && active.current.epoch > epoch ? active.current.store.get() : read().snapshot),
+      getPlatform: () => (active.current && active.current.epoch > epoch ? active.current.store.getPlatform() : read().snapshot.platform),
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => { listeners.delete(listener); };
       },
     },
+    committed,
+  };
+  return {
+    epoch, definition, favorites, committed, read, readDerived: () => read().derived,
+    store: connection.store,
     connect() {
       connected = true;
-      const releases = sources.map(input => input.subscribe(invalidate));
+      const releases = sources.map(input => input.subscribe(invalidate, () => capture()));
       capture();
       return () => {
         connected = false;
@@ -201,12 +206,13 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
   const [committed] = useState<CommittedScreen>(() => ({ current: null, visible: false, readLive: null }));
+  const [listeners] = useState(() => new Set<() => void>());
   const [published] = useState(() => () => (committed.visible ? committed.current?.publication.snapshot.visit ?? null : null));
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
   const previous = active.current;
   const source = previous?.favorites === favorites && previous.definition === definition
-    ? previous : createSource(definition, favorites, committed, active, dispatch, published, previous?.read());
+    ? previous : createSource(definition, favorites, committed, active, dispatch, published, listeners, (previous?.epoch ?? 0) + 1, previous?.read());
   useInsertionEffect(() => {
     active.current = source;
     committed.readLive = () => source.store.get();
