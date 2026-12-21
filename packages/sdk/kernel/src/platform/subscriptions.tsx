@@ -23,7 +23,13 @@ type MainMetadata = {
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
 export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
-type CommittedScreen = { current: Snapshot | null; visible: boolean; readLive: (() => Snapshot) | null };
+type CommittedScreen = {
+  current: Snapshot | null;
+  visible: boolean;
+  readLive: (() => Snapshot) | null;
+  subscribe: (listener: () => void) => () => void;
+  notifyCommitted: () => void;
+};
 type Source = ScreenConnection;
 type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
 
@@ -205,8 +211,24 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
 export function useScreenSubscription<I extends readonly ScreenInput[], P extends ScreenPublication, E>(definition: ScreenDefinition<I, P, E>) {
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
-  const [committed] = useState<CommittedScreen>(() => ({ current: null, visible: false, readLive: null }));
   const [listeners] = useState(() => new Set<() => void>());
+  const [committedListeners] = useState(() => new Set<() => void>());
+  const [committed] = useState<CommittedScreen>(() => ({
+    current: null,
+    visible: false,
+    readLive: null,
+    subscribe(listener) {
+      listeners.add(listener);
+      committedListeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        committedListeners.delete(listener);
+      };
+    },
+    notifyCommitted() {
+      for (const listener of committedListeners) listener();
+    },
+  }));
   const [published] = useState(() => () => (committed.visible ? committed.current?.publication.snapshot.visit ?? null : null));
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
@@ -241,6 +263,9 @@ function CommitScreen({ source }: { source: Source }) {
     committed.visible = true;
     return () => { committed.visible = false; };
   }, [committed]);
+  useLayoutEffect(() => {
+    committed.notifyCommitted();
+  }, [committed, value]);
   return null;
 }
 
@@ -300,8 +325,15 @@ export function ControlledScreenSubscriptions({ snapshot, children }: {
   return <PlatformSubscriptionSource mode="lent" source={source}>{children}</PlatformSubscriptionSource>;
 }
 
-export function ReceivingPlatformSubscriptions({ children }: { children: ReactNode }) {
-  return <LentStore.Provider value={null}>{children}</LentStore.Provider>;
+export function useNearestOwner() {
+  return use(NearestOwner);
+}
+
+export function ReceivingPlatformSubscriptions({ owner, children }: { owner?: CommittedScreen | null; children: ReactNode }) {
+  const fallback = (use(PaneStore) ?? use(MainStore))?.committed ?? null;
+  return <NearestOwner.Provider value={owner ?? fallback}>
+    <LentStore.Provider value={null}>{children}</LentStore.Provider>
+  </NearestOwner.Provider>;
 }
 
 const noSubscribe = () => () => {};
@@ -435,11 +467,21 @@ export function useReadHostPlatform(): () => HostPlatform {
 
 /** Event-time read of the nearest screen's current Scope and route state from its source (ahead of commit). */
 export function useReadLiveScreenScope(): () => Pick<HostPlatform, 'route' | 'scope'> {
-  const committed = useSource()?.committed;
+  const committed = use(NearestOwner);
   if (!committed) throw new Error('useReadLiveScreenScope outside PlatformProvider');
   return useMemo(() => () => {
     if (!committed.current || !committed.readLive) throw new Error('Platform screen is no longer mounted');
     const { route, scope } = committed.readLive().platform;
     return { route, scope };
   }, [committed]);
+}
+
+/** Subscribes to screen source updates of the nearest owner, staying active while hidden under `<Activity>`. */
+export function useSubscribeScreen(): (listener: (platform: HostPlatform) => void) => () => void {
+  const committed = use(NearestOwner);
+  if (!committed) throw new Error('useSubscribeScreen outside PlatformProvider');
+  return useMemo(() => (listener: (platform: HostPlatform) => void) => committed.subscribe(() => {
+    const live = committed.readLive ? committed.readLive().platform : committed.current?.platform;
+    if (live) listener(live);
+  }), [committed]);
 }

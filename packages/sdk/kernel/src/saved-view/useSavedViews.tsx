@@ -1,4 +1,4 @@
-import { useMainMetadata, useScreenMetadata } from '../platform/subscriptions';
+import { useMainMetadata, useMainScreenMetadata, useScreenMetadata } from '../platform/subscriptions';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { drillPathKeys } from '../context/drillReset';
@@ -191,7 +191,7 @@ export function ScreenContentLoading() {
 export type ScreenSavedViewEntry = { entry: EntryRunner; entryKey: EntryKey | null; materialize: (href: string) => boolean };
 
 export function MainScreenSavedViews({ children }: { children: ReactNode }) {
-  const savedViewEntry = useMainMetadata(main => main?.savedViewEntry);
+  const savedViewEntry = useMainScreenMetadata(main => main?.savedViewEntry);
   if (!savedViewEntry) throw new Error('Screen Saved Views require a main screen');
   return <ScreenSavedViews {...savedViewEntry}>{children}</ScreenSavedViews>;
 }

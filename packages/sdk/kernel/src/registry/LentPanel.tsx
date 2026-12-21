@@ -6,7 +6,7 @@ import { cloneEqual } from '../clone-equal';
 import { jsonEqual } from '../json-equal';
 import { AppContext, LentPanelOutputsContext, LentPanelPlatformContext } from '../platform/contexts';
 import { createLentVisitOwner, lentPanelOutputs, lentPanelPlatform, lentSyntheticAddress, type LentVisitOwner } from '../platform/lent-panel-platform';
-import { ControlledScreenSubscriptions, ReceivingPlatformSubscriptions } from '../platform/subscriptions';
+import { ControlledScreenSubscriptions, ReceivingPlatformSubscriptions, useNearestOwner } from '../platform/subscriptions';
 import { useHostPlatform } from '../platform/platform';
 import { useQueryContext } from '../query/condition-preset';
 import { LentPanelQueryContext } from '../query/lent-panel-context';
@@ -146,13 +146,15 @@ export function LentPanel({ source, values, actions, holdTime, disablePageOutput
   return <LentPanelSource key={source} resolved={resolved} actions={actions} disablePageOutputs={disablePageOutputs} />;
 }
 
-const LentPanelActionsContext = createContext<ReactNode>(null);
+const LentPanelActionsContext = createContext<{ actions: ReactNode; owner: ReturnType<typeof useNearestOwner> } | null>(null);
 
 function LentPanelActions() {
-  const actions = useContext(LentPanelActionsContext);
+  const header = useContext(LentPanelActionsContext);
   return <LentPanelPlatformContext.Provider value={null}>
     <LentPanelOutputsContext.Provider value={null}>
-      <LentPanelQueryContext.Provider value={null}><ReceivingPlatformSubscriptions>{actions}</ReceivingPlatformSubscriptions></LentPanelQueryContext.Provider>
+      <LentPanelQueryContext.Provider value={null}>
+        <ReceivingPlatformSubscriptions owner={header?.owner}>{header?.actions}</ReceivingPlatformSubscriptions>
+      </LentPanelQueryContext.Provider>
     </LentPanelOutputsContext.Provider>
   </LentPanelPlatformContext.Provider>;
 }
@@ -203,8 +205,10 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
   useInsertionEffect(() => () => outputLifetime.abort(), [outputLifetime]);
   const outputs = useMemo(() => disablePageOutputs ? null : lentPanelOutputs(receiverPlatform, lending.source, lending.outputs, outputLifetime.signal, query.current),
     [receiverPlatform, lending, outputLifetime, query, disablePageOutputs]);
+  const receiverOwner = useNearestOwner();
+  const headerContext = useMemo(() => ({ actions, owner: receiverOwner }), [actions, receiverOwner]);
   const outputKeys = useMemo(() => outputs ? [...outputs.keys.keys()] : undefined, [outputs]);
-  return <LentPanelActionsContext.Provider value={actions}>
+  return <LentPanelActionsContext.Provider value={headerContext}>
     <LentPanelQueryContext.Provider value={query}>
       <LentPanelPlatformContext.Provider value={platform}>
         <ControlledScreenSubscriptions snapshot={platform}>
