@@ -73,10 +73,10 @@ describe('assertPlatformIdentityReady', () => {
     for (const comment of comments) expect(comment).toContain(`'${IDENTITY_MARKER}'`);
   });
 
-  it('runs in index.ts after the role guard and before pg-boss starts', () => {
-    const source = readFileSync(new URL('../../index.ts', import.meta.url), 'utf8');
-    const role = source.indexOf('await assertRuntimeDbRole(');
-    const ready = source.indexOf('await assertPlatformIdentityReady(');
+  it('runs in entry runner after the role guard and before pg-boss starts', () => {
+    const source = readFileSync(new URL('../../entrypoints/run-server.ts', import.meta.url), 'utf8');
+    const role = source.indexOf('assertRuntimeDbRole)(');
+    const ready = source.indexOf('assertPlatformIdentityReady)(');
     const boss = source.indexOf('await initBoss(');
     expect(role).toBeGreaterThan(-1);
     expect(ready).toBeGreaterThan(role);

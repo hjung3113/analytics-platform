@@ -29,10 +29,13 @@ export interface InitBossOptions {
    * maintenance supervisor and the cron scheduler.
    */
   jobsDisabled?: boolean;
+  /** Optional factory for controlled runner tests; defaults to constructing a real PgBoss instance. */
+  createBoss?: (opts: ConstructorParameters<typeof PgBoss>[0]) => Boss;
 }
 
 export async function initBoss(opts: InitBossOptions): Promise<Boss> {
-  const boss = new PgBoss({
+  const createBoss = opts.createBoss ?? ((bossOpts: ConstructorParameters<typeof PgBoss>[0]) => new PgBoss(bossOpts));
+  const boss = createBoss({
     connectionString: opts.connectionString,
     schema: 'pgboss',
     // FO ADR-0008 + Slice 1 spec choice (A): the running platform_app role has no

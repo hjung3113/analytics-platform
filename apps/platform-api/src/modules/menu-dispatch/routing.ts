@@ -1,28 +1,18 @@
 import { envelopeAudienceProblems } from './bundle/validation.js';
 import { isEnvelope } from './bundle/calls.js';
 import type { DeclarationBundle } from './declarations-file.js';
-import type { Route, Routing } from './bundle/routing.js';
-import { routeCall } from './bundle/routing.js';
+import { routeCall, selectRoutes, type SelectedLeg } from './bundle/routing.js';
 import type { ValueMap } from './bundle/targets.js';
 import { mssqlCallProblems } from './connectors/sql/mssql.js';
 import type { ConnectorFactories } from './connectors/types.js';
 import type { EndpointHandlerArgs } from './types.js';
 
+export { selectRoutes, type SelectedLeg };
+
 export function allowedRooms(appliesRooms: boolean, args: EndpointHandlerArgs): string[] {
   const granted = [...new Set(args.scopes.filter((grant) => grant.site === args.context.scopeId).flatMap((grant) => [...grant.rooms]))];
   const requested = args.context.roomNames;
   return appliesRooms && Array.isArray(requested) ? [...new Set(requested as string[])] : granted;
-}
-export interface SelectedLeg { route: Route; targetId: string; rooms: string[] }
-export function selectRoutes(owner: Routing, site: string | null, rooms: readonly string[]): { ok: true; legs: SelectedLeg[] } | { ok: false } {
-  if (site !== null && rooms.length === 0) return { ok: true, legs: [] };
-  const routes = owner.routes.filter((route) => site === null ? route.sites === undefined : route.sites?.includes(site));
-  if (!routes.length) return { ok: false };
-  if (owner.unroutedRooms !== 'skip' && rooms.some((room) => !routes.some((route) => route.rooms === undefined || route.rooms.includes(room)))) return { ok: false };
-  return { ok: true, legs: routes.flatMap((route) => {
-    const share = route.rooms === undefined ? [...rooms] : rooms.filter((room) => route.rooms?.includes(room));
-    return site !== null && share.length === 0 ? [] : route.targets.map((targetId) => ({ route, targetId, rooms: share }));
-  }) };
 }
 /** Route-level axes override target-level axes; missing entries in an explicit axis fail closed. */
 export function effectiveValueMap(target: ValueMap | undefined, route: ValueMap | undefined): ValueMap {

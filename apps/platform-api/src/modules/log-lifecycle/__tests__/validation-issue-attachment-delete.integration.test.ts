@@ -21,7 +21,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { purgeUnlinkedAttachments } from '../../core/jobs/purge-unlinked-attachments.js';
+import { purgeUnlinkedAttachments } from '../../attachments/purge-unlinked-attachments.js';
 import { afterLockWait } from './vf-test-locks.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
