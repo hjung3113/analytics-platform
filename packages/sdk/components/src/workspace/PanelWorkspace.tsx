@@ -29,13 +29,14 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
+import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
-import { layoutForDisplay, type RowCaps } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
-import { projectFitDrop } from './fitDrop';
+import { layoutForDisplay } from './state/rows';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
+import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
+import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
@@ -339,7 +340,6 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const dragScope = useMemo(() => ({ session, revision, scopeId }), [session, revision, scopeId]);
   useDevChecks(props);
   const persistenceScope = platform ? props.persistenceScope : undefined;
-  const scopedStorage = useMemo(() => persistenceScope === undefined ? undefined : scopedWorkspaceStorage(persistenceScope), [persistenceScope]);
   const registry = platform?.registry;
   const userId = session?.user.id;
   const menuId = platform?.route?.menu.id;
@@ -351,7 +351,7 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
   const [firstPanel] = props.panels;
   if (!firstPanel) return null;
   const primaryId = (props.panels.find(panel => panel.primary) ?? firstPanel).id;
-  const storage = platform ? scopedStorage : props.persistence?.storage;
+  const storage = platform ? undefined : props.persistence?.storage;
   // A persistKey (or menu, or user, or standalone key) change is a different workspace: its body remounts and restores that key's state on its own.
   // A layout scope change (a saved view) keeps the body and its panels mounted; the body reads that scope's layout in place (#3128).
   const canHoldSelection = platform !== null && props.panels.some(panel => panel.analysisSelectionDrop);
@@ -361,10 +361,10 @@ export function PanelWorkspace(props: PanelWorkspaceProps) {
 
 type WorkspacePersistence = {
   keys: ReturnType<typeof workspaceStorageKeys> | null;
-  storage: WorkspaceStorageTarget;
+  storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -407,18 +407,29 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const ctx: Ctx = { spec, viewport };
-  const read = (after: PreferenceWrite | null) => keys ? readWorkspacePreference(keys, storageTarget, after) : null;
-  const [session, setSession] = useState(() => openScope(persistenceScope, ctx, read, null));
-  const [local, setLocal] = useState<{ state: WorkspaceState; edit: LocalEdit | null; caps: RowCaps | null }>(
-    () => ({ state: session.opened.state, edit: null, caps: null }),
-  );
-  const { state: storedState, edit, caps } = local;
+  const scopeKey = persistenceScope ?? null;
+  const writable = keys !== null && !readOnly;
+  const read = () => readWorkspaceRecord(keys, storage, scopeKey);
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
-  const [seenPanels, setSeenPanels] = useState(declaration);
   const removedSeq = validRemovedSeq(removedPanels);
-  const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
+  const [view, setView] = useState<PaneView>(() => {
+    const record = read();
+    const opened = openScope(ctx, record.input);
+    return {
+      rev: 0,
+      opening: { scope: scopeKey, opened, at: record.at },
+      state: opened.state,
+      caps: null,
+      edit: null,
+      declaration,
+      removedSeq,
+    };
+  });
+  const { opening, state: storedState, edit, caps } = view;
+  const seenPanels = view.declaration;
+  const seenRemovedSeq = view.removedSeq;
   // Below `compactBelow` the declared compact arrangement is shown in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
   const [narrow, setNarrow] = useState(false);
@@ -450,23 +461,25 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
+  const scopeChanged = opening.scope !== scopeKey;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
-  if (session.scope !== persistenceScope) {
-    const next = openScope(persistenceScope, ctx, read, {
-      session, state: storedState, edit, declaredIds: seenPanels.ids,
-      writable: keys !== null && !readOnly,
+  if (scopeChanged) {
+    const record = read();
+    const opened = openScope(ctx, record.input);
+    setView({
+      rev: 0,
+      opening: { scope: scopeKey, opened, at: record.at },
+      state: opened.state,
+      caps: null,
+      edit: null,
+      declaration,
+      removedSeq,
     });
-    setSession(next);
-    setLocal({ state: next.opened.state, edit: null, caps: null });
-    setSeenPanels(declaration);
-    setSeenRemovedSeq(removedSeq);
     setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {
     const declarationChanged = seenPanels.identity !== panelIdentity;
-    if (removing) setSeenRemovedSeq(removedSeq);
-    if (declarationChanged) setSeenPanels(declaration);
     const deleteIds = removing && removedPanels
       ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
       : [];
@@ -480,27 +493,34 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
       : { state: storedState, caps };
     const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
-      && !session.opened.hasStoredState && edit === null;
+      && !opening.opened.hasStoredState && edit === null;
     let reconciled = afterDeletes;
+    let nextOpening = opening;
     if (followDefault) {
       const state = readWorkspace(null, spec, ctx);
       reconciled = { state, caps: null };
-      setSession({ ...session, opened: { ...session.opened, state } });
-    } else if (declarationChanged) {
+      nextOpening = { ...opening, opened: { ...opening.opened, state } };
+    }
+    if (!followDefault && declarationChanged) {
       reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
     }
     const deletedChange = afterDeletes.state !== storedState;
-    const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
-    const pendingDeparture = session.departure && !session.departure.edit.consumed ? session.departure : null;
-    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && keys !== null && !readOnly
-      && storedWorkspaceDeletesPanels(read(pendingDeparture), deleteIds, ctx);
+    const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
+    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
+      && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
     const shouldWrite = memoryDeleteWrite || storedDeleteWrite
       || (edit !== null && reconciled.state !== storedState);
     // Even a consumed token marks this opening as edited.
     const nextEdit = shouldWrite ? { consumed: false } : edit;
-    if (reconciled.state !== storedState || reconciled.caps !== caps || nextEdit !== edit) {
-      setLocal({ ...reconciled, edit: nextEdit });
-    }
+    setView({
+      ...view,
+      opening: nextOpening,
+      state: reconciled.state,
+      caps: reconciled.caps,
+      edit: nextEdit,
+      declaration: declarationChanged ? declaration : seenPanels,
+      removedSeq: removing ? removedSeq : seenRemovedSeq,
+    });
     if (compactKey !== null && compactState !== null) {
       const compactDeleted = deleteCommand
         ? applyCommand(compactState, deleteCommand, compactCtx)
@@ -508,10 +528,14 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx, 'live', compactState.layout) : compactDeleted;
       if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
-  } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    const { state, opened, caps } = settleOpeningRows(storedState, session.opened, { spec, viewport });
-    setSession({ ...session, viewportSettled: true, opened });
-    setLocal({ state, edit, caps });
+  } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
+    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport });
+    setView({
+      ...view,
+      opening: { ...opening, viewportSettled: true, opened },
+      state,
+      caps: nextCaps,
+    });
   }
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
@@ -525,7 +549,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   });
 
   const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
-  const maximizedId = maximized !== null && shown.includes(maximized) ? maximized : null;
+  const maximizedId = !scopeChanged && maximized !== null && shown.includes(maximized) ? maximized : null;
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<number | null>(null);
@@ -541,8 +565,23 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const live = useRef({ compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: session.opened.hasStoredState });
-  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, hasStoredState: session.opened.hasStoredState }; });
+  const onView = useCallback((next: PaneView, reopened: boolean) => {
+    setView(next);
+    if (reopened) {
+      setCompactEdit(null);
+      setMaximized(null);
+      setPeek(null);
+    }
+  }, []);
+  const live = useRef({ compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
+  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
+  const handleRef = useWorkspacePreference({
+    keys,
+    storage,
+    view,
+    env: { spec, viewport, keys, writable },
+    onView,
+  });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -563,7 +602,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     oneRow: oneRowHeight(),
   }), [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
-    const { compactKey, derived, ctx, compactCtx } = live.current;
+    const { compactKey, derived, compactCtx, narrow } = live.current;
     if (compactKey !== null) {
       setCompactEdit(previous => ({
         key: compactKey,
@@ -571,21 +610,13 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           previous?.key === compactKey ? previous.state : derived),
       }));
     } else {
-      const fitDrop = derived.layout.mode === 'fit' && commands.length === 1
-        && commands[0]?.type === 'engineEdit' && commands[0].edit.kind === 'drop' && !('below' in commands[0].edit.target);
-      const context = { ...ctx, viewport: live.current.narrow || fitDrop ? null : readViewport() };
-      const edit: LocalEdit = { consumed: false };
-      setLocal(previous => {
-        const next = applyWorkspaceCommands(previous, commands, context);
-        if (next === previous) return previous;
-        return { ...next, edit: next.state === previous.state ? previous.edit : edit };
-      });
+      handleRef.current?.dispatch(commands, () => (narrow ? null : readViewport()));
     }
-  }, [readViewport]);
-  const projectMove = (edit: MoveEdit) => projectFitDrop(local, { spec, viewport: null }, edit);
-  const moveScope = useMemo(() => ({ dragScope, session, panelIdentity }), [dragScope, session, panelIdentity]);
+  }, [readViewport, handleRef]);
+  const projectMove = (edit: MoveEdit) => projectFitDrop(view, { spec, viewport: null }, edit);
+  const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
-    const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
+    const { compactKey, narrow, derived, compactCtx, panels: livePanels, primaryId: livePrimary } = live.current;
     if (id === livePrimary) return;
     const panel = livePanels.find(candidate => candidate.id === id);
     if (panel?.keep) return;
@@ -594,25 +625,16 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     setMaximized(current => current === id ? null : current);
     setPeek(current => current?.panelId === id ? null : current);
     const command: Command = { type: 'delete', panelId: id };
-    // The callback removes the declaration. Purge the record here so its hidden intent cannot survive as a step absence.
-    const spec = { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(panelId => panelId !== id) };
-    const context = { spec, viewport: narrow ? null : readViewport() };
-    const edit: LocalEdit = { consumed: false };
-    setLocal(previous => {
-      const next = applyWorkspaceCommands(previous, [command], context);
-      if (next === previous) return previous;
-      const shouldWrite = next.state !== previous.state && (previous.edit !== null || hasStoredState);
-      return { ...next, edit: shouldWrite ? edit : previous.edit };
-    });
+    handleRef.current?.dispatch([command], () => (narrow ? null : readViewport()), 'ifTouched');
     if (compactKey !== null) {
-      const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: spec.panelIds } };
+      const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: compactCtx.spec.panelIds.filter(panelId => panelId !== id) } };
       setCompactEdit(previous => ({
         key: compactKey,
         state: applyCommand(previous?.key === compactKey ? previous.state : derived, command, compactRemoval),
       }));
     }
     callback();
-  }, [readViewport]);
+  }, [readViewport, handleRef]);
   const savedScroll = useRef<number | null>(null);
   const cancelRestore = useRef<(() => void) | null>(null);
   const rowAlignment = useRef<RowPlacement | null>(null);
@@ -779,11 +801,6 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [shape, dispatch, revealPanel, focusReveal, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
 
-  useWorkspacePreference({
-    keys, storageTarget, session, stored, edit, declaredIds: seenPanels.ids,
-    readOnly,
-  });
-
   const edgeButtons = useRef(new Map<string, HTMLButtonElement>());
   const hiddenTrigger = useRef<HTMLButtonElement>(null);
   const hiddenMenu = useRef<HTMLDivElement>(null);
@@ -794,7 +811,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
-  const activePeek = peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
+  const activePeek = !scopeChanged && peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
   const dismissPeek = useCallback(() => {
     setPeek(null);
     if (peek) focusEdge(peek.panelId);

@@ -3,7 +3,8 @@ import { CAP } from '../../../dock/engine/shares';
 import { migrate } from '../migrate';
 import { placementTarget, restorePlacement } from '../placement';
 import { parseStoredWorkspace, restoreWorkspace } from '../read';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceState } from '../types';
 
 const group = (id: string) => ({ type: 'group' as const, panels: [id], active: id });
@@ -97,8 +98,8 @@ it('refuses a persisted replay window that starts at the last child and overruns
     primaryId: 'a', panelIds: ['a', 'b', 'd'], initialPreset: 'base', presets: [], features: { returnTo: 'slot' },
   } };
   const keys = standaloneWorkspaceKeys('partial-replay');
-  writeWorkspacePreference(keys, stored);
-  const preference = readWorkspacePreference(keys);
+  writeRawBaseRecord(localStorage, keys, stored);
+  const preference = readRawRecord(localStorage, keys);
   const saved = parseStoredWorkspace(preference, ctx);
   const record = saved?.memory?.departures?.[0];
   if (!saved || !record) throw new Error('Expected the v2 departure record to survive migration');

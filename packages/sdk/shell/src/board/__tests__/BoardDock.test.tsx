@@ -167,6 +167,8 @@ describe('dock renderer: tabs, selection and the Context bar', () => {
     expect(within(header).queryByRole('button', { name: '칸 1 동작' })).toBeNull();
     expect(within(header).getAllByRole('button', { name: '칸 1 최대화' })).toHaveLength(1);
     expect(within(header).getByRole('toolbar', { name: '차트 동작' })).toContainElement(within(header).getByRole('button', { name: '칸 1 최대화' }));
+    // The pane head orders itself before the chart tools and keeps its width only as their sibling.
+    expect(header.querySelector('[data-pane-head-slot]')!.parentElement).toBe(header.querySelector('[data-dock-chart-toolbar-slot]')!.parentElement);
     // A pane without a Frame keeps its own head.
     const other = screen.getByRole('tab', { name: /^칸 2/ }).closest<HTMLElement>('.dv-tabs-and-actions-container')!;
     expect(within(other).getByRole('button', { name: '칸 2 동작' })).toBeInTheDocument();

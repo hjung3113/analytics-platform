@@ -802,7 +802,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 445], ['default-trend', 295], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
   test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }, testInfo) => {
@@ -898,7 +898,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
 
     // Close (unpin + delete): chart rows stay 420 / 270 px.
     await deleteRawTable(page);
@@ -912,7 +912,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
   test('preserves L6 stored stack shared-tab-group heights, position and focus across load, hide, delete and reopen', async ({ page }) => {
@@ -965,7 +965,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
   test('uses non-linked step-4 stack heights when the trend target differs from the drill', async ({ page }) => {

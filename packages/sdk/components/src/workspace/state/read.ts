@@ -76,14 +76,20 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
 }
 
 /** `seen` is the layout the user was reading, when the caller has already taken panels out of `state`. */
-export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowHeightOrigin = 'live', seen?: Layout): WorkspaceState {
+export function normalizeWorkspace(
+  state: WorkspaceState,
+  ctx: Ctx,
+  origin: RowHeightOrigin = 'live',
+  seen?: Layout,
+): WorkspaceState {
   const { spec } = ctx;
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
   const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
-    (known.has(id) || spec.awayIds?.has(id)) && id !== spec.primaryId
+    (known.has(id) || spec.awayIds?.has(id))
+      && id !== spec.primaryId
       && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
   const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
     : selected?.length ? Object.fromEntries(selected) : undefined;

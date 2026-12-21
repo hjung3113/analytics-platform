@@ -1,7 +1,9 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { normalizeWorkspace, readWorkspace } from '../read';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readWorkspaceRecord } from '../store';
+import { writeThroughStore } from './storeTestHelper';
 import type { Ctx, PlacementMemory, WorkspaceState } from '../types';
 
 const primary = { type: 'group' as const, panels: ['primary'], active: 'primary' };
@@ -46,7 +48,7 @@ it('normalizes live and persisted workspaces to the same state', () => {
       setItem: (key: string, value: string) => { values.set(key, value); },
     };
 
-    writeWorkspacePreference(keys, state, storage);
-    expect(normalizeWorkspace(state, ctx)).toStrictEqual(readWorkspace(readWorkspacePreference(keys, storage), spec, ctx));
+    writeThroughStore(keys, state, null, storage, spec.panelIds);
+    expect(normalizeWorkspace(state, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
   }), { seed: 3548, numRuns: 300 });
 });

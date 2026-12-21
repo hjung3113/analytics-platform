@@ -212,7 +212,7 @@ type Group = DrawnGroup['group'];
 function GroupTabsEnd({ group, chartPanel, renderGroupTabsEnd }: Pick<HeaderProps, 'renderGroupTabsEnd'> & { group: Group; chartPanel?: string }) {
   const chart = useDockChartSlot(chartPanel, 'description');
   if (!renderGroupTabsEnd && !chart.singleChart) return null;
-  return <div data-dock-group-tabs-end data-dock-active={group.active} className="flex h-full min-w-0 items-center">
+  return <div data-dock-group-tabs-end data-dock-active={group.active} className="flex h-full min-w-min items-center">
     {chart.singleChart && <div ref={chart.ref} className="flex items-center empty:hidden" />}
     {renderGroupTabsEnd?.(group)}
   </div>;
@@ -255,11 +255,47 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
     };
   }, [drawn, strip]);
   useLayoutEffect(() => {
-    const host = slot.current;
-    if (!host || !chart.singleChart || !hasHostActions) return;
-    const observer = new ResizeObserver(entries => { const entry = entries.at(-1); if (entry) setHostWidth(Math.round(entry.contentRect.width)); });
-    observer.observe(host);
-    return () => observer.disconnect();
+    const row = slot.current;
+    const root = row?.closest('[data-dock-layout]');
+    if (!row || !root || !chart.singleChart || !hasHostActions) return;
+    // Sum the host's own boxes, never a box the chart toolbar sits in: the toolbar's content cannot move its own budget,
+    // and a host that overflows the row still counts at its full width.
+    let pending: number | undefined;
+    const publish = () => {
+      if (pending === undefined) return;
+      setHostWidth(pending);
+      pending = undefined;
+    };
+    const hosts = () => [...row.children].filter((child): child is HTMLElement =>
+      child instanceof HTMLElement && !child.hasAttribute('data-dock-chart-toolbar-slot') && child.getClientRects().length > 0);
+    const measure = () => {
+      const view = row.ownerDocument.defaultView;
+      if (!view) return;
+      const gap = parseFloat(view.getComputedStyle(row).columnGap) || 0;
+      const items = hosts();
+      pending = Math.round(items.reduce((sum, item) => {
+        const style = view.getComputedStyle(item);
+        return sum + item.getBoundingClientRect().width + (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
+      }, gap * items.length));
+      if (!root.hasAttribute('data-dock-resizing')) publish();
+    };
+    const sizes = new ResizeObserver(measure);
+    const watch = () => {
+      sizes.disconnect();
+      for (const item of row.children) if (item instanceof HTMLElement && !item.hasAttribute('data-dock-chart-toolbar-slot')) sizes.observe(item);
+    };
+    // A host element drawn, removed or restyled later changes the sum without resizing anything already observed.
+    const children = new MutationObserver(() => { watch(); measure(); });
+    children.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    watch();
+    measure();
+    root.addEventListener(RESIZE_END, publish);
+    return () => {
+      sizes.disconnect();
+      children.disconnect();
+      root.removeEventListener(RESIZE_END, publish);
+      setHostWidth(0);
+    };
   }, [chart.singleChart, hasHostActions]);
   useLayoutEffect(() => {
     if (!chart.singleChart) return;
@@ -268,15 +304,14 @@ function GroupActions({ group, chartPanel, strip, renderGroupActions }: Pick<Hea
   }, [chart.singleChart, stripWidth, hostWidth, publishStripWidth, hasHostActions]);
 
   if (!drawn) return null;
-  return <div data-dock-group-actions data-dock-active={group.active} data-dock-chart-head={chart.singleChart ? '' : undefined}
+  // The host's elements stay direct children, beside the chart toolbar, so each one sets its own order and minimum width.
+  return <div ref={slot} data-dock-group-actions data-dock-active={group.active} data-dock-chart-head={chart.singleChart ? '' : undefined}
     className="flex h-full min-w-0 items-center">
     {chart.singleChart && <div ref={chart.ref} data-dock-chart-toolbar-slot className="min-w-0 flex-1 self-stretch" />}
-    {hasHostActions && <div ref={slot} data-dock-group-host-actions className="flex h-full items-center">
-      <DockChartMaximizeTarget.Provider value={chart.singleChart ? chart.maximize : undefined}>
-        <DockChartLayoutActionsSlot.Provider value={chart.singleChart ? chart.registerLayoutActions : undefined}>
-          {actions}
-        </DockChartLayoutActionsSlot.Provider>
-      </DockChartMaximizeTarget.Provider>
-    </div>}
+    {hasHostActions && <DockChartMaximizeTarget.Provider value={chart.singleChart ? chart.maximize : undefined}>
+      <DockChartLayoutActionsSlot.Provider value={chart.singleChart ? chart.registerLayoutActions : undefined}>
+        {actions}
+      </DockChartLayoutActionsSlot.Provider>
+    </DockChartMaximizeTarget.Provider>}
   </div>;
 }

@@ -7,7 +7,9 @@ import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { column, group, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
-import { readWorkspacePreference, scopedWorkspaceStorage, workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { workspaceStorageKeys } from '../state/storage';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../state/store';
+import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
 const label = (text: string) => ({ ko: text, en: text });
@@ -93,14 +95,38 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   const keys = workspaceStorageKeys('u1', 'home', 'v2-only');
   const storage = memory([[`${oldPlatformKey}:scopes`, JSON.stringify([['old', oldRecord]])]]);
   const base: WorkspaceState = { version: 2, preset: 'default', layout: { mode: 'fit', root: group(['a'], 'a') } };
-  const scoped = scopedWorkspaceStorage('saved-view', storage);
   const saved = { ...base, preset: 'saved' };
+  const ctx = {
+    viewport: null,
+    spec: {
+      panelIds: ['a'], primaryId: 'a', initialPreset: 'default', initialMode: 'fit' as const,
+      presets: [{ id: 'default', layout: group(['a']) }, { id: 'saved', layout: group(['a']) }],
+    },
+  };
 
-  writeWorkspacePreference(keys, base, storage);
-  writeWorkspacePreference(keys, saved, scoped);
-  expect(readWorkspacePreference(keys, storage)).toEqual(base);
-  expect(readWorkspacePreference(keys, scoped)).toEqual(saved);
-  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('old', storage))).toEqual(base);
+  writeRawBaseRecord(storage, keys, base);
+  let latestView: PaneView | null = null;
+  const handle = holdWorkspace(keys, storage, view => { latestView = view; });
+  try {
+    const initial: PaneView = {
+      rev: 0,
+      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true }, at: 0 },
+      state: base,
+      caps: null,
+      edit: null,
+      declaration: { identity: 'a', ids: ['a'] },
+      removedSeq: null,
+    };
+    handle.present(initial, { spec: ctx.spec, viewport: null, keys, writable: true });
+    handle.dispatch([{ type: 'preset', id: 'saved' }], () => null);
+    expect(latestView).toMatchObject({ state: saved });
+  } finally {
+    handle.release();
+  }
+
+  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(base);
+  expect(readWorkspaceRecord(keys, storage, 'saved-view').input).toEqual(saved);
+  expect(readWorkspaceRecord(keys, storage, 'old').input).toEqual(base);
   expect(storage.getItem.mock.calls.every(([key]) => key.startsWith('platform:workspace:') && !key.startsWith('platform:workspace:v1:'))).toBe(true);
 });
 
@@ -159,10 +185,8 @@ it.each([
     const bytes = JSON.stringify(state);
     const index = JSON.stringify([['saved', bytes]]);
     const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
-    const target = scopedWorkspaceStorage('saved', storage);
-
-    expect(readWorkspacePreference(keys, storage)).toEqual(isUnique ? state : null);
-    expect(readWorkspacePreference(keys, target)).toEqual(isUnique ? state : null);
+    expect(readWorkspaceRecord(keys, storage, null).input).toEqual(isUnique ? state : null);
+    expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(isUnique ? state : null);
     expect(candidateLookup.mock.calls.length).toBe(0);
     expect(storage.getItem(base)).toBe(bytes);
     expect(storage.getItem(`${base}:scopes`)).toBe(index);
@@ -203,5 +227,79 @@ it('remounts a live workspace when two identities had the same legacy key', asyn
     view.unmount();
     localStorage.clear();
     window.history.replaceState(null, '', '/');
+  }
+});
+
+it('keeps the mounted in-memory store when storage is refused and registry identity changes or storage recovers', async () => {
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  let blocked = true;
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      if (blocked) throw new Error('denied');
+      return originalLocalStorage?.get ? originalLocalStorage.get.call(window) : originalLocalStorage?.value;
+    },
+  });
+  let currentRegistry = registry;
+  const view = render(
+    <I18nProvider><PlatformProvider registry={currentRegistry} adapter={adapter}>
+      <PanelWorkspace {...props} />
+    </PlatformProvider></I18nProvider>,
+  );
+  try {
+    await screen.findByRole('tab', { name: 'A' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Stored preset' }));
+    expect(screen.getByRole('radio', { name: 'Stored preset' })).toBeChecked();
+
+    // New registry object with the same (user, menu, persistKey) key.
+    currentRegistry = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: registry.menus,
+    });
+    blocked = false;
+    view.rerender(
+      <I18nProvider><PlatformProvider registry={currentRegistry} adapter={adapter}>
+        <PanelWorkspace {...props} />
+      </PlatformProvider></I18nProvider>,
+    );
+    expect(screen.getByRole('radio', { name: 'Stored preset' })).toBeChecked();
+  } finally {
+    view.unmount();
+    if (originalLocalStorage) Object.defineProperty(window, 'localStorage', originalLocalStorage);
+    localStorage.clear();
+  }
+});
+
+it('never shows the earlier user arrangement after a user change or sign-out in the same page', async () => {
+  let currentSession: ReturnType<typeof testSession> | null = testSession(['platform:view'], { user: { id: 'alice' } });
+  const usePlatformOptional = kernel.usePlatformOptional;
+  vi.spyOn(kernel, 'usePlatformOptional').mockImplementation(() => {
+    const platform = usePlatformOptional();
+    return platform && (currentSession ? { ...platform, session: currentSession } : { ...platform, session: undefined } as unknown as typeof platform);
+  });
+  const tree = () => (
+    <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <PanelWorkspace {...props} />
+    </PlatformProvider></I18nProvider>
+  );
+  const view = render(tree());
+  try {
+    await screen.findByRole('tab', { name: 'A' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Stored preset' }));
+    expect(screen.getByRole('radio', { name: 'Stored preset' })).toBeChecked();
+
+    // User change on the same page.
+    currentSession = testSession(['platform:view'], { user: { id: 'bob' } });
+    view.rerender(tree());
+    expect(await screen.findByRole('radio', { name: 'Declared default' })).toBeChecked();
+
+    // Sign-out on the same page.
+    currentSession = null;
+    view.rerender(tree());
+    expect(await screen.findByRole('radio', { name: 'Declared default' })).toBeChecked();
+  } finally {
+    view.unmount();
+    localStorage.clear();
   }
 });

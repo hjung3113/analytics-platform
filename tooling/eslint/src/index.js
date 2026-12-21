@@ -595,11 +595,12 @@ export const components = [
   layerConfig({ restriction: COMPONENTS_RESTRICTION }),
   testEntryOverride(COMPONENTS_RESTRICTION),
   dockImportBoundary(['src/workspace/PanelWorkspace.tsx'], [
-    { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands or storage.' },
+    { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|store$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands, store or storage.' },
     { regex: '^\\./state/commands$', allowImportNames: ['applyCommand'], allowTypeImports: true, message: 'Use applyCommand.' },
     { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
     { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
     { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
+    { regex: '^\\./state/store$', allowImportNames: ['readWorkspaceRecord'], allowTypeImports: true, message: 'Use the workspace store.' },
     { regex: '^\\./state/types$', allowTypeImports: true, message: 'Workspace state types are type-only.' },
   ]),
   dockImportBoundary(['src/dock/engine/**/*.{ts,tsx}'], [

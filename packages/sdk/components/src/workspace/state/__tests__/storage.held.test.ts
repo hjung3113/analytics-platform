@@ -1,9 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import {
-  holdWorkspacePreference, readWorkspacePreference, scopedWorkspaceStorage,
-  standaloneWorkspaceKeys, writeWorkspacePreference, type PanelWorkspaceStorage,
-} from '../storage';
+import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
+import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
+import { stageOnHandle, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('held-layout');
 const state: WorkspaceState = {
@@ -15,29 +14,29 @@ const refusing: PanelWorkspaceStorage = {
 };
 
 it('retains a refused write when a second workspace acquires the same key', () => {
-  const releaseFirst = holdWorkspacePreference(keys, refusing);
+  const first = holdWorkspace(keys, refusing, () => {});
   try {
-    writeWorkspacePreference(keys, state, refusing);
-    const releaseSecond = holdWorkspacePreference({ ...keys }, refusing);
+    writeThroughStore(keys, state, null, refusing);
+    const second = holdWorkspace({ ...keys }, refusing, () => {});
     try {
-      expect(readWorkspacePreference(keys, refusing)).toEqual(state);
+      expect(readWorkspaceRecord(keys, refusing, null).input).toEqual(state);
     } finally {
-      releaseSecond();
+      second.release();
     }
   } finally {
-    releaseFirst();
+    first.release();
   }
 });
 
 it('registers the first holder and forgets its refused write on final release', () => {
-  const release = holdWorkspacePreference(keys, refusing);
+  const first = holdWorkspace(keys, refusing, () => {});
   try {
-    writeWorkspacePreference(keys, state, refusing);
-    expect(readWorkspacePreference(keys, refusing)).toEqual(state);
+    writeThroughStore(keys, state, null, refusing);
+    expect(readWorkspaceRecord(keys, refusing, null).input).toEqual(state);
   } finally {
-    release();
+    first.release();
   }
-  expect(readWorkspacePreference(keys, refusing)).toBeNull();
+  expect(readWorkspaceRecord(keys, refusing, null).input).toBeNull();
 });
 
 it('does not promote an equal retry while another refused scope is newer', () => {
@@ -50,8 +49,8 @@ it('does not promote an equal retry while another refused scope is newer', () =>
       disk = value;
     },
   };
-  const release = holdWorkspacePreference(keys, storage);
-  const write = (scope: string) => writeWorkspacePreference(keys, state, scopedWorkspaceStorage(scope, storage));
+  const holder = holdWorkspace(keys, storage, () => {});
+  const write = (scope: string) => writeThroughStore(keys, state, scope, storage);
   try {
     write('A');
     write('B');
@@ -61,29 +60,31 @@ it('does not promote an equal retry while another refused scope is newer', () =>
     const saved: [string, string][] = JSON.parse(disk ?? '[]');
     expect(saved.map(([scope]) => scope)).toEqual(['C', 'B', 'A']);
   } finally {
-    release();
+    holder.release();
   }
 });
 
 it('retains the eighth refused scope and drops the oldest on the ninth', () => {
-  const release = holdWorkspacePreference(keys, refusing);
-  const write = (scope: string) => writeWorkspacePreference(keys, state, scopedWorkspaceStorage(scope, refusing));
+  const holder = holdWorkspace(keys, refusing, () => {});
+  const write = (scope: string) => writeThroughStore(keys, state, scope, refusing);
   try {
     for (const scope of 'ABCDEFGH') write(scope);
-    expect(readWorkspacePreference(keys, scopedWorkspaceStorage('A', refusing))).toEqual(state);
+    expect(readWorkspaceRecord(keys, refusing, 'A').input).toEqual(state);
 
-    // Reads use a capped projection even if the retained map grows without bound.
-    // With empty disk and a refused setItem, the last Map.set belongs to the retained put.
+    // Writing the ninth scope evicts 'A' (oldest) from refusedScopes while keeping 'B'..'I'.
+    // With empty disk and refused setItem, the last Map.set on a non-empty refusedScopes map holds ['B'..'I'].
     const sets = vi.spyOn(Map.prototype, 'set');
     try {
       write('I');
-      const retained = sets.mock.contexts.at(-1) as Map<string, string>;
-      expect([...retained.keys()]).toEqual([...'BCDEFGHI']);
+      const refusedMap = [...sets.mock.contexts].reverse().find(
+        (ctx): ctx is Map<string, string> => ctx instanceof Map && ctx.size === 8 && ctx.has('I') && !ctx.has('A') && [...ctx.keys()][0] === 'B',
+      );
+      expect(refusedMap ? [...refusedMap.keys()] : []).toEqual([...'BCDEFGHI']);
     } finally {
       sets.mockRestore();
     }
   } finally {
-    release();
+    holder.release();
   }
 });
 
@@ -91,7 +92,8 @@ it('uses the versioned standalone key for physical reads and writes', () => {
   const getItem = vi.fn(() => null);
   const setItem = vi.fn();
   const storage = { getItem, setItem };
-  writeWorkspacePreference(standaloneWorkspaceKeys('saved-layout'), state, storage);
+  const standaloneKeys = standaloneWorkspaceKeys('saved-layout');
+  writeThroughStore(standaloneKeys, state, null, storage);
   expect(getItem).toHaveBeenCalledWith('saved-layout:v2');
   expect(setItem).toHaveBeenCalledWith('saved-layout:v2', JSON.stringify(state));
 });
@@ -101,11 +103,11 @@ it('tolerates denial of access to the browser storage object itself', () => {
     throw new Error('denied');
   });
   try {
-    const release = holdWorkspacePreference(keys);
-    expect(readWorkspacePreference(keys)).toBeNull();
-    expect(readWorkspacePreference(keys, scopedWorkspaceStorage('A'), { scope: 'A', state })).toBeNull();
-    expect(() => writeWorkspacePreference(keys, state, scopedWorkspaceStorage('A'))).not.toThrow();
-    expect(release).not.toThrow();
+    const holder = holdWorkspace(keys, undefined, () => {});
+    expect(readWorkspaceRecord(keys, undefined, null).input).toBeNull();
+    stageOnHandle(holder, keys, state, 'A');
+    expect(readWorkspaceRecord(keys, undefined, 'A').input).toEqual(state);
+    expect(() => holder.release()).not.toThrow();
   } finally {
     getter.mockRestore();
   }

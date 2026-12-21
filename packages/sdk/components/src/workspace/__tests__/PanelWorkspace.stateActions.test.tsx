@@ -12,7 +12,8 @@ import { AnalysisSelectionChipZone } from '../../filters/AnalysisSelectionChipZo
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel } from '../PanelWorkspace';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { workspaceStorageKeys } from '../state/storage';
+import { writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { Command, Ctx } from '../state/types';
 
 const WIDE_WIDTH = 1200;
@@ -264,7 +265,7 @@ const WORKSPACE_CTX: Ctx = {
 function seedStateCommands(commands: readonly Command[]) {
   const initial = initializedWorkspace(WORKSPACE_CTX, { mode: 'fit' });
   const seeded = commands.reduce((current, command) => applyCommand(current, command, WORKSPACE_CTX), initial);
-  writeWorkspacePreference(WORKSPACE_KEYS, seeded);
+  writeRawBaseRecord(localStorage, WORKSPACE_KEYS, seeded);
 }
 
 const observer = installResizeObserver();

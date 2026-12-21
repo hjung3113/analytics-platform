@@ -441,7 +441,9 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
           : deletePanel(current, panelId, ctx.spec.panelIds.includes(panelId)),
         state);
       if (next === state) return command.panelIds ? state : normalizeWorkspace(restore(state), ctx);
-      break;
+      const layout = carryAutomaticRows(state, next.layout, ctx);
+      const updated = restore(layout === next.layout ? next : { ...next, layout });
+      return normalizeWorkspace(updated, ctx);
     }
     case 'move': case 'split':
       if (!command.added && !ctx.spec.panelIds.includes(command.panelId)) return state;

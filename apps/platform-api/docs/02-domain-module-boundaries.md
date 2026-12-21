@@ -163,6 +163,8 @@ Another module is reached only through a target explicitly listed in `ops/platfo
 
 To add a cross-module surface, add one entry `{ "target": "<module>/<path>", "reason": "<one-line reason>" }` (with `"typeOnly": true` for type-only seams) to `ops/platform-api/scripts/check-boundaries.surfaces.json` in the PR that introduces its first cross-module caller. Use `<module>/<path>` for `.mts` and `.cts` files as well. Each entry must identify exactly one source file. A missing file or a file without a cross-module caller fails the check. Baseline initialization and shrinkage require a valid surface list with a caller for every entry.
 
+Example: a module that reuses the Menu Dispatch forwarder rules (`normalizeMenuUpstreamBaseUrl`, `MenuUpstreamError`) imports `../menu-dispatch/forwarder.js` and, in the same PR, adds `{ "target": "menu-dispatch/forwarder", "reason": "Shared upstream base-URL and transport-failure rules for menu forwarders." }`. Do not copy the rules and do not grow the baseline for an import a surface entry can approve.
+
 Auth reuses the pure `api-tokens/token-format.ts` `hashToken` function for session-cookie digests (#2016); this grants no token service or repository access.
 
 Importing another module's `repo.ts` or `repo-read.ts` is not a surface. A module reading its own repo, including `voc/jobs` reading `voc/embedding/repo.ts`, is internal.
