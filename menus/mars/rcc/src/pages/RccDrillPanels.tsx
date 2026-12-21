@@ -1,8 +1,9 @@
 import { formatNumber, type Text } from '@ap/contracts';
 import {
-  AnalysisChart, AnalysisChartFrame, LegendTree, PageFilterBar, PanelWorkspace, heatmapMinCanvasHeight, rowPitchChartHeight,
-  type AnalysisChartHorizontalOptions, type ChartPoint, type ChartSeries, type HeatmapCell, type LegendTreeNode, type PanelWorkspaceLayout,
-  type PanelWorkspacePanel,
+  AnalysisChart, AnalysisChartFrame, LegendTree, PageFilterBar, PanelWorkspace, column,
+  heatmapMinCanvasHeight, preset, rowPitchChartHeight, split, tabs, workspace,
+  type AnalysisChartHorizontalOptions, type ChartPoint, type ChartSeries, type HeatmapCell, type LegendTreeNode,
+  type WorkspaceRole, type WorkspaceTree,
 } from '@ap/components';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { StatusBadge } from '@ap/ui';
@@ -32,8 +33,11 @@ function seriesColor(index: number) {
 }
 const treeVisibility = new Set<string>();
 const keepTreeVisibility = () => {};
-const group = (id: string): PanelWorkspaceLayout => ({ type: 'group', panels: [id] });
-const STACK_LAYOUT: PanelWorkspaceLayout = { type: 'branch', dir: 'row', sizes: [38, 62], children: [group('steps'), group('matrix')] };
+const STEP_CHARTS = split([38, tabs('steps')], [62, tabs('matrix')]);
+const compareLayout = <K extends string>(chart: WorkspaceTree<K>, previous?: K) => {
+  const top = split<K | 'tree'>([TREE_SHARE, tabs('tree')], [100 - TREE_SHARE, chart]);
+  return preset('comparison', M.title, previous ? column<K | 'tree'>([55, top], [45, tabs(previous)]) : top);
+};
 
 type Props = {
   units: ComparisonUnit[];
@@ -76,8 +80,8 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     horizontal: { rowPitch: BAR_ROW_PITCH, rowLabelWidth: 'auto', activeCategory: equipment },
   } as const;
 
-  const totalPanel = (id: string, title: Text, usages: readonly Cohort[], previous = false): PanelWorkspacePanel => ({
-    id, title, primary: !previous, preferredHeight: barPanelHeight,
+  const totalRole = (id: string, title: Text, usages: readonly Cohort[], previous = false): WorkspaceRole => ({
+    title, height: barPanelHeight,
     render: () => {
       const { rows, baseline: numericBaseline } = totalTimes(days, usages, structure, baseline, targets);
       const bars: ChartSeries[] = [
@@ -92,8 +96,8 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     },
   });
 
-  const layerPanel = (previous = false): PanelWorkspacePanel => ({
-    id: 'layers', title: previous ? previousTitle(M.layerTimes) : M.layerTimes, primary: !previous, preferredHeight: barPanelHeight,
+  const layerRole = (previous = false): WorkspaceRole => ({
+    title: previous ? previousTitle(M.layerTimes) : M.layerTimes, height: barPanelHeight,
     render: () => {
       const layers = layerTimes(days, unit.usages, targets);
       const series: ChartSeries[] = layers.map((layer, i) => ({
@@ -116,21 +120,15 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     },
   });
 
-  const defaultTotals = totalPanel('totals', M.l1, unit.usages);
-  let chartLayout = group('totals');
-  let previousChart: string | undefined;
-  let panels = [defaultTotals];
-  let tree: { key: string; title: Text; nodes: LegendTreeNode[] } = {
+  let treeSpec: { key: string; title: Text; nodes: LegendTreeNode[] } = {
     key: 'unit', title: M.cohort, nodes: units.map(item => ({ id: item.id, label: item.label, drillOnly: true })),
   };
   let evidence;
+  let stepRoles: { steps: WorkspaceRole; matrix: WorkspaceRole } | undefined;
   if (depth > 0) {
-    tree = { key: 'layer', title: M.layer, nodes: unit.usages.map(item => ({
+    treeSpec = { key: 'layer', title: M.layer, nodes: unit.usages.map(item => ({
       id: item.id, label: `${layerLabel(item)} · ${item.recipe}`, drillOnly: true,
     })) };
-    panels = [layerPanel(), totalPanel('totals', previousTitle(M.l1), unit.usages, true)];
-    chartLayout = group('layers');
-    previousChart = 'totals';
   }
 
   if (usage) {
@@ -141,8 +139,8 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
       id: item.id, name: item.label, color: seriesColor(i),
       points: comparison.equipment.map(equipmentRow => [equipmentRow.id, equipmentRow.steps[item.id] ?? null]),
     }));
-    const cells: HeatmapCell[] = stepRows.flatMap(item => columns.map(column => ({
-      x: column.label, y: item.label, value: column.held ? null : stepValue(column.steps, item.id) - stepValue(comparison.stepBaseline, item.id),
+    const cells: HeatmapCell[] = stepRows.flatMap(item => columns.map(col => ({
+      x: col.label, y: item.label, value: col.held ? null : stepValue(col.steps, item.id) - stepValue(comparison.stepBaseline, item.id),
     })));
     const selectedRow = stepRows.find(item => item.id === step?.id);
     const selectedColumn = columns.find(item => item.id === focus);
@@ -157,59 +155,59 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
     const toStep = (point: ChartPoint) => drillTo({ step: point.seriesId, equipment: point.x });
     // Every Step row and the heatmap x-axis in view (#2755). A shorter stored stack row rises once for a new or increased preference (#2786).
     const matrixPanelHeight = Math.max(MATRIX_PANEL_HEIGHT, MATRIX_PANEL_CHROME + heatmapMinCanvasHeight(stepRows.length, MATRIX_ROW_PITCH));
-    const stack: PanelWorkspacePanel = {
-      id: 'steps', title: step ? previousTitle(M.stepTimes) : M.stepTimes, primary: true, preferredHeight: MATRIX_PANEL_HEIGHT,
-      render: () => <AnalysisChartFrame {...commonBars} chartId="rcc-steps" title={m('stepTimes')} series={series} stacked
-        legend={false} visibleSeriesIds={series.map(item => item.id)} emphasisFocus="none"
-        horizontal={{ ...commonBars.horizontal, categoryValueMarks, emptyCategoryLabel: m('held') }}
-        toolbarStart={<span className="t-caption text-text-secondary"><span aria-hidden>◆ </span>{categoryValueMarks.label}</span>}
-        pointActivation={{ on: 'dblclick', onActivate: toStep }} isPointSelectable={point => point.value !== null} />,
+    stepRoles = {
+      steps: {
+        title: step ? previousTitle(M.stepTimes) : M.stepTimes, height: MATRIX_PANEL_HEIGHT,
+        render: () => <AnalysisChartFrame {...commonBars} chartId="rcc-steps" title={m('stepTimes')} series={series} stacked
+          legend={false} visibleSeriesIds={series.map(item => item.id)} emphasisFocus="none"
+          horizontal={{ ...commonBars.horizontal, categoryValueMarks, emptyCategoryLabel: m('held') }}
+          toolbarStart={<span className="t-caption text-text-secondary"><span aria-hidden>◆ </span>{categoryValueMarks.label}</span>}
+          pointActivation={{ on: 'dblclick', onActivate: toStep }} isPointSelectable={point => point.value !== null} />,
+      },
+      matrix: {
+        title: M.matrix, height: matrixPanelHeight,
+        render: () => <AnalysisChart chartId="rcc-step-matrix" title={m('matrix')} size="fill" unit={unitText} legendPlacement="top"
+          legendCaption={m('delta')} spec={{
+            kind: 'heatmap', minRowHeight: MATRIX_ROW_PITCH, valueFormat: value => `${value > 0 ? '+' : ''}${numberText(value)}`,
+            // The heatmap y-axis starts at the bottom. Keep cells in reading order for the table.
+            xLabels: columns.map(item => item.label), yLabels: stepRows.map(item => item.label).reverse(), cells,
+            nullLabel: m('held'), selectedCell,
+            scale: { type: 'diverging', pivot: 0, pivotLabel: m('sameAsBaseline'), domain: [-MATRIX_COLOR_LIMIT, MATRIX_COLOR_LIMIT] },
+            cellActivation: { on: 'click', onActivate: (x, y) => {
+              const target = columns.find(item => item.label === x);
+              const selectedStep = stepRows.find(item => item.label === y);
+              if (target && selectedStep && !target.held) drillTo({ step: selectedStep.id, equipment: target.id });
+            } },
+          }} />,
+      },
     };
-    const matrix: PanelWorkspacePanel = {
-      id: 'matrix', title: M.matrix, preferredHeight: matrixPanelHeight,
-      render: () => <AnalysisChart chartId="rcc-step-matrix" title={m('matrix')} size="fill" unit={unitText} legendPlacement="top"
-        legendCaption={m('delta')} spec={{
-          kind: 'heatmap', minRowHeight: MATRIX_ROW_PITCH, valueFormat: value => `${value > 0 ? '+' : ''}${numberText(value)}`,
-          // The heatmap y-axis starts at the bottom. Keep cells in reading order for the table.
-          xLabels: columns.map(item => item.label), yLabels: stepRows.map(item => item.label).reverse(), cells,
-          nullLabel: m('held'), selectedCell,
-          scale: { type: 'diverging', pivot: 0, pivotLabel: m('sameAsBaseline'), domain: [-MATRIX_COLOR_LIMIT, MATRIX_COLOR_LIMIT] },
-          cellActivation: { on: 'click', onActivate: (x, y) => {
-            const column = columns.find(item => item.label === x);
-            const selectedStep = stepRows.find(item => item.label === y);
-            if (column && selectedStep && !column.held) drillTo({ step: selectedStep.id, equipment: column.id });
-          } },
-        }} />,
-    };
-    tree = { key: 'step', title: M.step, nodes: stepRows.map(item => ({ id: item.id, label: item.label, drillOnly: true })) };
-    panels = [stack, matrix];
-    chartLayout = STACK_LAYOUT;
-    previousChart = undefined;
+    treeSpec = { key: 'step', title: M.step, nodes: stepRows.map(item => ({ id: item.id, label: item.label, drillOnly: true })) };
     if (step) {
       evidence = <StepEvidence cohort={usage} {...{ days, structure, step, baseline, baselineLabel, targets }}
         equipment={focus} baselineValue={stepValue(comparison.stepBaseline, step.id)} onClearFocus={() => setPage({ equipment: null })} />;
-    } else {
-      panels.push(layerPanel(true));
-      previousChart = 'layers';
     }
   }
 
   const structureText = (type: Structure) => m('structureOption', { type, count: counts[type] });
-  panels.push({
-    id: 'tree', title: tree.title,
+  const tree: WorkspaceRole = {
+    title: treeSpec.title,
     render: () => <div className="h-full min-h-0 overflow-auto">
-      <LegendTree key={tree.key} label={tree.title[lang]} nodes={tree.nodes}
-        currentId={tree.key === 'step' ? step?.id : undefined}
-        visible={treeVisibility} onVisibleChange={keepTreeVisibility} drillOnName onDrill={id => drillTo({ [tree.key]: id, equipment: focus })} />
+      <LegendTree key={treeSpec.key} label={treeSpec.title[lang]} nodes={treeSpec.nodes}
+        currentId={treeSpec.key === 'step' ? step?.id : undefined}
+        visible={treeVisibility} onVisibleChange={keepTreeVisibility} drillOnName onDrill={id => drillTo({ [treeSpec.key]: id, equipment: focus })} />
     </div>,
-  });
-  const comparisonRow: PanelWorkspaceLayout = {
-    type: 'branch', dir: 'row', sizes: [TREE_SHARE, 100 - TREE_SHARE], children: [group('tree'), chartLayout],
   };
-  const layout: PanelWorkspaceLayout = previousChart
-    ? { type: 'branch', dir: 'column', sizes: [55, 45], children: [comparisonRow, group(previousChart)] }
-    : comparisonRow;
-  const preset = { id: 'comparison', label: M.title, layout };
+  const common = { key: `rcc-comparison-side-${depth}`, label: M.title, mode: 'stack' as const, compact: { below: 0 } };
+  let panelProps;
+  if (stepRoles && step) {
+    panelProps = workspace({ ...common, primary: 'steps', roles: { ...stepRoles, tree }, layout: compareLayout(STEP_CHARTS) });
+  } else if (stepRoles) {
+    panelProps = workspace({ ...common, primary: 'steps', roles: { ...stepRoles, layers: layerRole(true), tree }, layout: compareLayout(STEP_CHARTS, 'layers') });
+  } else if (depth > 0) {
+    panelProps = workspace({ ...common, primary: 'layers', roles: { layers: layerRole(), totals: totalRole('totals', previousTitle(M.l1), unit.usages, true), tree }, layout: compareLayout(tabs('layers'), 'totals') });
+  } else {
+    panelProps = workspace({ ...common, primary: 'totals', roles: { totals: totalRole('totals', M.l1, unit.usages), tree }, layout: compareLayout(tabs('totals')) });
+  }
   return <div className="grid min-w-0 gap-2">
     <PageFilterBar label={m('cohort')} collapsible defaultCollapsed preferenceKey="rcc-comparison-options" summaryItems={[
       { key: 'structure', label: m('structure'), value: structureText(structure) },
@@ -231,8 +229,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
       </span>}
     </div>
     {evidence}
-    <PanelWorkspace key={depth} label={M.title} panels={panels} presets={[preset]} initialMode="stack"
-      initialPreset={preset.id} persistKey={`rcc-comparison-side-${depth}`} compactBelow={0} />
+    <PanelWorkspace key={depth} {...panelProps} />
   </div>;
 }
 

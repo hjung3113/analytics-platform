@@ -25,5 +25,6 @@
 |  | 12.8 PanelWorkspace — 도구줄 또는 호스트 명령 | [12-08-toolbar-and-panel-removal.md](layout/12-08-toolbar-and-panel-removal.md) |
 |  | 12.8 PanelWorkspace — 로컬 선호 | [12-08-layout-preferences.md](layout/12-08-layout-preferences.md) |
 |  | 12.8 PanelWorkspace — 높이 방식 | [12-08-height-mode.md](layout/12-08-height-mode.md) |
+|  | 12.8 PanelWorkspace — 고정 작업 영역 선언 API | [12-08-declaration.md](layout/12-08-declaration.md) |
 | §12.9 | 12.9 입력 폼 배치 | [12-09-form-placement.md](layout/12-09-form-placement.md) |
 | §25 | 25. Responsive Strategy | [25-responsive-strategy.md](layout/25-responsive-strategy.md) |
