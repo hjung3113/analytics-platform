@@ -2441,3 +2441,165 @@ it('RECHECK4-3: StrictMode effect replay with a parent layout-effect selection k
     restoreSize();
   }
 });
+
+it('RECHECK5-2: equivalent sibling opening from A keeps B’s held sash drag alive and releasing saves B’s width', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'recheck5-2-equivalent-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'splitAlt', label: { ko: 'SplitAlt', en: 'SplitAlt' }, layout: row([50, 50], group(['a']), group(['b'])) },
+  ];
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element) => {
+    const frame = pane.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB);
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(widthOf(paneB)).toBe(start + 60);
+
+    // Selecting an equivalent preset in A (like a host effect click, without ending B's pointer) produces an accepted sibling opening with identical geometry.
+    act(() => within(paneA).getByRole('radio', { name: 'SplitAlt' }).click());
+    expect(within(paneB).getByRole('radio', { name: 'SplitAlt' })).toBeChecked();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('splitAlt');
+    expect(savedS.layout.root.sizes).toEqual([550000, 450000]);
+    expect(widthOf(paneB)).toBe(start + 60);
+    expect(widthOf(paneA)).toBe(start + 60);
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('RECHECK5-2: geometry-changing sibling opening from A still cancels B’s held sash drag', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'recheck5-2-geometry-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'reordered', label: { ko: 'Reordered', en: 'Reordered' }, layout: row([50, 50], group(['b']), group(['a'])) },
+  ];
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element, id: string) => {
+    const frame = pane.querySelector(`[data-tab-panel-id="${id}"]`)!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB, 'a');
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    // Selecting a different layout in A (like a host effect click, without ending B's pointer) changes B's geometry and must cancel B's held sash.
+    act(() => within(paneA).getByRole('radio', { name: 'Reordered' }).click());
+    expect(dockB).not.toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('reordered');
+    expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
