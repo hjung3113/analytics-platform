@@ -64,8 +64,7 @@ export function reconcilePane(
   const memoryDeleteWrite = deletedChange && (view.edit !== null || view.opening.opened.hasStoredState);
   const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
     && storedWorkspaceDeletesPanels(readInput(), deleteIds, ctx);
-  const legacyRebuildWrite = reconciled.rebuilt && view.opening.opened.legacy && writable;
-  const shouldWrite = memoryDeleteWrite || storedDeleteWrite || legacyRebuildWrite
+  const shouldWrite = memoryDeleteWrite || storedDeleteWrite
     || (view.edit !== null && reconciled.state !== view.state);
   // Even a consumed token marks this opening as edited.
   const nextEdit = shouldWrite ? { consumed: false } : view.edit;
@@ -74,11 +73,8 @@ export function reconcilePane(
         ...view.opening.opened,
         state: reconciled.state,
         built: afterDeletes.state === view.opening.opened.state,
-        ...(legacyRebuildWrite ? { legacy: false } : {}),
       }
-    : legacyRebuildWrite
-      ? { ...view.opening.opened, legacy: false }
-      : view.opening.opened;
+    : view.opening.opened;
   return {
     deleteCommand,
     view: {
