@@ -63,9 +63,6 @@ export type LinkedCopiesOptions<T extends string = string, F = unknown> = {
 };
 
 type PlanToken = {
-  readonly ownerEpoch: number;
-  readonly openSeq: number;
-  readonly slotSeq: number;
   readonly actionSeq: number;
 };
 
@@ -90,11 +87,7 @@ type LiveSnapshot<T extends string> = {
 };
 
 function matchesPlan<T extends string>(plan: PlanToken, live: LiveSnapshot<T>): boolean {
-  return live.alive
-    && live.state.ownerEpoch === plan.ownerEpoch
-    && live.state.openSeq === plan.openSeq
-    && live.state.slotSeq === plan.slotSeq
-    && live.state.actionSeq === plan.actionSeq;
+  return live.alive && live.state.actionSeq === plan.actionSeq;
 }
 
 /**
@@ -199,7 +192,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     return () => { ref.current.alive = false; };
   }, []);
 
-  function commitEvent(event: CopyMachineEvent<T>, overrideInput?: Partial<CopyReconcileInput<T>>) {
+  function commitEvent(event: CopyMachineEvent<T>) {
     const live = liveRef.current;
     const input: CopyReconcileInput<T> = {
       owner: live.owner,
@@ -211,13 +204,11 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       target: live.target,
       originalReady: live.originalReady,
       originalDenied: live.originalDenied,
-      ...overrideInput,
     };
     const next = transitionCopyMachine(live.state, event, input);
-    if (next === live.state) return next;
+    if (next === live.state) return;
     live.state = next;
     setState(next);
-    return next;
   }
 
   useSavedViewPanels({
@@ -261,9 +252,6 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
   }, [focus, originalItem, localItem]);
 
   const plan: PlanToken = {
-    ownerEpoch: reconciled.ownerEpoch,
-    openSeq: reconciled.openSeq,
-    slotSeq: reconciled.slotSeq,
     actionSeq: reconciled.actionSeq,
   };
 
@@ -272,13 +260,11 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     extraCheck: () => boolean,
     onAccepted: () => void,
   ) {
-    let consumed = false;
     const canWrite = () => matchesPlan(plan, liveRef.current) && extraCheck();
     setPage(patch, {
       canWrite,
       onWritten: () => {
-        if (consumed || !matchesPlan(plan, liveRef.current)) return;
-        consumed = true;
+        if (!matchesPlan(plan, liveRef.current)) return;
         onAccepted();
       },
     });
@@ -288,7 +274,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     if (!matchesPlan(plan, liveRef.current)) return;
     const curLocal = pageParam(config.address.localKey);
     const curOverride = pageParam(config.address.overrideKey);
-    const planned = planOpenLocal(reconciled.slots, curLocal, curOverride, id, originalItem);
+    const planned = planOpenLocal(curLocal, curOverride, id, originalItem);
     const apply = (nextAddressKey?: string) => {
       commitEvent({
         kind: 'openLocal',
@@ -491,7 +477,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
         });
         return config.copy;
       }
-      commitEvent({ kind: 'revealPanel', panelId: config.original, itemId: originalItem });
+      commitEvent({ kind: 'revealPanel', panelId: config.original });
       return config.original;
     },
   } : undefined;

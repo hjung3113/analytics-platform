@@ -29,15 +29,14 @@ export type LinkedCopyGraphSpec = {
   readonly time: LinkedCopyTime;
 };
 
-export type CopyReveal<T extends string = string> = {
+export type CopyReveal = {
   readonly panelId: string;
   readonly seq: number;
-  readonly itemId: T;
   readonly restoreHidden?: true;
 };
 
 export type CopyRevealState<T extends string = string> = {
-  readonly active: CopyReveal<T> | null;
+  readonly active: CopyReveal | null;
   readonly armedItem: T | null;
   readonly seq: number;
   readonly lastLocalItem: T | null;
@@ -57,9 +56,6 @@ export type CopyMachineState<T extends string = string> = {
   readonly graphKey: string;
   readonly reveal: CopyRevealState<T>;
   readonly focus: CopyFocusState;
-  readonly openSeq: number;
-  readonly ownerEpoch: number;
-  readonly slotSeq: number;
   readonly actionSeq: number;
   readonly focusSeq: number;
 };
@@ -91,7 +87,7 @@ export type CopyMachineEvent<T extends string = string> =
   | { readonly kind: 'passiveWritten'; readonly addressKey?: string }
   | { readonly kind: 'follow' }
   | { readonly kind: 'hold'; readonly time: HeldAnalysisSelection; readonly originalReady: boolean; readonly hasPeriod: boolean; readonly itemId: T | null }
-  | { readonly kind: 'revealPanel'; readonly panelId: string; readonly itemId: T }
+  | { readonly kind: 'revealPanel'; readonly panelId: string }
   | { readonly kind: 'savedOpen'; readonly outcome: SavedViewPanelsOutcome }
   | { readonly kind: 'focusCompleted'; readonly actionId: number };
 
@@ -208,9 +204,6 @@ export function createCopyMachineState<T extends string = string>(owner: string)
     graphKey: 'null',
     reveal: emptyReveal(0),
     focus: null,
-    openSeq: 0,
-    ownerEpoch: 0,
-    slotSeq: 0,
     actionSeq: 0,
     focusSeq: 0,
   };
@@ -233,18 +226,15 @@ export function nextSlotsForOpen(slots: LinkedCopySlotState, isSameEffectiveItem
 }
 
 export function planOpenLocal<T extends string>(
-  slots: LinkedCopySlotState,
   rawLocal: string | null,
   rawOverride: string | null,
   itemId: T,
   originalItem: T | null,
 ) {
   const isSameEffectiveItem = originalItem !== null && originalItem === itemId;
-  const nextSlots = nextSlotsForOpen(slots, isSameEffectiveItem);
   const changed = rawLocal !== itemId || rawOverride !== null;
   return {
     isSameEffectiveItem,
-    nextSlots,
     patch: changed ? { local: itemId, override: null } : null,
   };
 }
@@ -277,18 +267,16 @@ export function planCloseOriginal<T extends string>(
   target: T | null,
   localItem: T | null,
   encode: (value: LinkedCopyTarget<T>) => string | null,
-): { kind: 'reject' } | { kind: 'apply'; patch: { override: string | null } | null; nextSlots: LinkedCopySlotState } {
+): { kind: 'reject' } | { kind: 'apply'; patch: { override: string | null } | null } {
   if (!originalOpen) return { kind: 'reject' };
   const nextOverride = slots.comparison !== null
     ? (target === null ? null : encode({ kind: 'target', value: target }))
     : localItem !== null
       ? encode({ kind: 'off' })
       : null;
-  const nextSlots = slots.comparison !== null ? { ...slots, original: 'closed' as const } : PAGE_PANELS;
   return {
     kind: 'apply',
     patch: nextOverride === rawOverride ? null : { override: nextOverride },
-    nextSlots,
   };
 }
 
@@ -298,7 +286,7 @@ export function planCloseComparison<T extends string>(
   originalOpen: boolean,
   localItem: T | null,
   encode: (value: LinkedCopyTarget<T>) => string | null,
-): { kind: 'reject' } | { kind: 'apply'; patch: { override: string | null } | null; nextSlots: LinkedCopySlotState } {
+): { kind: 'reject' } | { kind: 'apply'; patch: { override: string | null } | null } {
   if (slots.comparison === null) return { kind: 'reject' };
   const nextOverride = originalOpen
     ? rawOverride
@@ -308,7 +296,6 @@ export function planCloseComparison<T extends string>(
   return {
     kind: 'apply',
     patch: nextOverride === rawOverride ? null : { override: nextOverride },
-    nextSlots: PAGE_PANELS,
   };
 }
 
@@ -377,8 +364,6 @@ export function reconcileCopyMachine<T extends string>(
   const slots = ownerChanged ? PAGE_PANELS : state.slots;
   let reveal = ownerChanged ? emptyReveal<T>(state.reveal.seq) : state.reveal;
   const focus = ownerChanged ? null : state.focus;
-  const ownerEpoch = ownerChanged ? state.ownerEpoch + 1 : state.ownerEpoch;
-  const slotSeq = ownerChanged ? state.slotSeq + 1 : state.slotSeq;
   const actionSeq = (ownerChanged || addressChanged) ? state.actionSeq + 1 : state.actionSeq;
 
   const originalOpen = slots.original === 'open' || (slots.original === 'page' && input.target !== null);
@@ -391,7 +376,7 @@ export function reconcileCopyMachine<T extends string>(
     } else {
       const nextSeq = reveal.seq + 1;
       reveal = {
-        active: { panelId: input.localPanelId, seq: nextSeq, itemId: input.localItem },
+        active: { panelId: input.localPanelId, seq: nextSeq },
         armedItem: reveal.armedItem === input.localItem ? reveal.armedItem : null,
         seq: nextSeq,
         lastLocalItem: input.localItem,
@@ -407,7 +392,7 @@ export function reconcileCopyMachine<T extends string>(
       const nextSeq = reveal.seq + 1;
       reveal = {
         ...reveal,
-        active: { panelId: input.originalPanelId, seq: nextSeq, itemId: reveal.armedItem, restoreHidden: true },
+        active: { panelId: input.originalPanelId, seq: nextSeq, restoreHidden: true },
         armedItem: null,
         seq: nextSeq,
       };
@@ -430,8 +415,6 @@ export function reconcileCopyMachine<T extends string>(
     graphKey,
     reveal,
     focus,
-    ownerEpoch,
-    slotSeq,
     actionSeq,
   };
 }
@@ -454,7 +437,7 @@ export function transitionCopyMachine<T extends string>(
       const graphChanged = graphKey !== base.graphKey;
       const nextSeq = base.reveal.seq + 1;
       const nextReveal: CopyRevealState<T> = {
-        active: { panelId: input.localPanelId, seq: nextSeq, itemId: event.itemId, restoreHidden: true },
+        active: { panelId: input.localPanelId, seq: nextSeq, restoreHidden: true },
         armedItem: event.linked ? event.itemId : null,
         seq: nextSeq,
         lastLocalItem: event.itemId,
@@ -468,7 +451,6 @@ export function transitionCopyMachine<T extends string>(
         graphKey,
         reveal: nextReveal,
         focus: null,
-        slotSeq: slotsChanged ? base.slotSeq + 1 : base.slotSeq,
         actionSeq: base.actionSeq + 1,
       };
     }
@@ -500,7 +482,6 @@ export function transitionCopyMachine<T extends string>(
         reveal: base.reveal.armedItem !== null ? { ...base.reveal, armedItem: null } : base.reveal,
         focus: { actionId: nextFocusSeq, slot: 'original' },
         focusSeq: nextFocusSeq,
-        slotSeq: slotsChanged ? base.slotSeq + 1 : base.slotSeq,
         actionSeq: base.actionSeq + 1,
       };
     }
@@ -516,7 +497,6 @@ export function transitionCopyMachine<T extends string>(
         graph: graphChanged ? graph : base.graph,
         graphKey,
         reveal: base.reveal.armedItem !== null ? { ...base.reveal, armedItem: null } : base.reveal,
-        slotSeq: base.slotSeq + 1,
         actionSeq: base.actionSeq + 1,
       };
     }
@@ -540,7 +520,6 @@ export function transitionCopyMachine<T extends string>(
         lifetime: {},
         graph: graphChanged ? graph : base.graph,
         graphKey,
-        slotSeq: base.slotSeq + 1,
         actionSeq: base.actionSeq + 1,
       };
     }
@@ -558,11 +537,10 @@ export function transitionCopyMachine<T extends string>(
         graphKey,
         reveal: {
           ...base.reveal,
-          active: { panelId: input.spec.copy, seq: nextSeq, itemId: event.itemId, restoreHidden: true },
+          active: { panelId: input.spec.copy, seq: nextSeq, restoreHidden: true },
           armedItem: null,
           seq: nextSeq,
         },
-        slotSeq: base.slotSeq + 1,
         actionSeq: base.actionSeq + 1,
       };
     }
@@ -572,7 +550,7 @@ export function transitionCopyMachine<T extends string>(
         ...base,
         reveal: {
           ...base.reveal,
-          active: { panelId: event.panelId, seq: nextSeq, itemId: event.itemId, restoreHidden: true },
+          active: { panelId: event.panelId, seq: nextSeq, restoreHidden: true },
           armedItem: null,
           seq: nextSeq,
         },
@@ -590,8 +568,6 @@ export function transitionCopyMachine<T extends string>(
         graphKey,
         reveal: base.reveal.armedItem !== null ? { ...base.reveal, armedItem: null } : base.reveal,
         focus: null,
-        openSeq: base.openSeq + 1,
-        slotSeq: base.slotSeq + 1,
         actionSeq: base.actionSeq + 1,
       };
     }

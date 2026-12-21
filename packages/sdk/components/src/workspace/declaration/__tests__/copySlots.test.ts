@@ -119,6 +119,8 @@ const inputFor = (overrides: Partial<CopyReconcileInput<string>> = {}): CopyReco
 describe('copySlots oracle table (12 slots × events)', () => {
   it.each(ORACLE)('$code matches literal graph, open, close, follow, and hold expectations', row => {
     const slots = SLOTS[row.code]!;
+    const machine = { ...createCopyMachineState<string>('u1:1:MEM'), slots };
+    const inp = inputFor({ localItem: 'A', target: 'A', originalReady: true });
 
     // Graph with T present vs T absent.
     const projT = projectCopySlots(slots, 'A', { kind: 'inherit' });
@@ -127,26 +129,29 @@ describe('copySlots oracle table (12 slots × events)', () => {
     expect(serializeLinkedCopyGraph(SPEC, slots, { originalOpen: projNoT.originalOpen })).toEqual(GRAPH_LITERALS[row.graphNoT]);
 
     // Open A (same effective item when B=true and T=A; otherwise reopens).
-    const openA = planOpenLocal(slots, 'A', null, 'A', projT.originalItem);
+    const openA = planOpenLocal('A', null, 'A', projT.originalItem);
+    const afterOpenA = transitionCopyMachine(machine, { kind: 'openLocal', itemId: 'A', linked: true, isSameEffectiveItem: openA.isSameEffectiveItem }, inp);
     if (row.openA === '=') {
-      expect(openA.nextSlots).toBe(slots);
+      expect(afterOpenA.slots).toBe(slots);
       expect(openA.patch).toBeNull();
     } else {
-      expect(openA.nextSlots).toEqual(SLOTS[row.openA]);
+      expect(afterOpenA.slots).toEqual(SLOTS[row.openA]);
     }
 
     // Open A with a real pin to A clears the pin while keeping slot policy for open/page rows.
-    const openPinnedA = planOpenLocal(slots, 'A', 'A', 'A', projT.originalItem);
+    const openPinnedA = planOpenLocal('A', 'A', 'A', projT.originalItem);
     expect(openPinnedA.patch).toEqual({ local: 'A', override: null });
+    const afterPinnedA = transitionCopyMachine(machine, { kind: 'openLocal', itemId: 'A', linked: true, isSameEffectiveItem: openPinnedA.isSameEffectiveItem }, inp);
     if (row.openA === '=') {
-      expect(openPinnedA.nextSlots).toBe(slots);
+      expect(afterPinnedA.slots).toBe(slots);
     } else {
-      expect(openPinnedA.nextSlots).toEqual(SLOTS[row.openA]);
+      expect(afterPinnedA.slots).toEqual(SLOTS[row.openA]);
     }
 
     // Open new (different item B).
-    const openNew = planOpenLocal(slots, 'A', null, 'B', projT.originalItem);
-    expect(openNew.nextSlots).toEqual(SLOTS[row.openNew]);
+    const openNew = planOpenLocal('A', null, 'B', projT.originalItem);
+    const afterOpenNew = transitionCopyMachine(machine, { kind: 'openLocal', itemId: 'B', linked: true, isSameEffectiveItem: openNew.isSameEffectiveItem }, inp);
+    expect(afterOpenNew.slots).toEqual(SLOTS[row.openNew]);
     expect(openNew.patch).toEqual({ local: 'B', override: null });
 
     // Close original when B applies.
@@ -156,7 +161,7 @@ describe('copySlots oracle table (12 slots × events)', () => {
     } else {
       expect(closeOrig.kind).toBe('apply');
       if (closeOrig.kind === 'apply') {
-        expect(closeOrig.nextSlots).toEqual(SLOTS[row.closeOriginalIfB]);
+        expect(transitionCopyMachine(machine, { kind: 'closeOriginal', originalOpen: projT.originalOpen }, inp).slots).toEqual(SLOTS[row.closeOriginalIfB]);
         const expectedOvr = slots.comparison !== null ? 'A' : 'off';
         expect(closeOrig.patch).toEqual({ override: expectedOvr });
       }
@@ -169,8 +174,7 @@ describe('copySlots oracle table (12 slots × events)', () => {
     } else {
       expect(closeCopy.kind).toBe('apply');
       if (closeCopy.kind === 'apply') {
-        expect(closeCopy.nextSlots).toEqual(SLOTS[row.closeCopy]);
-        expect(closeCopy.patch).toBe(projT.originalOpen ? null : closeCopy.patch);
+        expect(transitionCopyMachine(machine, { kind: 'closeComparison' }, inp).slots).toEqual(SLOTS[row.closeCopy]);
         if (projT.originalOpen) {
           expect(closeCopy.patch).toBeNull();
         } else {
@@ -259,20 +263,19 @@ describe('copySlots machine invariants', () => {
     // Equivalent reconcile keeps exact state reference.
     expect(reconcileCopyMachine(s, inputFor({ owner: 'A' }))).toBe(s);
 
-    // Owner change resets slots and rotates ownerEpoch + lifetime while keeping reveal.seq monotonic.
+    // Owner change resets slots and rotates lifetime while advancing actionSeq and keeping reveal.seq monotonic.
     s = transitionCopyMachine(s, { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' }, inputFor({ owner: 'A' }));
     expect(s.reveal.seq).toBe(2);
     const heldSeq = s.reveal.seq;
     const ownerB = reconcileCopyMachine(s, inputFor({ owner: 'B' }));
     expect(ownerB.slots).toEqual(PAGE_PANELS);
-    expect(ownerB.ownerEpoch).toBe(s.ownerEpoch + 1);
+    expect(ownerB.actionSeq).toBe(s.actionSeq + 1);
     expect(ownerB.lifetime).not.toBe(s.lifetime);
     expect(ownerB.reveal.seq).toBeGreaterThanOrEqual(heldSeq);
 
-    // Same-address null Open rotates openSeq + lifetime + actionSeq.
+    // Same-address null Open rotates lifetime and advances actionSeq.
     const opened = transitionCopyMachine(s, { kind: 'savedOpen', outcome: null }, inputFor({ owner: 'A' }));
     expect(opened.slots).toEqual(PAGE_PANELS);
-    expect(opened.openSeq).toBe(s.openSeq + 1);
     expect(opened.actionSeq).toBe(s.actionSeq + 1);
     expect(opened.lifetime).not.toBe(s.lifetime);
     expect(opened.lifetime).not.toBe(initialLifetime);
@@ -338,7 +341,7 @@ describe('copySlots machine invariants', () => {
 
     // Ready promotes once and stays promoted when readiness drops.
     const promoted = reconcileCopyMachine(s, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: true }));
-    expect(promoted.reveal.active).toEqual({ panelId: 'orig', seq: s.reveal.seq + 1, itemId: 'A', restoreHidden: true });
+    expect(promoted.reveal.active).toEqual({ panelId: 'orig', seq: s.reveal.seq + 1, restoreHidden: true });
     expect(promoted.reveal.armedItem).toBeNull();
     const dropped = reconcileCopyMachine(promoted, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: false }));
     expect(dropped.reveal.active).toBe(promoted.reveal.active);
@@ -381,11 +384,9 @@ describe('copySlots machine invariants', () => {
     expect(armed.reveal.armedItem).toBe('A');
     expect(armed.actionSeq).toBe(base.actionSeq + 1);
 
-    // Owner change increments slotSeq and actionSeq monotonically.
+    // Owner change increments actionSeq monotonically.
     const nextOwner = reconcileCopyMachine(armed, inputFor({ owner: 'B' }));
-    expect(nextOwner.slotSeq).toBe(armed.slotSeq + 1);
     expect(nextOwner.actionSeq).toBe(armed.actionSeq + 1);
-    expect(nextOwner.ownerEpoch).toBe(armed.ownerEpoch + 1);
 
     // Owned address away-and-back advances actionSeq without rotating Save lifetime.
     const addr0 = reconcileCopyMachine(createCopyMachineState<string>('A'), inputFor({ owner: 'A', addressKey: '["A","B"]' }));
@@ -401,34 +402,28 @@ describe('copySlots machine invariants', () => {
     expect(afterCloseLocal.focusSeq).toBe(armed.focusSeq + 1);
     expect(afterCloseLocal.actionSeq).toBe(armed.actionSeq + 1);
 
-    // closeOriginal clears armedItem and bumps slotSeq/actionSeq when slots change.
+    // closeOriginal clears armedItem and bumps actionSeq when slots change.
     const held = transitionCopyMachine(armed, { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' }, inp);
-    expect(held.slotSeq).toBe(armed.slotSeq + 1);
     expect(held.actionSeq).toBe(armed.actionSeq + 1);
     const armedHeld = transitionCopyMachine(held, { kind: 'openLocal', itemId: 'A', linked: true, isSameEffectiveItem: true }, inp);
     expect(armedHeld.reveal.armedItem).toBe('A');
     const afterCloseOrig = transitionCopyMachine(armedHeld, { kind: 'closeOriginal', originalOpen: true }, inp);
     expect(afterCloseOrig.reveal.armedItem).toBeNull();
-    expect(afterCloseOrig.slotSeq).toBe(armedHeld.slotSeq + 1);
     expect(afterCloseOrig.actionSeq).toBe(armedHeld.actionSeq + 1);
     expect(afterCloseOrig.focusSeq).toBe(armedHeld.focusSeq + 1);
 
-    // closeComparison clears armedItem and bumps slotSeq/actionSeq.
+    // closeComparison clears armedItem and bumps actionSeq.
     const afterCloseCopy = transitionCopyMachine(armedHeld, { kind: 'closeComparison' }, inp);
     expect(afterCloseCopy.reveal.armedItem).toBeNull();
-    expect(afterCloseCopy.slotSeq).toBe(armedHeld.slotSeq + 1);
     expect(afterCloseCopy.actionSeq).toBe(armedHeld.actionSeq + 1);
 
-    // follow bumps slotSeq/actionSeq.
+    // follow bumps actionSeq.
     const afterFollow = transitionCopyMachine(afterCloseOrig, { kind: 'follow' }, inp);
-    expect(afterFollow.slotSeq).toBe(afterCloseOrig.slotSeq + 1);
     expect(afterFollow.actionSeq).toBe(afterCloseOrig.actionSeq + 1);
 
-    // savedOpen clears armedItem and bumps openSeq/slotSeq/actionSeq.
+    // savedOpen clears armedItem and bumps actionSeq.
     const afterOpen = transitionCopyMachine(armedHeld, { kind: 'savedOpen', outcome: null }, inp);
     expect(afterOpen.reveal.armedItem).toBeNull();
-    expect(afterOpen.openSeq).toBe(armedHeld.openSeq + 1);
-    expect(afterOpen.slotSeq).toBe(armedHeld.slotSeq + 1);
     expect(afterOpen.actionSeq).toBe(armedHeld.actionSeq + 1);
   });
 });
