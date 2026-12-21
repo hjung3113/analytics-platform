@@ -208,7 +208,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
   } else {
     panelProps = workspace({ ...common, primary: 'totals', roles: { totals: totalRole('totals', M.l1, unit.usages), tree }, layout: compareLayout(tabs('totals')) });
   }
-  return <div className="grid min-w-0 gap-2">
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
     <PageFilterBar label={m('cohort')} collapsible defaultCollapsed preferenceKey="rcc-comparison-options" summaryItems={[
       { key: 'structure', label: m('structure'), value: structureText(structure) },
       { key: 'baseline', label: m('baseline'), value: baselineLabel },
@@ -229,7 +229,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
       </span>}
     </div>
     {evidence}
-    <PanelWorkspace key={depth} {...panelProps} />
+    <div className="min-h-0 flex-1"><PanelWorkspace key={depth} {...panelProps} /></div>
   </div>;
 }
 

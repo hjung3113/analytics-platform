@@ -302,24 +302,20 @@ test.describe('4493 baseline hosts', () => {
     expect(d1Tree.x + d1Tree.width).toBeLessThanOrEqual(d1Layers.x + 1);
     expect(d1Totals.y).toBeGreaterThanOrEqual(d1Layers.y + d1Layers.height - 1);
 
-    // On `main`, RccDrillPanels wraps PanelWorkspace in a grid with no explicit height, so Fit mode collapses to wsHeight=0
-    // and the 320px two-row floor clamps both Stack→Fit (50:50) and «기본 배치» (authored 55:45) to 156px : 156px.
     await choose(page, '화면 맞춤');
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
     const fitLayers = await groupBox(page, 'layers');
     const fitTotals = await groupBox(page, 'totals');
-    expect([fitLayers.height, fitTotals.height]).toEqual([156, 156]);
+    expect([fitLayers.height, fitTotals.height]).toEqual([298, 297]);
     const treeWidth = async () => (await groupBox(page, 'tree')).width;
     const fitTreeWidth = await treeWidth();
-    // On `main`, the collapsed Fit container lets a sibling wrapper intercept pointer drags over the separator, so resize via keyboard.
-    const treeLayerSep = page.getByRole('separator', { name: 'Layer · 설비별 Layer 시간 사이 너비', exact: true });
-    for (let step = 0; step < 3; step++) await treeLayerSep.press('ArrowRight');
+    await dragBy(page, 'Layer · 설비별 Layer 시간 사이 너비', 120);
     await expect.poll(treeWidth).toBeGreaterThan(fitTreeWidth + 20);
     await openLayoutMenu(page);
     await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
     await layoutMenuClosed(page);
     await expect.poll(treeWidth).toBe(fitTreeWidth);
-    await expect.poll(async () => [(await groupBox(page, 'layers')).height, (await groupBox(page, 'totals')).height]).toEqual([156, 156]);
+    await expect.poll(async () => [(await groupBox(page, 'layers')).height, (await groupBox(page, 'totals')).height]).toEqual([328, 267]);
 
     // Depth 2 at 1680×900: 18% of the ~1356px workspace exceeds tree's 240px floor, so steps/matrix render their exact 38:62 split.
     await page.setViewportSize({ width: 1680, height: 900 });

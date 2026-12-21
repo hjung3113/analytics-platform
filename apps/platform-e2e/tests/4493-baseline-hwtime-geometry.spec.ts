@@ -79,8 +79,6 @@ test('M02 (legacy control) shows two 49/51 tab columns with the trend below whil
   expect(Math.abs(trend.width - (await workspace(page).boundingBox())!.width)).toBeLessThanOrEqual(2);
 });
 
-// On `main`, EquipmentList (MotionRangePanels.tsx:173) wraps Table in `overflow-auto` without `h-full`, so the outer
-// dock panel body scrolls while the inner wrapper traps `position: sticky` and the header scrolls off by `scrollTop`.
 test('M10 keeps the equipment list header sticky at the scrollport top while body rows scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1');
@@ -121,6 +119,5 @@ test('M10 keeps the equipment list header sticky at the scrollport top while bod
   if (!measured.scrollable) return;
   expect(measured.scrollTop).toBeGreaterThan(0);
   expect(measured.rowAfter).toBeLessThan(measured.rowBefore - 20);
-  test.fail();
   expect(Math.abs(measured.headerAfter - measured.scrollerTop)).toBeLessThanOrEqual(1);
 });
