@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Gauge } from 'lucide-react';
 import { workspace } from '../compile';
-import { column, named, preset, split, tabs, type WorkspaceRole } from '../schema';
+import { column, conditional, named, preset, split, tabs, type WorkspaceRole } from '../schema';
 
 const text = (ko: string, en = ko) => ({ ko, en });
 const render = () => null;
@@ -399,5 +399,171 @@ describe('workspace', () => {
       column([100, tabs('a')]);
     };
     expect(checkTypes).toBeTypeOf('function');
+  });
+
+  it('compiles conditional roles without requiring them in trees, omits disabled ones, and rejects conditional primary/layout', () => {
+    const onRemove = () => {};
+    const onSelect = () => {};
+    const menuItems = () => [{ id: 'recipe', label: text('설명', 'Recipe'), onSelect }];
+    const reveal = { panelId: 'extra', seq: 2, restoreHidden: true };
+    const addition = { items: [{ id: 'linked', title: text('연결', 'Linked') }], onAdd: () => {} };
+
+    const result = workspace({
+      key: 'linked-demo',
+      label: text('연결'),
+      primary: 'main',
+      layout: preset('base', text('기본'), tabs('main')),
+      reveal,
+      addition,
+      roles: {
+        main: role('메인', { menuItems }),
+        off: conditional(role('꺼짐', { menuItems: () => [{ id: 'hidden', label: text('숨김'), onSelect }] }), false),
+        extra: conditional(role('추가', {
+          placement: { row: 'extras' },
+          selectionSourceId: 'other/panel',
+          onRemove,
+          height: 420,
+        })),
+        linked: conditional(role('연결됨', {
+          placement: 'below',
+        }), true),
+      },
+    });
+
+    expect(result.panels.map(panel => panel.id)).toEqual(['main', 'extra', 'linked']);
+    expect(result.panels[0]?.primary).toBe(true);
+    expect(result.panels[1]).toMatchObject({
+      id: 'extra',
+      placement: { row: 'extras' },
+      analysisSelectionSourceId: 'other/panel',
+      onRemove,
+      preferredHeight: 420,
+    });
+    expect(result.panels[2]).toMatchObject({ id: 'linked', placement: 'below' });
+    expect('placement' in result.panels[0]!).toBe(false);
+    expect('analysisSelectionSourceId' in result.panels[0]!).toBe(false);
+    expect('onRemove' in result.panels[0]!).toBe(false);
+    expect(result.revealRequest).toBe(reveal);
+    expect(result.analysisPanelAddition).toBe(addition);
+    expect(result.panelMenuItems?.('main')).toEqual([{ id: 'recipe', label: text('설명', 'Recipe'), onSelect }]);
+    expect(result.panelMenuItems?.('extra')).toEqual([]);
+    expect(result.panelMenuItems?.('off')).toEqual([]);
+
+    const checkConditionalTypes = () => {
+      workspace({
+        key: 'bad',
+        label: text('x'),
+        roles: { main: role('M'), opt: conditional(role('O'), true) },
+        // @ts-expect-error conditional role cannot be primary
+        primary: 'opt',
+        layout: tabs('main'),
+      });
+      workspace({
+        key: 'bad',
+        label: text('x'),
+        roles: { main: role('M'), opt: conditional(role('O'), true) },
+        primary: 'main',
+        // @ts-expect-error conditional role cannot be required in static layout tree
+        layout: tabs('main', 'opt'),
+      });
+    };
+    expect(checkConditionalTypes).toBeTypeOf('function');
+
+    // A runtime object with conditional: false is treated as a fixed role and still required in trees.
+    const fakeConditional = { ...role('가짜'), conditional: false } as unknown as WorkspaceRole;
+    expect(() => workspace({
+      key: 'fake-cond',
+      label: text('가짜'),
+      roles: { main: role('M'), fake: fakeConditional },
+      primary: 'main',
+      layout: tabs('main'),
+    })).toThrow(/omits declared role "fake"/);
+
+    // Without menuItems/reveal/addition, those optional props are omitted from the compiled output.
+    const minimal = workspace({
+      key: 'no-extras',
+      label: text('없음'),
+      primary: 'main',
+      layout: tabs('main'),
+      roles: { main: role('M'), opt: conditional(role('O'), false) },
+    });
+    expect('panelMenuItems' in minimal).toBe(false);
+    expect('revealRequest' in minimal).toBe(false);
+    expect('analysisPanelAddition' in minimal).toBe(false);
+
+    // Rejects invalid tree node kind at runtime.
+    expect(() => workspace({
+      key: 'bad-kind',
+      label: text('오류'),
+      primary: 'main',
+      roles: { main: role('M') },
+      layout: { kind: 'bogus' } as unknown as ReturnType<typeof tabs<'main'>>,
+    })).toThrow(/invalid node kind/);
+  });
+
+  it('checks unknown-role and unknown-primary guards against declared non-conditional roles', () => {
+    const roles = {
+      main: role('Main'),
+      optOn: conditional(role('On'), true),
+      optOff: conditional(role('Off'), false),
+    };
+
+    // Valid conditional roles (enabled or disabled) do not trip unknown-role or omitted-role checks.
+    const valid = workspace({
+      key: 'cond-valid',
+      label: text('유효'),
+      roles,
+      primary: 'main',
+      layout: tabs('main'),
+      compact: { below: 900, layout: tabs('main') },
+    });
+    expect(valid.panels.map(panel => panel.id)).toEqual(['main', 'optOn']);
+
+    // Conditional roles cannot be referenced as primary or in static trees at runtime either.
+    expect(() => workspace({
+      key: 'cond-primary-on',
+      label: text('오류'),
+      roles,
+      // @ts-expect-error conditional role is excluded from primary at compile time; verify runtime guard too
+      primary: 'optOn',
+      layout: tabs('main'),
+    })).toThrow(/primary names unknown role "optOn"/);
+
+    expect(() => workspace({
+      key: 'cond-primary-off',
+      label: text('오류'),
+      roles,
+      // @ts-expect-error conditional role is excluded from primary at compile time; verify runtime guard too
+      primary: 'optOff',
+      layout: tabs('main'),
+    })).toThrow(/primary names unknown role "optOff"/);
+
+    expect(() => workspace({
+      key: 'cond-layout',
+      label: text('오류'),
+      roles,
+      primary: 'main',
+      // @ts-expect-error conditional role is excluded from static trees at compile time; verify runtime guard too
+      layout: tabs('main', 'optOn'),
+    })).toThrow(/layout names unknown role "optOn"/);
+
+    expect(() => workspace({
+      key: 'cond-compact',
+      label: text('오류'),
+      roles,
+      primary: 'main',
+      layout: tabs('main'),
+      // @ts-expect-error conditional role is excluded from static trees at compile time; verify runtime guard too
+      compact: { below: 900, layout: tabs('main', 'optOff') },
+    })).toThrow(/compact\.layout names unknown role "optOff"/);
+
+    expect(() => workspace({
+      key: 'cond-unknown',
+      label: text('오류'),
+      roles,
+      primary: 'main',
+      // @ts-expect-error undeclared role is excluded at compile time; verify runtime guard with conditional roles present
+      layout: tabs('main', 'missing'),
+    })).toThrow(/layout names unknown role "missing"/);
   });
 });

@@ -286,6 +286,11 @@ export type HostPlatform = {
     /** Keep selection undo through a display-only page replacement. */
     preserveSelectionUndo?: boolean;
     /**
+     * Pure pre-write admission check evaluated after any unsaved-edit guard confirm and just before the history write.
+     * Returning `false` writes nothing and suppresses `onWritten`.
+     */
+    canWrite?: () => boolean;
+    /**
      * Runs once when this write reaches the address: at once for a free write, after the confirm for one the unsaved-edit
      * guard holds. Never for a write the person keeps out («머무르기»), one dropped while another is held, a refused write, or
      * one that changes nothing. Ties what a move does on the screen (close a panel, open the next) to the write itself.

@@ -358,7 +358,12 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   // Writers commit this screen's own address; they are not cross-menu navigation (a pane keeps writing to itself
   // even after its menu lost permission or board support).
   const write = derive('write', [commitState], () => (next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection'>) => {
-    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run: options?.run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, onWritten: options?.onWritten });
+    const canWrite = options?.canWrite;
+    const innerRun = options?.run;
+    const run = canWrite
+      ? (address: Parameters<NonNullable<CommitOptions['run']>>[0]) => canWrite() && (innerRun ? innerRun(address) : true)
+      : innerRun;
+    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, onWritten: options?.onWritten });
   });
 
   const setGlobal = derive('setGlobal', [readWriteBase, pathname, write, toast, t, routeMenu, chartKeys], () => (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => {

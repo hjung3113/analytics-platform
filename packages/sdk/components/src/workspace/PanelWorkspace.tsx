@@ -129,6 +129,11 @@ export type PanelWorkspacePanel = {
   render: () => ReactNode;
   /** Opt-in for user-added panels only. Delete calls the consumer to remove the panel from its configuration. Primary panels ignore it. */
   onRemove?: () => void;
+  /**
+   * Opt-in deferred removal callback for panels whose close may wait on an address write or guard.
+   * The workspace invokes this with a continuation that purges kept placement and updates menu focus only when accepted.
+   */
+  onRemoveRequest?: (remove: (onRemoved: () => void) => void) => void;
   /** Exactly one panel is primary (the first when none is): it can never be hidden and keeps the space other panels free. */
   primary?: boolean;
   /** px; default 240 × 160. */
@@ -574,8 +579,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       setPeek(null);
     }
   }, []);
-  const live = useRef({ compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
-  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
+  const live = useRef({ compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked });
+  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -1107,7 +1112,24 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         closeFocus.current = () => { focusTabSoon(() => root.current, id, alignment); };
       } : undefined}
       hideBlocked={hideBlocked}
-      onRemove={id !== primaryId && panel?.onRemove ? () => {
+      onRemove={id !== primaryId && (panel?.onRemoveRequest || panel?.onRemove) ? () => {
+        if (panel.onRemoveRequest) {
+          let calling = true;
+          panel.onRemoveRequest(onRemoved => {
+            const { panels: livePanels, primaryId: livePrimary, docked: liveDocked, state: liveState, ctx: liveCtx } = live.current;
+            const livePanel = livePanels.find(candidate => candidate.id === id);
+            if (id === livePrimary || !livePanel || livePanel.keep) return;
+            setMaximized(null);
+            const peer = locate(liveDocked, id)?.group.panels.find(panelId => panelId !== id);
+            const next = applyCommand(liveState, { type: 'hide', panelId: id }, liveCtx);
+            const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
+            if (calling) closeFocus.current = () => { focusTab(active || livePrimary); };
+            else focusTab(active || livePrimary);
+            removePanel(id, onRemoved);
+          });
+          calling = false;
+          return;
+        }
         prepareToLeave();
         removePanel(id);
       } : undefined}
