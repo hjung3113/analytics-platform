@@ -20,6 +20,10 @@ const STUB_CONTRACT_WORKER = join(here, 'test-workers', 'stub-contract-worker.mj
 const FIXTURES_DIR = join(here, 'fixtures');
 const ORIGIN = 'http://app.test';
 
+// Startup budget for process cases: above the stub workers' 2 s stand-in readiness wait, so a slow start
+// reaches the phase under test instead of timing out in open.
+const STARTUP_TIMEOUT_MS = 5_000;
+
 const makeTempDir = prefix => mkdtempSync(join(tmpdir(), prefix));
 
 const readPids = pidFile => {
@@ -36,6 +40,9 @@ const spawnStub = (workerPath, env) => (_path, segEnv = {}) => fork(workerPath, 
   env: { ...process.env, ...segEnv, ...env },
 });
 
+// Startup cause attached to exit-code assertions: a wrong exit usually means open failed before the phase under test.
+const startupCause = res => JSON.stringify(res.thrown?.message ?? res.json?.error ?? res.result?.error ?? res.errors?.join('\n') ?? null);
+
 const stubActions = [
   { id: 'a.test', area: 'test', kind: 'discrete', start: '/home', done: { role: 'dialog' } },
   { id: 'a.next', area: 'test', kind: 'discrete', start: '/home', done: { role: 'dialog' } },
@@ -49,8 +56,7 @@ const runStubMeasure = async ({
   env = {},
   actions = stubActions,
   siteArgs = [`a=${ORIGIN}`],
-  // Startup gets more than the stub worker's 2 s stand-in readiness wait, so a slow start reaches the phase under test.
-  openTimeoutMs = 5_000,
+  openTimeoutMs = STARTUP_TIMEOUT_MS,
   attemptTimeoutMs = 400,
   closeTimeoutMs = 300,
   killWaitMs = 2_000,
@@ -134,13 +140,13 @@ describe('F1 hung lifecycle phases', { concurrency: 4 }, () => {
       const res = await runStubMeasure({
         env: { FAULT_MODE: 'hang', FAULT_PHASE: tc.phase },
         actions: tc.actions ?? stubActions,
-        openTimeoutMs: tc.kind === 'open' ? 250 : 2_000,
+        openTimeoutMs: tc.kind === 'open' ? 250 : STARTUP_TIMEOUT_MS,
         attemptTimeoutMs: tc.kind === 'attempt' ? 800 : 2_000,
         closeTimeoutMs: isClose ? 250 : 2_000,
         maxDeadSegments: 3,
       });
       try {
-        assert.equal(res.exitCode, 1, `expected exit 1 for ${tc.phase}`);
+        assert.equal(res.exitCode, 1, `expected exit 1 for ${tc.phase}; startup error ${startupCause(res)}`);
         assert.ok(res.json, `results.json missing for ${tc.phase}`);
         assert.ok(res.md, `results.md missing for ${tc.phase}`);
         assert.equal(res.json.origin.ok, false, `origin.ok must be false (gap) for ${tc.phase}`);
@@ -543,10 +549,10 @@ test('F11: three dead segments abort invocation with reason in both files', asyn
 test('F12: launch rejection inside open writes both result files and exits 1', async () => {
   const res = await runStubMeasure({
     env: { FAULT_MODE: 'open-launch-reject' },
-    openTimeoutMs: 2_000,
+    openTimeoutMs: STARTUP_TIMEOUT_MS,
   });
   try {
-    assert.equal(res.exitCode, 1);
+    assert.equal(res.exitCode, 1, `expected exit 1; startup error ${startupCause(res)}`);
     assert.ok(res.thrown);
     assert.match(String(res.json.error ?? ''), /chromium binary missing/);
     assert.match(res.md, /chromium binary missing/);
@@ -560,10 +566,10 @@ test('F12: second site open failure preserves original error in both files and e
   const res = await runStubMeasure({
     env: { FAULT_MODE: 'open-second-site-fail' },
     siteArgs: [`a=${ORIGIN}`, `b=${ORIGIN}`],
-    openTimeoutMs: 2_000,
+    openTimeoutMs: STARTUP_TIMEOUT_MS,
   });
   try {
-    assert.equal(res.exitCode, 1);
+    assert.equal(res.exitCode, 1, `expected exit 1; startup error ${startupCause(res)}`);
     assert.ok(res.thrown);
     assert.match(String(res.json.error ?? ''), /second site open failed/);
     assert.match(res.md, /second site open failed/);
@@ -593,7 +599,7 @@ test('F13: SIGINT mid-attempt writes interrupted results, kills worker and stand
     assert.equal(
       res.exitCode,
       130,
-      `exit ${res.exitCode} before or without SIGINT: startup error ${JSON.stringify(res.thrown?.message ?? res.json?.error ?? res.result?.error ?? null)}`,
+      `exit ${res.exitCode} before or without SIGINT: startup error ${startupCause(res)}`,
     );
     assert.ok(res.json, 'results.json must be written on SIGINT');
     assert.ok(res.md, 'results.md must be written on SIGINT');
@@ -627,23 +633,28 @@ for (const fault of [
     const pidFile = join(dir, 'standin.pids');
     const logs = [];
     const errors = [];
+    const res = { errors, result: null };
     const prevExitCode = process.exitCode;
     process.exitCode = undefined;
     try {
-      const result = await contractMain(['--cpu', '1'], {
+      res.result = await contractMain(['--cpu', '1'], {
         spawnWorker: spawnStub(STUB_CONTRACT_WORKER, {
           FAULT_MODE: fault.mode,
           STANDIN_PID_FILE: pidFile,
         }),
-        openTimeoutMs: 2_000,
+        openTimeoutMs: STARTUP_TIMEOUT_MS,
         scenarioTimeoutMs: 250,
         closeTimeoutMs: 250,
         killWaitMs: 2_000,
         log: msg => logs.push(msg),
         logError: msg => errors.push(msg),
       });
-      const exitCode = process.exitCode ?? result.exitCode;
-      assert.equal(exitCode, 1);
+      const exitCode = process.exitCode ?? res.result.exitCode;
+      assert.equal(
+        exitCode,
+        1,
+        `expected exit 1 on ${fault.mode}; startup error ${startupCause(res)}`,
+      );
       assert.equal(logs.some(line => /^OK /.test(line)), false, `must not print OK line: ${JSON.stringify(logs)}`);
       if (fault.expectNoPassFor) {
         assert.equal(
