@@ -3,8 +3,8 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, panelOutputRef, spaceId, type MenuViewPanels } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePlatform, type SavedViewPanelsOutcome } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard, type SavedViewPanelsOutcome } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import {
   restoreLinkedCopyGraph,
   serializeLinkedCopyGraph,
@@ -27,7 +27,12 @@ const ADDRESS: LinkedCopyAddress<string> = {
   localKey: 'local',
   overrideKey: 'ovr',
   decode: raw => raw === 'off' ? { kind: 'off' } : raw !== null ? { kind: 'target', value: raw } : { kind: 'inherit' },
-  encode: value => value.kind === 'off' ? 'off' : value.kind === 'target' ? value.value : null,
+  encode: value => {
+    if (value.kind === 'off') return 'off';
+    if (value.kind === 'target') return value.value;
+    if (value.kind === 'inherit') return null;
+    throw new Error(`Unexpected LinkedCopyTarget kind: ${String((value as { kind?: unknown }).kind)}`);
+  },
 };
 
 const RANGE = { shape: 'range' as const, from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' };
@@ -315,18 +320,26 @@ let root: Root;
 let latest: HookResult;
 let latestViews: SavedViews;
 let latestPage: (key: string) => string | null;
+let latestSetPage: ReturnType<typeof usePlatform>['setPage'];
+let latestMappingItem: string | null;
+let latestLeaveRequest: ReturnType<typeof useLeaveRequest>;
 let focusCalls: number;
+let focusFollowId: string | null;
 let localCloseCalls: number;
 
-function Harness({ owner, ready, addPeriod, withLocalClose = true }: {
+function Harness({ owner, ready, addPeriod, withLocalClose = true, dirty = false }: {
   owner: string;
   ready: boolean;
   addPeriod: { from: string; to: string } | null;
   withLocalClose?: boolean;
+  dirty?: boolean;
 }) {
-  const { pageParam } = usePlatform();
+  const { pageParam, setPage } = usePlatform();
   latestPage = pageParam;
+  latestSetPage = setPage;
   latestViews = useSavedViews();
+  latestLeaveRequest = useLeaveRequest();
+  useUnsavedGuard(dirty, { leaves: 'address' });
   const localItem = pageParam('local');
   const [, tick] = useState(0);
   const config: LinkedCopiesConfig<string> = {
@@ -337,38 +350,60 @@ function Harness({ owner, ready, addPeriod, withLocalClose = true }: {
     owner,
     focusReturn: () => {
       focusCalls += 1;
-      // Trigger a follow attempt synchronously during focus return to verify suppression.
-      latest.followSelection('during-focus', true);
+      // Trigger a follow attempt synchronously during focus return when requested to verify suppression.
+      if (focusFollowId !== null) latest.followSelection(focusFollowId, true);
     },
     ...(withLocalClose ? { onLocalClose: () => { localCloseCalls += 1; } } : {}),
   };
-  function useReadyFact() { return ready; }
+  function useReadyFact(mappingItem: string | null) {
+    latestMappingItem = mappingItem;
+    return ready;
+  }
   latest = useLinkedCopies(config, {
     localItem,
     addPeriod,
     useFacts: useReadyFact,
     isReady: value => value,
   });
-  return <button type="button" data-tick onClick={() => tick(n => n + 1)}>{String(latest.originalOpen)}</button>;
+  return <button type="button" data-tick onClick={() => tick(n => n + 1)}>{String(latest.originalItem)}</button>;
 }
 
-async function mount(url: string, { owner = 'u1:1:MEM', ready = true, addPeriod = { from: RANGE.from, to: RANGE.to } as { from: string; to: string } | null, savedViews = createFakeSavedViewStore(), withLocalClose = true } = {}) {
+async function mount(url: string, {
+  owner = 'u1:1:MEM',
+  ready = true,
+  addPeriod = { from: RANGE.from, to: RANGE.to } as { from: string; to: string } | null,
+  savedViews = createFakeSavedViewStore(),
+  withLocalClose = true,
+  dirty = false,
+} = {}) {
   window.history.replaceState(null, '', url);
   const session = testSession(['analytics:view']);
   const adapter = testAdapter({ session: () => session });
   await act(async () => root.render(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}>
-        <Harness owner={owner} ready={ready} addPeriod={addPeriod} withLocalClose={withLocalClose} />
+        <Harness owner={owner} ready={ready} addPeriod={addPeriod} withLocalClose={withLocalClose} dirty={dirty} />
       </PlatformProvider>
     </I18nProvider>,
   ));
   return {
-    rerender: async (next: { owner?: string; ready?: boolean; addPeriod?: { from: string; to: string } | null; withLocalClose?: boolean }) => {
+    rerender: async (next: {
+      owner?: string;
+      ready?: boolean;
+      addPeriod?: { from: string; to: string } | null;
+      withLocalClose?: boolean;
+      dirty?: boolean;
+    }) => {
       await act(async () => root.render(
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}>
-            <Harness owner={next.owner ?? owner} ready={next.ready ?? ready} addPeriod={'addPeriod' in next ? next.addPeriod ?? null : addPeriod} withLocalClose={next.withLocalClose ?? withLocalClose} />
+            <Harness
+              owner={next.owner ?? owner}
+              ready={next.ready ?? ready}
+              addPeriod={'addPeriod' in next ? next.addPeriod ?? null : addPeriod}
+              withLocalClose={next.withLocalClose ?? withLocalClose}
+              dirty={next.dirty ?? dirty}
+            />
           </PlatformProvider>
         </I18nProvider>,
       ));
@@ -379,7 +414,10 @@ async function mount(url: string, { owner = 'u1:1:MEM', ready = true, addPeriod 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', memoryStorage());
+  latestMappingItem = null;
+  latestLeaveRequest = null;
   focusCalls = 0;
+  focusFollowId = 'during-focus';
   localCloseCalls = 0;
   host = document.createElement('div');
   document.body.append(host);
@@ -393,15 +431,13 @@ afterEach(() => {
 });
 
 describe('useLinkedCopies', () => {
-  const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00:00:00&to=2026-11-02T00:00:00';
+  const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
 
   it('derives target/original/mapping state, handles add hold/follow/rejections, and keeps reveal stable', async () => {
     const { rerender } = await mount(`${BASE}&local=item-a`, { ready: true });
-    expect(latest.target).toBe('item-a');
-    expect(latest.originalOpen).toBe(true);
     expect(latest.originalItem).toBe('item-a');
-    expect(latest.mappingItem).toBe('item-a');
-    expect(latest.originalReady).toBe(true);
+    expect(latestMappingItem).toBe('item-a');
+    expect(latest.facts).toBe(true);
     expect(latest.revealRequest).toEqual({ panelId: 'local-panel', seq: 1 });
 
     // Unrelated re-render keeps revealRequest identity stable.
@@ -480,10 +516,10 @@ describe('useLinkedCopies', () => {
 
   it('covers followSelection, closeLocal, closeOriginal, closeComparison, focusReturn, and owner reset', async () => {
     const { rerender } = await mount(`${BASE}&ovr=item-a`, { ready: true });
-    // localItem is null, comparison is null, originalOpen is true via override -> unlinked encodes inherit (null).
+    // localItem is null, comparison is null, original is open via override -> unlinked encodes inherit (null).
     await act(async () => latest.followSelection('item-b', false));
     expect(latestPage('ovr')).toBeNull();
-    expect(latest.originalOpen).toBe(false);
+    expect(latest.originalItem).toBeNull();
 
     // Neither open nor comparison -> followSelection is a no-op.
     await act(async () => latest.followSelection('item-c', true));
@@ -518,26 +554,25 @@ describe('useLinkedCopies', () => {
     await act(async () => latest.openLocal('item-x', true));
     await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
     await act(async () => latest.closeOriginal());
-    expect(latest.originalOpen).toBe(false);
+    expect(latest.originalItem).toBeNull();
     expect(latest.comparison).toEqual({ mode: 'hold', time: HELD });
     expect(latestPage('ovr')).toBe('item-x');
     await act(async () => latest.closeComparison());
     expect(latest.comparison).toBeNull();
     expect(latestPage('ovr')).toBe('off');
 
-    // Open local, close local while originalReady keeps target in ovr.
+    // Open local, close local while original is ready keeps target in ovr.
     await act(async () => latest.openLocal('item-y', true));
     await act(async () => latest.closeLocal());
     expect(latestPage('local')).toBeNull();
     expect(latestPage('ovr')).toBe('item-y');
 
-    // Add hold copy with target=null (via closeOriginal when ovr is off), verifying nextOverride is null when comparison exists and target is null.
+    // Owner change resets comparison back to page state synchronously.
     await act(async () => latest.openLocal('item-z', true));
     await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
-    // Owner change resets comparison back to page state synchronously.
     await rerender({ owner: 'u2:1:MEM' });
     expect(latest.comparison).toBeNull();
-    expect(latest.originalOpen).toBe(true);
+    expect(latest.originalItem).toBe('item-z');
   });
 
   it('keeps closeComparison override untouched when original is open, and restores saved-view graphs via useSavedViewPanels', async () => {
@@ -555,7 +590,7 @@ describe('useLinkedCopies', () => {
     await mount(`${BASE}&local=item-a`, { savedViews: createFakeSavedViewStore([saved]) });
     await act(async () => { expect(await latestViews.select(saved.id)).toMatchObject({ ok: true }); });
     expect(latest.comparison).toEqual({ mode: 'hold', time: HELD });
-    expect(latest.originalOpen).toBe(true);
+    expect(latest.originalItem).toBe('item-a');
     await act(async () => latest.closeComparison());
     expect(latest.comparison).toBeNull();
     expect(latestPage('ovr')).toBeNull();
@@ -634,16 +669,16 @@ describe('useLinkedCopies', () => {
     const { rerender } = await mount(`${BASE}`, { savedViews: createFakeSavedViewStore([unreadable]), withLocalClose: false });
     expect(latest.revealRequest).toBeNull();
     expect(latest.originalItem).toBeNull();
-    expect(latest.originalReady).toBe(false);
+    expect(latest.addition).toBeUndefined();
 
     // Restoring unreadable copy disables addition.
     await act(async () => { expect(await latestViews.select(unreadable.id)).toMatchObject({ ok: true }); });
     expect(latest.comparison).toEqual({ mode: 'unreadable' });
     expect(latest.addition).toBeUndefined();
 
-    // openLocal while comparison exists keeps comparison and sets original: 'open'.
+    // openLocal while comparison exists keeps comparison and opens original.
     await act(async () => latest.openLocal('item-a', false));
-    expect(latest.originalOpen).toBe(true);
+    expect(latest.originalItem).toBe('item-a');
     expect(latest.comparison).toEqual({ mode: 'unreadable' });
 
     // Capture a stale follow action from owner u1:1:MEM before switching owner.
@@ -672,10 +707,19 @@ describe('useLinkedCopies', () => {
     await act(async () => latest.closeLocal());
     expect(latestPage('ovr')).toBeNull();
 
-    // closeOriginal when comparison exists and target is null writes null to ovr.
+    // closeOriginal when comparison exists and target is null writes null to ovr and closes original slot in the v1 graph.
     await act(async () => latest.closeOriginal());
-    expect(latest.originalOpen).toBe(false);
+    expect(latest.originalItem).toBeNull();
     expect(latestPage('ovr')).toBeNull();
+    await act(async () => latest.follow());
+    let closedSave: Awaited<ReturnType<SavedViews['saveAs']>> | undefined;
+    await act(async () => {
+      closedSave = await latestViews.saveAs({ name: 'ClosedOriginal', kind: 'menu-view' });
+    });
+    expect(closedSave).toMatchObject({ ok: true });
+    if (closedSave?.ok && closedSave.value.view.kind === 'menu-view') {
+      expect(closedSave.value.view.panels?.instances.map(i => i.id)).toEqual(['pub', 'copy']);
+    }
 
     // Stale follow callback from previous owner is ignored after owner changes.
     await rerender({ owner: 'u9:1:MEM' });
@@ -687,5 +731,383 @@ describe('useLinkedCopies', () => {
     await act(async () => latest.closeOriginal());
     expect(latestPage('ovr')).toBeNull();
     expect(focusCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('address-derived graph change (3 -> 2 -> 3) invalidates an earlier Save even when address returns to A', async () => {
+    const unreadable = testSavedView({
+      id: 'v-unreadable',
+      kind: 'menu-view',
+      menuId: 'demo',
+      menuSchemaVersion: 1,
+      context: { from: RANGE.from, to: RANGE.to },
+      page: [['local', 'item-a']],
+      chartOptions: {},
+      layout: null,
+      panels: null,
+      panelsUnreadable: true,
+    } as Parameters<typeof testSavedView>[0]);
+    const store = createFakeSavedViewStore([unreadable]);
+    await mount(`${BASE}&local=item-a`, { savedViews: store });
+
+    // Open unreadable view, then Follow again -> page-derived original + follow copy (3 instances).
+    await act(async () => { expect(await latestViews.select(unreadable.id)).toMatchObject({ ok: true }); });
+    expect(latest.comparison).toEqual({ mode: 'unreadable' });
+    await act(async () => latest.follow());
+    expect(latest.comparison).toEqual({ mode: 'follow' });
+    expect(latest.originalItem).toBe('item-a');
+
+    // Start delayed Save on A.
+    let resolveSave!: () => void;
+    const originalSave = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(draft => {
+      const resultPromise = originalSave(draft);
+      return new Promise(resolve => {
+        resultPromise.then(result => { resolveSave = () => resolve(result); });
+      });
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = latestViews.saveAs({ name: 'RaceGraph', kind: 'menu-view' });
+    });
+    await vi.waitFor(() => expect(resolveSave).toBeDefined());
+
+    const startUrl = window.location.href;
+    // Passively select an unlinked item (graph 3 -> 2 instances), then return to A (graph 2 -> 3, address back to A).
+    await act(async () => latest.followSelection('unlinked', false));
+    expect(latest.originalItem).toBeNull();
+    await act(async () => latestSetPage({ ovr: null }, { replace: true }));
+    expect(latest.originalItem).toBe('item-a');
+    expect(latestPage('local')).toBe('item-a');
+    expect(latestPage('ovr')).toBeNull();
+    const afterUrl = window.location.href;
+
+    let result: unknown;
+    await act(async () => {
+      resolveSave();
+      result = await pending;
+    });
+    expect(afterUrl).toBe(startUrl);
+    expect(result).toMatchObject({ ok: true });
+    expect(latestViews.selected?.view.name).not.toBe('RaceGraph');
+  });
+
+  it('unchanged same-item reveal keeps the Save lifetime valid', async () => {
+    const store = createFakeSavedViewStore();
+    await mount(`${BASE}&local=item-a`, { savedViews: store });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    expect(latest.originalItem).toBe('item-a');
+
+    let resolveSave!: () => void;
+    const originalSave = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(draft => {
+      const resultPromise = originalSave(draft);
+      return new Promise(resolve => {
+        resultPromise.then(result => { resolveSave = () => resolve(result); });
+      });
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = latestViews.saveAs({ name: 'ControlSave', kind: 'menu-view' });
+    });
+    await vi.waitFor(() => expect(resolveSave).toBeDefined());
+
+    await act(async () => latest.openLocal('item-a', true));
+    await act(async () => {
+      resolveSave();
+      await pending;
+    });
+    expect(latestViews.selected?.view.name).toBe('ControlSave');
+  });
+
+  it('explicit Open delivery rotates lifetime even when outcome is graph-free null', async () => {
+    const pageView = testSavedView({
+      id: 'v-page',
+      kind: 'menu-view',
+      menuId: 'demo',
+      menuSchemaVersion: 1,
+      context: { from: RANGE.from, to: RANGE.to },
+      page: [['local', 'item-a']],
+      chartOptions: {},
+      layout: null,
+      panels: null,
+    });
+    const store = createFakeSavedViewStore([pageView]);
+    await mount(`${BASE}&local=item-a`, { savedViews: store });
+
+    let resolveSave!: () => void;
+    const originalSave = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(draft => {
+      const resultPromise = originalSave(draft);
+      return new Promise(resolve => {
+        resultPromise.then(result => { resolveSave = () => resolve(result); });
+      });
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = latestViews.saveAs({ name: 'BeforeOpen', kind: 'menu-view' });
+    });
+    await vi.waitFor(() => expect(resolveSave).toBeDefined());
+
+    await act(async () => { await latestViews.select(pageView.id); });
+    let result: unknown;
+    await act(async () => {
+      resolveSave();
+      result = await pending;
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(latestViews.selected?.view.name).not.toBe('BeforeOpen');
+  });
+
+  it('keeps active reveal promoted after readiness drops', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: false });
+    await act(async () => latest.openLocal('item-a', true));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+    await rerender({ ready: true });
+    expect(latest.revealRequest?.panelId).toBe('orig');
+    // Dropping readiness must not revert the committed reveal back to local-panel.
+    await rerender({ ready: false });
+    expect(latest.revealRequest?.panelId).toBe('orig');
+  });
+
+  it('replaces reveal when localItem arrives via URL change without openLocal', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true });
+    const firstSeq = latest.revealRequest!.seq;
+    await act(async () => latestSetPage({ local: 'item-b' }));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+    expect(latest.revealRequest!.seq).toBeGreaterThan(firstSeq);
+  });
+
+  it('handles first held add from an override-only link with no prior reveal', async () => {
+    await mount(`${BASE}&ovr=item-a`, { ready: true });
+    expect(latest.revealRequest).toBeNull();
+    const opened = await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    expect(opened).toBe('copy');
+    expect(latest.revealRequest).toEqual({ panelId: 'copy', seq: 1, restoreHidden: true });
+  });
+
+  it('suppresses followSelection synchronously during focus return and clears suppression afterwards', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true });
+    focusFollowId = 'blocked-during-focus';
+
+    await act(async () => latest.closeOriginal());
+    expect(focusCalls).toBe(1);
+    expect(latestPage('ovr')).toBe('off');
+    focusFollowId = null;
+    await act(async () => latest.openLocal('item-b', true));
+    await act(async () => latest.followSelection('after-original-close', true));
+    expect(latestPage('ovr')).toBe('after-original-close');
+
+    focusFollowId = 'blocked-during-local-focus';
+    await act(async () => latest.closeLocal());
+    expect(focusCalls).toBe(2);
+    expect(latestPage('ovr')).toBe('after-original-close');
+    focusFollowId = null;
+    await act(async () => latest.followSelection('after-local-close', true));
+    expect(latestPage('ovr')).toBe('after-local-close');
+  });
+
+  it('resets state across owner A -> B -> A and ignores stale callbacks from B', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { owner: 'A', ready: true });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    expect(latest.comparison?.mode).toBe('hold');
+
+    await rerender({ owner: 'B' });
+    expect(latest.comparison).toBeNull();
+    const staleFollowFromB = latest.follow;
+
+    await rerender({ owner: 'A' });
+    expect(latest.comparison).toBeNull();
+    await act(async () => staleFollowFromB());
+    expect(latest.comparison).toBeNull();
+  });
+
+  it('preserves exact override and write count across closeComparison, closeOriginal, and closeLocal', async () => {
+    const push = vi.spyOn(window.history, 'pushState');
+    try {
+      await mount(`${BASE}&local=item-a`, { ready: true });
+      await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+      await act(async () => latest.followSelection('item-b', true));
+      push.mockClear();
+      await act(async () => latest.closeComparison());
+      expect(latest.comparison).toBeNull();
+      expect(latest.originalItem).toBe('item-b');
+      expect(latestPage('ovr')).toBe('item-b');
+      expect(push).not.toHaveBeenCalled();
+
+      push.mockClear();
+      await act(async () => latest.closeOriginal());
+      expect(latestPage('ovr')).toBe('off');
+      expect(push).toHaveBeenCalledTimes(1);
+
+      await act(async () => latest.openLocal('item-c', false));
+      push.mockClear();
+      await act(async () => latest.closeLocal());
+      expect(latestPage('local')).toBeNull();
+      expect(latestPage('ovr')).toBe('item-c');
+      expect(push).toHaveBeenCalledTimes(1);
+    } finally {
+      push.mockRestore();
+    }
+  });
+
+  it('follows unlinked item to inherit when localItem and comparison are both absent', async () => {
+    await mount(`${BASE}&ovr=item-a`, { ready: true });
+    await act(async () => latest.followSelection('item-unlinked', false));
+    expect(latestPage('ovr')).toBeNull();
+  });
+
+  it('does not promote pending linked reveal when effective originalItem differs from reveal.itemId', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: false });
+    await act(async () => latest.openLocal('item-a', true));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+
+    // Retarget override to item-b so localItem still matches reveal.itemId while originalItem does not.
+    await act(async () => latestSetPage({ ovr: 'item-b' }, { replace: true }));
+    expect(latest.originalItem).toBe('item-b');
+    await rerender({ ready: true });
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+  });
+
+  it('retires pending linked reveal on accepted passive followSelection', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: false });
+    await act(async () => latest.openLocal('item-a', true));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+
+    // Accepted passive retarget clears restoreLinked in onWritten, so returning to item-a does not re-promote.
+    await act(async () => latest.followSelection('item-b', true));
+    expect(latestPage('ovr')).toBe('item-b');
+    await act(async () => latestSetPage({ ovr: null }, { replace: true }));
+    await rerender({ ready: true });
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+  });
+
+  it('defers closeOriginal purge and focus until guarded write acceptance, and runs same-address synchronously', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: true, dirty: true });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+
+    const order: string[] = [];
+    const purge = vi.fn((onRemove: () => void) => {
+      order.push('purge');
+      onRemove();
+    });
+
+    // Cancel keeps original open, held copy, address, purge untouched, and focus untouched.
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    expect(purge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+    await act(async () => latestLeaveRequest!.cancel());
+    expect(latestPage('ovr')).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(purge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+
+    // Confirm runs purge, retires original, preserves held copy, and returns focus.
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(latestPage('ovr')).toBe('item-a');
+    expect(order).toEqual(['purge']);
+    expect(latest.originalItem).toBeNull();
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(focusCalls).toBe(1);
+
+    // Same-address close with purge runs synchronously without a leave prompt.
+    await rerender({ dirty: false });
+    await act(async () => latest.openLocal('item-a', true));
+    await act(async () => latestSetPage({ ovr: 'item-a' }, { replace: true }));
+    await rerender({ dirty: true });
+    const purgeSync = vi.fn((onRemove: () => void) => onRemove());
+    expect(latest.originalItem).toBe('item-a');
+    await act(async () => latest.closeOriginal(purgeSync));
+    expect(latestLeaveRequest).toBeNull();
+    expect(purgeSync).toHaveBeenCalledTimes(1);
+    expect(latest.originalItem).toBeNull();
+    expect(latest.comparison?.mode).toBe('hold');
+    expect(focusCalls).toBe(2);
+  });
+
+  it('ignores stale closeOriginal confirmation after cancel, owner change, or slot change', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { owner: 'A', ready: true, dirty: true });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+
+    // Cancel first closeOriginal, then start a second, change owner A -> B, then confirm.
+    const firstPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(firstPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.cancel());
+    expect(firstPurge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+
+    const ownerPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(ownerPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await rerender({ owner: 'B' });
+    expect(latest.comparison).toBeNull();
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(ownerPurge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+    expect(latest.comparison).toBeNull();
+    expect(latest.originalItem).toBe('item-a');
+
+    // Independent owner-only mismatch: panels stays PAGE_PANELS and originalOpen stays true.
+    await rerender({ owner: 'C', dirty: false });
+    await act(async () => latestSetPage({ ovr: null }, { replace: true }));
+    await rerender({ owner: 'C', dirty: true });
+    const ownerOnlyPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(ownerOnlyPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await rerender({ owner: 'D' });
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(ownerOnlyPurge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+
+    // Independent panels-only mismatch: same owner and originalOpen=true, only panels changes via follow().
+    await rerender({ owner: 'D', dirty: false });
+    await act(async () => latestSetPage({ ovr: null }, { replace: true }));
+    await rerender({ owner: 'D', dirty: true });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    const panelsPurge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(panelsPurge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latest.follow());
+    expect(latest.comparison).toEqual({ mode: 'follow' });
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(panelsPurge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+    expect(latest.comparison).toEqual({ mode: 'follow' });
+    expect(latest.originalItem).toBe('item-a');
+  });
+
+  it('skips closeOriginal confirmation when originalOpen changed under the same owner and panels', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { owner: 'A', ready: true, dirty: true });
+    const purge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    const pendingClose = latestLeaveRequest!;
+
+    // Flip originalOpen true -> false via replace while keeping owner='A' and panels=PAGE_PANELS.
+    await act(async () => latestSetPage({ ovr: 'off' }, { replace: true }));
+    expect(latest.originalItem).toBeNull();
+    await rerender({ owner: 'A', ready: true, dirty: true });
+    await act(async () => pendingClose.confirm());
+    expect(purge).not.toHaveBeenCalled();
+    expect(focusCalls).toBe(0);
+  });
+
+  it('writes target=null when closing original with comparison present and override set to off', async () => {
+    await mount(`${BASE}&local=item-a`, { ready: true, dirty: true });
+    await act(async () => latest.addition!.onAdd({ source: 'src/view', inputs: { time: RANGE }, mode: 'hold' }));
+    await act(async () => latest.followSelection('unlinked', false));
+    expect(latestPage('ovr')).toBe('off');
+
+    const purge = vi.fn((onRemove: () => void) => onRemove());
+    await act(async () => latest.closeOriginal(purge));
+    expect(latestLeaveRequest).not.toBeNull();
+    await act(async () => latestLeaveRequest!.confirm());
+    expect(latestPage('ovr')).toBeNull();
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(latest.originalItem).toBeNull();
   });
 });

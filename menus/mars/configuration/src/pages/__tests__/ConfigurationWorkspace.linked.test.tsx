@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #4493 fix-round witnesses: Findings 1-3 (G04, G08, G11) and G14 drawer/identity oracle.
+// Linked/held panel behaviour witnesses (G04, G08, G11) and G14 drawer/identity oracle.
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,7 +98,7 @@ function SlotHost() {
 const ok = <T,>(data: T): ApiResponse<T> => ({
   outcome: 'ok', data,
   assessments: [{ kind: 'collection', state: 'unknown', reason: 'source_unavailable' }, { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' }],
-  trust: null, correlationId: 'configuration-fix4493-test',
+  trust: null, correlationId: 'configuration-linked-test',
 });
 
 type Request = { endpoint: string; params: unknown; context?: Partial<GlobalContext> };
@@ -228,7 +228,7 @@ function seedOriginalPlacement() {
   }));
 }
 
-describe('#4493 fix round — Configuration mounted witnesses', () => {
+describe('ConfigurationWorkspace linked and held panels', () => {
   it('Finding 1 (G04): passive linked retarget does not exit Matrix maximize using earlier item pending reveal', async () => {
     const completions = new Map<string, () => void>();
     await mountPage(BASE_URL, {

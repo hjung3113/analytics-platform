@@ -403,12 +403,8 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
   } : undefined;
 
   return {
-    target,
-    originalOpen,
     originalItem,
-    mappingItem,
     facts,
-    originalReady,
     comparison: panels.comparison,
     revealRequest,
     addition,
