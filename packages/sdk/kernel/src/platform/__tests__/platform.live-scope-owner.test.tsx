@@ -1,7 +1,8 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { Activity, useInsertionEffect, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId, type MenuView } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { LentPanel, registerLentPanel, type LentPanelProps } from '../../registry/LentPanel';
@@ -9,7 +10,7 @@ import { createRegistry } from '../../registry/registry';
 import { SavedViewPreview } from '../../saved-view/SavedViewPreview';
 import { noContext, testAdapter, testMenu, testSavedView, testScreen, testSession, testSpace } from '../../testing';
 import { PaneScreenProvider, PlatformProvider, type PaneScreen } from '../platform';
-import { useReadLiveScreenScope } from '../subscriptions';
+import { useHostPlatformSelector, useReadLiveScreenScope, useSubscribeScreen } from '../subscriptions';
 
 const space = testSpace({ id: spaceId('mars'), homeMenuId: 'main-menu' });
 const group = groupId('owner-group');
@@ -155,5 +156,223 @@ describe('useReadLiveScreenScope nearest-owner resolution (recheck 5 finding 2)'
     expect(readPreview().route?.menu.id).toBe('preview-menu');
     expect(readHeader().route?.menu.id).toBe('inner-main');
     expect(readHeader().scope.scopeId).toBe('MEM');
+  });
+});
+
+describe('useSubscribeScreen single publication path (DESIGN3)', () => {
+  const paneScreen = (page: string): PaneScreen => ({
+    menuId: 'main-menu',
+    params: {},
+    query: `?v=1&page=${page}`,
+  });
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(r => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  it('K1: publishes hidden controlled pane prop updates exactly once in order, nothing on hide or reveal', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const log: (string | null)[] = [];
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      useInsertionEffect(() => subscribe(platform => { log.push(platform.pageParam('page')); }), [subscribe]);
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden', page: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Activity mode={mode}>
+            <PaneScreenProvider paneId="k1" screen={paneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+              <Probe />
+            </PaneScreenProvider>
+          </Activity>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('visible', '2'));
+    await act(async () => { await flushMicrotasks(); });
+    log.length = 0;
+
+    await act(async () => { ui.rerender(tree('hidden', '2')); });
+    expect(log).toEqual([]);
+    await act(async () => { ui.rerender(tree('hidden', '3')); });
+    await act(async () => { ui.rerender(tree('hidden', '2')); });
+    expect(log).toEqual(['3', '2']);
+
+    await act(async () => { ui.rerender(tree('visible', '2')); await flushMicrotasks(); });
+    expect(log).toEqual(['3', '2']);
+  });
+
+  it('K2: publishes main setPage synchronously before act flushes and exactly once', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const log: (string | null)[] = [];
+    let setPage!: (next: Record<string, string>) => void;
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      setPage = useHostPlatformSelector(p => p.setPage);
+      useInsertionEffect(() => subscribe(platform => { log.push(platform.pageParam('page')); }), [subscribe]);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Probe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    log.length = 0;
+
+    let insideAct: (string | null)[] = [];
+    act(() => {
+      setPage({ page: '2' });
+      insideAct = [...log];
+    });
+    expect(insideAct).toEqual(['2']);
+    expect(log).toEqual(['2']);
+  });
+
+  it('K3: publishes Scope verdict before React commits and deduplicates repeated status', async () => {
+    window.history.replaceState(null, '', `/mars/outer-pane?v=1&scopeId=MEM&${PERIOD}&page=1`);
+    const gate = deferred();
+    const adapter = testAdapter({
+      session: () => session,
+      async validateScope() {
+        await gate.promise;
+        return { status: 'valid', grantedRooms: [] };
+      },
+    });
+    const log: string[] = [];
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      useInsertionEffect(() => subscribe(platform => { log.push(platform.scope.status); }), [subscribe]);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Probe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    log.length = 0;
+
+    let beforeReturn: string[] = [];
+    await act(async () => {
+      gate.resolve();
+      await flushMicrotasks();
+      beforeReturn = [...log];
+    });
+    expect(beforeReturn.at(-1)).toBe('valid');
+    expect(log.filter(status => status === 'valid')).toHaveLength(1);
+  });
+
+  it('K4: throws when registering after owner unmount and unsubscribe stays safe', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    let retainedSubscribe!: ReturnType<typeof useSubscribeScreen>;
+    let unsubscribe!: () => void;
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      useInsertionEffect(() => {
+        retainedSubscribe = subscribe;
+        unsubscribe = subscribe(() => {});
+        return unsubscribe;
+      }, [subscribe]);
+      return null;
+    }
+    const tree = (showPane: boolean) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          {showPane && (
+            <PaneScreenProvider paneId="k4" screen={paneScreen('1')} onChange={() => {}} onLeave={() => {}}>
+              <Probe />
+            </PaneScreenProvider>
+          )}
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(true));
+    await act(async () => { await flushMicrotasks(); });
+
+    await act(async () => { ui.rerender(tree(false)); });
+    expect(() => retainedSubscribe(() => {})).toThrow('Platform screen is no longer mounted');
+    expect(() => unsubscribe()).not.toThrow();
+  });
+
+  it('K5: defers commit-time returned wake to a microtask without insertion-effect error', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const calls: (string | null)[] = [];
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      const [page, setPage] = useState<string | null>('2');
+      useInsertionEffect(() => subscribe(platform => {
+        const next = platform.pageParam('page');
+        calls.push(next);
+        return () => { setPage(next); };
+      }), [subscribe]);
+      return <span data-testid="k5-page">{page}</span>;
+    }
+    const tree = (page: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <PaneScreenProvider paneId="k5" screen={paneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+            <Probe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('2'));
+    await act(async () => { await flushMicrotasks(); });
+    calls.length = 0;
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    flushSync(() => { ui.rerender(tree('3')); });
+    expect(calls).toEqual(['3']);
+    const insertionErrors = errorSpy.mock.calls.filter(call => call.some(arg => String(arg).includes('useInsertionEffect must not schedule updates')));
+    expect(insertionErrors).toEqual([]);
+    errorSpy.mockRestore();
+
+    await act(async () => { await flushMicrotasks(); });
+    expect(ui.getByTestId('k5-page').textContent).toBe('3');
+  });
+
+  it('K6: delivers re-entrant acceptances in FIFO order', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const secondLog: (string | null)[] = [];
+    let setPage!: (next: Record<string, string>) => void;
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      setPage = useHostPlatformSelector(p => p.setPage);
+      useInsertionEffect(() => {
+        const unsub1 = subscribe(platform => {
+          if (platform.pageParam('page') === '2') setPage({ page: '3' });
+        });
+        const unsub2 = subscribe(platform => {
+          secondLog.push(platform.pageParam('page'));
+        });
+        return () => { unsub1(); unsub2(); };
+      }, [subscribe]);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Probe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    secondLog.length = 0;
+
+    act(() => { setPage({ page: '2' }); });
+    expect(secondLog).toEqual(['2', '3']);
   });
 });

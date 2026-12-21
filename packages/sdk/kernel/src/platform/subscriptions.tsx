@@ -23,12 +23,13 @@ type MainMetadata = {
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
 export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
+type ScreenListener = (platform: HostPlatform) => void | (() => void);
 type CommittedScreen = {
   current: Snapshot | null;
   visible: boolean;
   readLive: (() => Snapshot) | null;
-  subscribe: (listener: () => void) => () => void;
-  notifyCommitted: () => void;
+  subscribe: (listener: ScreenListener) => () => void;
+  publish: (phase: 'event' | 'commit') => void;
 };
 type Source = ScreenConnection;
 type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
@@ -126,8 +127,12 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
   function notify() {
     for (const listener of listeners) listener();
   }
+  function accept(event?: E) {
+    capture(event);
+    committed.publish('event');
+  }
   function invalidate() {
-    capture();
+    accept();
     notify();
   }
   function chartChanged() {
@@ -194,7 +199,7 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
     store: connection.store,
     connect() {
       connected = true;
-      const releases = sources.map(input => input.subscribe(invalidate, () => capture()));
+      const releases = sources.map(input => input.subscribe(invalidate, () => accept()));
       capture();
       return () => {
         connected = false;
@@ -202,7 +207,7 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
       };
     },
     send(event: E) {
-      capture(event);
+      accept(event);
       notify();
     },
   };
@@ -212,23 +217,48 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
   const [listeners] = useState(() => new Set<() => void>());
-  const [committedListeners] = useState(() => new Set<() => void>());
-  const [committed] = useState<CommittedScreen>(() => ({
-    current: null,
-    visible: false,
-    readLive: null,
-    subscribe(listener) {
-      listeners.add(listener);
-      committedListeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-        committedListeners.delete(listener);
-      };
-    },
-    notifyCommitted() {
-      for (const listener of committedListeners) listener();
-    },
-  }));
+  const [committed] = useState<CommittedScreen>(() => {
+    const subscribers = new Set<ScreenListener>();
+    let delivered: HostPlatform | null = null;
+    const queue: HostPlatform[] = [];
+    let delivering = false;
+    const owner: CommittedScreen = {
+      current: null,
+      visible: false,
+      readLive: null,
+      subscribe(listener) {
+        if (!owner.current) throw new Error('Platform screen is no longer mounted');
+        if (subscribers.size === 0) delivered = owner.current.platform;
+        subscribers.add(listener);
+        return () => { subscribers.delete(listener); };
+      },
+      publish(phase) {
+        if (subscribers.size === 0 || !owner.readLive) return;
+        const platform = owner.readLive().platform;
+        if (platform === delivered) return;
+        delivered = platform;
+        queue.push(platform);
+        if (delivering) return;
+        delivering = true;
+        const wakes: (() => void)[] = [];
+        try {
+          for (let next = queue.shift(); next; next = queue.shift()) {
+            for (const listener of [...subscribers]) {
+              const wake = listener(next);
+              if (wake) wakes.push(wake);
+            }
+          }
+        } finally {
+          delivering = false;
+          queue.length = 0;
+        }
+        if (wakes.length === 0) return;
+        if (phase === 'commit') queueMicrotask(() => { for (const wake of wakes) wake(); });
+        else for (const wake of wakes) wake();
+      },
+    };
+    return owner;
+  });
   const [published] = useState(() => () => (committed.visible ? committed.current?.publication.snapshot.visit ?? null : null));
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
@@ -239,6 +269,7 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
     active.current = source;
     committed.readLive = () => source.store.get();
     const disconnect = source.connect();
+    committed.publish('commit');
     return () => {
       disconnect();
       active.current = null;
@@ -263,9 +294,6 @@ function CommitScreen({ source }: { source: Source }) {
     committed.visible = true;
     return () => { committed.visible = false; };
   }, [committed]);
-  useLayoutEffect(() => {
-    committed.notifyCommitted();
-  }, [committed, value]);
   return null;
 }
 
@@ -476,12 +504,9 @@ export function useReadLiveScreenScope(): () => Pick<HostPlatform, 'route' | 'sc
   }, [committed]);
 }
 
-/** Subscribes to screen source updates of the nearest owner, staying active while hidden under `<Activity>`. */
-export function useSubscribeScreen(): (listener: (platform: HostPlatform) => void) => () => void {
+/** Subscribes to accepted `HostPlatform` snapshots of the nearest owner, delivered in acceptance order. Listeners must not update React state synchronously and may return a notification callback. Throws after the owner unmounts. */
+export function useSubscribeScreen(): (listener: ScreenListener) => () => void {
   const committed = use(NearestOwner);
   if (!committed) throw new Error('useSubscribeScreen outside PlatformProvider');
-  return useMemo(() => (listener: (platform: HostPlatform) => void) => committed.subscribe(() => {
-    const live = committed.readLive ? committed.readLive().platform : committed.current?.platform;
-    if (live) listener(live);
-  }), [committed]);
+  return committed.subscribe;
 }

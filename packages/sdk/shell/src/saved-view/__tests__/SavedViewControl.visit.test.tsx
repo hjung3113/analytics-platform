@@ -5,7 +5,7 @@ import { Activity, useContext } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type PlatformAdapter, type SavedViewSupport, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewSupport } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { PaneScreenProvider, useHostPlatform, type PaneScreen } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace, testViewCapabilities as ALL } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
@@ -797,5 +797,141 @@ describe('P9 & P13: deferred focus, ReviewHandle, and completion toast', () => {
     expect(frame()).not.toBeNull();
     await act(async () => { decideGate.release(); await decideSettled.promise; await flushMicrotasks(); });
     expect(doneToasts().length).toBe(1);
+  });
+});
+
+describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIGN3)', () => {
+  function setupControlledPane() {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'pane-req', menuId: 'open', ownerId: 'u1', approval: 'approved' as const };
+    const waiting = { ...approved, name: '칸 신청', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([approved, waiting]);
+    store.caps.set(waiting.id, { ...ALL, canWithdraw: true });
+    const owned = makeControlAdapter();
+    let paneHost!: ReturnType<typeof useHostPlatform>;
+    let openReviewFn: ((r: ApprovalReview) => ReviewHandle | null) | null = null;
+    function Opener() {
+      paneHost = useHostPlatform();
+      useSavedViewSupport({ ...baseSupport, menuId: 'open' });
+      openReviewFn = useContext(OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/open?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=2`;
+    window.history.replaceState(null, '', startUrl);
+    const makePaneScreen = (page: string): PaneScreen => ({
+      menuId: 'open',
+      params: {},
+      query: `?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=${page}`,
+    });
+    const tree = (mode: 'visible' | 'hidden', page: string) => (
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <Activity mode={mode}>
+            <PaneScreenProvider paneId="ctrl-pane" screen={makePaneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+              <AppShell><Opener /></AppShell>
+            </PaneScreenProvider>
+          </Activity>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('visible', '2'));
+    return {
+      ui, store, owned, waiting, startUrl, tree,
+      getHost: () => paneHost,
+      open: (r: ApprovalReview) => openReviewFn!(r),
+    };
+  }
+
+  it('S1: controlled pane hidden page 2 -> 3 -> 2 retires the review and blocks withdraw on reveal', async () => {
+    const ctx = setupControlledPane();
+    await act(async () => { await flushMicrotasks(); });
+    const withdrawSpy = vi.spyOn(ctx.store, 'withdraw');
+    const lookupGate = deferred();
+    const lookupSettled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await lookupGate.promise;
+      try { return await origGet(id); } finally { lookupSettled.resolve(); }
+    });
+    let handle: ReviewHandle | null = null;
+    let withdrawn = false;
+    act(() => {
+      const origin = { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl };
+      handle = ctx.open({
+        proposal: { view: ctx.waiting, href: ctx.startUrl },
+        requester: 'u1',
+        origin,
+        frame: {
+          scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true,
+          onAction: async () => {
+            await ctx.store.get(ctx.waiting.id);
+            if (!handle?.isOpen()) return { ok: false as const, reason: 'unavailable' as const };
+            withdrawn = true;
+            const res = await ctx.store.withdraw!(ctx.waiting.id);
+            if (handle.isOpen()) ctx.getHost().toast(SHELL_MESSAGES.savedViewReviewDone.ko);
+            return res;
+          },
+        },
+      });
+    });
+    expect(handle!.isOpen()).toBe(true);
+    const region = await screen.findByRole('region', { name: '승인 검토' });
+    await userEvent.setup().click(within(region).getByRole('button', { name: SHELL_MESSAGES.savedViewWithdraw.ko }));
+
+    await act(async () => { ctx.ui.rerender(ctx.tree('hidden', '2')); });
+    await act(async () => { ctx.ui.rerender(ctx.tree('hidden', '3')); });
+    expect(handle!.isOpen()).toBe(false);
+    await act(async () => { ctx.ui.rerender(ctx.tree('hidden', '2')); });
+    expect(handle!.isOpen()).toBe(false);
+    await act(async () => { ctx.ui.rerender(ctx.tree('visible', '2')); await flushMicrotasks(); });
+
+    expect(frame()).toBeNull();
+    expect(handle!.isOpen()).toBe(false);
+    await act(async () => { lookupGate.release(); await lookupSettled.promise; await flushMicrotasks(); });
+    expect(withdrawn).toBe(false);
+    expect(withdrawSpy).not.toHaveBeenCalled();
+    expect(doneToasts()).toEqual([]);
+  });
+
+  it('S2: controlled pane hidden re-render with unchanged page 2 keeps the review on reveal', async () => {
+    const ctx = setupControlledPane();
+    await act(async () => { await flushMicrotasks(); });
+    let handle: ReviewHandle | null = null;
+    act(() => {
+      handle = ctx.open({
+        proposal: { view: ctx.waiting, href: ctx.startUrl },
+        requester: 'u1',
+        origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
+        frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    expect(await screen.findByRole('region', { name: '승인 검토' })).toBeVisible();
+    await act(async () => { ctx.ui.rerender(ctx.tree('hidden', '2')); });
+    await act(async () => { ctx.ui.rerender(ctx.tree('hidden', '2')); });
+    await act(async () => { ctx.ui.rerender(ctx.tree('visible', '2')); await flushMicrotasks(); });
+    expect(frame()).not.toBeNull();
+    expect(handle!.isOpen()).toBe(true);
+  });
+
+  it('S3: visible controlled pane prop change retires review without insertion-effect state update error', async () => {
+    const ctx = setupControlledPane();
+    await act(async () => { await flushMicrotasks(); });
+    let handle: ReviewHandle | null = null;
+    act(() => {
+      handle = ctx.open({
+        proposal: { view: ctx.waiting, href: ctx.startUrl },
+        requester: 'u1',
+        origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
+        frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    expect(await screen.findByRole('region', { name: '승인 검토' })).toBeVisible();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => { ctx.ui.rerender(ctx.tree('visible', '3')); await flushMicrotasks(); });
+    expect(frame()).toBeNull();
+    expect(handle!.isOpen()).toBe(false);
+    const insertionErrors = errorSpy.mock.calls.filter(call => call.some(arg => String(arg).includes('useInsertionEffect must not schedule updates')));
+    expect(insertionErrors).toEqual([]);
   });
 });

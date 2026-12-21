@@ -98,9 +98,10 @@ function createReviewSlotStore() {
       };
     },
     reconcile(platform: Pick<HostPlatform, 'visit' | 'appliedUrl' | 'route' | 'scope'>) {
-      if (slot && (!originShown(slot.review.origin, platform) || !reviewShowable(platform))) {
-        setSlot(null);
-      }
+      if (!slot || (originShown(slot.review.origin, platform) && reviewShowable(platform))) return;
+      cancelFocusFrame();
+      slot = null;
+      return notify;
     },
     toggleApproved(expectedId: number) {
       if (!visible || !slot || slot.id !== expectedId) return;
