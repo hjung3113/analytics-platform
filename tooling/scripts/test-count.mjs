@@ -3,12 +3,13 @@
 // (Vitest JSON reports) and optional wall seconds per package, writes or checks
 // tooling/test-budget.json, and emits a Markdown CI summary table.
 //
-// Raising a package budget requires a line in the PR body naming the new behaviour:
+// Raising a package budget or adding a package entry requires both rewriting
+// tooling/test-budget.json (--write-budget) and a line in the PR body naming the new behaviour:
 //   Test-Budget-Raise: <package-dir>: <reason>
 // Lowering is automatic via:
 //   node tooling/scripts/test-count.mjs --write-budget
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
@@ -228,21 +229,73 @@ export function buildBudget(counts) {
   };
 }
 
+const stripHtmlComments = (text) => (text ?? '').replace(/<!--[\s\S]*?-->/g, '');
+
+function parseBudgetJson(raw, label) {
+  const parsed = JSON.parse(raw);
+  requireThat(
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      && parsed.packages && typeof parsed.packages === 'object' && !Array.isArray(parsed.packages),
+    `Invalid budget JSON in ${label}`,
+  );
+  return parsed;
+}
+
+/** Reads the budget file at a base commit; returns null only when the commit is readable and lacks the file. */
+export function readBaseBudget(root, baseSha, budgetPath = resolve(root, DEFAULT_BUDGET_PATH)) {
+  requireThat(typeof baseSha === 'string' && baseSha.trim() !== '', 'Cannot read base budget: missing base commit SHA');
+  const ref = baseSha.trim();
+  requireThat(!ref.startsWith('-'), `Cannot read base budget: invalid base commit ref "${ref}"`);
+  try {
+    git(root, 'cat-file', '-e', `${ref}^{commit}`);
+  } catch (error) {
+    throw new Error(`Cannot read base commit "${ref}": ${error.stderr?.toString().trim() || error.message}`);
+  }
+
+  const rel = relative(root, budgetPath).split(sep).join('/');
+  requireThat(rel !== '' && !rel.startsWith('../') && rel !== '..', `Budget path must be inside repository: ${budgetPath}`);
+
+  let treeEntry;
+  try {
+    treeEntry = git(root, 'ls-tree', '-z', ref, '--', rel);
+  } catch (error) {
+    throw new Error(`Cannot inspect base commit "${ref}" for ${rel}: ${error.stderr?.toString().trim() || error.message}`);
+  }
+  if (!treeEntry.replace(/\0+$/, '')) return null;
+
+  let raw;
+  try {
+    raw = git(root, 'show', `${ref}:${rel}`);
+  } catch (error) {
+    throw new Error(`Cannot read ${rel} from base commit "${ref}": ${error.stderr?.toString().trim() || error.message}`);
+  }
+  try {
+    return parseBudgetJson(raw, `${ref}:${rel}`);
+  } catch (error) {
+    throw new Error(`Cannot parse ${rel} from base commit "${ref}": ${error.message}`);
+  }
+}
+
 export function parseBudgetRaises(prBody = '') {
   const raises = new Map();
   const pattern = /^\s*(?:[-*]\s*)?Test-Budget-Raise:\s*`?([^\s`:]+)`?\s*[:—-]\s*(.+?)\s*$/gim;
-  for (const match of prBody.matchAll(pattern)) {
+  for (const match of stripHtmlComments(prBody).matchAll(pattern)) {
     raises.set(match[1], match[2]);
   }
   return raises;
 }
 
-/** Checks current counts against the budget; missing packages always fail. */
-export function checkBudget(counts, budget, { prBody = '' } = {}) {
+/**
+ * Gate A: current counts may not exceed the head budget file (missing packages always fail).
+ * Gate B (when baseBudget is given): any raised package budget or new package entry needs a
+ * Test-Budget-Raise line in the PR body.
+ */
+export function checkBudget(counts, budget, { prBody = '', baseBudget = null } = {}) {
   const budgetPkgs = budget?.packages ?? {};
   const raiseMap = parseBudgetRaises(prBody);
   const violations = [];
   const raises = [];
+  const unjustifiedRaises = [];
   const missing = [];
   const lowered = [];
 
@@ -256,16 +309,13 @@ export function checkBudget(counts, budget, { prBody = '' } = {}) {
     const casesChecked = row.cases !== null && target.cases !== null && target.cases !== undefined;
     const casesDelta = casesChecked ? row.cases - target.cases : 0;
     if (declDelta > 0 || casesDelta > 0) {
-      const reason = raiseMap.get(pkg);
-      const entry = {
+      violations.push({
         pkg,
         declarations: row.declarations,
         budgetDeclarations: target.declarations,
         cases: row.cases,
         budgetCases: target.cases ?? null,
-      };
-      if (reason) raises.push({ ...entry, reason });
-      else violations.push(entry);
+      });
     } else if (declDelta < 0 || casesDelta < 0) {
       lowered.push({
         pkg,
@@ -277,16 +327,54 @@ export function checkBudget(counts, budget, { prBody = '' } = {}) {
     }
   }
 
+  if (baseBudget) {
+    const basePkgs = baseBudget.packages ?? {};
+    for (const [pkg, target] of Object.entries(budgetPkgs)) {
+      if (!Object.hasOwn(basePkgs, pkg)) {
+        const entry = {
+          kind: 'new',
+          pkg,
+          baseDeclarations: null,
+          budgetDeclarations: target.declarations,
+          baseCases: null,
+          budgetCases: target.cases ?? null,
+        };
+        const reason = raiseMap.get(pkg);
+        if (reason) raises.push({ ...entry, reason });
+        else unjustifiedRaises.push(entry);
+        continue;
+      }
+      const baseTarget = basePkgs[pkg];
+      const declRaised = target.declarations > baseTarget.declarations;
+      const casesRaised = typeof baseTarget.cases === 'number'
+        && (typeof target.cases !== 'number' || target.cases > baseTarget.cases);
+      if (declRaised || casesRaised) {
+        const entry = {
+          kind: 'raised',
+          pkg,
+          baseDeclarations: baseTarget.declarations,
+          budgetDeclarations: target.declarations,
+          baseCases: baseTarget.cases ?? null,
+          budgetCases: target.cases ?? null,
+        };
+        const reason = raiseMap.get(pkg);
+        if (reason) raises.push({ ...entry, reason });
+        else unjustifiedRaises.push(entry);
+      }
+    }
+  }
+
   return {
-    ok: missing.length === 0 && violations.length === 0,
+    ok: missing.length === 0 && violations.length === 0 && unjustifiedRaises.length === 0,
     violations,
     raises,
+    unjustifiedRaises,
     missing,
     lowered,
   };
 }
 
-export function formatSummaryMarkdown(counts, budget = null, check = null) {
+export function formatSummaryMarkdown(counts, budget = null, check = null, { gating = true } = {}) {
   const lines = [
     '### Test count summary',
     '',
@@ -294,6 +382,7 @@ export function formatSummaryMarkdown(counts, budget = null, check = null) {
     '| --- | ---: | ---: | ---: | ---: | ---: | --- |',
   ];
   const violationSet = new Set(check?.violations.map((item) => item.pkg) ?? []);
+  const unjustifiedRaiseSet = new Set(check?.unjustifiedRaises?.map((item) => item.pkg) ?? []);
   const raiseMap = new Map(check?.raises.map((item) => [item.pkg, item.reason]) ?? []);
   const missingSet = new Set(check?.missing.map((item) => item.pkg) ?? []);
   const loweredSet = new Set(check?.lowered.map((item) => item.pkg) ?? []);
@@ -303,6 +392,7 @@ export function formatSummaryMarkdown(counts, budget = null, check = null) {
     let status = 'ok';
     if (missingSet.has(pkg)) status = 'missing';
     else if (violationSet.has(pkg)) status = 'OVER';
+    else if (unjustifiedRaiseSet.has(pkg)) status = 'RAISED (no reason)';
     else if (raiseMap.has(pkg)) status = `raised (${raiseMap.get(pkg)})`;
     else if (loweredSet.has(pkg)) status = 'lowered';
     const casesText = row.cases === null ? '-' : String(row.cases);
@@ -313,7 +403,8 @@ export function formatSummaryMarkdown(counts, budget = null, check = null) {
   const totalBudget = budget?.total?.declarations ?? '-';
   const totalCases = counts.total.cases === null ? '-' : String(counts.total.cases);
   const totalWall = counts.total.wallSeconds === null ? '-' : counts.total.wallSeconds.toFixed(2);
-  lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | **${totalBudget}** | **${totalCases}** | **${totalWall}** | ${check ? (check.ok ? 'pass' : 'FAIL') : '-'} |`);
+  const totalStatus = check ? (check.ok ? 'pass' : (gating ? 'FAIL' : 'over (report only)')) : '-';
+  lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | **${totalBudget}** | **${totalCases}** | **${totalWall}** | ${totalStatus} |`);
   if (check?.lowered.length) {
     lines.push('', `${check.lowered.length} package(s) are below budget; run \`node tooling/scripts/test-count.mjs --write-budget\` to lower.`);
   }
@@ -331,6 +422,8 @@ function main() {
       timings: { type: 'string' },
       timing: { type: 'string', multiple: true },
       'pr-body': { type: 'string' },
+      event: { type: 'string' },
+      base: { type: 'string' },
       summary: { type: 'string' },
       json: { type: 'boolean' },
     },
@@ -352,16 +445,25 @@ function main() {
     return;
   }
 
+  const eventName = values.event ?? process.env.EVENT_NAME ?? process.env.GITHUB_EVENT_NAME ?? '';
+  const isPrEvent = eventName === 'pull_request';
+  const gating = !eventName || isPrEvent;
+  const baseSha = values.base !== undefined ? values.base : (process.env.BASE_SHA || undefined);
+
   let budget = null;
   let check = null;
   if (values['check-budget']) {
-    requireThat(existsSync(budgetPath), `Budget file not found: ${budgetPath}`);
-    budget = JSON.parse(read(budgetPath));
+    requireThat(
+      existsSync(budgetPath),
+      `Budget file not found: ${budgetPath} — rewrite ${DEFAULT_BUDGET_PATH} with \`node tooling/scripts/test-count.mjs --write-budget\``,
+    );
+    budget = parseBudgetJson(read(budgetPath), budgetPath);
     const prBody = values['pr-body'] ? read(resolve(values['pr-body'])) : (process.env.PR_BODY ?? '');
-    check = checkBudget(counts, budget, { prBody });
+    const baseBudget = (isPrEvent || baseSha !== undefined) ? readBaseBudget(root, baseSha, budgetPath) : null;
+    check = checkBudget(counts, budget, { prBody, baseBudget });
   }
 
-  const markdown = formatSummaryMarkdown(counts, budget, check);
+  const markdown = formatSummaryMarkdown(counts, budget, check, { gating });
   const summaryTarget = values.summary ?? (values['check-budget'] ? process.env.GITHUB_STEP_SUMMARY : undefined);
   if (summaryTarget) {
     appendFileSync(summaryTarget, markdown);
@@ -373,12 +475,22 @@ function main() {
     process.stdout.write(markdown);
   }
 
-  if (check && !check.ok) {
+  if (check && !check.ok && gating) {
+    const bothSteps = (pkg) => `rewrite ${DEFAULT_BUDGET_PATH} with \`node tooling/scripts/test-count.mjs --write-budget\` and add "Test-Budget-Raise: ${pkg}: <reason>" to the PR body`;
     for (const item of check.missing) {
-      console.error(`MISSING from budget: ${item.pkg} (${item.declarations} declarations) — update ${DEFAULT_BUDGET_PATH}`);
+      console.error(`MISSING from budget: ${item.pkg} (${item.declarations} declarations) — ${bothSteps(item.pkg)}`);
     }
     for (const item of check.violations) {
-      console.error(`OVER budget: ${item.pkg} (${item.declarations} > ${item.budgetDeclarations}; add "Test-Budget-Raise: ${item.pkg}: <reason>" to the PR body)`);
+      const casesText = item.cases !== null && item.budgetCases !== null && item.cases > item.budgetCases
+        ? `, cases ${item.cases} > ${item.budgetCases}`
+        : '';
+      console.error(`OVER budget: ${item.pkg} (${item.declarations} > ${item.budgetDeclarations}${casesText}) — ${bothSteps(item.pkg)}`);
+    }
+    for (const item of check.unjustifiedRaises) {
+      const detail = item.kind === 'new'
+        ? `new package entry, ${item.budgetDeclarations} declarations`
+        : `${item.baseDeclarations} -> ${item.budgetDeclarations}${typeof item.baseCases === 'number' && (typeof item.budgetCases !== 'number' || item.budgetCases > item.baseCases) ? `, cases ${item.baseCases} -> ${item.budgetCases}` : ''}`;
+      console.error(`RAISED budget without PR body line: ${item.pkg} (${detail}) — ${bothSteps(item.pkg)}`);
     }
     process.exitCode = 1;
   }

@@ -203,8 +203,18 @@ jobs:
       - name: Check test budget
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: node tooling/scripts/test-count.mjs --check-budget
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            if [ -n "$BASE_SHA" ] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
+            fi
+            node tooling/scripts/test-count.mjs --check-budget --event "$EVENT_NAME" --base "$BASE_SHA"
+          else
+            node tooling/scripts/test-count.mjs --check-budget --event "$EVENT_NAME"
+          fi
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates

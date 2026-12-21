@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packages": {
     ".": {
-      "declarations": 289,
+      "declarations": 294,
       "cases": null
     },
     "apps/platform-api": {
@@ -235,7 +235,7 @@
     }
   },
   "total": {
-    "declarations": 31934,
+    "declarations": 31939,
     "cases": null
   }
 }

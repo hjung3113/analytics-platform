@@ -95,7 +95,13 @@ test('countRepo attaches collected cases from JSON reports and wall seconds', (t
   assert.match(md, /`packages\/alpha` \| 1 \| 2 \| 2 \| 3 \| 1\.25 \| ok \|/);
 });
 
-test('budget ratchet fails when a fixture adds one test over budget unless PR body raises it', (t) => {
+function commitAll(root, message) {
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', message], { cwd: root });
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+}
+
+test('budget ratchet fails when count exceeds file budget even with PR body raise line', (t) => {
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
     'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
@@ -110,16 +116,170 @@ test('budget ratchet fails when a fixture adds one test over budget unless PR bo
 
   writeFileSync(join(root, 'packages/alpha/src/a.test.ts'), 'it("one", () => {});\nit("extra", () => {});\n');
   const summaryFile = join(root, 'summary.md');
-  const fail = spawnSync(process.execPath, [cli, '--root', root, '--check-budget', '--summary', summaryFile], { encoding: 'utf8' });
+  const prBodyFile = join(root, 'pr.md');
+  writeFileSync(prBodyFile, 'Summary\nTest-Budget-Raise: packages/alpha: new retry contract\n');
+  const fail = spawnSync(process.execPath, [cli, '--root', root, '--check-budget', '--pr-body', prBodyFile, '--summary', summaryFile], { encoding: 'utf8' });
   assert.equal(fail.status, 1);
   assert.match(fail.stderr, /OVER budget: packages\/alpha \(2 > 1/);
+  assert.match(fail.stderr, /--write-budget/);
+  assert.match(fail.stderr, /Test-Budget-Raise: packages\/alpha:/);
   assert.match(readFileSync(summaryFile, 'utf8'), /OVER/);
+});
+
+test('Gate B fails when budget file is raised without PR body line and passes with line', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'it("one", () => {});\n',
+  });
+  const baseWithoutBudget = commitAll(root, 'base without budget');
+
+  // First PR introducing budget passes Gate B even with no PR body line.
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+  const firstPr = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseWithoutBudget],
+    { encoding: 'utf8' },
+  );
+  assert.equal(firstPr.status, 0, firstPr.stderr);
+
+  const baseSha = commitAll(root, 'base with budget');
+
+  // Raise budget by adding one test and rewriting tooling/test-budget.json.
+  writeFileSync(join(root, 'packages/alpha/src/a.test.ts'), 'it("one", () => {});\nit("extra", () => {});\n');
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+
+  const missingLine = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseSha],
+    { encoding: 'utf8' },
+  );
+  assert.equal(missingLine.status, 1, 'raised budget file without PR body line must fail');
+  assert.match(missingLine.stderr, /packages\/alpha/);
+  assert.match(missingLine.stderr, /--write-budget/);
+  assert.match(missingLine.stderr, /Test-Budget-Raise: packages\/alpha:/);
 
   const prBodyFile = join(root, 'pr.md');
   writeFileSync(prBodyFile, 'Summary\nTest-Budget-Raise: packages/alpha: new retry contract\n');
-  const raised = spawnSync(process.execPath, [cli, '--root', root, '--check-budget', '--pr-body', prBodyFile], { encoding: 'utf8' });
-  assert.equal(raised.status, 0, raised.stderr);
-  assert.match(raised.stdout, /raised \(new retry contract\)/);
+  const withLine = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(withLine.status, 0, withLine.stderr);
+  assert.match(withLine.stdout, /raised \(new retry contract\)/);
+});
+
+test('Gate B fails when a new package entry is added without a PR body line and ignores lowering', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'it("one", () => {});\nit("two", () => {});\n',
+  });
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+  const baseSha = commitAll(root, 'base');
+
+  // Lower alpha and add beta.
+  writeFileSync(join(root, 'packages/alpha/src/a.test.ts'), 'it("one", () => {});\n');
+  mkdirSync(join(root, 'packages/beta/src'), { recursive: true });
+  writeFileSync(join(root, 'packages/beta/package.json'), '{"name":"@ap/beta"}\n');
+  writeFileSync(join(root, 'packages/beta/src/b.test.ts'), 'it("beta", () => {});\n');
+  execFileSync('git', ['add', '.'], { cwd: root });
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+
+  const noLine = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseSha],
+    { encoding: 'utf8' },
+  );
+  assert.equal(noLine.status, 1);
+  assert.match(noLine.stderr, /packages\/beta/);
+  assert.doesNotMatch(noLine.stderr, /packages\/alpha/);
+
+  const prBodyFile = join(root, 'pr.md');
+  writeFileSync(prBodyFile, 'Test-Budget-Raise: packages/beta : new package\n');
+  const withLine = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(withLine.status, 0, withLine.stderr);
+});
+
+test('non-PR event over budget reports table and exits 0', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'it("one", () => {});\n',
+  });
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+  writeFileSync(join(root, 'packages/alpha/src/a.test.ts'), 'it("one", () => {});\nit("extra", () => {});\n');
+
+  const pushRun = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'push'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(pushRun.status, 0, pushRun.stderr);
+  assert.match(pushRun.stdout, /### Test count summary/);
+  assert.match(pushRun.stdout, /OVER/);
+});
+
+test('unreadable or missing base commit fails closed on pull_request', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'it("one", () => {});\n',
+  });
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+  commitAll(root, 'base');
+
+  const badBase = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', 'deadbeef'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(badBase.status, 1);
+  assert.match(badBase.stderr, /base/i);
+
+  const missingBase = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(missingBase.status, 1);
+  assert.match(missingBase.stderr, /base/i);
+});
+
+test('Test-Budget-Raise inside an HTML comment is ignored', (t) => {
+  const commented = [
+    '<!-- Test-Budget-Raise: packages/alpha : 템플릿 예시 -->',
+    '<!--',
+    'Test-Budget-Raise: packages/beta: multiline comment',
+    '-->',
+  ].join('\n');
+  assert.equal(parseBudgetRaises(commented).size, 0);
+
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'it("one", () => {});\n',
+  });
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+  const baseSha = commitAll(root, 'base');
+
+  writeFileSync(join(root, 'packages/alpha/src/a.test.ts'), 'it("one", () => {});\nit("extra", () => {});\n');
+  assert.equal(spawnSync(process.execPath, [cli, '--root', root, '--write-budget'], { encoding: 'utf8' }).status, 0);
+
+  const prBodyFile = join(root, 'pr.md');
+  writeFileSync(prBodyFile, '<!-- Test-Budget-Raise: packages/alpha : ignored -->\n');
+  const run = spawnSync(
+    process.execPath,
+    [cli, '--root', root, '--check-budget', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /packages\/alpha/);
 });
 
 test('budget check always fails for a missing package and detects lowered packages', () => {
@@ -154,11 +314,18 @@ test('budget check fails when collected cases exceed a numeric case budget', () 
     packages: { 'packages/alpha': { files: 1, declarations: 1, cases: 4, wallSeconds: null } },
     total: { files: 1, declarations: 1, cases: 4, wallSeconds: null },
   };
-  const budget = {
+  const baseBudget = {
     schemaVersion: 1,
     packages: { 'packages/alpha': { declarations: 1, cases: 3 } },
     total: { declarations: 1, cases: 3 },
   };
-  assert.equal(checkBudget(counts, budget).ok, false);
-  assert.equal(checkBudget(counts, budget, { prBody: 'Test-Budget-Raise: packages/alpha: matrix row\n' }).ok, true);
+  const raisedBudget = {
+    schemaVersion: 1,
+    packages: { 'packages/alpha': { declarations: 1, cases: 4 } },
+    total: { declarations: 1, cases: 4 },
+  };
+  assert.equal(checkBudget(counts, baseBudget).ok, false);
+  assert.equal(checkBudget(counts, baseBudget, { prBody: 'Test-Budget-Raise: packages/alpha: matrix row\n' }).ok, false);
+  assert.equal(checkBudget(counts, raisedBudget, { baseBudget }).ok, false);
+  assert.equal(checkBudget(counts, raisedBudget, { baseBudget, prBody: 'Test-Budget-Raise: packages/alpha: matrix row\n' }).ok, true);
 });
