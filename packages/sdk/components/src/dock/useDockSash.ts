@@ -2,222 +2,388 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
-import { layoutAddress } from './engineModel';
-import type { DockEdit } from './dockTypes';
+import type { DockEdit, DockRows } from './dockTypes';
 import type { Layout } from './engine/tree';
-import { measuredPairBounds, type DockBoundary } from './displayModel';
-import { dockTrackBoxes, measureDock, type dockGeometry } from './layoutGeometry';
+import type { DockBoundary } from './displayModel';
+import type { dockGeometry } from './layoutGeometry';
 import { RESIZE_END } from './panelGeometry';
-import { attachSashProbe } from './sashProbe';
+import {
+  createGestureRecord,
+  freezePreview,
+  hasMatchingFrames,
+  hasMatchingFrozenBodies,
+  isNearestSource,
+  isTerminalEventDispatching,
+  paintRecordLength,
+  releaseCapture,
+  restorePreview,
+  type Box,
+  type GestureKind,
+  type GestureRecord,
+  type PaintLength,
+  type SeparatorDescriptor,
+} from './dockSashGesture';
+import { bindRowGesture } from './dockSashRow';
+import { bindSplitGesture } from './dockSashSplit';
 
-type Box = { width: number; height: number };
-type HeldLength = 'left' | 'top' | 'width' | 'height';
-
-function writeRange(handle: HTMLElement, min: string, max: string, now: string) {
-  handle.setAttribute('aria-valuemin', min);
-  handle.setAttribute('aria-valuemax', max);
-  handle.setAttribute('aria-valuenow', now);
-}
+export { EDGE_SCROLL_ZONE } from './dockSashRow';
 
 type Settings = {
   root: RefObject<HTMLElement | null>;
   surface: RefObject<HTMLElement | null>;
+  committedSources: RefObject<ReadonlyMap<HTMLElement, SeparatorDescriptor>>;
   generation: string;
+  rowGeneration: string;
   enabled: boolean;
   size: RefObject<Box | null>;
   geometry: ReturnType<typeof dockGeometry>;
   addressLayout: Layout;
+  rows?: DockRows;
+  readPx?: (value: number) => number;
   scope?: string;
   gestureScope?: object;
+  visible?: ReadonlySet<string>;
   onEdit: (edit: DockEdit) => void;
 };
 
 export function useDockSash(settings: Settings) {
   const { start, cancel } = usePointerDrag<DragPoint, never>();
   const live = useRef(settings);
-  const active = useRef<{ cancel: () => void; settle?: () => void } | null>(null);
-  useLayoutEffect(() => { live.current = settings; });
-  useLayoutEffect(() => () => { cancel(); active.current?.cancel(); }, [cancel, settings.scope, settings.gestureScope, settings.generation, settings.enabled]);
+  const slotRef = useRef<GestureRecord | null>(null);
+  const mountedRef = useRef(false);
+  const ownerRevRef = useRef(0);
+  const splitRevRef = useRef(0);
+  const rowRevRef = useRef(0);
 
-  return useCallback((event: PointerEvent, boundary: DockBoundary) => {
-    const { root: rootRef, surface, size, geometry, addressLayout, scope, gestureScope, generation, enabled } = live.current;
-    const root = rootRef.current;
-    const target = event.target;
-    const source = target instanceof Element ? target.closest<HTMLElement>('[data-dock-separator]') : null;
+  const getRevision = useCallback((kind: GestureKind) => (
+    kind === 'split' ? splitRevRef.current : rowRevRef.current
+  ), []);
+
+  const clearTimer = useCallback((record: GestureRecord) => {
+    if (record.timer !== undefined) {
+      clearTimeout(record.timer);
+      record.timer = undefined;
+    }
+  }, []);
+
+  const revoke = useCallback((record: GestureRecord | null) => {
+    if (!record || record.phase === 'Closed') return;
+    clearTimer(record);
+    record.stopAdapter();
+    const hadPreview = record.previewInstalled && !record.notified;
+    const ownsTransport = record.ownsTransport;
+    record.phase = 'Closed';
+    record.ownsTransport = false;
+    if (slotRef.current === record) slotRef.current = null;
+    if (ownsTransport) cancel();
+    if (record.previewInstalled) {
+      restorePreview(record);
+      record.previewInstalled = false;
+    }
+    if (hadPreview) {
+      record.notified = true;
+      record.root.dispatchEvent(new Event(RESIZE_END));
+    }
+  }, [cancel, clearTimer]);
+
+  const isCompatibleOwner = useCallback((record: GestureRecord) => {
+    const current = live.current;
+    return mountedRef.current
+      && current.root.current === record.root
+      && current.surface.current === record.surface
+      && current.enabled
+      && current.scope === record.scope
+      && current.gestureScope === record.gestureScope
+      && ownerRevRef.current === record.ownerRev;
+  }, []);
+
+  const isCompatibleTarget = useCallback((record: GestureRecord) => {
+    const resolved = live.current.committedSources.current.get(record.source);
+    return isNearestSource(record.source, record.root)
+      && resolved !== undefined
+      && resolved.kind === record.descriptor.kind
+      && resolved.identity === record.descriptor.identity;
+  }, []);
+
+  const isCompatibleBaseline = useCallback((record: GestureRecord) => {
+    const current = live.current;
+    const generation = record.kind === 'split' ? current.generation : current.rowGeneration;
+    if (generation !== record.generation || getRevision(record.kind) !== record.revision) return false;
+    return hasMatchingFrames(record) && hasMatchingFrozenBodies(record);
+  }, [getRevision]);
+
+  const canCommit = useCallback((record: GestureRecord) => (
+    slotRef.current === record
+    && record.phase === 'Settling'
+    && isCompatibleOwner(record)
+    && isCompatibleTarget(record)
+    && isCompatibleBaseline(record)
+  ), [isCompatibleOwner, isCompatibleTarget, isCompatibleBaseline]);
+
+  const settle = useCallback((record: GestureRecord) => {
+    if (slotRef.current !== record || record.phase !== 'Pending') return;
+    clearTimer(record);
+    record.stopAdapter();
+    record.phase = 'Settling';
+    const shouldNotify = record.previewInstalled && !record.notified;
+    restorePreview(record);
+    record.previewInstalled = false;
+    try {
+      if (shouldNotify) {
+        record.notified = true;
+        // Let synchronous and urgent batched updates scheduled by resize-end commit before the write gate runs.
+        flushSync(() => { record.root.dispatchEvent(new Event(RESIZE_END)); });
+      } else {
+        flushSync(() => {});
+      }
+    } catch (error) {
+      revoke(record);
+      throw error;
+    }
+    if (!canCommit(record)) {
+      if (slotRef.current === record) slotRef.current = null;
+      record.phase = 'Closed';
+      return;
+    }
+    const edit = record.adapter?.materializeEdit(record.proposal) ?? null;
+    // Consume permission before calling out into the edit pipeline.
+    record.phase = 'Closed';
+    if (slotRef.current === record) slotRef.current = null;
+    if (!edit) return;
+    flushSync(() => { live.current.onEdit(edit); });
+  }, [canCommit, clearTimer, revoke]);
+
+  useLayoutEffect(() => { live.current = settings; });
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      revoke(slotRef.current);
+      cancel();
+    };
+  }, [cancel, revoke]);
+  useLayoutEffect(() => () => {
+    ownerRevRef.current += 1;
+    revoke(slotRef.current);
+  }, [revoke, settings.scope, settings.gestureScope, settings.enabled, settings.root, settings.surface]);
+  useLayoutEffect(() => () => {
+    splitRevRef.current += 1;
+    if (slotRef.current?.kind === 'split') revoke(slotRef.current);
+  }, [revoke, settings.generation]);
+  useLayoutEffect(() => () => {
+    rowRevRef.current += 1;
+    if (slotRef.current?.kind === 'row') revoke(slotRef.current);
+  }, [revoke, settings.rowGeneration]);
+  useLayoutEffect(() => {
+    const record = slotRef.current;
+    if (!record || record.phase === 'Closed') return;
+    if (!isCompatibleOwner(record) || !isCompatibleTarget(record) || (record.adapter !== null && !isCompatibleBaseline(record))) {
+      revoke(record);
+      return;
+    }
+    if (record.phase === 'Held') {
+      record.adapter?.reconcile?.((element, property, value, previous) => {
+        paintRecordLength(record, element, property, value, previous);
+      });
+    } else if (record.phase === 'Pending') {
+      record.adapter?.reconcileRange?.();
+    }
+  });
+
+  const begin = useCallback((event: PointerEvent, kind: GestureKind, source: HTMLElement | null) => {
+    const initial = live.current;
+    const root = initial.root.current;
+    const box = initial.surface.current;
     const press = {
-      pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
-      clientX: event.clientX, clientY: event.clientY, button: event.button ?? 0,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      isPrimary: event.isPrimary,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      button: event.button ?? 0,
     };
-    if (!root || !source || !enabled || !canStartPointerPress(press, root)) return;
-    active.current?.settle?.();
-    if (active.current || scope !== live.current.scope || generation !== live.current.generation || !live.current.enabled) return;
-    const dimensions = size.current ?? root.getBoundingClientRect();
-    const address = layoutAddress(addressLayout, boundary.path);
-    if (!address) return;
-    const split = measureDock(geometry, dimensions).splits.find(item =>
-      item.path.length === boundary.path.length && item.path.every((index, at) => index === boundary.path[at]));
-    const box = surface.current;
-    const branch = source.parentElement;
-    const first = split?.tracks[boundary.index];
-    if (!split || !box || !branch?.hasAttribute('data-dock-split') || first === undefined || split.tracks[boundary.index + 1] === undefined) return;
-    const vertical = boundary.dir === 'row';
-    const coordinate = (pointer: DragPoint) => vertical ? pointer.clientX : pointer.clientY;
-    const origin = coordinate(event);
-    const hosts = [...branch.querySelectorAll<HTMLElement>('[data-dock-panel][data-dock-visible="true"]')]
-      .filter(host => host.closest('[data-dock-layout]') === root);
-    const held = hosts.flatMap(host => {
-      const body = host.querySelector<HTMLElement>(':scope > [data-dock-panel-content]');
-      return body ? [{ host, body, width: host.clientWidth, height: host.clientHeight }] : [];
+    if (!mountedRef.current || !root || !box || !source || !initial.enabled || !canStartPointerPress(press, root)) return;
+    if (!isNearestSource(source, root)) return;
+    const expected = initial.committedSources.current.get(source);
+    if (!expected || expected.kind !== kind) return;
+
+    const ownerRev = ownerRevRef.current;
+    const scope = initial.scope;
+    const gestureScope = initial.gestureScope;
+    const expectedSplitGen = initial.generation;
+    const expectedSplitRev = splitRevRef.current;
+
+    const occupant = slotRef.current;
+    if (occupant) {
+      if (occupant.phase !== 'Pending' || isTerminalEventDispatching(occupant.terminalEvent)) return;
+      // Drain pending urgent React work before checking compatibility on the rapid-press path.
+      flushSync(() => {});
+      if (slotRef.current === occupant && occupant.phase === 'Pending') settle(occupant);
+    }
+
+    const current = live.current;
+    if (
+      slotRef.current !== null
+      || !mountedRef.current
+      || current.root.current !== root
+      || current.surface.current !== box
+      || !current.enabled
+      || current.scope !== scope
+      || current.gestureScope !== gestureScope
+      || ownerRevRef.current !== ownerRev
+      || !isNearestSource(source, root)
+    ) return;
+    if (kind === 'split' && (current.generation !== expectedSplitGen || splitRevRef.current !== expectedSplitRev)) return;
+
+    const afterSettle = current.committedSources.current.get(source);
+    if (!afterSettle || afterSettle.kind !== expected.kind || afterSettle.identity !== expected.identity) return;
+
+    const record = createGestureRecord({
+      kind,
+      pointerId: press.pointerId,
+      root,
+      surface: box,
+      source,
+      descriptor: afterSettle,
+      scope,
+      gestureScope,
+      generation: kind === 'split' ? current.generation : current.rowGeneration,
+      ownerRev,
+      revision: getRevision(kind),
     });
-    let tracks = split.tracks;
-    let trackBoxes = dockTrackBoxes(tracks);
-    const frames = [...branch.querySelectorAll<HTMLElement>(':scope > :is([data-dock-group], [data-dock-split])')];
-    const separators = [...branch.querySelectorAll<HTMLElement>(':scope > [data-dock-sash-index]')].map(handle => ({
-      handle, index: Number(handle.dataset.dockSashIndex),
-    }));
-    const position = vertical ? 'left' : 'top';
-    const extent = vertical ? 'width' : 'height';
-    const committedLengths = new Map<HTMLElement, Map<HeldLength, string>>();
-    const paintLength = (element: HTMLElement | undefined, property: HeldLength, value: number, previous: number | undefined) => {
-      if (!element || value === previous) return;
-      let lengths = committedLengths.get(element);
-      if (!lengths) {
-        lengths = new Map();
-        committedLengths.set(element, lengths);
+    slotRef.current = record;
+
+    // Reserve Starting before focus so synchronous focus/blur listeners cannot steal or bypass ownership,
+    // and never take pointer capture if focus invalidates the press.
+    if (kind === 'row') {
+      source.focus();
+      if (
+        slotRef.current !== record
+        || record.phase !== 'Starting'
+        || !isCompatibleOwner(record)
+        || !isCompatibleTarget(record)
+        || live.current.rowGeneration !== record.generation
+        || rowRevRef.current !== record.revision
+      ) {
+        revoke(record);
+        return;
       }
-      if (!lengths.has(property)) lengths.set(property, element.style[property]);
-      element.style[property] = `${value}px`;
+    }
+
+    const postFocus = live.current;
+    const resolved = postFocus.committedSources.current.get(source);
+    if (!resolved || resolved.kind !== record.descriptor.kind || resolved.identity !== record.descriptor.identity) {
+      revoke(record);
+      return;
+    }
+    record.descriptor = resolved;
+
+    const adapter = resolved.kind === 'split'
+      ? bindSplitGesture({
+        root,
+        source,
+        descriptor: resolved,
+        origin: press,
+        dimensions: postFocus.size.current ?? root.getBoundingClientRect(),
+        geometry: postFocus.geometry,
+        generation: postFocus.generation,
+        revision: splitRevRef.current,
+      })
+      : postFocus.rows
+        ? bindRowGesture({
+          root,
+          box,
+          source,
+          descriptor: resolved,
+          origin: press,
+          rows: postFocus.rows,
+          generation: postFocus.rowGeneration,
+          revision: rowRevRef.current,
+          readLive: () => ({ rows: live.current.rows, readPx: live.current.readPx }),
+        })
+        : null;
+    if (!adapter) {
+      revoke(record);
+      return;
+    }
+    record.adapter = adapter;
+    record.generation = adapter.generation;
+    record.revision = adapter.revision;
+
+    const paintLength: PaintLength = (element, property, value, previous) => {
+      paintRecordLength(record, element, property, value, previous);
     };
-    const boxSize = { width: box.style.width, height: box.style.height };
-    const freeze = () => {
-      root.setAttribute('data-dock-resizing', '');
-      box.setAttribute('data-dock-held', '');
-      box.style.width = `${dimensions.width}px`;
-      box.style.height = `${dimensions.height}px`;
-      held.forEach(({ host, body, width, height }) => {
-        host.setAttribute('data-dock-frozen', '');
-        body.style.width = `${width}px`;
-        body.style.height = `${height}px`;
-      });
-    };
-    let delta = 0;
-    const preview = () => {
-      const next = pushTracks(split.tracks, split.minimums, boundary.index, delta);
-      if (next.every((value, index) => tracks[index] === value)) return;
-      const nextBoxes = dockTrackBoxes(next);
-      // These lengths apply to the frames alone. A nested split's committed
-      // percentages keep following its containing frame without inheriting a change.
-      nextBoxes.forEach(({ offset, extent: trackExtent }, index) => {
-        const before = trackBoxes[index];
-        paintLength(frames[index], position, offset, before?.offset);
-        // A track narrower than its share of the gap has no visible width. CSS clamps the settled length there, but drops a negative assignment.
-        paintLength(frames[index], extent, Math.max(0, trackExtent), before && Math.max(0, before.extent));
-      });
-      for (const { handle, index } of separators) {
-        const after = nextBoxes[index + 1];
-        if (after) paintLength(handle, position, after.separator, trackBoxes[index + 1]?.separator);
-        if (tracks[index] === next[index] && tracks[index + 1] === next[index + 1]) continue;
-        const before = next[index] ?? 0;
-        const pair = before + (next[index + 1] ?? 0);
-        if (pair <= 0) continue;
-        const { min, max, now } = measuredPairBounds(pair, Math.round(before / pair * 100), split.minimums[index] ?? 0, split.minimums[index + 1] ?? 0);
-        writeRange(handle, String(min), String(max), String(now));
-      }
-      tracks = next;
-      trackBoxes = nextBoxes;
-    };
-    let detachProbe: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cleanup = () => {
-      clearTimeout(timer);
-      for (const [element, lengths] of committedLengths) {
-        for (const [property, value] of lengths) element.style[property] = value;
-      }
-      for (const { handle } of separators) {
-        // React can commit new separator bounds while a held preview owns the ARIA attributes.
-        const [min, max, now] = handle.dataset.dockSashBounds?.split(' ') ?? [];
-        if (min !== undefined && max !== undefined && now !== undefined) writeRange(handle, min, max, now);
-      }
-      held.forEach(({ host, body }) => {
-        host.removeAttribute('data-dock-frozen');
-        body.style.width = '';
-        body.style.height = '';
-      });
-      if (box) {
-        box.removeAttribute('data-dock-held');
-        Object.assign(box.style, boxSize);
-      }
-      root.removeAttribute('data-dock-resizing');
-      detachProbe?.();
-      active.current = null;
-      root.dispatchEvent(new Event(RESIZE_END));
-    };
-    const settle = () => {
-      if (active.current?.cancel !== cleanup) return;
-      cleanup();
-      // A resize-end handler can synchronously change scope or layout.
-      if (scope !== live.current.scope || gestureScope !== live.current.gestureScope || generation !== live.current.generation || !live.current.enabled) return;
-      if (tracks.some((value, index) => split.tracks[index] !== value)) {
-        flushSync(() => live.current.onEdit({ kind: 'resize', path: address, px: tracks, index: boundary.index, limits: split.minimums.map(minimum => ({ minimum, maximum: Infinity })) }));
-      }
-    };
+    const isHeld = () => slotRef.current === record && record.phase === 'Held';
+
     const started = start(press, {
       source,
       sourceAttributes: [],
-      isSourceAvailable: () => source.isConnected && source.closest('[data-dock-layout]') === root,
+      isSourceAvailable: () => isNearestSource(source, root)
+        && live.current.committedSources.current.get(source)?.identity === record.descriptor.identity,
       immediate: true,
       coalesce: true,
       freshRelease: 'last',
-      endOnContextMenu: true,
+      endOnContextMenu: adapter.endOnContextMenu,
       shield: root,
       previewMode: 'imperative',
       samePreview: Object.is,
       onStart: () => {
-        active.current = { cancel: cleanup };
-        freeze();
-        detachProbe = attachSashProbe(root, (panelId, width) => {
-          if (!vertical || !boundary.before.includes(panelId) || !Number.isFinite(width)) return;
-          delta = Math.round(width - first);
-          preview();
-        });
+        if (slotRef.current !== record || record.phase !== 'Starting') return;
+        record.ownsTransport = true;
+        if (!isCompatibleOwner(record) || !isCompatibleTarget(record) || !isCompatibleBaseline(record)) {
+          revoke(record);
+          return;
+        }
+        record.phase = 'Held';
+        freezePreview(record, adapter);
+        const detach = adapter.onStart?.({ isActive: isHeld, paintLength });
+        if (detach) record.detachAdapter = detach;
+      },
+      onMove: point => {
+        if (isHeld()) adapter.onMove?.(point);
       },
       previewAt: point => {
-        delta = Math.round(coordinate(point) - origin);
-        preview();
+        if (isHeld()) adapter.previewAt(point, paintLength);
         return point;
       },
       onDrop: () => undefined,
-      onEnd: (reason, last) => {
-        if (reason !== 'release' && reason !== 'pointercancel' && reason !== 'contextmenu') { cleanup(); return; }
-        // Native sashes settle on up, cancel or context menu. Wait for any
-        // Scope change from the same event before allowing the edit.
-        if (reason !== 'release') {
-          delta = Math.round(coordinate(last) - origin);
-          preview();
+      onEnd: (reason, last, terminalEvent) => {
+        if (slotRef.current !== record || record.phase !== 'Held') return;
+        record.ownsTransport = false;
+        if (!adapter.settleReasons.includes(reason)) {
+          revoke(record);
+          return;
         }
-        if (active.current) active.current.settle = settle;
-        timer = setTimeout(settle, 0);
+        record.stopAdapter();
+        // Wait for any Scope or layout change from the same event before allowing the edit.
+        if (reason !== 'release') adapter.previewAt(last, paintLength);
+        record.proposal = adapter.captureProposal();
+        record.terminalEvent = terminalEvent;
+        record.phase = 'Pending';
+        releaseCapture(record);
+        record.timer = setTimeout(() => { settle(record); }, 0);
       },
     });
-    if (started) event.preventDefault();
-  }, [start]);
+    if (!started) {
+      revoke(record);
+      return;
+    }
+    if (slotRef.current === record && (record.phase === 'Held' || record.phase === 'Pending')) {
+      event.preventDefault();
+    }
+  }, [getRevision, isCompatibleBaseline, isCompatibleOwner, isCompatibleTarget, revoke, settle, start]);
 
-}
+  const pressSash = useCallback((event: PointerEvent, _boundary: DockBoundary) => {
+    const target = event.target;
+    const source = target instanceof Element ? target.closest<HTMLElement>('[data-dock-separator]') : null;
+    begin(event, 'split', source);
+  }, [begin]);
 
+  const pressRow = useCallback((event: PointerEvent, _index: number) => {
+    const target = event.target;
+    const source = target instanceof Element ? target.closest<HTMLElement>('[data-dock-row-separator]') : null;
+    begin(event, 'row', source);
+  }, [begin]);
 
-/** Consume the space on the shrinking side, nearest siblings first. */
-function pushTracks(start: number[], minimums: number[], index: number, delta: number) {
-  const tracks = [...start];
-  const step = delta < 0 ? -1 : 1;
-  const growing = delta < 0 ? index + 1 : index;
-  let remaining = Math.abs(delta);
-  for (let at = growing + step; at >= 0 && at < tracks.length && remaining > 0; at += step) {
-    const current = tracks[at] ?? 0;
-    const available = Math.max(0, current - Math.max(1, minimums[at] ?? 0));
-    const taken = Math.min(remaining, available);
-    tracks[at] = current - taken;
-    tracks[growing] = (tracks[growing] ?? 0) + taken;
-    remaining -= taken;
-  }
-  return tracks;
+  return { pressSash, pressRow };
 }

@@ -16,7 +16,7 @@ import { holdWorkspace, readWorkspaceRecord } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 import { allPanels, fit, presets } from './test-support';
 import { editedFit, sizeScopedPanes } from './scope-concurrent/test-support';
-import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
+import { column, group, installResizeObserver, row } from '../../dock/__tests__/harness';
 import { drawnBounds } from '../../dock/__tests__/drawnBounds';
 
 const registry = createRegistry({
@@ -2600,6 +2600,188 @@ it('RECHECK5-2: geometry-changing sibling opening from A still cancels B’s hel
   } finally {
     view.unmount();
     localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: equivalent sibling opening from A keeps compact B’s held sash drag alive', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'c9-compact-equivalent-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'splitAlt', label: { ko: 'SplitAlt', en: 'SplitAlt' }, layout: row([50, 50], group(['a']), group(['b'])) },
+  ];
+  const compactLayout = row([60, 40], group(['a']), group(['b']));
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element) => {
+    const frame = pane.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          compactBelow={2000}
+          compactLayout={compactLayout}
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB);
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(widthOf(paneB)).toBe(start + 60);
+
+    // Selecting an equivalent preset in A keeps B's temporary 60/40 compact projection identical.
+    act(() => within(paneA).getByRole('radio', { name: 'SplitAlt' }).click());
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(widthOf(paneB)).toBe(start + 60);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('splitAlt');
+    expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: sibling reveal in another Stack row keeps B’s held drag alive when the saved row exceeds the viewport', async () => {
+  const restoreSize = sizeScopedPanes();
+  vi.stubGlobal('innerHeight', 650);
+  const persistKey = 'c9-capped-sibling-reveal';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsABC = allPanels.filter(p => p.id === 'a' || p.id === 'b' || p.id === 'c');
+  const stackPresets = [
+    { id: 'base', label: { ko: 'Base', en: 'Base' }, layout: column([50, 50], group(['a']), group(['b', 'c'], 'b')) },
+  ];
+  const savedStack = {
+    version: 2 as const,
+    preset: 'base',
+    layout: {
+      mode: 'stack' as const,
+      rows: [
+        { node: { type: 'group' as const, panels: ['a'], active: 'a' }, px: 310 },
+        { node: { type: 'group' as const, panels: ['b', 'c'], active: 'b' }, px: 900 },
+      ],
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', savedStack]]);
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  const renderTree = (revealA: { panelId: string; seq: number } | null) => (
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsABC}
+          presets={stackPresets}
+          initialPreset="base"
+          initialMode="stack"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+          revealRequest={revealA}
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsABC}
+          presets={stackPresets}
+          initialPreset="base"
+          initialMode="stack"
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>
+  );
+
+  const view = render(renderTree(null));
+  try {
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+    const dockB = paneB.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const rowSashes = () => Array.from(paneB.querySelectorAll<HTMLElement>('[data-dock-row-separator]'));
+    await waitFor(() => {
+      expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['310', '650']);
+    });
+
+    const firstRowSash = rowSashes()[0]!;
+    act(() => pointer('pointerdown', firstRowSash, 100, 310));
+    act(() => pointer('pointermove', document, 100, 370));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+
+    view.rerender(renderTree({ panelId: 'c', seq: 1 }));
+    expect(within(paneB).getByRole('tab', { name: 'c' })).toHaveAttribute('aria-selected', 'true');
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+
+    act(() => pointer('pointerup', document, 100, 370));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as {
+      layout: { mode: string; rows: { px: number; node: { active?: string } }[] };
+    };
+    expect(savedS.layout.mode).toBe('stack');
+    expect(savedS.layout.rows.map(item => item.px)).toEqual([370, 900]);
+    expect(savedS.layout.rows[1]?.node.active).toBe('c');
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    vi.unstubAllGlobals();
     restoreSize();
   }
 });

@@ -92,7 +92,7 @@ afterEach(() => {
   localStorage.removeItem(indexKey);
 });
 
-it('stops a stack row resize at the scope boundary and saves the already applied height to the old scope', async () => {
+it('cancels an uncommitted stack row resize at the scope boundary and leaves the old scope intact', async () => {
   const workspace = await mount('stack');
   const separator = () => document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
   const height = () => Number(separator().getAttribute('aria-valuenow'));
@@ -107,6 +107,7 @@ it('stops a stack row resize at the scope boundary and saves the already applied
     expect(height()).toBe(300);
     act(() => pointer('pointerdown', separator(), 0, 300));
     act(() => pointer('pointermove', separator(), 0, 324));
+    await paint();
     expect(height()).toBe(324);
     workspace.switchScope();
     expect(height()).toBe(300);
@@ -117,18 +118,58 @@ it('stops a stack row resize at the scope boundary and saves the already applied
     expect(height()).toBe(300);
     expect(release).toHaveBeenCalledWith(1);
     pagehide();
-    expect(readScope('A')?.layout).toMatchObject({ rows: [{ px: 324 }, { px: 300 }] });
+    expect(readScope('A')).toEqual(workspace.initial);
     expect(readScope('B')).toEqual(workspace.initial);
 
     act(() => pointer('pointerdown', separator(), 0, 300));
     act(() => pointer('pointermove', separator(), 0, 336));
     act(() => pointer('pointerup', separator(), 0, 336));
-    pagehide();
-    expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+    await waitFor(() => {
+      pagehide();
+      expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+    });
   } finally {
     workspace.restoreSize();
   }
 });
+
+it.each(['pointerup scope switch', 'pointerup ArrowDown', 'resize end scope switch', 'resize end ArrowDown'] as const)(
+  'cancels a pending stack row release when %s wins the boundary', async boundary => {
+    const workspace = await mount('stack');
+    const separator = document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
+    const height = () => Number(separator.getAttribute('aria-valuenow'));
+    const interrupt = vi.fn(() => {
+      if (boundary.endsWith('scope switch')) flushSync(workspace.switchScope);
+      else separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    });
+    if (boundary.startsWith('pointerup')) separator.addEventListener('pointerup', interrupt, { once: true });
+    else dock.addEventListener('dock-resize-end', interrupt, { once: true });
+    try {
+      act(() => pointer('pointerdown', separator, 0, 300));
+      act(() => pointer('pointermove', separator, 0, 360));
+      await paint();
+      expect(height()).toBe(360);
+      act(() => pointer('pointerup', separator, 0, 360));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+      expect(interrupt).toHaveBeenCalledTimes(1);
+      pagehide();
+      if (boundary.endsWith('scope switch')) {
+        expect(height()).toBe(300);
+        expect(readScope('A')).toEqual(workspace.initial);
+        expect(readScope('B')).toEqual(workspace.initial);
+      } else {
+        expect(height()).toBe(324);
+        expect(readScope('A')?.layout).toMatchObject({ rows: [{ px: 324 }, { px: 300 }] });
+        expect(readScope('B')).toEqual(workspace.initial);
+      }
+      expect(dock).not.toHaveAttribute('data-dock-resizing');
+      workspace.expectMounted();
+    } finally {
+      workspace.restoreSize();
+    }
+  },
+);
 
 it.each(['pressed', 'released'] as const)('cancels a %s native sash when both scopes have identical fit layouts', async phase => {
   const workspace = await mount('fit');
@@ -206,8 +247,10 @@ it('cancels a row press when focusing the separator commits an equal layout scop
     act(() => pointer('pointermove', separator, 0, 336));
     act(() => pointer('pointerup', separator, 0, 336));
     expect(captured).toBeUndefined();
-    pagehide();
-    expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+    await waitFor(() => {
+      pagehide();
+      expect(readScope('B')?.layout).toMatchObject({ rows: [{ px: 336 }, { px: 300 }] });
+    });
     expect(readScope('A')).toEqual(workspace.initial);
   } finally {
     workspace.restoreSize();
