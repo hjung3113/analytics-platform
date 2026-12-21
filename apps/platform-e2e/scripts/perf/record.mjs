@@ -2,7 +2,7 @@
 // Runs inside an isolated worker process: plain `await` and `try/finally`, NO deadline-race wrappers.
 // The supervisor owns every hard deadline and kills the worker + browser process group on hang/exit.
 import { readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serveStatic } from './serve.mjs';
 import { installProbe, QUIET_MS } from './probe.mjs';
@@ -15,17 +15,27 @@ const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
  * The executable Playwright's default `chromium.launch()` (headless, no channel) runs: the
  * `chromium-headless-shell` registry entry (FINAL27 C15). `browserType.executablePath()` names the
  * full Chromium instead, which is the headed default. The shell lives in the registry directory
- * beside the full build of the same revision; `launch.test.mjs` proves this against a real launch.
+ * beside the full build of the same revision; `launch.test.mjs` proves this against a real launch
+ * (it runs in the Playwright image job of CI; `record.test.mjs` covers the path lookup without a browser).
  */
 export function defaultChromiumExecutable(browserType) {
-  const parts = browserType.executablePath().split(/[\\/]/);
-  const index = parts.findIndex(part => /^chromium-\d+$/.test(part));
-  if (index === -1) throw new Error(`cannot locate the Playwright registry directory from ${parts.join('/')}`);
-  const shellDir = resolve(parts.slice(0, index).join('/'), parts[index].replace(/^chromium-/, 'chromium_headless_shell-'));
+  const executable = browserType.executablePath();
+  // The revision directory is the nearest matching ancestor of the executable: the cache root itself may
+  // sit under a `chromium-<number>` directory (C18), so the first match from the path start can be the wrong one.
+  const chromiumDir = nearestRevisionDir(executable);
+  const shellDir = join(dirname(chromiumDir), basename(chromiumDir).replace(/^chromium-/, 'chromium_headless_shell-'));
   const shell = readdirSync(shellDir, { recursive: true, encoding: 'utf8' })
     .find(entry => /^chrome-headless-shell(\.exe)?$/.test(entry.split(/[\\/]/).pop()));
   if (!shell) throw new Error(`chromium-headless-shell is not installed under ${shellDir}; run playwright install chromium`);
   return join(shellDir, shell);
+}
+
+/** The nearest ancestor directory of `path` that is a Playwright Chromium revision directory (`chromium-<rev>`). */
+function nearestRevisionDir(path) {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    if (/^chromium-\d+$/.test(basename(dir))) return dir;
+    if (dirname(dir) === dir) throw new Error(`cannot locate the Playwright registry directory from ${path}`);
+  }
 }
 
 /**

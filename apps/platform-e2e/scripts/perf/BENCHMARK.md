@@ -18,12 +18,12 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - Label approximate diagnostics (`shift(!ri) ≈`, `mock ≈`, `net ≈`, `kb / req ≈`, `dl ≈`, and sampled `React ≈` / `chart engine ≈` / `other script ≈` profile splits) with `≈` in reports; `shift` (all shifts) is decision-grade, and no decision rule may read diagnostics.
 
-- The guarded launch runs the binary Playwright selects by default (`chromium-headless-shell`): `guardedLaunchOptions` routes `chromium.launch()` through `launch-browser.sh`, and a wrapper that named another binary would make overhead and trace checks compare different browsers. `launch.test.mjs` fails on any difference.
+- The guarded launch runs the binary Playwright selects by default (`chromium-headless-shell`): `guardedLaunchOptions` routes `chromium.launch()` through `launch-browser.sh`, and a wrapper that named another binary would make overhead and trace checks compare different browsers. `launch.test.mjs` fails on any difference; it launches a real browser, so CI runs it in the E2E shard job (Playwright image), never in Platform static. The resolver takes the revision directory nearest the executable, so a cache root that itself contains `chromium-<number>` resolves correctly (`record.test.mjs`).
 
 - Guard Playwright/Chromium bumps with `node apps/platform-e2e/scripts/perf/trace-contract.mjs` at CPU 1× and 6× (CPU 1× runs in the E2E CI job on shard 1), and run an A/A comparison with trace overhead measured whenever changing collection or analysis.
 
 ## Files
 
 - `record.mjs` (`guardedLaunchOptions`, `defaultChromiumExecutable`), `launch-browser.sh`: guarded browser launch.
-- `launch.test.mjs`: C15 binary check.
+- `launch.test.mjs`: C15 binary check (real browser). `record.test.mjs`: C18 resolver paths, no browser.
 - `analyze.mjs`, `measure.mjs`, `trace-contract.mjs`, `supervise.mjs`, `origin.mjs`: analyzer, benchmark, trace contract, supervisor, ledger.

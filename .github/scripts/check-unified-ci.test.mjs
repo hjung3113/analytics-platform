@@ -37,7 +37,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
-    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_shards: '[1]', e2e_total: '1',
+    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
     e2e_parallel: '3', integration_parallel: '3' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
@@ -330,6 +330,7 @@ function resolveChangesJob(yaml, { isPr = true, classify, e2e }) {
       e2e: e2e.e2e,
       e2e_base_path: e2e.e2e_base_path ?? 'false',
       e2e_storybook: e2e.e2e_storybook ?? 'false',
+      e2e_perf: e2e.e2e_perf ?? 'false',
       e2e_shards: e2e.e2e_shards ?? '[1]',
       e2e_total: String(e2e.total ?? 1),
       e2e_kit: String(!isPr),
@@ -437,6 +438,30 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   }
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookOnly.outputs), false);
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookAndBase), true);
+
+  // #4443: `launch.test.mjs` needs the Playwright image's browser, so it runs on shard 1 of a PR that changes the benchmark scripts,
+  // and the required verdict then needs that shard's result; Platform static excludes the file from its glob.
+  const perfOnly = resolveChangesJob(workflow, { classify: { code: 'true', server: 'false' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assert.equal(perfOnly.outputs.e2e_perf, 'true', 'the shard job and the verdict must see the benchmark launch selection');
+  assert.equal(perfOnly.outputs.e2e_shards, '[1]', 'a benchmark-script-only PR runs one shard');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, perfOnly.outputs), true, 'a benchmark-script-only PR runs the shard job');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
+  // Six workspace jobs, three integration shards and the one E2E shard: a server PR that also changes the benchmark scripts stays inside the budget.
+  const perfServer = resolveChangesJob(workflow, { classify: { code: 'true', server: 'true' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assertPrBudget(jobs, JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8')).maxParallelPrJobs, perfServer.outputs);
+  const launchStep = parsed.jobs['platform-contracts-e2e-shard'].steps.find(step => step.name === 'Action-speed benchmark launch check');
+  assert.ok(launchStep?.run.includes('apps/platform-e2e/scripts/perf/launch.test.mjs'), 'the launch check runs in the Playwright image job');
+  // The same guarded form as every other consumer: a failed `changes` job yields '' and the step does not run.
+  assert.ok(launchStep.if.includes("${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' && "), 'the launch check runs on shard 1 after the image guard');
+  assert.equal(prJobActive("${{ (needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '') == 'true' }}", perfOnly.outputs), true, 'a benchmark-script PR runs the launch check');
+  assert.equal(prJobActive("${{ (needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '') == 'true' }}", serverOnly.outputs), false, 'other PRs do not run the launch check');
+  const shardVerdict = parsed.jobs['platform-contracts-e2e'].steps.find(step => step.name === 'Shard verdict');
+  assert.equal(shardVerdict.env.E2E_PERF, "${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '' }}", 'the verdict reads the benchmark launch selection');
+  const staticJob = parsed.jobs['platform-static'].steps.flatMap(step => typeof step.run === 'string' ? step.run.split('\n') : []);
+  const perfLines = staticJob.filter(line => line.includes('node --test') && line.includes('apps/platform-e2e/scripts/perf/'));
+  assert.equal(perfLines.length, 1, 'Platform static runs the benchmark unit tests once');
+  assert.ok(perfLines[0].includes("grep -v '/launch\\.test\\.mjs$'"), 'Platform static excludes the live-browser launch test from its glob');
+  assert.ok(!staticJob.some(line => /^\s*node --test .*launch\.test\.mjs/.test(line)), 'Platform static must not run the live-browser launch test');
 
   // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.
   const bothSuites = resolveChangesJob(workflow, {
