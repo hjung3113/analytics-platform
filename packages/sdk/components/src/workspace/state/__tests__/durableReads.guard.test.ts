@@ -4,30 +4,9 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const WORKSPACE_ROOT = join(__dirname, '..', '..');
-const SELF = 'state/__tests__/durableReads.guard.test.ts';
 const TEST_FILE = /\.(test|property\.test)\.(ts|tsx)$/;
 const OVERLAY_READ = 'readWorkspaceRecord';
-
-/**
- * Test files that may call the store's overlay reader (`readWorkspaceRecord`) outside the backing-storage
- * helper. Each reason names the reads it keeps. A "was written" or reload check is never one of them.
- */
-const OVERLAY_READ_ALLOWED: Readonly<Record<string, string>> = {
-  // The overlay reader itself is the subject: pending bytes, refused writes, projection and key resolution.
-  'state/__tests__/storage.test.ts': 'reader contract: legacy fallback, scope index and key resolution',
-  'state/__tests__/storage.contract.test.ts': 'reader contract: scope index, target switch, other key',
-  'state/__tests__/storage.held.test.ts': 'reader contract: refused and held writes overlaid on storage',
-  'state/__tests__/storage.projection.property.test.ts': 'reader contract: projecting adapter equals physical reader',
-  '__tests__/PanelWorkspace.preferenceEffects.test.tsx': 'refused writes held in memory and dropped on unmount',
-  '__tests__/PanelWorkspace.v2Persistence.test.tsx': 'v2 key resolution through the reader',
-  '__tests__/arrangement.findings.test.tsx': 'live reads of held handles and refused writes (retarget, other tab, pending sync)',
-  // Store clock stamps (`.at`) and `readInput` model the live present/reconcile path, which reads the overlay.
-  'state/__tests__/scope.linearized.property.test.ts': 'live scope entry with store clock `.at`',
-  'state/__tests__/scope.property.test.ts': 'live scope entry with store clock `.at`',
-  'state/__tests__/arrangement.differential.property.test.ts': 'live mount/scope entry with store clock `.at`',
-  'state/__tests__/design3.regressions.test.ts': 'seed open before any hold, `readInput` mirrors, owed (pre-deadline) snapshots',
-  'state/__tests__/paneRoundTrip.property.test.ts': 'seed open before any hold, `readInput` mirrors, owed (pre-deadline) snapshots',
-};
+const OVERLAY_READ_COMMENT = /^\s*\/\/ overlay-read: \S/;
 
 function listTestFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -39,56 +18,88 @@ function listTestFiles(dir: string, out: string[] = []): string[] {
 }
 
 /**
- * Counts calls of the overlay reader under any imported name (`import { readWorkspaceRecord as read }`),
- * and those feeding an `openWorkspace(...)` call: a reload built on the pending overlay (C22).
+ * Lists `label:line` of every call to the overlay-capable store reader that has no
+ * `// overlay-read: <why>` comment on the line directly above. Calls are matched through their
+ * import bindings: named, aliased (`as read`) and namespace (`store.readWorkspaceRecord`).
  */
-function overlayReadCalls(sourceText: string): { calls: number; reloads: number } {
-  const source = ts.createSourceFile('control.ts', sourceText, ts.ScriptTarget.Latest, true);
+function unannotatedOverlayReads(sourceText: string, label = 'control.ts'): string[] {
+  const source = ts.createSourceFile(label, sourceText, ts.ScriptTarget.Latest, true);
+  const lines = sourceText.split('\n');
   const names = new Set<string>([OVERLAY_READ]);
-  let calls = 0;
-  let reloads = 0;
+  const namespaces = new Set<string>();
+  const offenders: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isImportSpecifier(node) && node.propertyName?.text === OVERLAY_READ) names.add(node.name.text);
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && names.has(node.expression.text)) {
-      calls += 1;
-      for (let outer: ts.Node | undefined = node.parent; outer; outer = outer.parent) {
-        if (!ts.isCallExpression(outer)) continue;
-        if (ts.isIdentifier(outer.expression) && outer.expression.text === 'openWorkspace') reloads += 1;
-        break;
+    if (ts.isImportSpecifier(node) && (node.propertyName?.text ?? node.name.text) === OVERLAY_READ) names.add(node.name.text);
+    if (ts.isNamespaceImport(node)) namespaces.add(node.name.text);
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const direct = ts.isIdentifier(callee) && names.has(callee.text);
+      const namespaced = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)
+        && namespaces.has(callee.expression.text) && callee.name.text === OVERLAY_READ;
+      if (direct || namespaced) {
+        const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+        if (!OVERLAY_READ_COMMENT.test(lines[line - 1] ?? '')) offenders.push(`${label}:${line + 1}`);
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { calls, reloads };
+  return offenders;
 }
 
 describe('durable reads in workspace tests (C22)', () => {
-  it('every overlay read in a workspace test file is a named allowance', () => {
-    // Controls: comments and strings are ignored; an aliased import still counts as the overlay reader.
-    expect(overlayReadCalls('// readWorkspaceRecord(keys, storage, null);').calls).toBe(0);
-    expect(overlayReadCalls("const text = 'readWorkspaceRecord(';").calls).toBe(0);
-    expect(overlayReadCalls('const r = readWorkspaceRecord(keys, storage, null);').calls).toBe(1);
-    expect(overlayReadCalls("import { readWorkspaceRecord as read } from '../store'; const r = read(keys, s, null);").calls).toBe(1);
-    expect(overlayReadCalls("import { readBackedRecord } from './backedRecord'; const r = readBackedRecord(s, k);").calls).toBe(0);
-    expect(overlayReadCalls('const r = openWorkspace(readWorkspaceRecord(keys, s, null).input, ctx).state;').reloads).toBe(1);
-    expect(overlayReadCalls("import { readWorkspaceRecord as read } from '../store'; const r = openWorkspace(read(keys, s, null).input, ctx);").reloads).toBe(1);
-    expect(overlayReadCalls("import { readBackedRecord } from './backedRecord'; const r = openWorkspace(readBackedRecord(s, k).input, ctx);").reloads).toBe(0);
-
-    const offenders: string[] = [];
-    const seen = new Set<string>();
-    for (const file of listTestFiles(WORKSPACE_ROOT)) {
-      const rel = relative(WORKSPACE_ROOT, file).replace(/\\/g, '/');
-      if (rel === SELF) continue;
-      const { calls, reloads } = overlayReadCalls(readFileSync(file, 'utf8'));
-      if (calls === 0) continue;
-      seen.add(rel);
-      if (!OVERLAY_READ_ALLOWED[rel]) offenders.push(`${rel} (${calls} calls)`);
-      // No allowance covers a reload: `openWorkspace` always opens backing-storage bytes.
-      if (reloads > 0) offenders.push(`${rel} (${reloads} reloads from the overlay)`);
-    }
+  it('every overlay read in a workspace test file carries an overlay-read comment', () => {
+    const offenders = listTestFiles(WORKSPACE_ROOT).flatMap((file) =>
+      unannotatedOverlayReads(readFileSync(file, 'utf8'), relative(WORKSPACE_ROOT, file).replace(/\\/g, '/')));
     expect(offenders).toEqual([]);
-    // A file that stops reading the overlay drops its allowance; a stale entry would hide the next unreviewed read.
-    expect(Object.keys(OVERLAY_READ_ALLOWED).filter((rel) => !seen.has(rel))).toEqual([]);
+  });
+
+  it('controls: comments and strings are ignored, other readers do not count', () => {
+    expect(unannotatedOverlayReads('// readWorkspaceRecord(keys, storage, null);')).toEqual([]);
+    expect(unannotatedOverlayReads("const text = 'readWorkspaceRecord(';")).toEqual([]);
+    expect(unannotatedOverlayReads("import { readBackedRecord } from './backedRecord'; const r = readBackedRecord(s, k);")).toEqual([]);
+    expect(unannotatedOverlayReads(
+      "import { readBackedRecord } from './backedRecord'; const r = openWorkspace(readBackedRecord(s, k).input, ctx).state;",
+    )).toEqual([]);
+    expect(unannotatedOverlayReads("const other = readWorkspaceRecordish(s, k);")).toEqual([]);
+  });
+
+  it('control: an overlay read without the comment fails with its line, named, aliased or namespace', () => {
+    expect(unannotatedOverlayReads('const r = readWorkspaceRecord(keys, storage, null);')).toEqual(['control.ts:1']);
+    expect(unannotatedOverlayReads(
+      "import { readWorkspaceRecord as read } from '../store';\nconst r = read(keys, s, null);",
+    )).toEqual(['control.ts:2']);
+    expect(unannotatedOverlayReads(
+      "import * as store from '../store';\nconst r = store.readWorkspaceRecord(keys, s, null);",
+    )).toEqual(['control.ts:2']);
+  });
+
+  it('control: the comment on the line directly above passes, elsewhere it does not', () => {
+    expect(unannotatedOverlayReads(
+      "// overlay-read: reader contract\nconst r = readWorkspaceRecord(keys, storage, null);",
+    )).toEqual([]);
+    expect(unannotatedOverlayReads(
+      "const r = readWorkspaceRecord(keys, storage, null); // overlay-read: same line",
+    )).toEqual(['control.ts:1']);
+    expect(unannotatedOverlayReads(
+      "// overlay-read:\nconst r = readWorkspaceRecord(keys, storage, null);",
+    )).toEqual(['control.ts:2']);
+  });
+
+  it('control: the original T-C8a shape fails inside a file that also holds a legitimate overlay read', () => {
+    // A file allowance used to cover every other overlay call in the same file. The rule is per use.
+    const shape = [
+      "import { openScope } from '../scope';",
+      "import { readWorkspaceRecord } from '../store';",
+      '// overlay-read: reader contract: pending bytes over storage',
+      'const pending = readWorkspaceRecord(keys, storage, null).input;',
+      'const record = readWorkspaceRecord(keys, storage, null);',
+      'openScope(..., record.input);',
+    ].join('\n');
+    expect(unannotatedOverlayReads(shape)).toEqual(['control.ts:5']);
+    expect(unannotatedOverlayReads(shape.replace(
+      'const record = readWorkspaceRecord',
+      '// overlay-read: reader contract: pending bytes over storage\nconst record = readWorkspaceRecord',
+    ))).toEqual([]);
   });
 });

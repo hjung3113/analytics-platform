@@ -255,6 +255,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             const keys = KEYS[step.keyIdx]!;
             const subDisk = subDisks[step.diskIdx]!;
 
+            // overlay-read: live mount entry with the store clock `.at`
             const rec = readWorkspaceRecord(keys, subDisk.storage, scope);
             const subOpened = openWorkspace(rec.input, CTX).state;
             const initialView = testView(subOpened, scope, null, ['a', 'b'], rec.at, 0);
@@ -338,6 +339,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             if (entry && entry.pending.size >= 2) continue;
             const keys = KEYS[sb.keyIdx]!;
             const subDisk = subDisks[sb.diskIdx]!;
+            // overlay-read: live scope entry with the store clock `.at`
             const rec = readWorkspaceRecord(keys, subDisk.storage, nextScope);
             const nextView = testView(openWorkspace(rec.input, CTX).state, nextScope, null, ['a', 'b'], rec.at, 0);
             sb.view = nextView;

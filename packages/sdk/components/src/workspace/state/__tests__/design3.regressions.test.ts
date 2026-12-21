@@ -388,12 +388,14 @@ describe('design 3 regressions (#4443)', () => {
     writeCount = 0;
 
     // Cold author, warm same-key sibling.
+    // overlay-read: seed open through the store, before any hold
     let authorView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport: null }, {
       scope: null,
       at: 0,
       declaration: { identity: 'v1', ids: v1Spec.panelIds },
       removedSeq: null,
     });
+    // overlay-read: seed open through the store, before any hold
     let siblingView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
       scope: null,
       at: 0,
@@ -413,6 +415,7 @@ describe('design 3 regressions (#4443)', () => {
       deleteIds: [],
       removedSeq: null,
       writable: true,
+      // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
       readInput: () => readWorkspaceRecord(keys, storage, null).input,
     }).view;
     siblingView = reconcilePane(siblingView, { spec: v2Spec, viewport }, {
@@ -421,6 +424,7 @@ describe('design 3 regressions (#4443)', () => {
       deleteIds: [],
       removedSeq: null,
       writable: true,
+      // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
       readInput: () => readWorkspaceRecord(keys, storage, null).input,
     }).view;
     authorHandle.present(authorView, { spec: v2Spec, viewport: null, keys, writable: true });
@@ -432,6 +436,7 @@ describe('design 3 regressions (#4443)', () => {
         deleteIds: [],
         removedSeq: null,
         writable: true,
+        // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
         readInput: () => readWorkspaceRecord(keys, storage, null).input,
       }).view;
     }
@@ -491,12 +496,14 @@ describe('design 3 regressions (#4443)', () => {
     });
     data.set(keys.current, seedBytes);
 
+    // overlay-read: seed open through the store, before any hold
     let authorView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport: null }, {
       scope: null,
       at: 0,
       declaration: { identity: 'v1', ids: v1Spec.panelIds },
       removedSeq: null,
     });
+    // overlay-read: seed open through the store, before any hold
     let siblingView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
       scope: null,
       at: 0,
@@ -516,6 +523,7 @@ describe('design 3 regressions (#4443)', () => {
     expect(rowHeights(authorView.state)).toEqual([undefined, undefined]);
     siblingHandle.present(siblingView, { spec: v1Spec, viewport, keys, writable: true });
     // Pre-deadline: the store overlay carries the pending alignment while the physical map still holds the seed.
+    // overlay-read: owed snapshot before the deadline: the overlay carries the pending alignment
     const pendingEdit = readWorkspaceRecord(keys, storage, null).input as WorkspaceState | null;
     expect(pendingEdit).not.toBeNull();
     expect(pendingEdit?.shell?.align?.top).toBe('right');
@@ -537,6 +545,7 @@ describe('design 3 regressions (#4443)', () => {
         deleteIds: [],
         removedSeq: null,
         writable: true,
+        // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
         readInput: () => readWorkspaceRecord(keys, storage, null).input,
       }).view;
       siblingView = reconcilePane(siblingView, { spec: nextSpec, viewport }, {
@@ -545,6 +554,7 @@ describe('design 3 regressions (#4443)', () => {
         deleteIds: [],
         removedSeq: null,
         writable: true,
+        // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
         readInput: () => readWorkspaceRecord(keys, storage, null).input,
       }).view;
       authorHandle.present(authorView, { spec: nextSpec, viewport: null, keys, writable: true });
@@ -556,6 +566,7 @@ describe('design 3 regressions (#4443)', () => {
           deleteIds: [],
           removedSeq: null,
           writable: true,
+          // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
           readInput: () => readWorkspaceRecord(keys, storage, null).input,
         }).view;
       }
@@ -570,6 +581,7 @@ describe('design 3 regressions (#4443)', () => {
     };
     if (measureAt === 'before') measureAuthor();
     // Owed snapshot right before the deadline, after any measurement: a present replaces the pending payload.
+    // overlay-read: owed snapshot before the deadline: the overlay carries the pending edit
     const owed = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
     expect(owed.arranged).toBe(false);
     expect(owed.defaultRevision).toBe('v3');
@@ -644,6 +656,7 @@ describe('design 3 regressions (#4443)', () => {
     data.set(keys.current, JSON.stringify(unmarked));
     writeCount = 0;
 
+    // overlay-read: seed open through the store, before any hold
     let view = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
       scope: null,
       at: 0,
@@ -662,6 +675,7 @@ describe('design 3 regressions (#4443)', () => {
       deleteIds: [],
       removedSeq: null,
       writable: true,
+      // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
       readInput: () => readWorkspaceRecord(keys, storage, null).input,
     }).view;
     handle.present(view, { spec: v2Spec, viewport, keys, writable: true });

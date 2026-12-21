@@ -186,7 +186,9 @@ it.each([
     const bytes = JSON.stringify(state);
     const index = JSON.stringify([['saved', bytes]]);
     const storage = memory([[base, bytes], [`${base}:scopes`, index]]);
+    // overlay-read: reader contract: legacy base resolution on seeded storage
     expect(readWorkspaceRecord(keys, storage, null).input).toEqual(isUnique ? state : null);
+    // overlay-read: reader contract: legacy scope index resolution on seeded storage
     expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(isUnique ? state : null);
     expect(candidateLookup.mock.calls.length).toBe(0);
     expect(storage.getItem(base)).toBe(bytes);

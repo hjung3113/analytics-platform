@@ -19,6 +19,7 @@ it('retains a refused write when a second workspace acquires the same key', () =
     writeThroughStore(keys, state, null, refusing);
     const second = holdWorkspace({ ...keys }, refusing, () => {});
     try {
+      // overlay-read: reader contract: refused write held while a second holder has the same key
       expect(readWorkspaceRecord(keys, refusing, null).input).toEqual(state);
     } finally {
       second.release();
@@ -32,10 +33,12 @@ it('registers the first holder and forgets its refused write on final release', 
   const first = holdWorkspace(keys, refusing, () => {});
   try {
     writeThroughStore(keys, state, null, refusing);
+    // overlay-read: reader contract: refused write held while its holder remains
     expect(readWorkspaceRecord(keys, refusing, null).input).toEqual(state);
   } finally {
     first.release();
   }
+  // overlay-read: reader contract: refused write forgotten on final release
   expect(readWorkspaceRecord(keys, refusing, null).input).toBeNull();
 });
 
@@ -69,6 +72,7 @@ it('retains the eighth refused scope and drops the oldest on the ninth', () => {
   const write = (scope: string) => writeThroughStore(keys, state, scope, refusing);
   try {
     for (const scope of 'ABCDEFGH') write(scope);
+    // overlay-read: reader contract: refused scoped write held by the holder
     expect(readWorkspaceRecord(keys, refusing, 'A').input).toEqual(state);
 
     // Writing the ninth scope evicts 'A' (oldest) from refusedScopes while keeping 'B'..'I'.
@@ -104,8 +108,10 @@ it('tolerates denial of access to the browser storage object itself', () => {
   });
   try {
     const holder = holdWorkspace(keys, undefined, () => {});
+    // overlay-read: reader contract: no storage object reads as empty
     expect(readWorkspaceRecord(keys, undefined, null).input).toBeNull();
     stageOnHandle(holder, keys, state, 'A');
+    // overlay-read: reader contract: staged bytes read through the store without a storage object
     expect(readWorkspaceRecord(keys, undefined, 'A').input).toEqual(state);
     expect(() => holder.release()).not.toThrow();
   } finally {

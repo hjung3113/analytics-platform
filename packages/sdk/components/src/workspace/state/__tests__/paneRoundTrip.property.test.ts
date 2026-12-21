@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FreeBranch, FreeGroup, FreeNode } from '../../../dock/engine/tree';
 import { followStatus, hasEvidence } from '../follow';
+import { readBackedRecord } from './backedRecord';
 import { openScopePane, reconcilePane, settlePane } from '../pane';
 import { openWorkspace } from '../read';
 import { filterScopedPreferredSeen } from '../scope';
@@ -261,16 +262,17 @@ describe('paneRoundTrip property (C11, #4443)', () => {
 
         const initDecl = { identity: decl.id, ids: spec.panelIds };
         let authorView: PaneView = openScopePane(
+          // overlay-read: seed open through the store, before any hold
           readWorkspaceRecord(keys, disk.storage, scope).input,
           { spec, viewport: authorViewport },
           { scope, at: 0, declaration: initDecl, removedSeq: null },
         );
         let siblingView: PaneView = openScopePane(
+          // overlay-read: seed open through the store, before any hold
           readWorkspaceRecord(keys, disk.storage, scope).input,
           { spec, viewport: siblingViewport },
           { scope, at: 0, declaration: initDecl, removedSeq: null },
         );
-
         const authorHandle = holdWorkspace(keys, disk.storage, (next) => { authorView = next; });
         const siblingHandle = holdWorkspace(keys, disk.storage, (next) => { siblingView = next; });
         try {
@@ -281,6 +283,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
             expect(authorView.state.arranged === false && hasEvidence(authorView.state), `${label}: author evidence`).toBe(false);
             expect(siblingView.state.arranged === false && hasEvidence(siblingView.state), `${label}: sibling evidence`).toBe(false);
 
+            // overlay-read: live owed read; the author/sibling projections below compare against the overlay
             const record = readWorkspaceRecord(keys, disk.storage, scope);
             const hasWrite = authorView.edit !== null || acceptedWrites > 0;
             if (record.input !== null && hasWrite) {
@@ -288,24 +291,28 @@ describe('paneRoundTrip property (C11, #4443)', () => {
               expect(typeof raw.arranged, `${label}: written arranged must be boolean`).toBe('boolean');
 
               // Verify physically flushed disk bytes right after a timer flush.
+              let durableInput: unknown = raw;
               if (verifyDiskBytes) {
                 const diskRaw = readDiskRecord(keys, disk.data, scope);
                 expect(diskRaw, `${label}: flushed disk bytes exist`).not.toBeNull();
                 expect(typeof (diskRaw as WorkspaceState | null)?.arranged, `${label}: flushed disk arranged boolean`).toBe('boolean');
                 expect(diskRaw, `${label}: flushed disk matches owed readback`).toEqual(raw);
+                // Durable reload: open the backing storage, never the overlay.
+                durableInput = readBackedRecord(disk.storage, keys, scope).input;
+                expect(durableInput, `${label}: reloaded backing record exists`).not.toBeNull();
               }
 
               // Opening the same bytes twice gives the same state and writes nothing.
               const writesBefore = disk.getWrites();
-              const cold1 = openWorkspace(raw, { spec, viewport: null });
-              const cold2 = openWorkspace(raw, { spec, viewport: null });
+              const cold1 = openWorkspace(durableInput, { spec, viewport: null });
+              const cold2 = openWorkspace(durableInput, { spec, viewport: null });
               expect(cold1.state, `${label}: double cold open`).toEqual(cold2.state);
               const coldSettled = cold1.state.layout.mode === 'stack'
-                ? settlePane(openScopePane(raw, { spec, viewport: null }, {
+                ? settlePane(openScopePane(durableInput, { spec, viewport: null }, {
                     scope, at: 0, declaration: { identity: decl.id, ids: spec.panelIds }, removedSeq: null,
                   }), { spec, viewport: VIEWPORT }).state
                 : cold1.state;
-              const warm = openWorkspace(raw, { spec, viewport: VIEWPORT }).state;
+              const warm = openWorkspace(durableInput, { spec, viewport: VIEWPORT }).state;
               expect(disk.getWrites(), `${label}: open wrote to storage`).toBe(writesBefore);
 
               // Cold-settled reload and warm reload must always agree.
@@ -359,6 +366,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
               siblingHandle.present(siblingView, { spec, viewport: siblingViewport, keys, writable: true });
             } else if (step.kind === 'flush') {
               // Owed snapshot before the deadline: the store's readback overlays pending bytes over disk.
+              // overlay-read: owed snapshot before the deadline: the overlay carries the pending bytes
               const owedBefore = readWorkspaceRecord(keys, disk.storage, scope).input;
               const physicalBefore = readDiskRecord(keys, disk.data, scope);
               vi.advanceTimersByTime(300);
@@ -383,6 +391,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
                   deleteIds: [],
                   removedSeq: null,
                   writable: true,
+                  // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
                   readInput: () => readWorkspaceRecord(keys, disk.storage, scope).input,
                 }).view;
                 siblingView = reconcilePane(siblingView, { spec, viewport: siblingViewport }, {
@@ -391,6 +400,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
                   deleteIds: [],
                   removedSeq: null,
                   writable: true,
+                  // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
                   readInput: () => readWorkspaceRecord(keys, disk.storage, scope).input,
                 }).view;
                 authorHandle.present(authorView, { spec, viewport: authorViewport, keys, writable: true });
@@ -402,6 +412,7 @@ describe('paneRoundTrip property (C11, #4443)', () => {
                       deleteIds: [],
                       removedSeq: null,
                       writable: true,
+                      // overlay-read: live `readInput` mirror: the reconcile path reads the overlay
                       readInput: () => readWorkspaceRecord(keys, disk.storage, scope).input,
                     }).view;
                   }

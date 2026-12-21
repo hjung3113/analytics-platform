@@ -42,10 +42,12 @@ function fixture() {
     }),
   };
   const holder = holdWorkspace(keys, storage, () => {});
+  // overlay-read: live scope read; the oracle reads the entry a mount would read now
   const read = (scope: string) => readWorkspaceRecord(keys, storage, scope).input;
   const write = (scope: string, state: WorkspaceState) => writeThroughStore(keys, state, scope, storage, root.panels);
   const pane = (initialScope: string) => {
     let scope = initialScope;
+    // overlay-read: live scope entry with the store clock `.at`
     const initial = readWorkspaceRecord(keys, storage, scope);
     let view: PaneView = testView(openWorkspace(initial.input, ctx).state, scope, null, root.panels, initial.at, 0);
     let h = holdWorkspace(keys, storage, nextView => { view = nextView; });
@@ -58,6 +60,7 @@ function fixture() {
         h.dispatch([{ type: 'activate', panelId }], () => null);
       },
       switchTo(to: string) {
+        // overlay-read: live scope entry with the store clock `.at`
         const r = readWorkspaceRecord(keys, storage, to);
         const opened = openWorkspace(r.input, ctx).state;
         scope = to;
@@ -68,6 +71,7 @@ function fixture() {
       tick() {
         h.release();
         h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+        // overlay-read: live scope entry with the store clock `.at`
         view = testView(view.state, scope, view.edit, root.panels, readWorkspaceRecord(keys, storage, scope).at, 0);
         h.present(view, testEnv(keys, root.panels));
       },

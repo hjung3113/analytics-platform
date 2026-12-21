@@ -45,6 +45,7 @@ it('opens and flushes like the physically ordered transition across a full index
   fc.assert(fc.property(fc.array(step, { maxLength: 50 }), steps => {
     const actual = memory();
     let scope = 'I';
+    // overlay-read: live scope entry with the store clock `.at`
     let r = readWorkspaceRecord(keys, actual, scope);
     let view: PaneView = testView(openWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
     const handle = holdWorkspace(keys, actual, nextView => { view = nextView; });
@@ -63,6 +64,7 @@ it('opens and flushes like the physically ordered transition across a full index
         } else if (s.kind === 'switch' && s.scope !== scope) {
           const prevScope = scope;
           const prevPending = pending;
+          // overlay-read: live scope entry with the store clock `.at`
           const nextRec = readWorkspaceRecord(keys, actual, s.scope);
           const opened = openWorkspace(nextRec.input, ctx).state;
           scope = s.scope;

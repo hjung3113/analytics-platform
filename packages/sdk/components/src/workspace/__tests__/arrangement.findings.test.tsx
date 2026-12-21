@@ -1329,6 +1329,7 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
     try {
       hA.present(testView(editA, 'A', { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
       vi.advanceTimersByTime(300);
+      // overlay-read: live read of A held after the refused write; the held bytes are the subject
       reads.aAfterRefusal = readWorkspaceRecord(keys, storageArg, 'A').input;
 
       // Allow access; another tab writes a newer A to the backing store.
@@ -1338,12 +1339,15 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
       if (mode === 'accessor') ls.backing.setItem(indexKey, otherTab);
       else map.set(indexKey, otherTab);
 
+      // overlay-read: live read of A held over the other tab's value
       reads.aAfterOtherTab = readWorkspaceRecord(keys, storageArg, 'A').input;
 
       // Accepted scoped write for B carries held A over the other tab's value.
       hB.present(testView(editB, 'B', { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
       vi.advanceTimersByTime(300);
+      // overlay-read: live read of A carried by the accepted B write while still refused
       reads.aAfterBWrite = readWorkspaceRecord(keys, storageArg, 'A').input;
+      // overlay-read: live read of B just written through the held handles
       reads.bAfterBWrite = readWorkspaceRecord(keys, storageArg, 'B').input;
 
       const raw = mode === 'accessor' ? ls.backing.getItem(indexKey) : map.get(indexKey) ?? null;
@@ -1403,6 +1407,7 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     const tabC = screen.getByRole('tab', { name: 'c' });
     tabC.focus();
     fireEvent.keyDown(tabC, { key: 'Enter' });
+    // overlay-read: live owed read before the deadline; the pending alignment is the subject
     const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
     expect(preSettle?.layout.rows[0]?.px).toBe(300);
     // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
@@ -1449,9 +1454,12 @@ it('P3: swapping adapters drops refused puts held for the previous adapter', () 
   try {
     holder.present(testView(editedFit('a'), null, { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
     vi.advanceTimersByTime(300);
+    // overlay-read: live read of the refused write held on X
     expect(readWorkspaceRecord(keys, X, null).input).toEqual(editedFit('a'));
     holder.retarget(Y);
+    // overlay-read: reader contract; Y is not retargeted through the store yet
     expect(readWorkspaceRecord(keys, Y, null).input).toEqual(recordY);
+    // overlay-read: reader contract; the retarget drops the held bytes from X
     expect(readWorkspaceRecord(keys, X, null).input).toBeNull();
   } finally {
     holder.release();
@@ -1550,7 +1558,9 @@ it('P5: one key has one adapter — pending edits follow the newcomer adapter, r
     vi.useFakeTimers();
     holder.present(testView(editedFit('a'), null, { consumed: false }, ['a', 'b']), testEnv(refusedKey, ['a', 'b']));
     vi.advanceTimersByTime(300);
+    // overlay-read: live read of the refused write held on the adapter
     expect(readWorkspaceRecord(refusedKey, refusingX, null).input).toEqual(editedFit('a'));
+    // overlay-read: reader contract; the held bytes stay with their own adapter
     expect(readWorkspaceRecord(refusedKey, diskY, null).input).toEqual(storedOnY);
   } finally {
     holder.release();
@@ -1766,6 +1776,7 @@ it.each(['a', 'b'] as const)('I1: a command base is the handle view — same-tur
     onAfterDelete = () => {
       tabFollow.focus();
       tabFollow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      // overlay-read: live owed read of the pending scope edit, taken inside the delete callback
       syncPendingAfterFollow.value = readWorkspaceRecord(keys, undefined, 'S').input as {
         layout: unknown;
         panels?: Record<string, unknown>;
@@ -1791,6 +1802,7 @@ it.each(['a', 'b'] as const)('I1: a command base is the handle view — same-tur
     expect(within(paneB).getByRole('tab', { name: followTab })).toHaveAttribute('aria-selected', 'true');
 
     // Pending check before flush.
+    // overlay-read: live owed read of the pending layout before the flush
     const pendingRecord = readWorkspaceRecord(keys, undefined, 'S').input as {
       layout: unknown;
       panels?: Record<string, unknown>;
@@ -2016,6 +2028,7 @@ it('I3: built-in Delete narrows the handle declaration for the rest of the turn 
     const syncPending: { value: { preset: string; layout: unknown } | null } = { value: null };
     onAfterDelete = () => {
       editedRadioB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      // overlay-read: live owed read of the pending preset edit, taken inside the delete callback
       syncPending.value = readWorkspaceRecord(keys, undefined, 'S').input as {
         preset: string;
         layout: unknown;
@@ -2037,6 +2050,7 @@ it('I3: built-in Delete narrows the handle declaration for the rest of the turn 
 
     // Display and pending must agree and both must exclude C.
     expect(within(paneB).queryByRole('tab', { name: 'c' })).toBeNull();
+    // overlay-read: live owed read of the pending preset before the flush
     const pendingRecord = readWorkspaceRecord(keys, undefined, 'S').input as {
       preset: string;
       layout: unknown;
@@ -2303,6 +2317,7 @@ it('RECHECK4-1: follower reconciles raw accepted opening against incoming spec a
 
     expect(within(paneA).getByRole('radio', { name: 'Wide' })).toBeChecked();
     expect(within(paneB).getByRole('radio', { name: 'Wide' })).toBeChecked();
+    // overlay-read: live owed read of the pending preset after the add
     const pendingAfterAdd = readWorkspaceRecord(keys, undefined, 'S').input as { preset: string } | null;
     expect(pendingAfterAdd?.preset).toBe('wide');
 

@@ -30,11 +30,13 @@ it('projects the same preference as writing to a copy, with zero writes during t
       const projecting = copy(base, idx);
       const physical = copy(base, idx);
       writeThroughStore(keys, value, from, physical);
+      // overlay-read: projection oracle; the physical copy holds no held or refused bytes
       const expected = readWorkspaceRecord(keys, physical, to).input;
 
       const holder = holdWorkspace(keys, projecting, () => {});
       try {
         stageOnHandle(holder, keys, value, from);
+        // overlay-read: subject; the projecting adapter's held bytes are read through the store
         const actual = readWorkspaceRecord(keys, projecting, to).input;
         expect(actual).toEqual(expected);
         expect(projecting.setItem).not.toHaveBeenCalled();
@@ -54,7 +56,9 @@ it('keeps the first valid scope value and drops entries outside the eight-scope 
   ];
   const storage = copy(JSON.stringify({ ...value, preset: 'base' }), JSON.stringify(entries));
 
+  // overlay-read: reader contract: first valid scope value wins
   expect(readWorkspaceRecord(keys, storage, 'A').input).toEqual({ ...value, preset: 'first' });
+  // overlay-read: reader contract: scope outside the eight-scope index falls back to the base
   expect(readWorkspaceRecord(keys, storage, 'I').input).toEqual({ ...value, preset: 'base' });
 });
 
@@ -66,6 +70,7 @@ it('does not evict a scoped preference when projecting an unscoped write', () =>
   const holder = holdWorkspace(keys, storage, () => {});
   try {
     stageOnHandle(holder, keys, { ...previous, preset: 'base edit' }, null);
+    // overlay-read: subject; the projected scope entry is read through the store
     expect(readWorkspaceRecord(keys, storage, 'H').input).toEqual(previous);
     expect(storage.setItem).not.toHaveBeenCalled();
   } finally {
@@ -85,8 +90,10 @@ it('T1 projects the same preference as writing to a copy held under a storage re
       const projHolder = holdWorkspace(projKeys, projecting, () => {});
       try {
         writeThroughStore(physKeys, value, from, physical);
+        // overlay-read: projection oracle; includes refusals, which are the subject
         const expected = readWorkspaceRecord(physKeys, physical, to).input;
         stageOnHandle(projHolder, projKeys, value, from);
+        // overlay-read: subject; the projecting adapter's held bytes are read through the store
         expect(readWorkspaceRecord(projKeys, projecting, to).input).toEqual(expected);
         expect(projecting.setItem).not.toHaveBeenCalled();
       } finally {
