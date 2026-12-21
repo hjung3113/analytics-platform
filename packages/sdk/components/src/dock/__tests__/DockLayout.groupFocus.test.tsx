@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
+import { DockLayout } from '../DockLayout';
+import type { DockNode } from '../schema';
+import { installResizeObserver } from './harness';
+
+const observer = installResizeObserver();
+beforeAll(() => { observer.resize(900, 600); });
+afterAll(() => { observer.restore(); });
+afterEach(() => { cleanup(); });
+
+function SingleGroupWithHeaderButton({ initialMode = 'disable' }: { initialMode?: 'disable' | 'fieldset' }) {
+  const [disabled, setDisabled] = useState(false);
+  const [layout, setLayout] = useState<DockNode>({ type: 'group', panels: ['trend'], active: 'trend' });
+  const button = (
+    <button
+      type="button"
+      disabled={initialMode === 'disable' ? disabled : false}
+      onClick={() => { setDisabled(true); }}
+    >
+      Pan left
+    </button>
+  );
+  return (
+    <I18nProvider>
+      <button type="button">Outside</button>
+      <div className="h-[600px] w-[900px]">
+        <DockLayout
+          label="테스트 배치"
+          separatorLabel={() => '경계'}
+          panels={[{ id: 'trend', title: '추세', render: () => <div>plot</div> }]}
+          layout={layout}
+          onLayoutChange={setLayout}
+          renderTab={(id, state) => <span>{id}:{state.groupFocused ? 'focus' : 'blur'}</span>}
+          renderGroupActions={() => (
+            <div data-dock-group-actions>
+              {initialMode === 'fieldset' ? <fieldset disabled={disabled}>{button}</fieldset> : button}
+            </div>
+          )}
+        />
+      </div>
+    </I18nProvider>
+  );
+}
+
+describe('DockLayout group focus', () => {
+  it('keeps dv-active-group without mutating class when a focused header button disables itself', async () => {
+    render(<SingleGroupWithHeaderButton initialMode="disable" />);
+    const button = await screen.findByRole('button', { name: 'Pan left' });
+    const group = document.querySelector<HTMLElement>('[data-dock-group]')!;
+
+    act(() => { button.focus(); });
+    expect(group).toHaveClass('dv-active-group');
+    expect(screen.getByText('trend:focus')).toBeInTheDocument();
+
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+
+    const classMutations: MutationRecord[] = [];
+    const mo = new MutationObserver(records => { classMutations.push(...records); });
+    mo.observe(group, { attributes: true, attributeFilter: ['class'] });
+
+    // Chromium asynchronously dispatches focusout with relatedTarget=null after disabling the focused button.
+    act(() => {
+      button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    await Promise.resolve();
+    mo.disconnect();
+
+    expect(classMutations).toHaveLength(0);
+    expect(group).toHaveClass('dv-active-group');
+    expect(screen.getByText('trend:focus')).toBeInTheDocument();
+
+    // Once focus actually lands on another control outside the dock, the group releases focus.
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    act(() => { outside.focus(); });
+    expect(group).not.toHaveClass('dv-active-group');
+    expect(screen.getByText('trend:blur')).toBeInTheDocument();
+  });
+
+  it('keeps dv-active-group without mutating class when a focused header button is disabled by a fieldset', async () => {
+    render(<SingleGroupWithHeaderButton initialMode="fieldset" />);
+    const button = await screen.findByRole('button', { name: 'Pan left' });
+    const group = document.querySelector<HTMLElement>('[data-dock-group]')!;
+
+    act(() => { button.focus(); });
+    expect(group).toHaveClass('dv-active-group');
+
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+
+    const classMutations: MutationRecord[] = [];
+    const mo = new MutationObserver(records => { classMutations.push(...records); });
+    mo.observe(group, { attributes: true, attributeFilter: ['class'] });
+
+    act(() => {
+      button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    await Promise.resolve();
+    mo.disconnect();
+
+    expect(classMutations).toHaveLength(0);
+    expect(group).toHaveClass('dv-active-group');
+  });
+
+  it('clears dv-active-group when focus moves directly outside the dock or an enabled button blurs', async () => {
+    render(<SingleGroupWithHeaderButton initialMode="disable" />);
+    const button = await screen.findByRole('button', { name: 'Pan left' });
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    const group = document.querySelector<HTMLElement>('[data-dock-group]')!;
+
+    act(() => { button.focus(); });
+    expect(group).toHaveClass('dv-active-group');
+
+    act(() => { button.blur(); });
+    expect(group).not.toHaveClass('dv-active-group');
+
+    act(() => { button.focus(); });
+    expect(group).toHaveClass('dv-active-group');
+
+    act(() => { outside.focus(); });
+    expect(group).not.toHaveClass('dv-active-group');
+  });
+});

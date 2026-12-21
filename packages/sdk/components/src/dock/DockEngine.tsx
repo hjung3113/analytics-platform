@@ -61,6 +61,16 @@ export default function DockEngine(props: DockEngineProps) {
   const size = useRef<{ width: number; height: number } | null>(null);
   const slots = useRef(new Map<string, HTMLElement>());
   const [focusedGroup, setFocusedGroup] = useState<string>();
+  useEffect(() => {
+    const element = surface.current;
+    if (focusedGroup === undefined || !element) return;
+    // A disabled control drops focus to the body without leaving the group; clear once focus lands outside.
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !element.contains(event.target)) setFocusedGroup(undefined);
+    };
+    element.ownerDocument.addEventListener('focusin', onFocusIn, true);
+    return () => { element.ownerDocument.removeEventListener('focusin', onFocusIn, true); };
+  }, [focusedGroup]);
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   const geometry = useMemo(() => dockGeometry(drawing, panelMap, minPanelSize), [drawing, panelMap, minPanelSize]);
@@ -165,7 +175,10 @@ export default function DockEngine(props: DockEngineProps) {
         setFocusedGroup(target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
       }}
       onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocusedGroup(undefined);
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        // Disabling the focused control fires focusout with no target after the commit; keep the group active.
+        if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
+        setFocusedGroup(undefined);
       }}>
       <MeasuredSeparators surface={surface} size={size} props={props} onEdit={edit} onSash={pressSash} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
