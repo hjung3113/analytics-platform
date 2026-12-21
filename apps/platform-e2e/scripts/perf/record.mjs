@@ -2,7 +2,7 @@
 // Runs inside an isolated worker process: plain `await` and `try/finally`, NO deadline-race wrappers.
 // The supervisor owns every hard deadline and kills the worker + browser process group on hang/exit.
 import { readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serveStatic } from './serve.mjs';
 import { installProbe, QUIET_MS } from './probe.mjs';

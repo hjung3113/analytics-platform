@@ -74,10 +74,69 @@ describe('DockLayout group focus', () => {
     expect(screen.getByText('trend:focus')).toBeInTheDocument();
 
     // Once focus actually lands on another control outside the dock, the group releases focus.
+    // Only the document focusin listener sees this: the disabled button is no longer focused, so the dock gets no blur.
     const outside = screen.getByRole('button', { name: 'Outside' });
-    act(() => { outside.focus(); });
+    act(() => { outside.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
     expect(group).not.toHaveClass('dv-active-group');
     expect(screen.getByText('trend:blur')).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'a disabled outer header button', outer: 'disabled' },
+    { name: 'an enabled outer header button', outer: 'enabled' },
+  ])('keeps only the nearest dock active when focus moves from $name to a tab in a nested dock', async ({ outer }) => {
+    function Nested() {
+      const [disabled, setDisabled] = useState(false);
+      const innerLayout: DockNode = { type: 'group', panels: ['inner'], active: 'inner' };
+      return (
+        <I18nProvider>
+          <div className="h-[600px] w-[900px]">
+            <DockLayout
+              label="바깥 배치"
+              separatorLabel={() => '경계'}
+              panels={[{
+                id: 'outer', title: '바깥', render: () => (
+                  <div className="h-[300px] w-[600px]">
+                    <DockLayout label="안쪽 배치" separatorLabel={() => '경계'} layout={innerLayout} onLayoutChange={() => {}}
+                      panels={[{ id: 'inner', title: '안쪽', render: () => <div>inner plot</div> }]}
+                      renderTab={(id, state) => <span>{id}:{state.groupFocused ? 'focus' : 'blur'}</span>} />
+                  </div>
+                ),
+              }]}
+              layout={{ type: 'group', panels: ['outer'], active: 'outer' }} onLayoutChange={() => {}}
+              renderTab={(id, state) => <span>{id}:{state.groupFocused ? 'focus' : 'blur'}</span>}
+              renderGroupActions={() => (
+                <div data-dock-group-actions>
+                  <button type="button" disabled={outer === 'disabled' ? disabled : false} onClick={() => { setDisabled(true); }}>Pan left</button>
+                </div>
+              )}
+            />
+          </div>
+        </I18nProvider>
+      );
+    }
+    render(<Nested />);
+    const button = await screen.findByRole('button', { name: 'Pan left' });
+    const innerTab = await screen.findByText('inner:blur');
+    const innerGroup = innerTab.closest<HTMLElement>('[data-dock-group]')!;
+    const outerGroup = innerGroup.closest<HTMLElement>('[data-dock-layout]')!.closest<HTMLElement>('[data-dock-group]')!;
+
+    act(() => { button.focus(); });
+    expect(outerGroup).toHaveClass('dv-active-group');
+    expect(screen.getByText('outer:focus')).toBeInTheDocument();
+
+    if (outer === 'disabled') {
+      fireEvent.click(button);
+      act(() => { button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null })); });
+      expect(outerGroup).toHaveClass('dv-active-group');
+    }
+
+    act(() => { innerTab.closest<HTMLElement>('[data-tab-panel-id]')?.focus(); });
+
+    expect(innerGroup).toHaveClass('dv-active-group');
+    expect(screen.getByText('inner:focus')).toBeInTheDocument();
+    expect(outerGroup).not.toHaveClass('dv-active-group');
+    expect(screen.getByText('outer:blur')).toBeInTheDocument();
   });
 
   it('keeps dv-active-group without mutating class when a focused header button is disabled by a fieldset', async () => {
