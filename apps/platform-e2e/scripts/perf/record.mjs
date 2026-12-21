@@ -8,6 +8,7 @@ import { PRE_INPUT_MS } from './analyze.mjs';
 export const VIEWPORT = { width: 1440, height: 900 };
 export const FIRST_VISIT_NETWORK = { latency: 40, bitsPerSecond: 10_000_000 };
 export const STOP_MARGIN_MS = 80;
+export const TRACE_START_TIMEOUT_MS = 15_000;
 export const TRACE_END_TIMEOUT_MS = 15_000;
 export const CLEANUP_TIMEOUT_MS = 5_000;
 
@@ -49,10 +50,23 @@ export const raceWithDeadline = (promise, remainingMs, onTimeout) => {
   });
 };
 
-const evalBounded = (page, fn, arg, deadline, phase, timeoutMs) => raceWithDeadline(
-  arg === undefined ? page.evaluate(fn) : page.evaluate(fn, arg),
+const stepBounded = (promise, deadline, phase, timeoutMs) => raceWithDeadline(
+  Promise.resolve().then(() => promise),
   deadline - Date.now(),
   () => new StopTimeout({ phase, timeoutMs, lastStatus: null }),
+);
+
+export const closeBounded = (target, timeoutMs = CLEANUP_TIMEOUT_MS, phase = 'context-close') => raceWithDeadline(
+  Promise.resolve().then(() => target.close()),
+  timeoutMs,
+  () => new StopTimeout({ phase, timeoutMs, lastStatus: null }),
+);
+
+const evalBounded = (page, fn, arg, deadline, phase, timeoutMs) => stepBounded(
+  arg === undefined ? page.evaluate(fn) : page.evaluate(fn, arg),
+  deadline,
+  phase,
+  timeoutMs,
 );
 
 const isReadyToStop = (obs, rule) => {
@@ -127,24 +141,39 @@ export class TraceSession {
     cdp.on('Tracing.dataCollected', this.onData);
   }
 
-  async init({ firstVisit }) {
-    await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: this.cpu });
+  async init({ firstVisit }, timeoutMs = TRACE_START_TIMEOUT_MS) {
+    const deadline = Date.now() + timeoutMs;
+    await stepBounded(
+      this.cdp.send('Emulation.setCPUThrottlingRate', { rate: this.cpu }),
+      deadline,
+      'session-init',
+      timeoutMs,
+    );
     if (firstVisit) {
-      await this.cdp.send('Network.enable');
-      await this.cdp.send('Network.emulateNetworkConditions', {
-        offline: false,
-        latency: FIRST_VISIT_NETWORK.latency,
-        downloadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
-        uploadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
-      });
+      await stepBounded(this.cdp.send('Network.enable'), deadline, 'session-init', timeoutMs);
+      await stepBounded(
+        this.cdp.send('Network.emulateNetworkConditions', {
+          offline: false,
+          latency: FIRST_VISIT_NETWORK.latency,
+          downloadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
+          uploadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
+        }),
+        deadline,
+        'session-init',
+        timeoutMs,
+      );
     }
   }
 
-  async startTrace() {
+  async startTrace(timeoutMs = TRACE_START_TIMEOUT_MS) {
     this.events = [];
     this.completePromise = new Promise(done => this.cdp.once('Tracing.tracingComplete', done));
     const categories = this.profile ? PROFILE_CATEGORIES : TRACE_CATEGORIES;
-    await this.cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+    await raceWithDeadline(
+      Promise.resolve().then(() => this.cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' })),
+      timeoutMs,
+      () => new StopTimeout({ phase: 'tracing-start', timeoutMs, lastStatus: null }),
+    );
   }
 
   async stopTrace(timeoutMs = TRACE_END_TIMEOUT_MS) {
@@ -172,13 +201,18 @@ export class TraceSession {
   }
 }
 
-async function networkOff(session) {
-  await session.cdp.send('Network.emulateNetworkConditions', {
-    offline: false,
-    latency: 0,
-    downloadThroughput: -1,
-    uploadThroughput: -1,
-  });
+async function networkOff(session, deadline, timeoutMs) {
+  await stepBounded(
+    session.cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    }),
+    deadline,
+    'network-off',
+    timeoutMs,
+  );
 }
 
 async function settle(page, deadline, timeoutMs = 30_000) {
@@ -187,11 +221,14 @@ async function settle(page, deadline, timeoutMs = 30_000) {
   let stableSince = Date.now();
   while (Date.now() < settleDeadline) {
     const waitMs = Math.min(100, Math.max(0, settleDeadline - Date.now()));
-    if (waitMs <= 0) return;
-    await page.waitForTimeout(waitMs);
+    if (waitMs <= 0) break;
+    await stepBounded(page.waitForTimeout(waitMs), settleDeadline, 'settle', timeoutMs);
     const now = await evalBounded(page, () => document.querySelector('main')?.innerHTML.length ?? 0, undefined, settleDeadline, 'settle', timeoutMs);
     if (now !== previous) { previous = now; stableSince = Date.now(); }
     else if (Date.now() - stableSince >= QUIET_MS + 200) return;
+  }
+  if (Date.now() >= deadline) {
+    throw new StopTimeout({ phase: 'settle', timeoutMs, lastStatus: null });
   }
 }
 
@@ -217,35 +254,79 @@ export class Site {
     this.url = this.server.url;
   }
 
-  async context({ role = 'admin', fresh = false } = {}) {
+  async context({ role = 'admin', fresh = false, timeoutMs } = {}) {
     const key = `${role}:${fresh}`;
     if (!fresh && this.contexts.has(key)) return this.contexts.get(key);
-    const context = await this.browser.newContext({ viewport: VIEWPORT, locale: 'ko-KR' });
-    context.on('request', request => {
-      this.ledger?.record(this.name, context, request.url(), this.url);
-    });
-    await context.addInitScript(installProbe);
-    await context.addInitScript(roleValue => localStorage.setItem('platform:role', JSON.stringify(roleValue)), role);
-    await context.addInitScript(roleKey => {
-      for (const k of Object.keys(localStorage)) if (k !== roleKey) localStorage.removeItem(k);
-      for (const k of Object.keys(sessionStorage)) if (k !== 'ap-perf-nav') sessionStorage.removeItem(k);
-      localStorage.setItem('platform:lang', 'ko');
-    }, 'platform:role');
-    const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
-    const cdp = await context.newCDPSession(page);
-    const session = new TraceSession(page, cdp, this.options);
-    await session.init({ firstVisit: fresh });
-    const entry = { context, page, session, fresh };
-    if (!fresh) this.contexts.set(key, entry);
-    return entry;
+    const budgetMs = timeoutMs ?? this.options.timeout ?? 60_000;
+    const cleanupTimeoutMs = this.options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS;
+    const deadline = Date.now() + budgetMs;
+    const context = await stepBounded(
+      this.browser.newContext({ viewport: VIEWPORT, locale: 'ko-KR' }),
+      deadline,
+      'context-create',
+      budgetMs,
+    );
+    try {
+      context.on('request', request => {
+        this.ledger?.record(this.name, context, request.url(), this.url);
+      });
+      await stepBounded(context.addInitScript(installProbe), deadline, 'context-init', budgetMs);
+      await stepBounded(
+        context.addInitScript(roleValue => localStorage.setItem('platform:role', JSON.stringify(roleValue)), role),
+        deadline,
+        'context-init',
+        budgetMs,
+      );
+      await stepBounded(
+        context.addInitScript(roleKey => {
+          for (const k of Object.keys(localStorage)) if (k !== roleKey) localStorage.removeItem(k);
+          for (const k of Object.keys(sessionStorage)) if (k !== 'ap-perf-nav') sessionStorage.removeItem(k);
+          localStorage.setItem('platform:lang', 'ko');
+        }, 'platform:role'),
+        deadline,
+        'context-init',
+        budgetMs,
+      );
+      const page = await stepBounded(context.newPage(), deadline, 'page-create', budgetMs);
+      page.setDefaultTimeout(Math.min(12_000, Math.max(budgetMs, 1)));
+      const cdp = await stepBounded(context.newCDPSession(page), deadline, 'cdp-session', budgetMs);
+      const session = new TraceSession(page, cdp, this.options);
+      await session.init({ firstVisit: fresh }, Math.max(1, deadline - Date.now()));
+      const entry = { context, page, session, fresh };
+      if (!fresh) this.contexts.set(key, entry);
+      return entry;
+    } catch (error) {
+      await closeBounded(context, cleanupTimeoutMs, 'context-close').catch(() => {});
+      throw error;
+    }
+  }
+
+  evictContext(context) {
+    for (const [key, entry] of this.contexts.entries()) {
+      if (entry.context === context) this.contexts.delete(key);
+    }
   }
 
   async close() {
-    for (const { context } of this.contexts.values()) {
-      await context.close().catch(() => {});
+    const cleanupTimeoutMs = this.options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS;
+    const entries = [...this.contexts.entries()];
+    let firstError = null;
+    for (const [key, { context }] of entries) {
+      this.contexts.delete(key);
+      try {
+        await closeBounded(context, cleanupTimeoutMs, 'context-close');
+      } catch (err) {
+        firstError ??= err;
+      }
     }
-    await this.server?.close();
+    if (this.server) {
+      try {
+        await closeBounded(this.server, cleanupTimeoutMs, 'server-close');
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+    if (firstError) throw firstError;
   }
 }
 
@@ -260,7 +341,16 @@ export const ruleOf = action => ({
  * Polls decide only when to stop tracing. No timing numbers are computed here.
  */
 export async function recordAction(site, action, { round, repeat, ledger, attemptId }) {
-  const { context, page, session } = await site.context({ role: action.role ?? 'admin', fresh: action.fresh === true });
+  const actionTimeoutMs = site.options.timeout ?? 60_000;
+  const diagTimeoutMs = site.options.diagTimeoutMs ?? Math.min(CLEANUP_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+  const cleanupTimeoutMs = site.options.cleanupTimeoutMs ?? Math.min(CLEANUP_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+  const traceStartTimeoutMs = site.options.traceStartTimeoutMs ?? Math.min(TRACE_START_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+  const traceEndTimeoutMs = site.options.traceEndTimeoutMs ?? Math.min(TRACE_END_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+  const { context, page, session } = await site.context({
+    role: action.role ?? 'admin',
+    fresh: action.fresh === true,
+    timeoutMs: actionTimeoutMs,
+  });
   const claimCursor = ledger.cursor();
   const errors = [];
   const onError = error => errors.push(String(error).slice(0, 200));
@@ -268,31 +358,46 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
   page.on('pageerror', onError);
   page.on('console', onConsole);
 
+  let startTraceAttempted = false;
   let tracing = false;
+  let contextPoisoned = false;
+  let teardownError = null;
   let absentBefore = null;
   let recording = null;
   let error = null;
   let screenshot = null;
   let pageText = null;
   const failuresDir = `${site.options.out}/failures`;
-  const actionTimeoutMs = site.options.timeout ?? 60_000;
   const prepDeadline = Date.now() + actionTimeoutMs;
-  const diagTimeoutMs = Math.min(CLEANUP_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
-  const traceEndTimeoutMs = site.options.traceEndTimeoutMs ?? Math.min(TRACE_END_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
 
   try {
     let spec;
     if (action.nav) {
       spec = { done: 'settle', first: action.first, nav: true };
       const blank = '**/__perf-blank';
-      await page.route(blank, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>blank</title>' }));
-      await page.goto(`${site.url}/__perf-blank`);
-      await page.unroute(blank);
+      await stepBounded(
+        page.route(blank, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>blank</title>' })),
+        prepDeadline,
+        'prep-route',
+        actionTimeoutMs,
+      );
+      await stepBounded(page.goto(`${site.url}/__perf-blank`), prepDeadline, 'prep-blank', actionTimeoutMs);
+      await stepBounded(page.unroute(blank), prepDeadline, 'prep-unroute', actionTimeoutMs);
       if (action.warm) {
-        await page.goto(site.url + action.start, { waitUntil: 'load', timeout: 120_000 });
-        await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: 30_000 });
+        await stepBounded(
+          page.goto(site.url + action.start, { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) }),
+          prepDeadline,
+          'prep-goto',
+          actionTimeoutMs,
+        );
+        await stepBounded(
+          page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) }),
+          prepDeadline,
+          'prep-heading',
+          actionTimeoutMs,
+        );
         await settle(page, prepDeadline, actionTimeoutMs);
-        await networkOff(session);
+        await networkOff(session, prepDeadline, actionTimeoutMs);
       }
       await evalBounded(
         page,
@@ -303,11 +408,29 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
         actionTimeoutMs,
       );
     } else {
-      await page.goto(site.url + (action.start ?? '/home'), { waitUntil: 'load', timeout: 120_000 });
-      await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: 30_000 });
+      await stepBounded(
+        page.goto(site.url + (action.start ?? '/home'), { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) }),
+        prepDeadline,
+        'prep-goto',
+        actionTimeoutMs,
+      );
+      await stepBounded(
+        page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) }),
+        prepDeadline,
+        'prep-heading',
+        actionTimeoutMs,
+      );
       await evalBounded(page, () => document.fonts.ready, undefined, prepDeadline, 'prep-fonts', actionTimeoutMs);
       await settle(page, prepDeadline, actionTimeoutMs);
-      if (action.setup) await action.setup(page, action);
+      if (action.setup) {
+        const setupAction = { ...action, deadline: prepDeadline, timeout: actionTimeoutMs };
+        await stepBounded(
+          Promise.resolve().then(() => action.setup(page, setupAction)),
+          prepDeadline,
+          'action-setup',
+          actionTimeoutMs,
+        );
+      }
       spec = { done: action.done ?? null, first: action.first ?? undefined, nav: false, anywhere: action.anywhere === true, hover: action.kind === 'continuous' };
       absentBefore = !action.done || action.done === 'settle'
         ? null
@@ -317,23 +440,46 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
     }
 
     // Start trace before pre-input settle on non-nav so every mock timer alive at input has its TimerInstall recorded.
-    await session.startTrace();
+    startTraceAttempted = true;
+    await session.startTrace(traceStartTimeoutMs);
     tracing = true;
     if (!action.nav) {
       await evalBounded(page, () => performance.mark('ap:rec'), undefined, Date.now() + diagTimeoutMs, 'rec-mark', diagTimeoutMs);
-      await page.waitForTimeout(PRE_INPUT_MS + 30);
+      const preInputWaitMs = PRE_INPUT_MS + 30;
+      await stepBounded(
+        page.waitForTimeout(preInputWaitMs),
+        Date.now() + preInputWaitMs + diagTimeoutMs,
+        'pre-input-wait',
+        preInputWaitMs + diagTimeoutMs,
+      );
       await evalBounded(page, s => window.__perfProbe.arm(s), spec, Date.now() + diagTimeoutMs, 'arm-probe', diagTimeoutMs);
     }
 
+    const inputDeadline = Date.now() + actionTimeoutMs;
     if (action.nav) {
-      await page.goto(site.url + action.start, { waitUntil: 'commit', timeout: 120_000 });
+      await stepBounded(
+        page.goto(site.url + action.start, { waitUntil: 'commit', timeout: Math.min(120_000, actionTimeoutMs) }),
+        inputDeadline,
+        'nav-goto',
+        actionTimeoutMs,
+      );
     } else {
       const downloaded = action.download
-        ? page.waitForEvent('download', { timeout: actionTimeoutMs })
-          .then(() => evalBounded(page, () => window.__perfProbe.markDone(), undefined, Date.now() + diagTimeoutMs, 'download-mark', diagTimeoutMs))
-          .catch(() => {})
+        ? stepBounded(
+          page.waitForEvent('download', { timeout: actionTimeoutMs })
+            .then(() => evalBounded(page, () => window.__perfProbe.markDone(), undefined, Date.now() + diagTimeoutMs, 'download-mark', diagTimeoutMs)),
+          inputDeadline,
+          'download-wait',
+          actionTimeoutMs,
+        ).catch(() => {})
         : null;
-      await action.input(page, action);
+      const inputAction = { ...action, deadline: inputDeadline, timeout: actionTimeoutMs };
+      await stepBounded(
+        Promise.resolve().then(() => action.input(page, inputAction)),
+        inputDeadline,
+        'action-input',
+        actionTimeoutMs,
+      );
       if (downloaded) await downloaded;
     }
 
@@ -347,6 +493,7 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
     await evalBounded(page, () => window.__perfProbe?.disarm?.(), undefined, postStopDeadline, 'disarm', diagTimeoutMs);
     const traced = await session.stopTrace(traceEndTimeoutMs);
     tracing = false;
+    startTraceAttempted = false;
     recording = {
       events: traced.events,
       meta: {
@@ -359,6 +506,7 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
     };
   } catch (err) {
     error = err;
+    if (err instanceof StopTimeout) contextPoisoned = true;
     pageText = await evalBounded(
       page,
       () => document.body?.innerText.slice(0, 200),
@@ -367,24 +515,49 @@ export async function recordAction(site, action, { round, repeat, ledger, attemp
       'error-diagnostics',
       diagTimeoutMs,
     ).catch(() => null);
-    if (tracing) await session.stopTrace(traceEndTimeoutMs).catch(() => {});
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(failuresDir, { recursive: true });
-    screenshot = `${failuresDir}/${site.name}--${action.id}--r${round}.${repeat}.png`;
-    await raceWithDeadline(
-      page.screenshot({ path: screenshot, timeout: diagTimeoutMs }),
-      diagTimeoutMs,
-      () => new StopTimeout({ phase: 'error-screenshot', timeoutMs: diagTimeoutMs, lastStatus: null }),
-    ).catch(() => {});
+    if (tracing || startTraceAttempted) {
+      const stopBudget = !tracing && err instanceof StopTimeout && err.phase === 'tracing-start'
+        ? Math.min(diagTimeoutMs, traceEndTimeoutMs)
+        : traceEndTimeoutMs;
+      await session.stopTrace(stopBudget).then(
+        () => { tracing = false; startTraceAttempted = false; },
+        () => { contextPoisoned = true; },
+      );
+    }
+    try {
+      const { mkdir } = await import('node:fs/promises');
+      await mkdir(failuresDir, { recursive: true });
+      screenshot = `${failuresDir}/${site.name}--${action.id}--r${round}.${repeat}.png`;
+      await raceWithDeadline(
+        page.screenshot({ path: screenshot, timeout: diagTimeoutMs }),
+        diagTimeoutMs,
+        () => new StopTimeout({ phase: 'error-screenshot', timeoutMs: diagTimeoutMs, lastStatus: null }),
+      );
+    } catch {
+      screenshot = null;
+    }
   } finally {
     if (action.fresh) {
       // Fresh context closes before claiming so teardown requests belong to this attempt.
-      await context.close().catch(() => {});
+      try {
+        await closeBounded(context, cleanupTimeoutMs, 'context-close');
+      } catch (closeErr) {
+        teardownError = closeErr;
+        error ??= closeErr;
+      }
+    } else if (contextPoisoned) {
+      site.evictContext?.(context);
+      try {
+        await closeBounded(context, cleanupTimeoutMs, 'context-close');
+      } catch (closeErr) {
+        teardownError = closeErr;
+        error ??= closeErr;
+      }
     }
     page.off('pageerror', onError);
     page.off('console', onConsole);
   }
 
   const origin = ledger.claim(site.name, context, claimCursor, attemptId);
-  return { recording, absentBefore, origin, error, errors: errors.slice(0, 5), screenshot, pageText };
+  return { recording, absentBefore, origin, error, teardownError, errors: errors.slice(0, 5), screenshot, pageText };
 }

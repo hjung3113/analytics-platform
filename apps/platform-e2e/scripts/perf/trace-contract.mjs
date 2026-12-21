@@ -181,8 +181,10 @@ function startSyntheticServer() {
   });
 }
 
+const TRACE_START_TIMEOUT_MS = 15_000;
 const TRACE_END_TIMEOUT_MS = 15_000;
 const EVAL_TIMEOUT_MS = 10_000;
+const CLEANUP_TIMEOUT_MS = 5_000;
 
 const raceWithDeadline = (promise, remainingMs, onTimeout) => {
   if (remainingMs <= 0) return Promise.reject(onTimeout());
@@ -196,19 +198,34 @@ const raceWithDeadline = (promise, remainingMs, onTimeout) => {
   });
 };
 
-const evalBounded = (page, fn, timeoutMs = EVAL_TIMEOUT_MS) => raceWithDeadline(
-  page.evaluate(fn),
+const closeBounded = (target, timeoutMs = CLEANUP_TIMEOUT_MS, label = 'close') => raceWithDeadline(
+  Promise.resolve().then(() => target.close()),
   timeoutMs,
-  () => new Error(`page.evaluate timeout after ${timeoutMs} ms`),
+  () => new Error(`${label} timeout after ${timeoutMs} ms`),
 );
+
+const stepBounded = (promise, label, timeoutMs = EVAL_TIMEOUT_MS) => raceWithDeadline(
+  Promise.resolve().then(() => promise),
+  timeoutMs,
+  () => new Error(`${label} timeout after ${timeoutMs} ms`),
+);
+
+const evalBounded = (page, fn, timeoutMs = EVAL_TIMEOUT_MS) => stepBounded(page.evaluate(fn), 'page.evaluate', timeoutMs);
 
 async function captureTrace(cdp, categories, fn, timeoutMs = TRACE_END_TIMEOUT_MS) {
   const events = [];
   const onData = ({ value }) => events.push(...value);
   cdp.on('Tracing.dataCollected', onData);
   const complete = new Promise(done => cdp.once('Tracing.tracingComplete', done));
+  let startAttempted = false;
+  let stopped = false;
   try {
-    await cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+    startAttempted = true;
+    await raceWithDeadline(
+      Promise.resolve().then(() => cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' })),
+      TRACE_START_TIMEOUT_MS,
+      () => new Error(`Tracing.start timeout after ${TRACE_START_TIMEOUT_MS} ms`),
+    );
     const result = await fn();
     const endStart = performance.now();
     const deadline = endStart + timeoutMs;
@@ -223,76 +240,99 @@ async function captureTrace(cdp, categories, fn, timeoutMs = TRACE_END_TIMEOUT_M
       remaining(),
       () => new Error(`Tracing.tracingComplete timeout after ${timeoutMs} ms`),
     );
+    stopped = true;
     const traceEndMs = Math.round((performance.now() - endStart) * 10) / 10;
     return { events, meta: { dataLossOccurred: Boolean(meta?.dataLossOccurred), traceEndMs, eventCount: events.length, ...result } };
+  } catch (error) {
+    if (startAttempted && !stopped) {
+      const cleanupDeadline = performance.now() + CLEANUP_TIMEOUT_MS;
+      const cleanupRemaining = () => Math.max(0, cleanupDeadline - performance.now());
+      await raceWithDeadline(
+        Promise.resolve().then(() => cdp.send('Tracing.end')),
+        cleanupRemaining(),
+        () => new Error(`Tracing.end cleanup timeout after ${CLEANUP_TIMEOUT_MS} ms`),
+      ).catch(() => {});
+      await raceWithDeadline(
+        complete,
+        cleanupRemaining(),
+        () => new Error(`Tracing.tracingComplete cleanup timeout after ${CLEANUP_TIMEOUT_MS} ms`),
+      ).catch(() => {});
+    }
+    throw error;
   } finally {
     cdp.off('Tracing.dataCollected', onData);
   }
 }
 
 async function recordScenario(browser, origin, scenario, cpu, categories) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
-  if (scenario === 'nav') {
-    await context.addInitScript(() => {
-      if (location.pathname === '/nav') {
-        performance.mark('ap:t0', { startTime: 0 });
-      }
-    });
-  }
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
-
-  let recording;
+  const context = await stepBounded(
+    browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' }),
+    'browser.newContext',
+  );
   try {
+    if (scenario === 'nav') {
+      await stepBounded(
+        context.addInitScript(() => {
+          if (location.pathname === '/nav') {
+            performance.mark('ap:t0', { startTime: 0 });
+          }
+        }),
+        'context.addInitScript',
+      );
+    }
+    const page = await stepBounded(context.newPage(), 'context.newPage');
+    const cdp = await stepBounded(context.newCDPSession(page), 'context.newCDPSession');
+    await stepBounded(cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu }), 'Emulation.setCPUThrottlingRate');
+
+    let recording;
     if (scenario === 'discrete') {
-      await page.goto(`${origin}/`);
-      await page.waitForTimeout(100);
+      await stepBounded(page.goto(`${origin}/`), 'page.goto');
+      await stepBounded(page.waitForTimeout(100), 'page.waitForTimeout');
       recording = await captureTrace(cdp, categories, async () => {
         await evalBounded(page, () => performance.mark('ap:rec'));
-        await page.waitForTimeout(380);
-        await page.click('#go');
-        await page.waitForTimeout(650);
+        await stepBounded(page.waitForTimeout(380), 'page.waitForTimeout');
+        await stepBounded(page.click('#go'), 'page.click');
+        await stepBounded(page.waitForTimeout(650), 'page.waitForTimeout');
         await evalBounded(page, () => performance.mark('ap:stop'));
         return { actionId: 'synthetic.discrete', kind: 'discrete', url: `${origin}/`, cpu };
       });
     } else if (scenario === 'window') {
-      await page.goto(`${origin}/window`);
-      await page.waitForTimeout(100);
+      await stepBounded(page.goto(`${origin}/window`), 'page.goto');
+      await stepBounded(page.waitForTimeout(100), 'page.waitForTimeout');
       recording = await captureTrace(cdp, categories, async () => {
         await evalBounded(page, () => performance.mark('ap:rec'));
-        await page.waitForTimeout(380);
+        await stepBounded(page.waitForTimeout(380), 'page.waitForTimeout');
         await evalBounded(page, () => window.__runWindow());
-        await page.waitForTimeout(320);
+        await stepBounded(page.waitForTimeout(320), 'page.waitForTimeout');
         await evalBounded(page, () => performance.mark('ap:stop'));
         return { actionId: 'synthetic.window', kind: 'window', windowMs: 200, url: `${origin}/window`, cpu };
       });
     } else if (scenario === 'continuous') {
-      await page.goto(`${origin}/continuous`);
-      await page.waitForTimeout(100);
+      await stepBounded(page.goto(`${origin}/continuous`), 'page.goto');
+      await stepBounded(page.waitForTimeout(100), 'page.waitForTimeout');
       recording = await captureTrace(cdp, categories, async () => {
         await evalBounded(page, () => performance.mark('ap:rec'));
-        await page.waitForTimeout(380);
-        await page.click('#drag');
-        await page.waitForTimeout(300);
+        await stepBounded(page.waitForTimeout(380), 'page.waitForTimeout');
+        await stepBounded(page.click('#drag'), 'page.click');
+        await stepBounded(page.waitForTimeout(300), 'page.waitForTimeout');
         await evalBounded(page, () => performance.mark('ap:stop'));
         return { actionId: 'synthetic.continuous', kind: 'continuous', url: `${origin}/continuous`, cpu };
       });
     } else if (scenario === 'nav') {
-      await page.goto(`${origin}/blank`);
+      await stepBounded(page.goto(`${origin}/blank`), 'page.goto');
       recording = await captureTrace(cdp, categories, async () => {
-        await page.goto(`${origin}/nav`, { waitUntil: 'commit' });
-        await page.waitForTimeout(650);
+        await stepBounded(page.goto(`${origin}/nav`, { waitUntil: 'commit' }), 'page.goto');
+        await stepBounded(page.waitForTimeout(650), 'page.waitForTimeout');
         await evalBounded(page, () => performance.mark('ap:stop'));
         return { actionId: 'synthetic.nav', kind: 'nav', url: `${origin}/nav`, cpu };
       });
     } else {
       throw new Error(`unknown scenario: ${scenario}`);
     }
+    return recording;
   } finally {
-    await context.close().catch(() => {});
+    await closeBounded(context, CLEANUP_TIMEOUT_MS, 'context.close').catch(() => {});
   }
-  return recording;
 }
 
 function checkRawEventShapes(recording, scenario) {
@@ -434,8 +474,8 @@ async function main() {
       }
     }
   } finally {
-    await browser?.close().catch(() => {});
-    await server.close();
+    if (browser) await closeBounded(browser, CLEANUP_TIMEOUT_MS, 'browser.close').catch(() => {});
+    await closeBounded(server, CLEANUP_TIMEOUT_MS, 'server.close').catch(() => {});
   }
 }
 
