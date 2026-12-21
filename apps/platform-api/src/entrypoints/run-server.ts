@@ -24,10 +24,10 @@ import { RuntimeRoleError, assertRuntimeDbRole } from '../db/runtime-role.js';
 import { type JobLog, toJobLog } from '../lib/job-log.js';
 import { type Boss, initBoss, registerJobsUnlessDisabled, shutdownBoss } from '../lib/jobs.js';
 import { createRootLogger } from '../lib/logger.js';
-import { type DrainState, createDrainState, createShutdown } from '../lib/shutdown.js';
+import { createDrainState, createShutdown } from '../lib/shutdown.js';
 import { getStorage } from '../lib/storage/factory.js';
 import type { StorageBackend } from '../lib/storage/index.js';
-import { type MenuDeclarationConfig, type MenuDeclarationSetup, loadMenuDeclarationSetup } from '../menu-declarations.js';
+import { loadMenuDeclarationSetup } from '../menu-declarations.js';
 import { createAuditService } from '../modules/core/audit/index.js';
 import { sourceAssemblyFromEnv } from '../modules/log-explorer/source-assembly.js';
 import { createPlatformSystemsSync } from '../modules/managed-systems/index.js';
@@ -38,9 +38,7 @@ import {
   createPgBossNotificationDispatcher,
 } from '../modules/notifications/index.js';
 import { createCheckService } from '../modules/permissions/index.js';
-import type { DeclaredCheckService } from '../modules/menu-dispatch/declared-endpoints.js';
 import { createEmbeddingProvider, isEmbeddingEnabled } from '../modules/voc/embedding/factory.js';
-import type { EmbeddingProvider } from '../modules/voc/embedding/port.js';
 import { type BuildServerOptions, buildServer } from '../server.js';
 
 export type ServerSignal = 'SIGTERM' | 'SIGINT';
@@ -60,28 +58,16 @@ export interface RunServerDeps {
   createPlatformSystemsSync?: typeof createPlatformSystemsSync;
   createBoss?: (opts: ConstructorParameters<typeof PgBoss>[0]) => Boss;
   getStorage?: (opts: { log: JobLog }) => StorageBackend;
-  createEmbeddingProvider?: (config: AppConfig) => EmbeddingProvider;
-  isEmbeddingEnabled?: (config: AppConfig) => boolean;
   createNotificationEmailChannel?: (log: JobLog, config: AppConfig) => Promise<NotificationChannel>;
-  loadMenuDeclarationSetup?: (
-    config: MenuDeclarationConfig,
-    deps: { db: DbHandle['db']; checkService: DeclaredCheckService },
-  ) => Promise<MenuDeclarationSetup | null>;
   buildServer?: (opts: BuildServerOptions) => Promise<FastifyInstance>;
   onSignal?: (signal: ServerSignal, listener: () => void) => void;
   exit?: (code: number) => void;
   reportError?: (message: string) => void;
   writeStderr?: (chunk: string) => void;
-  shutdownDeadlineMs?: number;
-  shutdownBossTimeoutMs?: number;
 }
 
 export interface RunningServer {
   app: FastifyInstance;
-  boss: Boss;
-  dbHandle: DbHandle;
-  drainState: DrainState;
-  shutdown: (signal: string, code?: number) => Promise<void>;
 }
 
 export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer | undefined> {
@@ -176,8 +162,8 @@ export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer
   // #168 (FO ADR-0034 D6). The VOC registrar runs even when the provider is disabled:
   // the backfill cron row must exist so enabling a provider is a config change, not
   // a queue-registration change. Both handlers no-op while disabled.
-  const embeddingProvider = (deps.createEmbeddingProvider ?? createEmbeddingProvider)(config);
-  const embeddingEnabled = (deps.isEmbeddingEnabled ?? isEmbeddingEnabled)(config);
+  const embeddingProvider = createEmbeddingProvider(config);
+  const embeddingEnabled = isEmbeddingEnabled(config);
   const resolveStorage = deps.getStorage ?? ((opts: { log: JobLog }) => getStorage(undefined, opts));
   const resolveEmailChannel = deps.createNotificationEmailChannel ?? createNotificationEmailChannel;
 
@@ -206,7 +192,7 @@ export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer
   // key, forwarder and (when configured) the Scope grant-service resolver — loads after the guards
   // and before HTTP; any failure stops the boot (fail closed, no key material in errors). An unset
   // `MENU_DECLARATIONS_FILE` builds nothing and the server starts exactly as before.
-  const menuDeclarations = await (deps.loadMenuDeclarationSetup ?? loadMenuDeclarationSetup)(config, {
+  const menuDeclarations = await loadMenuDeclarationSetup(config, {
     db: dbHandle.db,
     // ADR-0157: the bundle's capability registry is handed to this factory; the contribution carries the same registry to
     // `buildServer`, so the server holds one vocabulary.
@@ -236,8 +222,6 @@ export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer
     closeApp: () => app.close(),
     closePool: () => dbHandle.close(),
     exit,
-    ...(deps.shutdownDeadlineMs !== undefined ? { deadlineMs: deps.shutdownDeadlineMs } : {}),
-    ...(deps.shutdownBossTimeoutMs !== undefined ? { bossTimeoutMs: deps.shutdownBossTimeoutMs } : {}),
   });
 
   onSignal('SIGTERM', () => {
@@ -257,5 +241,5 @@ export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer
     return undefined;
   }
 
-  return { app, boss, dbHandle, drainState, shutdown };
+  return { app };
 }

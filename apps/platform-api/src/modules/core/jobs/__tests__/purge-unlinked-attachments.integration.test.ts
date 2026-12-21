@@ -272,7 +272,7 @@ describe.skipIf(!runIntegration)('core.attachments_purge handler', () => {
 });
 
 describe.skipIf(!runIntegration)('core.attachments_purge registration', () => {
-  it('is exported with hourly cron from the jobs index', async () => {
+  it('is exported with hourly cron from the attachments module', async () => {
     const mod = await import('../../../attachments/purge-unlinked-attachments.js');
     expect(mod.ATTACHMENTS_PURGE_QUEUE).toBe('core.attachments_purge');
     // Stagger 30 min from idempotency_purge (0 * * * *) and rate_limits_purge (15 * * * *).

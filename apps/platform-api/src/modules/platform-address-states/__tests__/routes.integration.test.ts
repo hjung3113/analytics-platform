@@ -167,4 +167,98 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('address state commands'
     expect(csrf.statusCode).toBe(403);
     expect((await send(other, payload)).json()).toEqual({ ok: false, reason: 'unavailable' });
   });
+
+  // Historical parity witness (#4466 slice 1, ref 7383252f2): open commands charge the ordinary
+  // bucket once on both paths and execute limiter -> CSRF lookup [-> session load].
+  describe('open-route ordinary debit and guard order (#4466 slice 1)', () => {
+    async function ordinaryCounter(key: string): Promise<number> {
+      const { rows } = await migrate.pool.query<{ counter: number }>(
+        "select counter from core.rate_limits where key = $1 and route_group = 'global'",
+        [key],
+      );
+      return Number(rows[0]?.counter ?? 0);
+    }
+
+    function recordGuardQueries() {
+      const probes: string[] = [];
+      const origQuery = db.pool.query.bind(db.pool);
+      const patched = ((...args: unknown[]) => {
+        const first = args[0];
+        const sql = typeof first === 'string'
+          ? first
+          : first && typeof first === 'object' && 'text' in first
+            ? String((first as { text: unknown }).text)
+            : '';
+        if (sql.includes('core.rate_limits')) probes.push('rateLimit');
+        else if (sql.includes('csrf_token')) probes.push('db.getCsrfToken');
+        else if (sql.includes('WITH touched AS')) probes.push('db.loadAndTouch');
+        return (origQuery as (...a: unknown[]) => unknown)(...args);
+      }) as typeof db.pool.query;
+      db.pool.query = patched;
+      return {
+        probes,
+        restore: () => {
+          db.pool.query = origQuery;
+        },
+      };
+    }
+
+    it('charges allowed open once and runs limiter -> CSRF lookup -> session load', async () => {
+      const { rows } = await migrate.pool.query<{ id: string }>(
+        "select id from core.actors where workspace_id = $1 and external_id = 'mock-user-1'",
+        [workspaceId],
+      );
+      const writerRow = rows[0];
+      if (!writerRow) throw new Error('mock-user-1 is not seeded');
+      const bucket = `${workspaceId}:${writerRow.id}`;
+      await migrate.pool.query(
+        "delete from core.rate_limits where key = $1 and route_group = 'global'",
+        [bucket],
+      );
+
+      const before = await ordinaryCounter(bucket);
+      const rec = recordGuardQueries();
+      try {
+        const res = await send(writer, { version: 1, op: 'open', id: 'probe' });
+        expect(res.statusCode).toBe(200);
+        expect(Number(res.headers['x-ratelimit-limit'])).toBe(100);
+      } finally {
+        rec.restore();
+      }
+      const after = await ordinaryCounter(bucket);
+      expect(after - before).toBe(1);
+      expect(rec.probes).toEqual(['rateLimit', 'db.getCsrfToken', 'db.loadAndTouch']);
+    });
+
+    it('charges CSRF-denied open once and stops after limiter -> CSRF lookup', async () => {
+      const ip = '192.0.2.77';
+      await migrate.pool.query(
+        "delete from core.rate_limits where key = $1 and route_group = 'global'",
+        [ip],
+      );
+
+      const before = await ordinaryCounter(ip);
+      const rec = recordGuardQueries();
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url,
+          remoteAddress: ip,
+          headers: {
+            'content-type': 'application/json',
+            cookie: `${SESSION_COOKIE_NAME}=stale-session`,
+          },
+          payload: { version: 1, op: 'open', id: 'probe' },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'csrf.invalid' });
+        expect(Number(res.headers['x-ratelimit-limit'])).toBe(50);
+      } finally {
+        rec.restore();
+      }
+      const after = await ordinaryCounter(ip);
+      expect(after - before).toBe(1);
+      expect(rec.probes).toEqual(['rateLimit', 'db.getCsrfToken']);
+    });
+  });
 });

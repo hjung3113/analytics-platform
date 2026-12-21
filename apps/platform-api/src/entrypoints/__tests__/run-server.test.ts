@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { getTableName } from 'drizzle-orm';
 import pg from 'pg';
 import type { PgBoss } from 'pg-boss';
 import type { Logger as PinoLogger } from 'pino';
@@ -20,13 +21,17 @@ import type { JobLog } from '../../lib/job-log.js';
 import type { StorageBackend } from '../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { denyAllSourceOwners } from '../../modules/log-explorer/deps.js';
+import { undeclaredMenuPermissions } from '../../modules/menu-dispatch/undeclared-menu-permissions.js';
 import { buildServer as realBuildServer, type BuildServerOptions } from '../../server.js';
 import { defined } from '../../test-support/defined.js';
 import { menuSnapshot } from '../../test-support/menu-snapshot.js';
-import { type ServerSignal, runServer, type RunningServer } from '../run-server.js';
+import { type ServerSignal, runServer } from '../run-server.js';
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-000000000025';
 const ACTOR_ID = '10000000-0000-4000-8000-000000000001';
+const RECIPIENT_ID = '30000000-0000-4000-8000-000000000001';
+const GRANT_IN_ID = '40000000-0000-4000-8000-000000000001';
+const GRANT_OUT_ID = '40000000-0000-4000-8000-000000000002';
 const SECRET_MARKER = 'syn-dsn-secret-never-log-9941';
 const SYNTHETIC_DSN = `postgres://synthetic_app:${SECRET_MARKER}@db.invalid:5439/platform_test`;
 const SESSION_COOKIE = 'syn-runner-session';
@@ -66,6 +71,39 @@ const EXPECTED_SCHEDULES = [
   ['voc.cluster_suggestions', '0 * * * *', { correlation_id: 'cron' }],
 ] as const;
 
+const EXPECTED_REGISTRAR_TRACE = [
+  'boss.work:dashboard.recovery_reconcile',
+  'boss.schedule:dashboard.recovery_reconcile',
+  'boss.work:core.idempotency_purge',
+  'boss.schedule:core.idempotency_purge',
+  'boss.work:core.rate_limits_purge',
+  'boss.schedule:core.rate_limits_purge',
+  'boss.work:core.sessions_purge',
+  'boss.schedule:core.sessions_purge',
+  'boss.work:core.attachments_purge',
+  'boss.schedule:core.attachments_purge',
+  'boss.work:platform.address_states_purge',
+  'boss.schedule:platform.address_states_purge',
+  'boss.work:lifecycle.excerpt_purge',
+  'boss.schedule:lifecycle.excerpt_purge',
+  'boss.work:knowledge.search.drain',
+  'boss.work:knowledge.search.backfill',
+  'boss.schedule:knowledge.search.drain',
+  'boss.schedule:knowledge.search.backfill',
+  'boss.send:knowledge.search.backfill',
+  'boss.work:voc.similarity_preview_cleanup',
+  'boss.schedule:voc.similarity_preview_cleanup',
+  'boss.work:voc.embed_voc',
+  'boss.work:voc.embedding_backfill',
+  'boss.schedule:voc.embedding_backfill',
+  'boss.work:voc.cluster_autogen_shadow',
+  'boss.schedule:voc.cluster_autogen_shadow',
+  'boss.work:voc.cluster_suggestions',
+  'boss.schedule:voc.cluster_suggestions',
+  'boss.work:tasks.create_public_update_review_candidates',
+  'boss.work:notifications.dispatch',
+] as const;
+
 function makeConfig(over: Partial<AppConfig> = {}): AppConfig {
   return {
     NODE_ENV: 'test',
@@ -101,6 +139,12 @@ function makeConfig(over: Partial<AppConfig> = {}): AppConfig {
 
 function sqlText(query: unknown): string {
   if (!query || typeof query !== 'object') return '';
+  try {
+    const name = getTableName(query as Parameters<typeof getTableName>[0]);
+    if (name) return name;
+  } catch {
+    // not a Drizzle table
+  }
   const chunks = (query as { queryChunks?: unknown }).queryChunks;
   if (!Array.isArray(chunks)) return '';
   return chunks
@@ -139,17 +183,64 @@ function createFakeDb(poolEvents: string[]) {
     return makePool((opts ?? {}) as Record<string, unknown>);
   });
 
-  const emptyWhere = () =>
-    Object.assign(Promise.resolve([]), {
-      limit: async () => [],
-      orderBy: () => Object.assign(Promise.resolve([]), { limit: async () => [] }),
+  const queryResult = (rows: unknown[]) => {
+    const chain = Object.assign(Promise.resolve(rows), {
+      limit: async () => rows,
+      orderBy: () => chain,
+      groupBy: () => chain,
+      for: async () => rows,
+      offset: () => chain,
     });
+    return chain;
+  };
+  const spaceGrantRows = [
+    {
+      id: GRANT_IN_ID,
+      permissionGroupId: null,
+      actorId: RECIPIENT_ID,
+      capability: 'saved_view.approve',
+      scopeKind: 'space',
+      scopeSite: null,
+      scopeRoom: null,
+      scopeSpace: 'syn-space',
+      managedSystemId: null,
+      grantedByActorId: ACTOR_ID,
+      grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+      expiresAt: null,
+      departmentRuleId: null,
+    },
+    {
+      id: GRANT_OUT_ID,
+      permissionGroupId: null,
+      actorId: RECIPIENT_ID,
+      capability: 'saved_view.approve',
+      scopeKind: 'space',
+      scopeSite: null,
+      scopeRoom: null,
+      scopeSpace: 'other-space',
+      managedSystemId: null,
+      grantedByActorId: ACTOR_ID,
+      grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+      expiresAt: null,
+      departmentRuleId: null,
+    },
+  ];
+  const tableNameOf = (table: unknown): string => {
+    try {
+      return getTableName(table as Parameters<typeof getTableName>[0]);
+    } catch {
+      return '';
+    }
+  };
   const db = {
     select: () => ({
-      from: () => ({
-        where: emptyWhere,
-        innerJoin: () => ({ where: emptyWhere }),
-      }),
+      from: (table: unknown) => {
+        const rows = tableNameOf(table) === 'permission_grants' ? spaceGrantRows : [];
+        return {
+          where: () => queryResult(rows),
+          innerJoin: () => ({ where: () => queryResult([]) }),
+        };
+      },
     }),
     update: () => ({
       set: () => ({
@@ -160,9 +251,76 @@ function createFakeDb(poolEvents: string[]) {
     }),
     transaction: async <T>(run: (tx: unknown) => Promise<T>) =>
       run({
-        insert: () => ({ values: async () => {} }),
-        execute: async () => ({ rows: [] }),
-        select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+        insert: () => ({
+          values: (values: Record<string, unknown>) => {
+            const row = {
+              id: GRANT_IN_ID,
+              workspaceId: values.workspaceId ?? WORKSPACE_ID,
+              actorId: values.actorId ?? RECIPIENT_ID,
+              capability: values.capability ?? 'saved_view.approve',
+              scopeKind: values.scopeKind ?? 'space',
+              scopeSite: values.scopeSite ?? null,
+              scopeRoom: values.scopeRoom ?? null,
+              scopeSpace: values.scopeSpace ?? null,
+              managedSystemId: values.managedSystemId ?? null,
+              grantedByActorId: values.grantedByActorId ?? ACTOR_ID,
+              grantedAt: new Date('2026-01-01T00:00:00.000Z'),
+              expiresAt: values.expiresAt ?? null,
+              permissionGroupId: values.permissionGroupId ?? null,
+              departmentRuleId: values.departmentRuleId ?? null,
+            };
+            return Object.assign(Promise.resolve(undefined), {
+              onConflictDoNothing: async () => undefined,
+              returning: async () => [row],
+            });
+          },
+        }),
+        update: () => ({
+          set: () => ({
+            where: async () => {},
+          }),
+        }),
+        execute: async (query: unknown) => {
+          if (sqlText(query).includes('workspace_settings')) {
+            return {
+              rows: [
+                {
+                  workspace_id: WORKSPACE_ID,
+                  voc_cluster_suggestions_enabled: false,
+                  coverage_thresholds: {},
+                  permission_self_approval: 'allowed',
+                  survey_anonymity_threshold: 5,
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        select: () => ({
+          from: (table: unknown) => {
+            const name = tableNameOf(table);
+            const rows =
+              name === 'actors'
+                ? [
+                    {
+                      id: RECIPIENT_ID,
+                      workspaceId: WORKSPACE_ID,
+                      externalId: 'syn-recipient',
+                      displayName: 'Synthetic Recipient',
+                      email: 'recipient@example.invalid',
+                      roleLevel: 'user',
+                      actorType: 'internal_member',
+                      role_level: 'user',
+                      actor_type: 'internal_member',
+                    },
+                  ]
+                : [];
+            return {
+              where: () => queryResult(rows),
+              innerJoin: () => ({ where: () => queryResult([]) }),
+            };
+          },
+        }),
       }),
     execute: async (query: unknown) => {
       const text = sqlText(query);
@@ -214,6 +372,7 @@ function createHarness(over: {
   config?: Partial<AppConfig>;
   missingQueue?: string;
   holdBossStop?: Promise<void>;
+  holdLastWork?: { name: string; promise: Promise<void>; onEntered: () => void };
   failListen?: Error;
   failGuard?: Error;
 } = {}) {
@@ -274,6 +433,11 @@ function createHarness(over: {
       }),
       work: vi.fn(async (name: string, workOpts: unknown) => {
         workCalls.push({ name, opts: workOpts });
+        if (over.holdLastWork && name === over.holdLastWork.name) {
+          events.push(`boss.work.start:${name}`);
+          over.holdLastWork.onEntered();
+          await over.holdLastWork.promise;
+        }
         events.push(`boss.work:${name}`);
       }),
       schedule: vi.fn(async (name: string, cron: string, data: unknown) => {
@@ -386,7 +550,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function runWithCleanup(h: ReturnType<typeof createHarness>): Promise<RunningServer | undefined> {
+async function runWithCleanup(h: ReturnType<typeof createHarness>) {
   const running = await runServer(h.deps);
   if (running) {
     cleanups.push(async () => {
@@ -397,9 +561,28 @@ async function runWithCleanup(h: ReturnType<typeof createHarness>): Promise<Runn
 }
 
 describe('runServer production runner (#4466 slice 1)', () => {
-  it('runs both DB guards before one boss start, shares the target DSN without logging it, and registers all 7 groups (16 work, 13 schedules, 1 boot send) before listen', async () => {
-    const h = createHarness();
-    const running = await runWithCleanup(h);
+  it('runs both DB guards before one boss start, shares the target DSN without logging it, and completes the ordered registrar trace (16 work, 13 schedules, 1 boot send) before listen', async () => {
+    let releaseLastWork!: () => void;
+    let enteredLastWork!: () => void;
+    const holdLastWorkPromise = new Promise<void>((resolve) => {
+      releaseLastWork = resolve;
+    });
+    const lastWorkEntered = new Promise<void>((resolve) => {
+      enteredLastWork = resolve;
+    });
+    const h = createHarness({
+      holdLastWork: {
+        name: 'notifications.dispatch',
+        promise: holdLastWorkPromise,
+        onEntered: enteredLastWork,
+      },
+    });
+    const runPromise = runWithCleanup(h);
+    await lastWorkEntered;
+    expect(h.events.includes('buildServer')).toBe(false);
+    expect(h.events.some((e) => e.startsWith('app.listen'))).toBe(false);
+    releaseLastWork();
+    const running = await runPromise;
     expect(running).toBeDefined();
 
     expect(h.createdUrls).toEqual([SYNTHETIC_DSN]);
@@ -413,16 +596,19 @@ describe('runServer production runner (#4466 slice 1)', () => {
       schedule: true,
     });
 
+    expect(h.events.filter((e) => e === 'boss.start')).toHaveLength(1);
     const roleIdx = h.events.indexOf('guard:runtimeRole');
     const readyIdx = h.events.indexOf('guard:identityReady');
     const bossStartIdx = h.events.indexOf('boss.start');
+    const buildServerIdx = h.events.indexOf('buildServer');
     const listenIdx = h.events.indexOf('app.listen:start');
     expect(roleIdx).toBeGreaterThanOrEqual(0);
     expect(readyIdx).toBeGreaterThan(roleIdx);
     expect(bossStartIdx).toBeGreaterThan(readyIdx);
-    expect(listenIdx).toBeGreaterThan(bossStartIdx);
+    expect(buildServerIdx).toBeGreaterThan(bossStartIdx);
+    expect(listenIdx).toBeGreaterThan(buildServerIdx);
 
-    // Every work/schedule/send happens before listen and with exact names, crons and options.
+    // Every work/schedule/send completes in exact interleaved order strictly before listen.
     expect(h.workCalls.map((c) => c.name)).toEqual([...EXPECTED_WORK]);
     expect(h.workCalls.every((c) => JSON.stringify(c.opts) === '{"includeMetadata":true}')).toBe(true);
     expect(h.scheduleCalls.map((c) => [c.name, c.cron, c.data])).toEqual(
@@ -435,9 +621,11 @@ describe('runServer production runner (#4466 slice 1)', () => {
         opts: { singletonKey: 'boot' },
       },
     ]);
-    for (const name of EXPECTED_WORK) {
-      expect(h.events.indexOf(`boss.work:${name}`)).toBeLessThan(listenIdx);
-    }
+    const isRegistrarEvent = (e: string) =>
+      e.startsWith('boss.work:') || e.startsWith('boss.schedule:') || e.startsWith('boss.send:');
+    expect(h.events.slice(0, listenIdx).filter(isRegistrarEvent)).toEqual([...EXPECTED_REGISTRAR_TRACE]);
+    expect(h.events.slice(listenIdx).filter(isRegistrarEvent)).toEqual([]);
+    expect(h.events.indexOf('boss.work:notifications.dispatch')).toBeLessThan(buildServerIdx);
 
     // First getStorage call receives the structured job log before buildServer.
     expect(h.storageCalls).toHaveLength(1);
@@ -476,6 +664,7 @@ describe('runServer production runner (#4466 slice 1)', () => {
 
     expect(h.bossCtorOptions).toHaveLength(1);
     expect(h.bossCtorOptions[0]).toMatchObject({ supervise: false, schedule: false });
+    expect(h.events.filter((e) => e === 'boss.start')).toHaveLength(1);
     expect(h.workCalls).toEqual([]);
     expect(h.scheduleCalls).toEqual([]);
     expect(h.sendCalls).toEqual([]);
@@ -594,8 +783,15 @@ describe('runServer production runner (#4466 slice 1)', () => {
                 requiresScope: false,
                 context: {},
               },
+              {
+                id: 'syn-undeclared',
+                space: 'syn-space',
+                permission: 'syn:missing',
+                requiresScope: false,
+                context: {},
+              },
             ],
-            permissions: ['syn:view'],
+            permissions: ['syn:view', 'syn:missing'],
             endpoints: [
               {
                 id: 'syn.rows',
@@ -653,6 +849,7 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const valid = createHarness({
       config: {
         JOBS_DISABLED: true,
+        PERMISSION_SPACE_GRANTS: 'enabled',
         MENU_DECLARATIONS_FILE: bundleFile,
         MENU_DECLARATIONS_SNAPSHOT_FILE: snapshotFile,
         MENU_UPSTREAM_BASE_URL: 'https://upstream.invalid',
@@ -664,9 +861,80 @@ describe('runServer production runner (#4466 slice 1)', () => {
 
     // Requirements and menuSpaces are handed straight through to buildServer.
     const passed = valid.buildServerCalls[0];
-    expect(passed?.menuRequirements).toEqual([{ id: 'syn', permission: 'syn:view' }]);
+    expect(passed?.menuRequirements).toEqual([
+      { id: 'syn', permission: 'syn:view' },
+      { id: 'syn-undeclared', permission: 'syn:missing' },
+    ]);
     expect(passed?.menuSpaces?.get('syn')).toBe('syn-space');
     expect(passed?.menuDispatch).toHaveLength(1);
+
+    // Requirements consumer: undeclared menu permission logs a warning and appears in usage-summary.
+    const expectedFindings = undeclaredMenuPermissions(
+      [{ id: 'syn-undeclared', permission: 'syn:missing' }],
+      [],
+    );
+    const warningMessages = valid.logs
+      .filter((entry) => (entry as { level: string }).level === 'warn')
+      .map((entry) => String((entry as { args: unknown[] }).args[0] ?? ''));
+    expect(warningMessages).toContain(`menu syn-undeclared: ${expectedFindings[0]?.reason}`);
+
+    const summary = await running.app.inject({
+      method: 'GET',
+      url: '/api/v1/platform/usage-summary?preset=all',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+    });
+    expect(summary.statusCode).toBe(200);
+    expect(summary.json().outcome).toBe('ok');
+    expect(summary.json().data.undeclaredMenuPermissions).toEqual(expectedFindings);
+
+    // Space consumer: enabled Space grant catalog lookup and direct-grant authorization read menuSpaces.
+    const grantList = await running.app.inject({
+      method: 'GET',
+      url: '/permissions/grants?scope_kind=space',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+    });
+    expect(grantList.statusCode).toBe(200);
+    expect(grantList.json().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: GRANT_IN_ID, scope_space: 'syn-space', in_catalog: true }),
+        expect.objectContaining({ id: GRANT_OUT_ID, scope_space: 'other-space', in_catalog: false }),
+      ]),
+    );
+
+    const grantOutside = await running.app.inject({
+      method: 'POST',
+      url: '/permissions/grants',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+      payload: {
+        actor_id: RECIPIENT_ID,
+        capability: 'saved_view.approve',
+        scope_kind: 'space',
+        scope_space: 'other-space',
+        reason: 'Synthetic outside space grant',
+      },
+    });
+    expect(grantOutside.statusCode).toBe(422);
+    expect(grantOutside.json().message).toContain('space is not in the menu declaration snapshot');
+
+    const grantInside = await running.app.inject({
+      method: 'POST',
+      url: '/permissions/grants',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+      payload: {
+        actor_id: RECIPIENT_ID,
+        capability: 'saved_view.approve',
+        scope_kind: 'space',
+        scope_space: 'syn-space',
+        reason: 'Synthetic configured space grant',
+      },
+    });
+    expect(grantInside.statusCode, JSON.stringify(valid.logs.filter((l) => (l as { level: string }).level === 'error'))).toBe(201);
+    expect(grantInside.json()).toMatchObject({
+      actor_id: RECIPIENT_ID,
+      capability: 'saved_view.approve',
+      scope_kind: 'space',
+      scope_space: 'syn-space',
+    });
 
     // Bootstrap exposes the declared permission.
     const boot = await running.app.inject({

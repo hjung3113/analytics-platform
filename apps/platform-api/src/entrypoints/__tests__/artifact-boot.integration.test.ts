@@ -1,9 +1,12 @@
 // Bounded emitted-artifact boot test (#4466 slice 1): spawns the compiled
-// `dist/index.js` against the isolated migrated DB, verifies `/health/ready` 200
-// and clean SIGTERM exit 0 — once with jobs enabled and once with JOBS_DISABLED=true.
+// `dist/index.js` against the isolated migrated DB and a synthetic in-test
+// S3-compatible readiness stub (HeadBucket 200), verifies `/health/ready` 200
+// with all dependencies healthy and clean SIGTERM exit 0 — once with jobs
+// enabled and once with JOBS_DISABLED=true.
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +17,37 @@ const DIST_ENTRY = fileURLToPath(new URL('../../../dist/index.js', import.meta.u
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
-const runIntegration = Boolean(APP_URL && WORKSPACE_ID && existsSync(DIST_ENTRY));
+const STORAGE_BUCKET = 'syn-ready-bucket';
+const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
+
+async function startStorageStub(): Promise<{ endpoint: string; headBucketCount: () => number; close: () => Promise<void> }> {
+  let count = 0;
+  const server: HttpServer = createHttpServer((req, res) => {
+    const path = (req.url ?? '').split('?')[0];
+    if (req.method === 'HEAD' && (path === `/${STORAGE_BUCKET}` || path === `/${STORAGE_BUCKET}/`)) {
+      count += 1;
+      res.writeHead(200);
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  return {
+    endpoint: `http://127.0.0.1:${port}`,
+    headBucketCount: () => count,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -52,7 +85,6 @@ async function waitForReady(
       if (res.status === 200) return res;
       const body = await res.text();
       lastError = new Error(`ready returned ${res.status}: ${body}`);
-      if (res.status === 503) return new Response(body, { status: 503, headers: res.headers });
     } catch (err) {
       lastError = err;
     }
@@ -62,9 +94,17 @@ async function waitForReady(
 }
 
 async function bootAndStop(extraEnv: Record<string, string>) {
+  if (!existsSync(DIST_ENTRY)) {
+    throw new Error(
+      `Missing compiled artifact ${DIST_ENTRY}. Build it first with: pnpm --filter @ap/platform-api build`,
+    );
+  }
   const port = await freePort();
-  // Workspace exports for @ap/feature-shared and @eqv/core point at TS source (staged to dist/ only in Dockerfile).
-  // Running compiled dist/index.js with --import tsx executes the emitted API artifact while resolving those two packages.
+  const storageStub = await startStorageStub();
+  // Workspace-loader limitation: local package exports for @ap/feature-shared and @eqv/core
+  // point at TypeScript source (staged to JS only in apps/platform-api/Dockerfile). Running
+  // compiled dist/index.js with --import tsx exercises the emitted API runner and signal wiring;
+  // release package resolution without tsx is verified by the container image build.
   const child = spawn(process.execPath, ['--import', TSX_LOADER, DIST_ENTRY], {
     env: {
       ...process.env,
@@ -75,6 +115,12 @@ async function bootAndStop(extraEnv: Record<string, string>) {
       WORKSPACE_ID,
       AUTH_PROVIDER: 'mock',
       EMBEDDING_PROVIDER: 'disabled',
+      STORAGE_S3_ENDPOINT: storageStub.endpoint,
+      STORAGE_S3_REGION: 'us-east-1',
+      STORAGE_S3_BUCKET: STORAGE_BUCKET,
+      STORAGE_S3_ACCESS_KEY_ID: 'syn-access-key',
+      STORAGE_S3_SECRET_ACCESS_KEY: 'syn-secret-key',
+      STORAGE_S3_FORCE_PATH_STYLE: 'true',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -88,23 +134,16 @@ async function bootAndStop(extraEnv: Record<string, string>) {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
 
+  let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ready = await waitForReady(port, 20_000, exitPromise);
+    expect(ready.status).toBe(200);
     const body = await ready.json() as { status: string; checks: Record<string, string> };
-    expect(body.checks.database).toBe('ok');
-    expect(body.checks.pg_boss).toBe('ok');
-    if (ready.status === 200) {
-      expect(body).toEqual({
-        status: 'ok',
-        checks: { database: 'ok', pg_boss: 'ok', storage: 'ok' },
-      });
-    } else {
-      expect(ready.status).toBe(503);
-      expect(body).toEqual({
-        status: 'unavailable',
-        checks: { database: 'ok', pg_boss: 'ok', storage: 'fail' },
-      });
-    }
+    expect(body).toEqual({
+      status: 'ok',
+      checks: { database: 'ok', pg_boss: 'ok', storage: 'ok' },
+    });
+    expect(storageStub.headBucketCount()).toBeGreaterThanOrEqual(1);
     const live = await fetch(`http://127.0.0.1:${port}/health/live`, {
       signal: AbortSignal.timeout(1_500),
     });
@@ -113,23 +152,26 @@ async function bootAndStop(extraEnv: Record<string, string>) {
     child.kill('SIGTERM');
     const exited = await Promise.race([
       exitPromise,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => {
+      new Promise<never>((_, reject) => {
+        shutdownTimer = setTimeout(() => {
           child.kill('SIGKILL');
           reject(new Error('child did not exit within 42s after SIGTERM'));
-        }, 42_000),
-      ),
+        }, 42_000);
+      }),
     ]);
     return { exited, stdout, stderr };
   } catch (err) {
     child.kill('SIGKILL');
     await exitPromise;
     throw new Error(`${err instanceof Error ? err.message : String(err)}\nstdout: ${stdout}\nstderr: ${stderr}`);
+  } finally {
+    clearTimeout(shutdownTimer);
+    await storageStub.close();
   }
 }
 
 describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 slice 1)', () => {
-  it('boots cleanly, answers /health/live 200 and DB/boss ready, emits storage: materialized on root logger, and exits 0 on SIGTERM', async () => {
+  it('boots cleanly, answers /health/live 200 and /health/ready 200 with all checks ok, emits storage: materialized on root logger, and exits 0 on SIGTERM', async () => {
     const { exited, stdout } = await bootAndStop({ JOBS_DISABLED: 'false' });
     expect(exited).toEqual({ code: 0, signal: null });
     expect(stdout).toContain('storage: materialized');
