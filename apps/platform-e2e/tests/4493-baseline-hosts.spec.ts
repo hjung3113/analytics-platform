@@ -186,6 +186,7 @@ test.describe('4493 baseline hosts', () => {
     await page.setViewportSize({ width: 1000, height: 900 });
     await expect.poll(async () => (await groupBox(page, 'hw-time-trend-comparison')).width).toBe(676);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
+    await expect(panel(page, 'matrix')).toBeVisible();
     const g01MatrixNarrow = await groupBox(page, 'matrix');
     const g01TrendNarrow = await groupBox(page, 'trend');
     const g01LiveNarrow = await groupBox(page, 'hw-time-trend');
