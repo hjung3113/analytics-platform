@@ -238,7 +238,8 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
       drainingWakes = true;
       try {
         while (wakes.length > 0 && !wakeScheduled) {
-          wakes.shift()!();
+          const wake = wakes.shift();
+          if (wake) wake();
         }
       } finally {
         drainingWakes = false;
