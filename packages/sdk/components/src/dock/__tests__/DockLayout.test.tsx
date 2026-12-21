@@ -943,4 +943,14 @@ describe('dock.css, FIX1 (#575 2c): rules jsdom cannot lay out', () => {
     expect(css).toMatch(new RegExp(`${single}:has\\(\\[data-dock-group-tabs-end\\]\\) \\.dv-tabs-container \\{ flex-grow: 0; \\}`));
     expect(css).toMatch(new RegExp(`${single}:has\\(\\[data-dock-group-tabs-end\\]\\) \\.dv-void-container \\{ flex: 1 1 0;`));
   });
+
+  it('keeps data-dock-shield scoped to iframes only so press/release never recalc user-select across the dock subtree', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/dock/dock.css'), 'utf8');
+    const shieldStart = css.indexOf('@scope ([data-dock-shield]) to ([data-dock-layout])');
+    expect(shieldStart).toBeGreaterThanOrEqual(0);
+    const body = css.slice(shieldStart, css.indexOf('\n}', shieldStart) + 2);
+    expect(body).toContain('iframe { pointer-events: none; }');
+    expect(body).not.toContain(':scope');
+    expect(body).not.toContain('user-select');
+  });
 });

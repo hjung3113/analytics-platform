@@ -1,7 +1,7 @@
 import { flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
-import { captureAway, captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, reseatAway, restorePlacement } from './placement';
+import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
 import type { Ctx, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
@@ -22,7 +22,7 @@ function absentLayout(previous: Layout, primary: string): Layout {
   return previous.mode === 'fit' ? { mode: 'fit', root: node } : { mode: 'stack', rows: [{ node }] };
 }
 
-export function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
+function credit(state: WorkspaceState, spec: WorkspaceSpec, departed: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>): number | undefined {
   if (state.layout.mode === 'stack' && parent.dir === 'column') return undefined;
   const ids = panelOrder(departed);
   const id = ids.filter((panelId) => state.memory?.marked?.includes(panelId)).at(-1) ?? ids.at(-1);
@@ -155,29 +155,23 @@ function fitSharedRows(layout: Layout, declarations: readonly SharedRow[], state
 function removeDeparted(state: WorkspaceState, spec: WorkspaceSpec, known: ReadonlySet<string>) {
   const before = layoutPanelOrder(state.layout);
   const departed = before.filter((id) => !known.has(id) || (id !== spec.primaryId && (intentOf(state, id)?.place.at ?? 'free') !== 'free'));
-  if (!departed.length) return { layout: state.layout, slots: [], before, awayDeparted: [] as string[], gone: new Set<string>() };
+  if (!departed.length) return { layout: state.layout, slots: [], before };
   const gone = new Set(departed);
-  const awayDeparted = departed.filter((id) => !known.has(id) && (spec.awayIds?.has(id) ?? false));
-  const otherDeparted = departed.filter((id) => !awayDeparted.includes(id));
-  if (!otherDeparted.length) return { layout: state.layout, slots: [], before, awayDeparted, gone };
   return {
-    ...removePanels(state.layout, new Set(otherDeparted), (node, parent) => credit(state, spec, node, parent, gone), { activeFallback: 'first' }),
+    ...removePanels(state.layout, gone, (departed, parent) => credit(state, spec, departed, parent, gone), { activeFallback: 'first' }),
     before,
-    awayDeparted,
-    gone,
   };
 }
 
 // Live staging and stored restoration both reconcile through this boundary.
 function canonicalPlacementMemory(memory: PlacementMemory | undefined): PlacementMemory | undefined {
   if (!memory) return undefined;
-  const { marked, departures, receivers, away } = memory;
+  const { marked, departures, receivers } = memory;
   const entries = Object.entries(receivers ?? {});
   const kept = entries.filter(([, ids]) => ids.length > 0);
   const canonical: PlacementMemory = {
     ...(marked?.length ? { marked } : {}),
     ...(departures?.length ? { departures } : {}),
-    ...(away?.length ? { away } : {}),
     ...(kept.length ? { receivers: kept.length === entries.length ? receivers : Object.fromEntries(kept) } : {}),
   };
   const keys = Object.keys(canonical) as (keyof PlacementMemory)[];
@@ -191,40 +185,20 @@ export function reconcileStage(
   state: WorkspaceState, ctx: Ctx, known = new Set(ctx.spec.panelIds), origin: RowHeightOrigin = 'live',
 ): WorkspaceState {
   const { spec } = ctx;
-  const creditFn = (node: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>) => credit(state, spec, node, parent, gone);
   const removal = removeDeparted(state, spec, known);
   let layout = removal.layout ?? absentLayout(state.layout, spec.primaryId);
   const marked = state.memory?.marked;
   const oldRecords = state.memory?.departures;
-  const oldAway = state.memory?.away;
-  let departures = removal.slots.length
-    ? captureDepartures(removal, oldRecords ?? [], marked ?? [], state.layout)
-    : oldRecords;
-  let away = oldAway;
-  if (removal.awayDeparted.length) {
-    const capturedAway = captureAway(layout, oldAway ?? [], new Set(removal.awayDeparted), removal.gone, creditFn);
-    layout = capturedAway.layout ?? absentLayout(state.layout, spec.primaryId);
-    away = capturedAway.away.length ? capturedAway.away : undefined;
-  }
+  const captureMarks = spec.awayIds ? [...marked ?? [], ...spec.awayIds] : marked ?? [];
+  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout) : oldRecords;
   const present = new Set(layout === state.layout ? removal.before : layoutPanelOrder(layout));
   const arrivals = spec.panelIds.filter((id) => !present.has(id) && (id === spec.primaryId || (intentOf(state, id)?.place.at ?? 'free') === 'free'));
   const restored = new Set<string>();
   const fallback = new Set<string>();
-  // Restore `memory.away` panels first by exact unwinding (D4).
-  if (away?.length && arrivals.length) {
-    const awayReturning = new Set(arrivals.filter((id) => away?.some((record) => record.panelId === id)));
-    if (awayReturning.size) {
-      const reseated = reseatAway(layout, away, { returning: awayReturning, creditFn });
-      layout = reseated.layout;
-      away = reseated.away.length ? reseated.away : undefined;
-      for (const id of reseated.restored) restored.add(id);
-      for (const id of reseated.failed) fallback.add(id);
-    }
-  }
   // Resolve the historical plan before any restored panel changes a witness.
-  const remainingArrivals = arrivals.filter((id) => !restored.has(id) && !fallback.has(id));
-  const planned = departures?.length && remainingArrivals.length ? remainingArrivals.flatMap((id) => {
-    const record = departures?.find(({ panelId }) => panelId === id);
+  const availableSlots = departures;
+  const returning = availableSlots?.length && arrivals.length ? arrivals.flatMap((id) => {
+    const record = availableSlots.find(({ panelId }) => panelId === id);
     if (!record) return [];
     // O-8 keeps the B2 slot for declared returns. The current return path uses the fallback tab.
     const flattened = flattenOf(record.slot);
@@ -235,8 +209,8 @@ export function reconcileStage(
   }).sort((left, right) => comparePlacementTargets(left.target, right.target)) : [];
   // A nested return can change the number of physical tracks without changing
   // the original recipient band's share. Repay on that original structure.
-  const deferFlatten = layout.mode === 'fit' && planned.length > 1;
-  for (const { record, target } of planned) {
+  const deferFlatten = layout.mode === 'fit' && returning.length > 1;
+  for (const { record, target } of returning) {
     const applied = restorePlacement(layout, record, target, { deferFlatten });
     if (applied) {
       layout = applied.layout;
@@ -347,10 +321,8 @@ export function reconcileStage(
     const kept = entries.filter(([id]) => !fallback.has(id));
     if (kept.length !== entries.length) receivers = kept.length ? Object.fromEntries(kept) : undefined;
   }
-  const memory = canonicalPlacementMemory(
-    departures === oldRecords && away === oldAway && keptMarks === marked && receivers === oldReceivers
-      ? oldMemory : { marked: keptMarks, departures, away, receivers },
-  );
+  const memory = canonicalPlacementMemory(departures === oldRecords && keptMarks === marked && receivers === oldReceivers
+    ? oldMemory : { marked: keptMarks, departures, receivers });
 
   const final = applyRowMinimums({ ...sized, layout }, spec);
   if (final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory) {

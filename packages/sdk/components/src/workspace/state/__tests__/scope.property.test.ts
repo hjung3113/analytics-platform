@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
-import { openWorkspace } from '../read';
+import { restoreWorkspace } from '../read';
 import { owedPreference } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
@@ -45,9 +45,8 @@ it('opens and flushes like the physically ordered transition across a full index
   fc.assert(fc.property(fc.array(step, { maxLength: 50 }), steps => {
     const actual = memory();
     let scope = 'I';
-    // overlay-read: live scope entry with the store clock `.at`
     let r = readWorkspaceRecord(keys, actual, scope);
-    let view: PaneView = testView(openWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
+    let view: PaneView = testView(restoreWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
     const handle = holdWorkspace(keys, actual, nextView => { view = nextView; });
     handle.present(view, testEnv(keys, ctx.spec.panelIds));
     const lastWritten = new Map<string, WorkspaceState>(ids.slice(0, 8).map(id => [id, saved]));
@@ -64,9 +63,8 @@ it('opens and flushes like the physically ordered transition across a full index
         } else if (s.kind === 'switch' && s.scope !== scope) {
           const prevScope = scope;
           const prevPending = pending;
-          // overlay-read: live scope entry with the store clock `.at`
           const nextRec = readWorkspaceRecord(keys, actual, s.scope);
-          const opened = openWorkspace(nextRec.input, ctx).state;
+          const opened = restoreWorkspace(nextRec.input, ctx).state;
           scope = s.scope;
           view = testView(opened, s.scope, null, ctx.spec.panelIds, nextRec.at, 0);
           handle.present(view, testEnv(keys, ctx.spec.panelIds));
@@ -75,7 +73,7 @@ it('opens and flushes like the physically ordered transition across a full index
             pending = null;
           }
           const index: [string, string][] = JSON.parse(actual.getItem(indexKey)!);
-          if (!index.some(([id]) => id === scope)) expect(opened).toEqual({ ...base, arranged: true });
+          if (!index.some(([id]) => id === scope)) expect(opened).toEqual(base);
         } else if (s.kind === 'tick') {
           vi.advanceTimersByTime(300);
           if (pending) {

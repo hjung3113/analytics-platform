@@ -27,7 +27,7 @@ it('flushes a pending scope edit before retrieving the layout of the scope it ev
   const currentIndex = `${currentKey}:scopes`;
   const spec = { panelIds: ['a', 'b'], primaryId: 'a', presets, initialPreset: 'base' };
   const destination = { key: 'scope-transition', platform: { user: 'u1', menu: 'home' }, storage };
-  seedWorkspacePreference(spec, { mode: 'fit', commands: [{ type: 'preset', id: 'base' }] }, destination);
+  seedWorkspacePreference(spec, { mode: 'fit' }, destination);
   for (const scope of ['A', 's7', 's6', 's5', 's4', 's3', 's2', 's1']) {
     seedWorkspacePreference(spec, { preset: 'saved', mode: 'fit' }, { ...destination, scope });
   }

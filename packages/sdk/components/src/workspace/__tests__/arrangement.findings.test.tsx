@@ -16,7 +16,7 @@ import { holdWorkspace, readWorkspaceRecord } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 import { allPanels, fit, presets } from './test-support';
 import { editedFit, sizeScopedPanes } from './scope-concurrent/test-support';
-import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
+import { column, group, installResizeObserver, row } from '../../dock/__tests__/harness';
 import { drawnBounds } from '../../dock/__tests__/drawnBounds';
 
 const registry = createRegistry({
@@ -293,10 +293,9 @@ it('finding 6: reverting an edit before the debounce writes nothing and does not
   const persistKey = 'finding-6-reverted-edit';
   const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
   const indexKey = `${keys.current}:scopes`;
-  const initialBase: WorkspaceState = { ...fit(), arranged: true };
   const initialIndex: [string, string][] = [
     ['T', JSON.stringify(editedFit())],
-    ['S', JSON.stringify(initialBase)],
+    ['S', JSON.stringify(fit())],
     ['U', JSON.stringify(editedFit())],
   ];
   const initialBytes = JSON.stringify(initialIndex);
@@ -312,36 +311,6 @@ it('finding 6: reverting an edit before the debounce writes nothing and does not
     act(() => vi.advanceTimersByTime(300));
     expect(setItem.mock.calls.filter(([k]) => k === indexKey)).toHaveLength(0);
     expect(localStorage.getItem(indexKey)).toBe(initialBytes);
-  } finally {
-    view.unmount();
-    restoreSize();
-  }
-});
-
-it('finding 6 (legacy companion): picking Edited then Base on an unmarked legacy record writes arranged: true once', async () => {
-  const restoreSize = sizeScopedPanes();
-  const persistKey = 'finding-6-legacy-pick';
-  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
-  const indexKey = `${keys.current}:scopes`;
-  const { arranged: _arranged, ...initialBase } = fit();
-  const initialIndex: [string, string][] = [
-    ['T', JSON.stringify(editedFit())],
-    ['S', JSON.stringify(initialBase)],
-    ['U', JSON.stringify(editedFit())],
-  ];
-  localStorage.setItem(indexKey, JSON.stringify(initialIndex));
-  const setItem = vi.spyOn(Storage.prototype, 'setItem');
-  const view = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" /></Providers>);
-  try {
-    await screen.findByRole('tab', { name: 'a' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    setItem.mockClear();
-    choosePreset('Edited');
-    choosePreset('Base');
-    act(() => vi.advanceTimersByTime(300));
-    expect(setItem.mock.calls.filter(([k]) => k === indexKey)).toHaveLength(1);
-    const saved = new Map(JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][]);
-    expect((JSON.parse(saved.get('S') ?? '{}') as WorkspaceState).arranged).toBe(true);
   } finally {
     view.unmount();
     restoreSize();
@@ -1329,7 +1298,6 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
     try {
       hA.present(testView(editA, 'A', { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
       vi.advanceTimersByTime(300);
-      // overlay-read: live read of A held after the refused write; the held bytes are the subject
       reads.aAfterRefusal = readWorkspaceRecord(keys, storageArg, 'A').input;
 
       // Allow access; another tab writes a newer A to the backing store.
@@ -1339,15 +1307,12 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
       if (mode === 'accessor') ls.backing.setItem(indexKey, otherTab);
       else map.set(indexKey, otherTab);
 
-      // overlay-read: live read of A held over the other tab's value
       reads.aAfterOtherTab = readWorkspaceRecord(keys, storageArg, 'A').input;
 
       // Accepted scoped write for B carries held A over the other tab's value.
       hB.present(testView(editB, 'B', { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
       vi.advanceTimersByTime(300);
-      // overlay-read: live read of A after the accepted B write carried the held A bytes to backing storage
       reads.aAfterBWrite = readWorkspaceRecord(keys, storageArg, 'A').input;
-      // overlay-read: live read of B just written through the held handles
       reads.bAfterBWrite = readWorkspaceRecord(keys, storageArg, 'B').input;
 
       const raw = mode === 'accessor' ? ls.backing.getItem(indexKey) : map.get(indexKey) ?? null;
@@ -1407,7 +1372,6 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     const tabC = screen.getByRole('tab', { name: 'c' });
     tabC.focus();
     fireEvent.keyDown(tabC, { key: 'Enter' });
-    // overlay-read: live owed read before the deadline; the pending edit is the tab activation of an unsettled viewport
     const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
     expect(preSettle?.layout.rows[0]?.px).toBe(300);
     // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
@@ -1454,12 +1418,9 @@ it('P3: swapping adapters drops refused puts held for the previous adapter', () 
   try {
     holder.present(testView(editedFit('a'), null, { consumed: false }, ['a', 'b']), testEnv(keys, ['a', 'b']));
     vi.advanceTimersByTime(300);
-    // overlay-read: live read of the refused write held on X
     expect(readWorkspaceRecord(keys, X, null).input).toEqual(editedFit('a'));
     holder.retarget(Y);
-    // overlay-read: reader contract; the holder has retargeted to Y and reads its seeded value
     expect(readWorkspaceRecord(keys, Y, null).input).toEqual(recordY);
-    // overlay-read: reader contract; the retarget drops the held bytes from X
     expect(readWorkspaceRecord(keys, X, null).input).toBeNull();
   } finally {
     holder.release();
@@ -1558,9 +1519,7 @@ it('P5: one key has one adapter — pending edits follow the newcomer adapter, r
     vi.useFakeTimers();
     holder.present(testView(editedFit('a'), null, { consumed: false }, ['a', 'b']), testEnv(refusedKey, ['a', 'b']));
     vi.advanceTimersByTime(300);
-    // overlay-read: live read of the refused write held on the adapter
     expect(readWorkspaceRecord(refusedKey, refusingX, null).input).toEqual(editedFit('a'));
-    // overlay-read: reader contract; the held bytes stay with their own adapter
     expect(readWorkspaceRecord(refusedKey, diskY, null).input).toEqual(storedOnY);
   } finally {
     holder.release();
@@ -1776,7 +1735,6 @@ it.each(['a', 'b'] as const)('I1: a command base is the handle view — same-tur
     onAfterDelete = () => {
       tabFollow.focus();
       tabFollow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      // overlay-read: live owed read of the pending scope edit, taken inside the delete callback
       syncPendingAfterFollow.value = readWorkspaceRecord(keys, undefined, 'S').input as {
         layout: unknown;
         panels?: Record<string, unknown>;
@@ -1802,7 +1760,6 @@ it.each(['a', 'b'] as const)('I1: a command base is the handle view — same-tur
     expect(within(paneB).getByRole('tab', { name: followTab })).toHaveAttribute('aria-selected', 'true');
 
     // Pending check before flush.
-    // overlay-read: live owed read of the pending layout before the flush
     const pendingRecord = readWorkspaceRecord(keys, undefined, 'S').input as {
       layout: unknown;
       panels?: Record<string, unknown>;
@@ -2028,7 +1985,6 @@ it('I3: built-in Delete narrows the handle declaration for the rest of the turn 
     const syncPending: { value: { preset: string; layout: unknown } | null } = { value: null };
     onAfterDelete = () => {
       editedRadioB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      // overlay-read: live owed read of the pending preset edit, taken inside the delete callback
       syncPending.value = readWorkspaceRecord(keys, undefined, 'S').input as {
         preset: string;
         layout: unknown;
@@ -2050,7 +2006,6 @@ it('I3: built-in Delete narrows the handle declaration for the rest of the turn 
 
     // Display and pending must agree and both must exclude C.
     expect(within(paneB).queryByRole('tab', { name: 'c' })).toBeNull();
-    // overlay-read: live owed read of the pending preset before the flush
     const pendingRecord = readWorkspaceRecord(keys, undefined, 'S').input as {
       preset: string;
       layout: unknown;
@@ -2317,7 +2272,6 @@ it('RECHECK4-1: follower reconciles raw accepted opening against incoming spec a
 
     expect(within(paneA).getByRole('radio', { name: 'Wide' })).toBeChecked();
     expect(within(paneB).getByRole('radio', { name: 'Wide' })).toBeChecked();
-    // overlay-read: live owed read of the pending preset after the add
     const pendingAfterAdd = readWorkspaceRecord(keys, undefined, 'S').input as { preset: string } | null;
     expect(pendingAfterAdd?.preset).toBe('wide');
 
@@ -2646,6 +2600,188 @@ it('RECHECK5-2: geometry-changing sibling opening from A still cancels B’s hel
   } finally {
     view.unmount();
     localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: equivalent sibling opening from A keeps compact B’s held sash drag alive', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'c9-compact-equivalent-sibling-sash';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsAB = allPanels.filter(p => p.id === 'a' || p.id === 'b');
+  const splitPresets = [
+    { id: 'split', label: { ko: 'Split', en: 'Split' }, layout: row([50, 50], group(['a']), group(['b'])) },
+    { id: 'splitAlt', label: { ko: 'SplitAlt', en: 'SplitAlt' }, layout: row([50, 50], group(['a']), group(['b'])) },
+  ];
+  const compactLayout = row([60, 40], group(['a']), group(['b']));
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const widthOf = (pane: Element) => {
+    const frame = pane.querySelector('[data-tab-panel-id="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    return drawnBounds(frame, 1200, 650).width;
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+
+  const view = render(
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsAB}
+          presets={splitPresets}
+          initialPreset="split"
+          initialMode="fit"
+          compactBelow={2000}
+          compactLayout={compactLayout}
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>,
+  );
+  try {
+    const paneA = screen.getByRole('region', { name: 'Pane-A' });
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'b' });
+    const dockB = paneB.querySelector('[data-dock-layout]')!;
+    const sashB = paneB.querySelector<HTMLElement>('[data-dock-separator]:not([data-dock-row-separator])')!;
+    const start = widthOf(paneB);
+
+    act(() => pointer('pointerdown', sashB, start, 0));
+    act(() => pointer('pointermove', document, start + 60, 0));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(widthOf(paneB)).toBe(start + 60);
+
+    // Selecting an equivalent preset in A keeps B's temporary 60/40 compact projection identical.
+    act(() => within(paneA).getByRole('radio', { name: 'SplitAlt' }).click());
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+
+    act(() => pointer('pointerup', document, start + 60, 0));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(widthOf(paneB)).toBe(start + 60);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as { preset: string; layout: { root: { sizes: number[] } } };
+    expect(savedS.preset).toBe('splitAlt');
+    expect(savedS.layout.root.sizes).toEqual([500000, 500000]);
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    restoreSize();
+  }
+});
+
+it('C9: sibling reveal in another Stack row keeps B’s held drag alive when the saved row exceeds the viewport', async () => {
+  const restoreSize = sizeScopedPanes();
+  vi.stubGlobal('innerHeight', 650);
+  const persistKey = 'c9-capped-sibling-reveal';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const panelsABC = allPanels.filter(p => p.id === 'a' || p.id === 'b' || p.id === 'c');
+  const stackPresets = [
+    { id: 'base', label: { ko: 'Base', en: 'Base' }, layout: column([50, 50], group(['a']), group(['b', 'c'], 'b')) },
+  ];
+  const savedStack = {
+    version: 2 as const,
+    preset: 'base',
+    layout: {
+      mode: 'stack' as const,
+      rows: [
+        { node: { type: 'group' as const, panels: ['a'], active: 'a' }, px: 310 },
+        { node: { type: 'group' as const, panels: ['b', 'c'], active: 'b' }, px: 900 },
+      ],
+    },
+  };
+  writeRawScopeIndex(localStorage, keys, [['S', savedStack]]);
+  const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) => {
+    target.dispatchEvent(Object.assign(new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY,
+    }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  };
+  const paint = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  const renderTree = (revealA: { panelId: string; seq: number } | null) => (
+    <Providers>
+      <section aria-label="Pane-A">
+        <PanelWorkspace
+          panels={panelsABC}
+          presets={stackPresets}
+          initialPreset="base"
+          initialMode="stack"
+          label={{ ko: 'A workspace', en: 'A workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+          revealRequest={revealA}
+        />
+      </section>
+      <section aria-label="Pane-B">
+        <PanelWorkspace
+          panels={panelsABC}
+          presets={stackPresets}
+          initialPreset="base"
+          initialMode="stack"
+          label={{ ko: 'B workspace', en: 'B workspace' }}
+          persistKey={persistKey}
+          persistenceScope="S"
+        />
+      </section>
+    </Providers>
+  );
+
+  const view = render(renderTree(null));
+  try {
+    const paneB = screen.getByRole('region', { name: 'Pane-B' });
+    await within(paneB).findByRole('tab', { name: 'c' });
+    const dockB = paneB.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const rowSashes = () => Array.from(paneB.querySelectorAll<HTMLElement>('[data-dock-row-separator]'));
+    await waitFor(() => {
+      expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['310', '650']);
+    });
+
+    const firstRowSash = rowSashes()[0]!;
+    act(() => pointer('pointerdown', firstRowSash, 100, 310));
+    act(() => pointer('pointermove', document, 100, 370));
+    await paint();
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+
+    view.rerender(renderTree({ panelId: 'c', seq: 1 }));
+    expect(within(paneB).getByRole('tab', { name: 'c' })).toHaveAttribute('aria-selected', 'true');
+    expect(dockB).toHaveAttribute('data-dock-resizing');
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+
+    act(() => pointer('pointerup', document, 100, 370));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(rowSashes().map(el => el.getAttribute('aria-valuenow'))).toEqual(['370', '650']);
+    const saved = JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][];
+    const savedS = JSON.parse(saved.find(([id]) => id === 'S')![1]) as {
+      layout: { mode: string; rows: { px: number; node: { active?: string } }[] };
+    };
+    expect(savedS.layout.mode).toBe('stack');
+    expect(savedS.layout.rows.map(item => item.px)).toEqual([370, 900]);
+    expect(savedS.layout.rows[1]?.node.active).toBe('c');
+  } finally {
+    view.unmount();
+    localStorage.removeItem(indexKey);
+    vi.unstubAllGlobals();
     restoreSize();
   }
 });

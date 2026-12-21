@@ -149,6 +149,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const overflowTools = !expanded || (workspace && pinned);
   const stableView = useStableSlot(viewSlot, !overflowTools);
   const stableHistory = useStableSlot(historySlot, !overflowTools);
+  const showFoldedActions = !expanded || workspace;
+  // Keep the overflow menu and its trigger mounted when the bar switches between plain and workspace rows.
+  const { host: foldedActionsHost, adopt: adoptFoldedActions } = useMovableHost({ enabled: showFoldedActions, tag: 'div', className: 'contents' });
   if (!overflowTools && tool !== null) setTool(null);
   const tools = { folded: overflowTools, active: tool, close: closeTool, anchorRef: overflow, reportViewAvailable: setViewAvailable };
   // Scope and metric validation settle after mount, so the arrival decision is taken once they have; an edit seals it as expanded.
@@ -399,6 +402,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       </DropdownMenuContent>
     </DropdownMenu>} />
   </div>;
+  const foldedActionsSlot = showFoldedActions ? <div ref={adoptFoldedActions} className="contents" /> : null;
+  const foldedActionsPortal = foldedActionsHost && showFoldedActions ? createPortal(foldedActions, foldedActionsHost, 'folded-actions') : null;
   const remove = (key: string) => {
     const fields: Record<string, Partial<GlobalContext>> = { time: { from: null, to: null }, roomNames: { roomNames: null }, line: { lineNames: null }, prcGroup: { prcGroups: null }, selection: { selection: null }, lot: { lotIds: null }, ppid: { ppid: null }, recipe: { recipeIds: null }, metric: { metricId: null, metricVersion: null } };
     if (key.startsWith('condition:')) {
@@ -489,7 +494,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
                 {label?.visible ?? m('queryConditionsTitle')}
               </Button>
             </PopoverTrigger>,
-            actions: foldedActions,
+            actions: foldedActionsSlot,
             pinnedTarget: pagePinTarget,
             selection: <AnalysisSelectionChipZone workspace fallbackFocus={disclosure} />,
           }} />
@@ -527,6 +532,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         data-context-editor-pinned={pinned ? '' : undefined} data-context-editor-retained={pinned ? undefined : ''}
         className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
       {editorPortals}
+      {foldedActionsPortal}
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
@@ -543,7 +549,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         </div>
         <AnalysisSelectionChipZone fit={{ container: foldedLane, summary: summaryProbe }} fallbackFocus={disclosure} />
       </div>}
-      {!expanded && foldedActions}
+      {!expanded && foldedActionsSlot}
       {expanded && <ShareControl compact={false} align="start" />}
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
@@ -552,6 +558,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}
+    {foldedActionsPortal}
   </>;
 }
 

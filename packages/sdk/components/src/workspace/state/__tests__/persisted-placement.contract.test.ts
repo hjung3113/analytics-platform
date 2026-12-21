@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { CAP } from '../../../dock/engine/shares';
 import { migrate } from '../migrate';
 import { placementTarget, restorePlacement } from '../placement';
-import { openWorkspace, parseStoredWorkspace } from '../read';
+import { parseStoredWorkspace, restoreWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceState } from '../types';
@@ -107,7 +107,7 @@ it('refuses a persisted replay window that starts at the last child and overruns
   expect(record).toEqual(departure);
   expect(placementTarget(saved.layout, record)).toMatchObject({ row: 0, path: [] });
   expect(restorePlacement(saved.layout, record)).toBeUndefined();
-  const restored = openWorkspace(preference, ctx);
+  const restored = restoreWorkspace(preference, ctx);
   expect(restored.hasStoredState).toBe(true);
   expect(restored.state.layout).toEqual({
     mode: 'fit', root: { ...live, children: [{ ...group('a'), panels: ['a', 'd'] }, group('b')] },

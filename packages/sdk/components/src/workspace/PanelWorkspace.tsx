@@ -11,6 +11,7 @@ import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
+import { RESIZE_END } from '../dock/panelGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
 import { DOCK_GAP } from '../dock/layoutGeometry';
 import { dockLayoutMenu } from '../dock/layoutMenu';
@@ -29,11 +30,11 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
+import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
-import { openScopePane, reconcilePane, settlePane } from './state/pane';
-import { normalizeWorkspace } from './state/read';
+import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { projectFitDrop } from './fitDrop';
@@ -191,10 +192,7 @@ export type PanelWorkspaceProps = {
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   presets: readonly PanelWorkspacePreset[];
   initialPreset: string;
-  /**
-   * Reapply the declared default when this revision changes and the stored intent still follows the default (`arranged: false`),
-   * preserving the chosen height mode. Picking a preset or editing layout marks `arranged: true`; `reset` returns to following.
-   */
+  /** Reapply the declared default in place when this revision changes and the layout has no stored preference or local edit. */
   defaultLayoutRevision?: string;
   /** Preset shown below `compactBelow` (in memory only). Choose either this or `compactLayout`. */
   compactPreset?: string;
@@ -210,9 +208,8 @@ export type PanelWorkspaceProps = {
   initialMode?: 'fit' | 'stack';
   /**
    * Preset id the menu arranges its panels in while stacked. A workspace nobody has touched that starts in stack starts on it (else on `initialPreset`).
-   * Switching between `화면 맞춤` and `아래로 쌓기` reapplies the mode's default preset while the stored intent is `arranged: false`
-   * (following the default); any preset pick or layout edit sets `arranged: true` so the user's arrangement is kept, and `기본 배치`
-   * returns to following. An unknown id is ignored. Nothing stored is rewritten on load.
+   * Switching `화면 맞춤` → `아래로 쌓기` applies it only while the layout is still `initialPreset`'s arrangement, and switching back applies
+   * `initialPreset` only while it is still `stackPreset`'s: a layout the user changed is kept. An unknown id is ignored. Nothing stored is rewritten on load.
    */
   stackPreset?: string;
   /**
@@ -400,7 +397,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }));
   const panelIds = panels.map(panel => panel.id);
   const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
-  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, defaultRevision: defaultLayoutRevision, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
+  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
@@ -416,13 +413,22 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const read = () => readWorkspaceRecord(keys, storage, scopeKey);
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const declaration = { identity: panelIdentity, ids: spec.panelIds };
+  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const removedSeq = validRemovedSeq(removedPanels);
   const [view, setView] = useState<PaneView>(() => {
     const record = read();
-    return openScopePane(record.input, ctx, { scope: scopeKey, at: record.at, declaration, removedSeq });
+    const opened = openScope(ctx, record.input);
+    return {
+      rev: 0,
+      opening: { scope: scopeKey, opened, at: record.at },
+      state: opened.state,
+      caps: null,
+      edit: null,
+      declaration,
+      removedSeq,
+    };
   });
-  const { opening, state: storedState, caps } = view;
+  const { opening, state: storedState, edit, caps } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
   // Below `compactBelow` the declared compact arrangement is shown in memory.
@@ -460,12 +466,16 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
     const record = read();
-    setView(openScopePane(record.input, { spec, viewport: narrow ? null : viewport }, {
-      scope: scopeKey,
-      at: record.at,
+    const opened = openScope(ctx, record.input);
+    setView({
+      rev: 0,
+      opening: { scope: scopeKey, opened, at: record.at },
+      state: opened.state,
+      caps: null,
+      edit: null,
       declaration,
       removedSeq,
-    }));
+    });
     setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
@@ -476,15 +486,42 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       : [];
     if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
     if (peek !== null && !spec.panelIds.includes(peek.panelId)) setPeek(null);
-    const { view: nextView, deleteCommand } = reconcilePane(view, ctx, {
-      declaration,
-      declarationChanged,
-      deleteIds,
+    const [firstDeleted, ...remainingDeleted] = deleteIds;
+    const deleteCommand: Command | null = firstDeleted !== undefined
+      ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
+      : null;
+    const afterDeletes = deleteCommand
+      ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
+      : { state: storedState, caps };
+    const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
+      && !opening.opened.hasStoredState && edit === null;
+    let reconciled = afterDeletes;
+    let nextOpening = opening;
+    if (followDefault) {
+      const state = readWorkspace(null, spec, ctx);
+      reconciled = { state, caps: null };
+      nextOpening = { ...opening, opened: { ...opening.opened, state } };
+    }
+    if (!followDefault && declarationChanged) {
+      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
+    }
+    const deletedChange = afterDeletes.state !== storedState;
+    const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
+    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
+      && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
+    const shouldWrite = memoryDeleteWrite || storedDeleteWrite
+      || (edit !== null && reconciled.state !== storedState);
+    // Even a consumed token marks this opening as edited.
+    const nextEdit = shouldWrite ? { consumed: false } : edit;
+    setView({
+      ...view,
+      opening: nextOpening,
+      state: reconciled.state,
+      caps: reconciled.caps,
+      edit: nextEdit,
+      declaration: declarationChanged ? declaration : seenPanels,
       removedSeq: removing ? removedSeq : seenRemovedSeq,
-      writable,
-      readInput: () => read().input,
     });
-    setView(nextView);
     if (compactKey !== null && compactState !== null) {
       const compactDeleted = deleteCommand
         ? applyCommand(compactState, deleteCommand, compactCtx)
@@ -493,7 +530,13 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
   } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    setView(settlePane(view, { spec, viewport }));
+    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport });
+    setView({
+      ...view,
+      opening: { ...opening, viewportSettled: true, opened },
+      state,
+      caps: nextCaps,
+    });
   }
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
@@ -537,7 +580,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     keys,
     storage,
     view,
-    env: { spec, viewport: narrow ? null : viewport, keys, writable },
+    env: { spec, viewport, keys, writable },
     onView,
   });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
@@ -687,7 +730,18 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       const next = readViewport();
       setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
     };
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    let deferred = false;
+    const dockElement = () => fitSlot.current?.querySelector('[data-dock-layout]') ?? null;
+    const schedule = () => {
+      if (dockElement()?.hasAttribute('data-dock-resizing')) { deferred = true; return; }
+      measure();
+    };
+    const flushDeferred = (event: Event) => {
+      if (!deferred || event.target !== dockElement()) return;
+      deferred = false;
+      measure();
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     const container = scrollContainerOf(element);
     let observed = new Set<Element>();
     const bind = () => {
@@ -705,11 +759,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       targets.forEach(target => { if (!observed.has(target)) resize?.observe(target); });
       observed = targets;
     };
-    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { bind(); measure(); });
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { bind(); schedule(); });
     bind();
-    measure();
-    window.addEventListener('resize', measure);
-    return () => { resize?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', measure); };
+    schedule();
+    element.addEventListener(RESIZE_END, flushDeferred, true);
+    window.addEventListener('resize', schedule);
+    return () => {
+      resize?.disconnect();
+      mutations?.disconnect();
+      element.removeEventListener(RESIZE_END, flushDeferred, true);
+      window.removeEventListener('resize', schedule);
+    };
   }, [narrow, visible, readViewport]);
 
   const isFloating = (id: string) => state.panels?.[id]?.place.at === 'float'

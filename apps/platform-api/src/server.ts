@@ -27,6 +27,8 @@ import type { AppConfig } from './config.js';
 import { type DbHandle, attachPoolErrorListener } from './db/client.js';
 import { transactionUntil } from './db/deadline-transaction.js';
 import { buildEntityLinkProviders } from './entity-link-providers.js';
+import { buildEntityReadProviders } from './entity-read-providers.js';
+import { buildPermissionSourceSummaryProviders } from './permission-source-providers.js';
 import { registerHttpErrorHandler } from './lib/http-error-handler.js';
 import { toJobLog } from './lib/job-log.js';
 import { reqLogSerializer } from './lib/logger.js';
@@ -679,7 +681,12 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     checkService,
     requestService,
-    selectedReadService: createSelectedReadService({ db: dbHandle.db, checkService, ...scopeDeps }),
+    selectedReadService: createSelectedReadService({
+      db: dbHandle.db,
+      checkService,
+      ...scopeDeps,
+      sourceSummaryProviders: buildPermissionSourceSummaryProviders(),
+    }),
     decisionService,
     grantAdminService,
     groupService: createGroupService({ db: dbHandle.db, checkService, auditService, idempotencyService }),
@@ -1151,9 +1158,11 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     checkService,
     workspaceId,
     db: dbHandle.db,
-    vocReadService,
-    findingsService,
-    tasksService,
+    entityReadProviders: buildEntityReadProviders({
+      vocReadService,
+      findingsService,
+      tasksService,
+    }),
   });
   // The menu permissions the modules declared are what this server's bootstrap, session-state and access directory resolve (#1667).
   // Every one must name a capability of this server's registry (ADR-0157): a judgment never meets an unregistered name.

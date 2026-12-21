@@ -336,3 +336,65 @@ it('opens a popover when an untouched default-expanded editor gains a workspace'
   expect(screen.queryByRole('button', { name: '편집기 고정 해제' })).toBeNull();
   expect(button).toBe(targetButton());
 });
+
+it('keeps the folded query actions menu open and its trigger mounted across late workspace registration and unregister', async () => {
+  function Page({ registered }: { registered: boolean }) {
+    return <PlatformPage layout="fill">{registered ? <Workspace /> : null}</PlatformPage>;
+  }
+  const view = mountHwTime(<Page registered={false} />, { tools: true });
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+
+  const trigger = screen.getByRole('button', { name: '조회 조건 동작' });
+  await act(async () => {
+    pointerDown(trigger);
+    fireEvent.click(trigger);
+  });
+  await advance(0);
+  const viewItem = screen.getByRole('menuitem', { name: '뷰 선택' });
+  expect(viewItem).toBeVisible();
+
+  view.setPage(<Page registered />);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(screen.getByRole('button', { name: '조회 조건 동작' })).toBe(trigger);
+  expect(trigger.isConnected).toBe(true);
+  expect(screen.getByRole('menuitem', { name: '뷰 선택' })).toBe(viewItem);
+  expect(viewItem.isConnected).toBe(true);
+
+  view.setPage(<Page registered={false} />);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  expect(screen.getByRole('button', { name: '조회 조건 동작' })).toBe(trigger);
+  expect(screen.getByRole('menuitem', { name: '뷰 선택' })).toBe(viewItem);
+
+  fireEvent.click(viewItem);
+  await advance(0);
+  expect(screen.getByRole('searchbox', { name: '뷰 이름 검색' })).toBeVisible();
+});
+
+it.each([
+  { tool: 'view picker', menuItem: '뷰 선택', dialog: () => screen.getByRole('searchbox', { name: '뷰 이름 검색' }) },
+  { tool: 'query history', menuItem: '최근 조건', dialog: () => screen.getByRole('dialog', { name: '최근 조건' }) },
+])('keeps the folded $tool open across late workspace registration', async ({ menuItem, dialog }) => {
+  mountHwTime(<DelayedWorkspacePage delayMs={WORKSPACE_DELAY_MS} />, { tools: true });
+  await advance(0);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+
+  const trigger = screen.getByRole('button', { name: '조회 조건 동작' });
+  await act(async () => {
+    pointerDown(trigger);
+    fireEvent.click(trigger);
+  });
+  await advance(0);
+  fireEvent.click(screen.getByRole('menuitem', { name: menuItem }));
+  await advance(0);
+  const surface = dialog();
+  expect(surface).toBeVisible();
+
+  await advance(WORKSPACE_DELAY_MS);
+  expect(document.querySelector('[data-workspace-toolbar]')).not.toBeNull();
+  expect(screen.getByRole('button', { name: '조회 조건 동작' })).toBe(trigger);
+  expect(dialog()).toBe(surface);
+  expect(surface).toBeVisible();
+});

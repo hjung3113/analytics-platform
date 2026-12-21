@@ -6,6 +6,7 @@
 //                  '<a.spec.ts> …'  space-separated spec file names under apps/platform-e2e/tests/ (all exist; never base-path.spec.ts)
 //   e2e_base_path  'true' | 'false'  whether the base-path run (`pnpm e2e:base-path`) runs
 //   e2e_storybook  'true' | 'false'  whether shard 1 runs the Storybook browser suite
+//   e2e_perf       'true' | 'false'  whether shard 1 runs the benchmark launch check (`launch.live.mjs`; it needs the Playwright image's browser)
 //   e2e_shards     JSON matrix: 8 for 'all'; for a PR spec selection one shard per SHARD_BUDGET_SECONDS of estimated test time (1..8, #3471)
 //   e2e_total      number of shards in the matrix
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
@@ -86,9 +87,21 @@ const STORYBOOK_INPUTS = [
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:classify-changes\.mjs|select-e2e\.mjs|e2e-verdict\.sh))$/,
 ];
+// #4443: the benchmark launch check (`launch.live.mjs`) needs the pinned browser, so it runs in the Playwright image job, never in Platform static.
+const PERF_INPUTS = [
+  /^apps\/platform-e2e\/scripts\/perf\/(?!.*\.md$)/,
+  /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:select-e2e\.mjs|e2e-verdict\.sh))$/,
+];
+// Git can quote a path in `diff --name-only` output. The watched prefixes use ASCII, so dropping the outer quotes is enough.
+const unquote = (file) => file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
+
+const perfInput = (file) => {
+  const path = unquote(file);
+  return !path.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(path));
+};
+
 const storybookInput = (file) => {
-  // Git can quote the path. The watched prefixes use ASCII.
-  const path = file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
+  const path = unquote(file);
   return !path.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(path));
 };
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
@@ -223,7 +236,8 @@ export function main({ env = process.env, cwd = process.cwd(), stdout = process.
   const isPr = env.EVENT === 'pull_request';
   const limits = matrixParallel({ isPr, server: env.SERVER, e2e: result.e2e, total: Number(result.e2e_total) });
   const storybook = !isPr || env.FULL_INPUT === 'true' || !files?.length || files.some(storybookInput);
-  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr), e2e_storybook: String(storybook) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+  const perf = !isPr || env.FULL_INPUT === 'true' || !files?.length || files.some(perfInput);
+  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr), e2e_storybook: String(storybook), e2e_perf: String(perf) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   stdout.write(text);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
@@ -518,6 +532,25 @@ function selfTest() {
         .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
       ['e2e=none', 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     check('storybook: unrelated PR', readStorySelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
+    // #4443: a PR that changes the benchmark launch scripts runs `launch.live.mjs` on the one shard the selection gives it.
+    const readPerfSelection = env => cli(env).out.match(/^e2e_perf=(.*)$/m)?.[1];
+    const perfCommit = commit('benchmark launcher', ['apps/platform-e2e/scripts/perf/record.mjs']);
+    check('perf: launcher-only PR selects one shard and the launch check',
+      cli({ EVENT: 'pull_request', BASE: perfCommit + '~', HEAD: perfCommit }).out.match(/^e2e(?:_perf|_shards|_total)?=.*$/gm)?.sort(),
+      ['e2e=none', 'e2e_perf=true', 'e2e_shards=[1]', 'e2e_total=1']);
+    check('perf: unrelated PR', readPerfSelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
+    check('perf: main push', readPerfSelection({ EVENT: 'push' }), 'true');
+    check('perf: unknown PR diff', readPerfSelection({ EVENT: 'pull_request' }), 'true');
+    for (const [path, wanted] of [
+      ['apps/platform-e2e/scripts/perf/record.mjs', true],
+      ['apps/platform-e2e/scripts/perf/launch-browser.sh', true],
+      ['apps/platform-e2e/scripts/perf/BENCHMARK.md', false],
+      ['"apps/platform-e2e/scripts/perf/record.mjs"', true],
+      ['"apps/platform-e2e/scripts/perf/BENCHMARK.md"', false],
+      ['apps/platform-e2e/scripts/other.mjs', false],
+      ['.github/scripts/e2e-verdict.sh', true],
+      ['.github/scripts/last-green-main-sha.mjs', false],
+    ]) check(`perf input: ${path}`, perfInput(path), wanted);
     check('storybook: main push', readStorySelection({ EVENT: 'push' }), 'true');
     check('storybook: manual full', readStorySelection({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), 'true');
     check('storybook: unknown PR diff', readStorySelection({ EVENT: 'pull_request' }), 'true');

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COOKIE, WORKSPACE, stubCheckService, stubDb, stubSessionService, transportApp } from '../../../test-support/platform-route-stubs.js';
 import { menuQueryRoutes } from '../../menu-query/routes.js';
 import { createPlatformPermissionResolver, type PlatformPermissionResolver } from '../../platform-port/permissions.js';
-import { platformPortRoutes, type PlatformPortOptions } from '../../platform-port/routes.js';
+import { platformPortRoutes } from '../../platform-port/routes.js';
+import { createEntityReadProviderRegistry } from '../../platform-entity-read/index.js';
 import { createSessionSnapshot } from '../../platform-port/session-snapshot.js';
 import { sessionVersionOf } from '../../platform-port/session-version.js';
 import { installAuthStore, installTokenGate } from '../../api-tokens/gate.js';
@@ -92,9 +93,7 @@ describe('dispatch session identity', () => {
     app = await transportApp(async (scoped) => {
       await scoped.register(platformPortRoutes, {
         prefix: '/api/v1/platform', db, sessionService, checkService, permissions, workspaceId: WORKSPACE,
-        vocReadService: {} as PlatformPortOptions['vocReadService'],
-        findingsService: {} as PlatformPortOptions['findingsService'],
-        tasksService: {} as PlatformPortOptions['tasksService'],
+        entityReadProviders: createEntityReadProviderRegistry([]),
       });
       await scoped.register(menuQueryRoutes, {
         prefix: '/api/v1/menu-query', db, checkService, sessionService, workspaceId: WORKSPACE,

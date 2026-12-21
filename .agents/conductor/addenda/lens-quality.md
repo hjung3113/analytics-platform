@@ -4,7 +4,7 @@ Read touched package guides, [package boundaries](../../../docs/integration/plat
 
 ## Advisor
 
-Use one advisor only for a concrete recurring blocker, disagreement or proposed `REBUILD`/`REFACTOR` that needs independent judgment. Give the advisor the cause, affected invariants and competing options. Record the resulting split or design decision in **Decisions**, not a round-number receipt. A targeted reviewer still closes the defect against the fix.
+Use one advisor only for a concrete recurring blocker, disagreement or proposed `REBUILD`/`REFACTOR` that needs independent judgment. Give the advisor the cause, affected invariants and competing options. When two causes or designs stay plausible, name one observation or bounded check that would tell them apart, and record the observation with the decision it changes. When that evidence is not available, name the unresolved fact and where to get it. Record the resulting split or design decision in **Decisions**, not a round-number receipt. A targeted reviewer still closes the defect against the fix.
 
 ## Pre-go-live
 

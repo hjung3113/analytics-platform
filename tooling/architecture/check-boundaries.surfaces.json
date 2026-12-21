@@ -146,6 +146,15 @@
       "reason": "Cycle-free capability scope computation and membership helpers (Scope, actorScopeForCapability, scopeIncludes)."
     },
     {
+      "target": "permissions/source-summary-provider",
+      "typeOnly": true,
+      "reason": "Permission request source-summary provider interface implemented by source-owning modules."
+    },
+    {
+      "target": "platform-entity-read/index",
+      "reason": "Dependency-leaf platform entity read provider contract, allowlisted projection, and refusal helper."
+    },
+    {
       "target": "platform-notices/index",
       "reason": "Public barrel for Platform Notices service factory and routes."
     },

@@ -139,7 +139,7 @@ it('drops a null float box without losing the stored panel arrangement', () => {
   const ctx = context(['p', 'a']);
   const start = state(fit(branch('row', [1, 3], group('a'), group('p'))));
   const hostile = { ...start, panels: { a: { place: { at: 'float', box: null } } } };
-  expect(readWorkspace(hostile, ctx.spec, ctx)).toEqual({ ...start, arranged: true });
+  expect(readWorkspace(hostile, ctx.spec, ctx)).toEqual(start);
 });
 
 it('marks a measured row preference seen once and retains a later user resize', () => {

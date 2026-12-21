@@ -1,0 +1,459 @@
+// Browser recording layer for the trace-based benchmark (#4443, design §7).
+// Runs inside an isolated worker process: plain `await` and `try/finally`, NO deadline-race wrappers.
+// The supervisor owns every hard deadline and kills the worker + browser process group on hang/exit.
+import { readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serveStatic } from './serve.mjs';
+import { installProbe, QUIET_MS } from './probe.mjs';
+import { PRE_INPUT_MS } from './analyze.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
+
+/**
+ * The executable Playwright's default `chromium.launch()` (headless, no channel) runs: the
+ * `chromium-headless-shell` registry entry (FINAL27 C15). `browserType.executablePath()` names the
+ * full Chromium instead, which is the headed default. The shell lives in the registry directory
+ * beside the full build of the same revision; `launch.live.mjs` proves this against a real launch
+ * (it runs in the Playwright image job of CI; `record.test.mjs` covers the path lookup without a browser).
+ */
+export function defaultChromiumExecutable(browserType) {
+  const executable = browserType.executablePath();
+  // The revision directory is the nearest matching ancestor of the executable: the cache root itself may
+  // sit under a `chromium-<number>` directory (C18), so the first match from the path start can be the wrong one.
+  const chromiumDir = nearestRevisionDir(executable);
+  const shellDir = join(dirname(chromiumDir), basename(chromiumDir).replace(/^chromium-/, 'chromium_headless_shell-'));
+  const shell = readdirSync(shellDir, { recursive: true, encoding: 'utf8' })
+    .find(entry => /^chrome-headless-shell(\.exe)?$/.test(entry.split(/[\\/]/).pop()));
+  if (!shell) throw new Error(`chromium-headless-shell is not installed under ${shellDir}; run playwright install chromium`);
+  return join(shellDir, shell);
+}
+
+/** The nearest ancestor directory of `path` that is a Playwright Chromium revision directory (`chromium-<rev>`). */
+function nearestRevisionDir(path) {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    if (/^chromium-\d+$/.test(basename(dir))) return dir;
+    if (dirname(dir) === dir) throw new Error(`cannot locate the Playwright registry directory from ${path}`);
+  }
+}
+
+/**
+ * Returns Playwright `chromium.launch()` options that route launch through `launch-browser.sh`
+ * so the supervisor owns the detached browser process group from creation (design §7, C2),
+ * while running the same binary the unguarded default launch runs (C15).
+ */
+export function guardedLaunchOptions(browserType) {
+  const pgidDir = process.env.AP_BENCH_PGID_DIR;
+  const stopFlag = process.env.AP_BENCH_STOP_FLAG;
+  if (!pgidDir || !stopFlag) return {};
+  return {
+    executablePath: LAUNCH_WRAPPER_PATH,
+    env: {
+      ...process.env,
+      AP_BENCH_REAL_CHROME: defaultChromiumExecutable(browserType),
+      AP_BENCH_PGID_DIR: pgidDir,
+      AP_BENCH_STOP_FLAG: stopFlag,
+    },
+  };
+}
+
+export const VIEWPORT = { width: 1440, height: 900 };
+export const FIRST_VISIT_NETWORK = { latency: 40, bitsPerSecond: 10_000_000 };
+export const STOP_MARGIN_MS = 80;
+const DIAG_TIMEOUT_MS = 5_000;
+
+export const TRACE_CATEGORIES = [
+  'devtools.timeline',
+  'disabled-by-default-devtools.timeline',
+  'disabled-by-default-devtools.timeline.frame',
+  'blink.user_timing',
+  'loading',
+].join(',');
+
+export const PROFILE_CATEGORIES = [
+  TRACE_CATEGORIES,
+  'v8.execute',
+  'disabled-by-default-v8.cpu_profiler',
+].join(',');
+
+/** Thrown when `awaitStop` exhausts its deadline between polls; carries phase and last observed status. */
+export class StopTimeout extends Error {
+  constructor({ phase, timeoutMs, lastStatus, cause }) {
+    const suffix = cause ? `: ${cause.message}` : '';
+    super(`stop timeout (${Math.round(timeoutMs / 1000)} s) in phase=${phase}${suffix}; lastStatus=${JSON.stringify(lastStatus)}`);
+    this.name = 'StopTimeout';
+    this.phase = phase;
+    this.timeoutMs = timeoutMs;
+    this.lastStatus = lastStatus;
+  }
+}
+
+const isReadyToStop = (obs, rule) => {
+  if (!obs?.status || obs.status.t0 === null) return false;
+  const { status, now } = obs;
+  if (rule.kind === 'window') {
+    return now - status.t0 >= rule.windowMs + STOP_MARGIN_MS;
+  }
+  if (rule.kind === 'continuous' || rule.kind === 'download') {
+    return status.closed !== null && now - status.closed >= STOP_MARGIN_MS;
+  }
+  // discrete or nav
+  if (rule.done === 'settle' || (rule.kind === 'nav' && (!rule.done || rule.done === 'settle'))) {
+    return status.first !== null && status.lastChange !== null && now - status.lastChange >= QUIET_MS + STOP_MARGIN_MS;
+  }
+  if (status.done === null) return false;
+  const anchor = status.lastChange !== null && status.lastChange > status.done ? status.lastChange : status.done;
+  return now - anchor >= QUIET_MS + STOP_MARGIN_MS;
+};
+
+/**
+ * Polls the five-number probe status purely to decide when to emit `ap:stop` and end tracing.
+ * Deadline is checked between polls (soft timeout). A hung read is killed by the supervisor (L2, L8).
+ */
+export async function awaitStop(page, rule, deadline, { timeoutMs = 60_000, pollMs = 25, nowFn = () => Date.now(), onPhase = null } = {}) {
+  let lastStatus = null;
+  let phase = 'waiting-t0';
+  while (true) {
+    if (deadline - nowFn() <= 0) {
+      throw new StopTimeout({ phase, timeoutMs, lastStatus });
+    }
+    let obs;
+    try {
+      obs = await page.evaluate(() => ({ status: window.__perfProbe?.status() ?? null, now: performance.now() }));
+    } catch (error) {
+      throw new StopTimeout({ phase, timeoutMs, lastStatus, cause: error });
+    }
+    if (deadline - nowFn() <= 0) {
+      throw new StopTimeout({ phase, timeoutMs, lastStatus });
+    }
+    if (obs?.status) {
+      lastStatus = obs.status;
+      if (obs.status.t0 === null) phase = 'waiting-t0';
+      else if (rule.kind === 'window') phase = 'waiting-window';
+      else if (rule.kind === 'continuous' || rule.kind === 'download') phase = 'waiting-closed';
+      else if (obs.status.done === null && rule.done !== 'settle' && rule.kind !== 'nav') phase = 'waiting-done';
+      else phase = 'waiting-quiet';
+      onPhase?.(phase, lastStatus);
+    }
+    if (isReadyToStop(obs, rule)) return obs.status;
+    const waitRemaining = deadline - nowFn();
+    if (waitRemaining <= 0) {
+      throw new StopTimeout({ phase, timeoutMs, lastStatus });
+    }
+    await new Promise(done => setTimeout(done, Math.min(pollMs, waitRemaining)));
+  }
+}
+
+export class TraceSession {
+  constructor(page, cdp, { cpu, profile }) {
+    this.page = page;
+    this.cdp = cdp;
+    this.cpu = cpu;
+    this.profile = profile;
+    this.events = [];
+    this.onData = ({ value }) => this.events.push(...value);
+    cdp.on('Tracing.dataCollected', this.onData);
+  }
+
+  async init({ firstVisit }) {
+    await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: this.cpu });
+    if (firstVisit) {
+      await this.cdp.send('Network.enable');
+      await this.cdp.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: FIRST_VISIT_NETWORK.latency,
+        downloadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
+        uploadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
+      });
+    }
+  }
+
+  async startTrace() {
+    this.events = [];
+    this.completePromise = new Promise(done => this.cdp.once('Tracing.tracingComplete', done));
+    const categories = this.profile ? PROFILE_CATEGORIES : TRACE_CATEGORIES;
+    await this.cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+  }
+
+  async stopTrace() {
+    const endStart = performance.now();
+    await this.cdp.send('Tracing.end');
+    const meta = await this.completePromise;
+    const traceEndMs = Math.round((performance.now() - endStart) * 10) / 10;
+    return {
+      events: this.events,
+      dataLossOccurred: Boolean(meta?.dataLossOccurred),
+      traceEndMs,
+      eventCount: this.events.length,
+    };
+  }
+}
+
+async function networkOff(session) {
+  await session.cdp.send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+}
+
+async function settle(page, maxWaitMs = 30_000) {
+  const settleDeadline = Date.now() + maxWaitMs;
+  let previous = await page.evaluate(() => document.querySelector('main')?.innerHTML.length ?? 0);
+  let stableSince = Date.now();
+  while (Date.now() < settleDeadline) {
+    const waitMs = Math.min(100, Math.max(0, settleDeadline - Date.now()));
+    if (waitMs <= 0) break;
+    await page.waitForTimeout(waitMs);
+    const now = await page.evaluate(() => document.querySelector('main')?.innerHTML.length ?? 0);
+    if (now !== previous) { previous = now; stableSince = Date.now(); }
+    else if (Date.now() - stableSince >= QUIET_MS + 200) return;
+  }
+}
+
+/** One built app: its origin and reusable warm browser contexts, reporting requests via `onRequest`. */
+export class Site {
+  constructor({ name, target }, browser, options, onRequest = null) {
+    this.name = name;
+    this.target = target;
+    this.browser = browser;
+    this.options = options;
+    this.onRequest = onRequest;
+    this.contexts = new Map();
+    this.contextSeq = 0;
+    this.server = null;
+    this.reactRegion = null;
+  }
+
+  async open() {
+    if (/^https?:\/\//.test(this.target)) {
+      this.url = this.target.replace(/\/$/, '');
+      return;
+    }
+    this.server = await serveStatic(resolve(this.target));
+    this.url = this.server.url;
+  }
+
+  async context({ role = 'admin', fresh = false } = {}) {
+    const key = `${role}:${fresh}`;
+    if (!fresh && this.contexts.has(key)) return this.contexts.get(key);
+    const budgetMs = this.options.timeout ?? 60_000;
+    const context = await this.browser.newContext({ viewport: VIEWPORT, locale: 'ko-KR' });
+    const contextId = `${this.name}:ctx-${++this.contextSeq}`;
+    try {
+      context.on('request', request => {
+        this.onRequest?.({ site: this.name, contextId, url: request.url(), baseURL: this.url });
+      });
+      await context.addInitScript(installProbe);
+      await context.addInitScript(roleValue => localStorage.setItem('platform:role', JSON.stringify(roleValue)), role);
+      await context.addInitScript(roleKey => {
+        for (const k of Object.keys(localStorage)) if (k !== roleKey) localStorage.removeItem(k);
+        for (const k of Object.keys(sessionStorage)) if (k !== 'ap-perf-nav') sessionStorage.removeItem(k);
+        localStorage.setItem('platform:lang', 'ko');
+      }, 'platform:role');
+      const page = await context.newPage();
+      page.setDefaultTimeout(Math.min(12_000, Math.max(budgetMs, 1)));
+      const cdp = await context.newCDPSession(page);
+      const session = new TraceSession(page, cdp, this.options);
+      await session.init({ firstVisit: fresh });
+      const entry = { context, contextId, page, session, fresh };
+      if (!fresh) this.contexts.set(key, entry);
+      return entry;
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+  }
+
+  evictContext(context) {
+    for (const [key, entry] of this.contexts.entries()) {
+      if (entry.context === context) this.contexts.delete(key);
+    }
+  }
+
+  async close() {
+    const entries = [...this.contexts.entries()];
+    let firstError = null;
+    for (const [key, { context }] of entries) {
+      this.contexts.delete(key);
+      try {
+        await context.close();
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+    if (this.server) {
+      try {
+        await this.server.close();
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+    if (firstError) throw firstError;
+  }
+}
+
+export const ruleOf = action => ({
+  kind: action.nav ? 'nav' : (action.kind ?? (action.download ? 'download' : 'discrete')),
+  done: action.done ?? null,
+  windowMs: action.windowMs ?? null,
+});
+
+/**
+ * Records one action into an immutable `{ events, meta }` recording on the Chromium trace clock.
+ * Uses plain `await` and Playwright native timeouts; supervisor enforces the hard attempt deadline.
+ */
+export async function recordAction(site, action, { round, repeat, attemptId, emitPhase = null }) {
+  const reportPhase = (phase, lastStatus = null) => emitPhase?.({ attemptId, phase, lastStatus });
+  const actionTimeoutMs = site.options.timeout ?? 60_000;
+  const diagTimeoutMs = Math.min(DIAG_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+
+  reportPhase('context-open');
+  const { context, contextId, page, session } = await site.context({
+    role: action.role ?? 'admin',
+    fresh: action.fresh === true,
+  });
+
+  const errors = [];
+  const onError = error => errors.push(String(error).slice(0, 200));
+  const onConsole = message => { if (message.type() === 'error') errors.push(message.text().slice(0, 200)); };
+  page.on('pageerror', onError);
+  page.on('console', onConsole);
+
+  let tracing = false;
+  let absentBefore = null;
+  let recording = null;
+  let error = null;
+  let screenshot = null;
+  let pageText = null;
+  const failuresDir = `${site.options.out}/failures`;
+
+  try {
+    reportPhase('prep');
+    let spec;
+    if (action.nav) {
+      spec = { done: 'settle', first: action.first, nav: true };
+      const blank = '**/__perf-blank';
+      await page.route(blank, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>blank</title>' }));
+      await page.goto(`${site.url}/__perf-blank`);
+      await page.unroute(blank);
+      if (action.warm) {
+        await page.goto(site.url + action.start, { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) });
+        await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) });
+        await settle(page, actionTimeoutMs);
+        await networkOff(session);
+      }
+      await page.evaluate(
+        s => { sessionStorage.setItem('ap-perf-nav', JSON.stringify(s)); window.name = 'ap-perf-nav'; },
+        spec,
+      );
+    } else {
+      await page.goto(site.url + (action.start ?? '/home'), { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) });
+      await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) });
+      await page.evaluate(() => document.fonts.ready);
+      await settle(page, actionTimeoutMs);
+      if (action.setup) {
+        reportPhase('action-setup');
+        await action.setup(page, action);
+      }
+      spec = { done: action.done ?? null, first: action.first ?? undefined, nav: false, anywhere: action.anywhere === true, hover: action.kind === 'continuous' };
+      absentBefore = !action.done || action.done === 'settle'
+        ? null
+        : action.done.gone
+          ? await page.evaluate(done => window.__perfProbe.present(done.gone), action.done)
+          : !(await page.evaluate(done => window.__perfProbe.present(done), action.done));
+    }
+
+    // Start trace before pre-input settle on non-nav so every mock timer alive at input has its TimerInstall recorded.
+    reportPhase('tracing-start');
+    await session.startTrace();
+    tracing = true;
+    if (!action.nav) {
+      await page.evaluate(() => performance.mark('ap:rec'));
+      await page.waitForTimeout(PRE_INPUT_MS + 30);
+      await page.evaluate(s => window.__perfProbe.arm(s), spec);
+    }
+
+    reportPhase('action-input');
+    if (action.nav) {
+      await page.goto(site.url + action.start, { waitUntil: 'commit', timeout: Math.min(120_000, actionTimeoutMs) });
+    } else {
+      const downloaded = action.download
+        ? page.waitForEvent('download', { timeout: actionTimeoutMs })
+          .then(() => page.evaluate(() => window.__perfProbe.markDone()))
+          .catch(() => {})
+        : null;
+      await action.input(page, action);
+      if (downloaded) await downloaded;
+    }
+
+    const rule = ruleOf(action);
+    const timeoutMs = rule.kind === 'window'
+      ? Math.min(actionTimeoutMs, (action.windowMs ?? 0) + 10_000)
+      : actionTimeoutMs;
+    reportPhase('waiting-t0');
+    await awaitStop(page, rule, Date.now() + timeoutMs, {
+      timeoutMs,
+      onPhase: (phase, lastStatus) => reportPhase(phase, lastStatus),
+    });
+    await page.evaluate(() => performance.mark('ap:stop'));
+    await page.evaluate(() => window.__perfProbe?.disarm?.());
+    reportPhase('tracing-end');
+    const traced = await session.stopTrace();
+    tracing = false;
+    recording = {
+      events: traced.events,
+      meta: {
+        actionId: action.id,
+        url: page.url(),
+        dataLossOccurred: traced.dataLossOccurred,
+        traceEndMs: traced.traceEndMs,
+        eventCount: traced.eventCount,
+      },
+    };
+  } catch (err) {
+    error = err;
+    reportPhase('error-diagnostics');
+    try {
+      // L8: Read failure page text with Playwright's native locator timeout.
+      const text = await page.locator('body').innerText({ timeout: diagTimeoutMs });
+      pageText = text.slice(0, 200);
+    } catch {
+      pageText = null;
+    }
+    if (tracing) {
+      reportPhase('tracing-end');
+      try {
+        await session.stopTrace();
+        tracing = false;
+      } catch {
+        // Keep `tracing = true` so the warm context is evicted and closed in finally.
+      }
+    }
+    try {
+      const { mkdir } = await import('node:fs/promises');
+      await mkdir(failuresDir, { recursive: true });
+      screenshot = `${failuresDir}/${site.name}--${action.id}--r${round}.${repeat}.png`;
+      await page.screenshot({ path: screenshot, timeout: diagTimeoutMs });
+    } catch {
+      screenshot = null;
+    }
+  } finally {
+    if (action.fresh) {
+      reportPhase('context-close');
+      // Fresh context closes before returning so teardown requests are included in the reply.
+      await context.close();
+    } else if (tracing) {
+      // A warm context is kept only when the trace was stopped cleanly.
+      reportPhase('context-close');
+      site.evictContext?.(context);
+      await context.close();
+    }
+    page.off('pageerror', onError);
+    page.off('console', onConsole);
+  }
+
+  return { recording, contextId, absentBefore, error, errors: errors.slice(0, 5), screenshot, pageText };
+}

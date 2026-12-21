@@ -97,7 +97,8 @@ describe('board and hidden page keys (#2062, ADR-0105)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '분석 보드에 열기…' }));
     await settle();
     const dialog = await screen.findByRole('dialog', { name: '분석 보드에 열기' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '열기' }));
+    // The body is a lazy chunk and can arrive after the dialog frame: 열기 exists only once it has loaded.
+    fireEvent.click(await within(dialog).findByRole('button', { name: '열기' }));
     await settle();
     const pane = stored().sheets[1].panes[0];
     expect(pane).toMatchObject({ menuId: 'alpha', params: {} });

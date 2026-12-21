@@ -18,6 +18,7 @@ import { createGrantTableScopeResolver } from '../grant-table-scope-resolver.js'
 import { permissionsRoutes } from '../routes.js';
 import { parseScopeCatalog } from '../scope-catalog.js';
 import { createPermissionServices } from '../services.js';
+import { createSourceSummaryProviderRegistry } from '../source-summary-provider.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -81,7 +82,8 @@ describe.skipIf(!runIntegration)('site and room Permission flows', () => {
         sessionService: createSessionService({ db: handle.db, workspaceId: WORKSPACE }), checkService,
         ...createPermissionServices({ db: handle.db, checkService, scopeCatalog, auditService: createAuditService(),
           idempotencyService: createIdempotencyService(), notify: createNotificationNotifier(createNoopNotificationDispatcher()),
-          resolveWorkspaceSettings: getResolvedWorkspaceSettings }),
+          resolveWorkspaceSettings: getResolvedWorkspaceSettings,
+          sourceSummaryProviders: createSourceSummaryProviderRegistry([]) }),
         rateLimitConfig: { mutation: app.rateLimitConfig.mutation, sensitive: app.rateLimitConfig.sensitive },
       });
     }

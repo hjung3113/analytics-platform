@@ -1457,6 +1457,12 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   });
 
+  const storedCyclePreference = (page: Page) => page.evaluate(() => {
+    const value = Object.entries(localStorage)
+      .find(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key))?.[1];
+    return value ? JSON.parse(value) as { layout?: { mode?: string }; panels?: Record<string, { place?: { at?: string } }> } : null;
+  });
+
   for (const action of ['peek click', 'press', 'off-tab release', 'drop', 'Escape'] as const) {
     test(`fit grid selects an inactive tab on mouse ${action}`, async ({ page }) => {
       await page.goto(CYCLE);
@@ -1471,8 +1477,11 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       if (action === 'peek click') {
         await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
         await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+        await expect.poll(async () => (await storedCyclePreference(page))?.panels?.summary?.place?.at).toBe('edge');
         await page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) }).click();
         await expect(peek).toBeVisible();
+      } else {
+        await expect.poll(async () => (await storedCyclePreference(page))?.layout?.mode).toBe('fit');
       }
       await expect(source).toHaveAttribute('aria-selected', 'false');
       const writes = await page.evaluateHandle(() => {
@@ -1519,6 +1528,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await workspaceReady(page);
     await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
     await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    await expect.poll(async () => (await storedCyclePreference(page))?.panels?.summary?.place?.at).toBe('edge');
     const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
     await rail.click();
     const peek = workspace(page).locator('[data-dock-floating="summary"]');

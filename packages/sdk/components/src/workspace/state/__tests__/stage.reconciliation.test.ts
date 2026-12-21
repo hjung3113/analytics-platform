@@ -40,7 +40,7 @@ it('recovers the stack preset after an unusable structure report removes every r
   const root = branch('column', branch('column', a, b));
   const next = applyCommand(stack({ node: a, px: 480 }, { node: b, px: 320 }),
     { type: 'engineEdit', edit: { kind: 'structure', root } }, { ...ctx, spec });
-  expect(next).toEqual({ ...stack({ node: a }, { node: b }), arranged: true });
+  expect(next).toEqual(stack({ node: a }, { node: b }));
 });
 
 it('uses the first measured predecessor when two rows have equal overlap', () => {
@@ -70,7 +70,7 @@ it('keeps v2 stage placement when a repaired record contains an obsolete v1 mark
     obsolete: true,
   };
   const spec = { ...ctx.spec, panelIds: ['a', 'b'], sharedRows: [{ id: 'row', panels: ['b', 'c'] }] };
-  expect(readWorkspace(raw, spec, { ...ctx, spec })).toEqual({ ...fit(branch('row', a, b)), arranged: true });
+  expect(readWorkspace(raw, spec, { ...ctx, spec })).toEqual(fit(branch('row', a, b)));
 });
 
 it('keeps an unrelated first row when every released shared-row member leaves', () => {
