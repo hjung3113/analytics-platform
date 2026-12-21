@@ -21,7 +21,7 @@
 
 | 이 문서의 말 | 뜻 | 계약 용어(개발) |
 | --- | --- | --- |
-| 업무 시스템 | 플랫폼에 올라가는 업무 단위. **MARS**(생산성 분석), **BRAVO**(지표관리), **CLAS**(생산성 분석), 업무 흐름, 운영 콘솔. 표준 로그 개발은 공간과 여러 메뉴·서버 모듈이 구현됨(R7.3), 개선 실행 공간은 접음(#1323) | 공간(space), [GLOSSARY](../../GLOSSARY.md) |
+| 업무 시스템 | 플랫폼에 올라가는 업무 단위. **MARS**(생산성 분석), **BRAVO**(지표관리), **CLAS**(생산성 분석), 도구(설비 Top View), 표준 로그 개발, 업무 흐름, 운영 콘솔. 개선 실행 공간은 접음(#1323) | 공간(space), [GLOSSARY](../../GLOSSARY.md) |
 | 사이트 | 공장 단위. mock 값은 **MEM**(메모리)·**FDRY**(파운드리) | Site |
 | 조회 범위 | 한 번 조회할 때 고르는 Site 단위 Scope. Site 안에서 부여된 공정(room_name)만 보인다 | Scope |
 | 분석 조건 | 기간·조회 범위·설비 그룹·설비·Lot·Recipe·지표 버전처럼 여러 화면이 같이 쓰는 조건 | 분석 Context(전역 Context) |
@@ -62,7 +62,7 @@
 | 여러 화면·저장·조합(§3.4) | 분석 보드(시트·칸·탭·자유 창·칸별 조건) · 저장된 뷰 · 패널 구성 저장·내 메뉴·공유·공식 승인 · 자유 피벗 | 동작(보드 서버 저장·공유는 미구현), 자유 피벗은 보류 |
 | 알리고 확인(§3.5) | VOC 등록·내 VOC·오류 신고 · 개선에서 원래 화면으로 복귀 · 공지 · 개선 아이템 · 개선 전·후 비교 | 동작(사내 SSO 연결은 대기) |
 | 운영(§3.6) | 권한 한 곳(시스템·화면·조회 범위) · 권한 신청·승인·부여·회수 · API 토큰 · 공용 변경 감사 · 화면 활용률 · 메뉴 레지스트리 · 화면 오류 격리 · 적재 상태 | 동작(적재 상태는 계획) |
-| 업무 시스템(§3.7) | 시스템마다 자기 메뉴·같은 바탕(MARS·BRAVO·CLAS·운영 콘솔) · CLAS 화면 이전 · 새 시스템 추가 · 외부 기여 · 예정 화면 자리 | 동작 + 계획 |
+| 업무 시스템(§3.7) | 시스템마다 자기 메뉴·같은 바탕(MARS·BRAVO·CLAS·도구·표준 로그 개발·업무 흐름·운영 콘솔) · CLAS 화면 이전 · 새 시스템 추가 · 외부 기여 · 예정 화면 자리 | 동작 + 계획 |
 | 화면 만드는 사람(§3.8) | 선언 등록 · 공통 부품 · 조회 선언 검사 · 계약 E2E·서버 적합성 · 경계·디자인 lint · mock 서버·생성기 · 하위 경로 배포 · 미저장 이동 가드 | 동작 |
 | SDK(§3.9) | 하나의 디자인 시스템 · 앱 manifest ↔ 호스트 포트 계약 · 등록 시 검사 · 서버 계약 + 선택해서 쓰는 참조 구현([ADR-0096](../adr/0096-contract-schemas-zod-source-and-reference-implementations.md); 계약 산출물·적합성 준수는 필수, 참조 구현 채택은 선택) · 버전 고정 배포 | 디자인 시스템·호스트 계약 동작(다른 저장소 앱 연결 전) |
 
@@ -139,8 +139,8 @@
 | --- | --- | --- | --- | --- | --- |
 | R5.1 | 본 자리에서 바로 알린다 | 화면을 캡처해 메일·메신저로 따로 신고한다 | 그 자리에서 VOC를 등록하고, 지금 화면 주소가 같이 간다. 화면 오류의 추적 번호 옆에서 바로 오류를 신고한다 | 동작. VOC는 플랫폼 전역 기능이다(레일 `VOC 등록` 드로어, 오류 신고 연결 #606). 사내 SSO 연결은 대기 | [ADR-0066](../adr/0066-feedbackops-merges-into-platform.md), [ADR-0070](../adr/0070-global-features-platform-menu-and-voc-drawer.md), [ADR-0045](../adr/0045-feedbackops-entry-link-mapping-and-scope.md). [ADR-0027](../adr/0027-feedbackops-stays-standalone-entry-links.md)(독립 진입)은 ADR-0066으로 대체된 역사적 결정 |
 | R5.2 | 개선에서 원래 화면으로 돌아온다 | Task를 받은 담당자가 문제 화면을 다시 찾는다 | 기능에서 원래 화면·조건으로 돌아오는 링크 계약 | 동작(계약·링크, 양쪽). 실제 연결은 SSO 공유 뒤. 복귀 링크 표시는 기능 배포의 허용 origin 설정(`PLATFORM_RETURN_ORIGINS`) | [플랫폼 인바운드 링크](../integration/platform-inbound-links.md), #448, #150 |
-| R5.3 | 내 VOC가 어떻게 됐는지 안다 | 처리 상태를 담당자에게 물어본다 | 내 VOC 목록과 상태(기능 상태 이름 그대로) | 동작(실서버 조립: 신고자 관점 목록·상세, 로그인한 사용자 본인의 VOC만; mock 조립은 `실서버 필요`). 사내 SSO 연결은 대기 | #594, #654, [ADR-0066](../adr/0066-feedbackops-merges-into-platform.md) |
-| R5.4 | 공지는 한 곳에서 | 공지가 시스템마다 다르다 | 공지·내 VOC는 업무 시스템 밖의 공통 화면 | 동작 — 공지 목록·내용과 관리 화면, 서버 공지 저장·조회. 사내 조립 실사용은 별도 확인 | [ADR-0028](../adr/0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md), `platform/notice-voc/`, `apps/platform-api/src/modules/platform-notices/` |
+| R5.3 | 범위 안의 VOC가 어떻게 됐는지 안다 | 처리 상태를 담당자에게 물어본다 | 직속 `VOC`(`/voc`·`/voc/:vocId`, 소통 그룹) 범위별 공개 목록·상세와 처리 상태(`전체 / 내가 등록한` 필터; 다른 사람의 VOC는 공개 부분만, 본인 VOC는 대화와 답글 작성) | 동작(실서버 조립: 목록은 본인 VOC, 운영 범위 VOC, `voc.read_public` 부여 시스템 VOC, 「플랫폼」 시스템 VOC의 공개 범위를 반환; 다른 사람의 VOC 상세는 [ADR-0110](../adr/0110-platform-feature-roles-and-scope.md) 결정 3과 [VOC 공개 열람 API 계약](../architecture/platform-api/api/voc.md#voc-public-read-adr-0110-decision-3-1288-g)이 정의한 공개 부분만 보이며 신고자 답글·신고자 답글 첨부와 내부 필드는 제외; 본인 VOC(`mine: true`) 상세는 신고자 대화와 답글 작성(첨부 포함)을 제공; 담당자 처리는 `업무 흐름`(`flow`); mock 조립은 `실서버 필요`). 사내 SSO 연결은 대기 | #594, #654, #1288, [ADR-0066](../adr/0066-feedbackops-merges-into-platform.md), [ADR-0110](../adr/0110-platform-feature-roles-and-scope.md) |
+| R5.4 | 공지는 한 곳에서 | 공지가 시스템마다 다르다 | 공지·VOC는 업무 시스템 밖의 직속 `소통` 그룹 화면 | 동작 — 공지 목록·내용과 관리 화면, 서버 공지 저장·조회. 사내 조립 실사용은 별도 확인 | [ADR-0028](../adr/0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md), [ADR-0110](../adr/0110-platform-feature-roles-and-scope.md), `platform/notice-voc/`, `platform/my-activity/`, `apps/platform-api/src/modules/platform-notices/` |
 | R5.5 | 개선 효과를 숫자로 본다 | 개선이 효과가 있었는지 감으로 말한다 | 같은 지표를 개선 전·후 기간으로 비교(R3.2), 보드에 나란히(R4.1). 도입 효과 자체를 잴 기준선은 따로 정한다 | 비교는 동작. 기준선은 결정 대기 | #233 |
 | R5.6 | 개선을 끝까지 맡긴다 | 개선 담당과 결과가 메신저에 흩어진다 | 개선 아이템을 만들고 담당자를 지정하며, 효과 비교와 판단을 남긴다 | 동작. 편집형 표는 미구현 | [ADR-0106](../adr/0106-improvement-task-is-quest.md), `platform/improvement-items/` |
 
@@ -161,7 +161,7 @@
 
 | ID | 요구 | 없으면 | 플랫폼이 보장하는 것 | 상태 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| R7.1 | 업무 시스템마다 자기 메뉴, 같은 바탕 | 시스템마다 로그인·화면 틀·권한이 따로다 | 업무 시스템마다 자기 메뉴 목록을 갖고, 화면 틀·로그인·조건·권한·감사는 같다. 전환기로 옮기고, 옮겨도 분석 조건은 유지된다 | 동작(MARS·BRAVO·CLAS·운영 콘솔) | [ADR-0026](../adr/0026-multi-workspace-app-boundaries-and-feedbackops-scoping.md), [ADR-0042](../adr/0042-system-switcher-and-system-owned-rail.md), [15](../design/multi-workspace-ui.md) |
+| R7.1 | 업무 시스템마다 자기 메뉴, 같은 바탕 | 시스템마다 로그인·화면 틀·권한이 따로다 | 업무 시스템마다 자기 메뉴 목록을 갖고, 화면 틀·로그인·조건·권한·감사는 같다. 전환기로 옮기고, 옮겨도 분석 조건은 유지된다 | 동작(MARS·BRAVO·CLAS·도구·표준 로그 개발·업무 흐름·운영 콘솔) | [ADR-0026](../adr/0026-multi-workspace-app-boundaries-and-feedbackops-scoping.md), [ADR-0042](../adr/0042-system-switcher-and-system-owned-rail.md), [15](../design/multi-workspace-ui.md) |
 | R7.2 | 기존 시스템을 옮겨 온다 | 기존 시스템(CLAS 등)이 따로 남아 사용자가 두 곳을 오간다 | CLAS를 업무 시스템으로 열어 두고(견본 메뉴 설비 동작시간), 기존 화면을 플랫폼 화면으로 옮긴다(§5) | CLAS 공간은 동작(#590), 기존 화면 이전은 계획 | #472, #590, §5 |
 | R7.3 | 새 업무 시스템을 붙인다 | 새 업무가 생기면 분석 시스템 안에 메뉴를 계속 끼워 넣는다 | 표준 로그 개발을 자기 메뉴를 가진 업무 시스템으로 둔다. 도메인 백엔드는 합치지 않는다 | 동작 — 표준 로그 개발 공간과 여러 메뉴·서버 모듈. 남은 연결과 도메인 범위는 해당 계획에서 관리 | #252, [`.planning/README.md`](../../.planning/README.md) |
 | R7.4 | 다른 팀이 만든 화면을 기존 시스템에 더한다 | 시스템 소유 팀만 메뉴를 더할 수 있다 | 외부 패키지가 새 업무 시스템을 등록하거나, 기존 시스템의 허용된 자리에 화면을 기여한다 | 보류(요구 후보) | #428 |
@@ -224,7 +224,7 @@ SDK는 플랫폼에 올릴 앱이 지키는 **계약**이면서, 앱이 자기 �
 1. **플랫폼 저장소 안 화면으로** — 메뉴 생성기로 패키지를 만들고 화면을 옮긴다. 지금 된다([사내 적용 가이드](../integration/in-house-rollout.md)).
 2. **자기 저장소에 둔 채 SDK로 올리기** — manifest와 화면을 내고 플랫폼이 등록한다. 계약 1판(등록 검사·화면 렌더·호스트 포트)이 동작하고 계약 검사용 고정 모듈로 검증했다. 첫 외부 소비자였던 equipment-visualization은 ADR-0132로 이 저장소(`packages/eqv/*`)에 합쳐졌고 mock 조립 탑재(#801)는 그대로 동작한다. 실서버 연결과 나머지 편입은 #332 뒤.
 
-기능은 플랫폼에 합친다 — 모두가 쓰는 기능은 플랫폼 전역, 관리자·개발자 화면은 `피드백 운영` 업무 시스템, 독립 앱은 은퇴([ADR-0066](../adr/0066-feedbackops-merges-into-platform.md)). 업무 시스템별 독립 진입([ADR-0027](../adr/0027-feedbackops-stays-standalone-entry-links.md))은 ADR-0066으로 대체된 역사적 결정이다.
+기능은 플랫폼에 합친다 — 모두가 쓰는 기능(공지·VOC·설문·내 활동)은 공간 없는 직속 메뉴, 담당자 처리 화면은 `업무 흐름`(`flow`), 플랫폼 관리 화면은 `운영 콘솔`(`operations`)에 둔다([ADR-0066](../adr/0066-feedbackops-merges-into-platform.md), [ADR-0097](../adr/0097-platform-features-and-role-based-names.md), [ADR-0110](../adr/0110-platform-feature-roles-and-scope.md)). 과거 `피드백 운영` 업무 시스템은 만들지 않았고, 업무 시스템별 독립 진입([ADR-0027](../adr/0027-feedbackops-stays-standalone-entry-links.md))은 ADR-0066으로 대체된 역사적 결정이다.
 
 ## 6. 도입 근거로 보일 수 있는 것과 아직 없는 것
 

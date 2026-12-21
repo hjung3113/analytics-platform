@@ -98,7 +98,7 @@ Rules:
 - These components expose visual tokens and accessibility behavior.
 - They do not know feature domain concepts.
 - They must be normalized to frontend semantic tokens derived from packages/feature/screens/docs/tokens.md.
-- Feature screens must not import @radix-ui/* directly (scripts/check-boundaries.mjs rule 3). They import the primitive from @ap/ui.
+- Feature screens must not import @radix-ui/* directly (tooling/architecture/check-boundaries.mjs rule 3). They import the primitive from @ap/ui.
 ```
 
 ### Layer 2: Product And Domain Components

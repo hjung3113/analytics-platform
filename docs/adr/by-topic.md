@@ -46,6 +46,7 @@ Context 계약, URL·딥링크, 권한, Scope, 조회·쓰기 수명주기, 저�
 | [0172](0172-site-wide-time-domain-guarantee.md) | 시간 도메인 병합은 배포 소유 Site 전체 보증으로 증명한다 | Decided(2026-11-18, #2544) |
 | [0179](0179-share-snapshot-port.md) | 4,000자를 넘는 현재 조건 링크를 공유 스냅샷 포트로 발급하고 메뉴 접근은 Kernel이 확인 | Decided(2026-11-29, 소유자 결정, #1869) |
 | [0180](0180-address-bar-state-id.md) | 메뉴 주소창에 적용 조건의 상태 ID를 표시 | Decided(2026-11-30, 소유자 결정, #3366) |
+| [0189](0189-canonical-saved-views-and-finding-task-links.md) | 저장된 뷰 저장소와 Finding↔Task 연결의 정본 소유를 코어로 모은다(두 결정 모두 구현 전) | Decided(2026-12-21, 소유자 추천안 채택) — #4481·#4484·#4482·#4485 |
 
 ## 표·페이지 필터
 

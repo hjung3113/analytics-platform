@@ -55,7 +55,7 @@ _Avoid_: 사이드바 Scope 선택기 — 사이드바에는 공간의 `scopeCon
 새 Revision이 변경점의 대상을 건드려 다시 확인해야 하는 열린 변경점의 표시. **변경점에만** 쓴다. 테스트 Baseline은 `기준 낡음`, Gate는 `재검증 필요`로 따로 부른다(소유자 2026-11-07).
 _Avoid_: Baseline·Gate에 같은 이름을 쓰는 것
 
-**안정 키**:
+**안정 키** (모델 명세):
 Revision이 바뀌어도 유지되는 Module·Event 식별자.
 
 ### 표준 로그 개발 (log-dev)
@@ -218,7 +218,7 @@ _Avoid_: 추천을 결정·의견과 같은 이름으로 부르는 것 — 의�
 **일치율** (코드 `vfCheckAgreement`):
 검사 ID마다 추천과 사람 결정이 같은 비율. 추천이 있는 항목의 최신 유효 결정 가운데 결함·관행·오탐만 세고 자동 분류 행은 세지 않는다. «n건 중 m건 일치»로 보이고 백분율은 5건부터 보인다.
 
-**안정 키** (코드 `stable_key`):
+**안정 키** (VF 검토 항목, 코드 `stable_key`):
 작업자가 로그 검증 항목마다 보내는 `검사 ID|대상` 값. 차수를 가로질러 같은 항목을 잇는 유일한 수단이고 저장된 그대로 정확히 비교한다. 키가 없는 항목의 차수 상태는 «—»다.
 _Avoid_: Event 관계 기록의 안정 키(`moduleKey/eventKey`, 명세를 가리킨다)와 섞는 것, 대상 이름이 비슷하면 같은 항목으로 보는 것.
 
@@ -487,7 +487,7 @@ _Avoid_: 플랫폼 — 플랫폼 전체와 섞인다.
 _Avoid_: 카탈로그(이 SDK 목록의 단독 명칭으로 쓸 때)
 
 **업무 시스템** (코드 이름 `Space`):
-플랫폼 위에 올라가는 독립된 업무 단위. 자기 메뉴 그룹·메뉴·업무 객체와 진입 권한을 소유하고, 다른 시스템의 객체를 흡수하지 않는다. 지금 등록된 것은 MARS·CLAS(생산성 분석), BRAVO(지표관리), 표준 로그 개발, 업무 흐름, 운영 콘솔이다. 개선 실행 공간은 2026-11-04에 접었다(ADR-0106 개정 2). VOC·설문·Task·Finding은 플랫폼 기능이고, 담당자 처리 화면은 `업무 흐름`, 플랫폼 관리는 `운영 콘솔`에 있다([ADR-0097](docs/adr/0097-platform-features-and-role-based-names.md), [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md)).
+플랫폼 위에 올라가는 독립된 업무 단위. 자기 메뉴 그룹·메뉴·업무 객체와 진입 권한을 소유하고, 다른 시스템의 객체를 흡수하지 않는다. 지금 등록된 것은 MARS·CLAS(생산성 분석), BRAVO(지표관리), 도구(설비 Top View), 표준 로그 개발, 업무 흐름, 운영 콘솔이다. 개선 실행 공간은 2026-11-04에 접었다(ADR-0106 개정 2). VOC·설문·Task·Finding은 플랫폼 기능이고, 담당자 처리 화면은 `업무 흐름`, 플랫폼 관리는 `운영 콘솔`에 있다([ADR-0097](docs/adr/0097-platform-features-and-role-based-names.md), [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md)).
 CLAS는 약어 그대로 쓰고 영어 풀이 이름은 쓰지 않는다(어차피 바뀔 이름, 사용자 2026-10-27). 메뉴·설명에도 `Equipment operation`·`operation time` 같은 풀이를 두지 않는다. MARS와 CLAS는 지표 정의가 달라 별도 시스템으로 둔다(이 플랫폼의 CLAS에는 견본 메뉴 하나가 있고, 기존 CLAS 화면 이전은 계획).
 _Avoid_: 워크스페이스, 공간, 앱, 모듈 — 워크스페이스는 코어 서버의 workspace(테넌트)·작업 영역과, 모듈은 호스트 모듈·설비 Module과 섞인다. 화면 문구는 `업무 시스템`(짧게 `시스템`)이고, `Space`는 코드 이름으로만 쓴다. 화면의 `시스템`은 Managed System도 함께 뜻한다(셀프 등록으로 업무 시스템마다 같은 이름의 Managed System이 생긴다, [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md) 결정 6).
 
@@ -1011,7 +1011,7 @@ _Avoid_: event(점 이벤트를 뜻할 때만 사용), interval
 _Avoid_: 단독 Template(AP 문서에서), archetype(구조 분류 이름으로만)
 
 **EV Coverage**:
-샘플 기간 Occurrence의 alias 참조 중 매핑으로 해석된 비율(건수 가중). Ignored Alias는 분모에서 뺀다. Onboarding의 매핑 완성도이며 **Data Trust**의 Coverage나 기능 연동 Coverage와 다르다.
+샘플 기간 Occurrence의 alias 참조 중 매핑으로 해석된 비율(건수 가중). Ignored Alias는 분모에서 뺀다. Onboarding의 매핑 완성도이며 **Data Trust**의 Coverage나 **Integration Coverage**와 다르다.
 _Avoid_: 단독 Coverage(AP 문서에서)
 
 ### 기능 도메인
@@ -1122,15 +1122,15 @@ An append-only internal comment on one **Finding** or one **Task**. A person wri
 _Avoid_: VOC Internal Comment, Public Update, Reporter Reply
 
 **My Work**:
-An actor-centered queue that gathers assigned VOC triage work, Task Requests, Tasks, Surveys, and review actions. Not an MVP surface (FO ADR-0038, FO ADR-0040): Home's assigned-work panel and `/tasks?view=my` cover the need.
+An actor-centered queue that gathers assigned VOC triage work, Task Requests, Tasks, Surveys, and review actions. Not an MVP surface (FO ADR-0038, FO ADR-0040): Home's assigned-work panel, `내 Task` (`/my-tasks`, legacy phrasing `/tasks?view=my`), and the `업무 흐름` dashboard (`/flow/dashboard`) cover the need.
 _Avoid_: Domain owner, task board
 
 **Inbox**:
-An ambiguous label for three distinct surfaces: **VOC Inbox** (`/vocs?view=inbox`), the Tasks list (`/tasks?view=inbox`), and the Home notification Inbox (`/home?tab=inbox`). Name the surface when referring to one.
+An ambiguous label for three distinct surfaces: `VOC 처리함` (`/flow/inbox`, legacy phrasing `/vocs?view=inbox`), Task views (`Task 보드` `/flow/tasks`, legacy phrasing `/tasks?view=board`; `Task 목록` `/flow/task-list`, legacy phrasing `/tasks?view=inbox` — list alias only), and `알림` (`/notifications`, legacy phrasing `/home?tab=inbox`). Name the surface when referring to one.
 _Avoid_: Unqualified inbox
 
 **Notification**:
-A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in the Home notification Inbox; it is not an audit record (FO ADR-0014).
+A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in `알림` (`/notifications`); it is not an audit record (FO ADR-0014).
 _Avoid_: Audit event, Dashboard action queue
 
 **Survey**:
@@ -1151,15 +1151,15 @@ A concrete example of a **Managed System**, such as Tableau, Power BI, or Looker
 _Avoid_: Customer, project, analytics area
 
 **Analytics Area**:
-A managed analytical menu, report group, or business analysis area inside one **Managed System**.
+A flat classification catalog entry (`core.analytics_areas`) inside exactly one **Managed System** (two tiers only: Managed System → Analytics Area; no parent Area). Records carry optional nullable Area references (**VOC**, **Finding**, **Evidence Highlight**, **Task**, **Milestone**, and **Survey**; **Task Request** has no stored Area). The current table and DTO have no Menu/Group foreign key or external menu identifier field, and owner teams are routing/defaulting hints only.
 _Avoid_: Managed system, app route, code module, permission boundary
 
 **Work Initiative**:
-A larger improvement effort that may group tasks or milestones after triage.
+Unimplemented future concept for a larger improvement effort that may group tasks or milestones after triage. No live table, route, or SDK implementation exists; use **Milestone** for implemented **Task** grouping.
 _Avoid_: Managed system, analytics area, project
 
 **Milestone**:
-A lightweight Task-system grouping for work larger than one **Task**, with a Why, an owner **Actor**, start and target dates, and exactly one **Primary Managed System** (immutable after create). Its status is one of `planning`, `in_progress`, `blocked`, or `released` (FO ADR-0050) and does not depend on child **Task** status.
+The implemented **Task**-system grouping (`task.milestones`, `/flow/milestones`) for work larger than one **Task**, with a Why, an owner **Actor**, start and target dates, and exactly one **Primary Managed System** (immutable after create). Its status is one of `planning`, `in_progress`, `blocked`, or `released` (FO ADR-0050) and does not depend on child **Task** status.
 _Avoid_: Work Initiative, project, sprint
 
 **Managed System Permission Scope**:
@@ -1291,11 +1291,9 @@ _Avoid_: Chart page, BI report, analytics view, KPI tile board
 A current operational snapshot of readable **VOC**, **Finding**, **Task**, and **Survey** work grouped by each object's own current **Analytics Area** within its **Managed System**, used by **Admin** and same-scope **Developer** to open the work needing attention. Unclassified work remains valid; linked objects do not inherit attribution, **Task Request** has no Area total, and Survey follow-up counts Surveys rather than responses (FO ADR-0069).
 _Avoid_: Funnel, improvement score, historical Area snapshot
 
-**Coverage**:
-The ratio of records that have an expected follow-up to all records of that kind (for example **VOC** records linked to a **Task**, active **Findings** with execution work, released **Tasks** with a **Public Update**), shown as value, total, percent, and a good/warn/bad status on the **Dashboard** and `/integration/coverage` (FO ADR-0067 adds configurable per-metric bands and neutral `집계 대상 없음` for an empty denominator; unavailable data remains distinct), so partial integration is not mistaken for total system truth.
-
-The ratio of records with the defined connection to eligible records of that kind (for example **VOC** records linked to a **Task**, active **Findings** with execution work, released **Tasks** with a **Public Update**), shown as value, total, percent, and a good/warn/bad status on the **Dashboard** and `/integration/coverage`, so partial integration is not mistaken for total system truth.
-_Avoid_: Test coverage, BI metric
+**Integration Coverage** (qualified alias: `Coverage` in Dashboard/integration context only):
+The ratio of eligible records meeting a metric's required condition, classification, or follow-up to eligible records of that kind (for example open **VOC** records linked to a **Task**, open **VOC** records with an **Analytics Area** assigned, active **Findings** with execution work, and released **Tasks** linked from a non-archived **VOC** that have a **Public Update**), shown as value, total, percent, and a `good`/`warn`/`bad` status on the **Dashboard** (`/flow/dashboard`) and `/flow/coverage` (legacy screen-host path `/integration/coverage`). Configurable per-metric bands apply, an empty eligible denominator (`total === 0`) renders as neutral `no_data` (`집계 대상 없음`), and unavailable/omitted metrics remain distinct from a measured zero (FO ADR-0067), so partial integration is not mistaken for total system truth. Distinct from **Data Trust** Coverage and **EV Coverage**.
+_Avoid_: Unqualified Coverage, test coverage, BI metric
 
 **VOC Cluster**:
 A manually curated grouping of related **VOC** records used by **Developer** and **Admin** for internal triage and bulk operations. **VOC** records remain independent and are not merged. Not visible to **Reporters** in MVP.
@@ -1338,10 +1336,10 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - A **Managed System** may have many **Analytics Areas**.
 - An **Analytics Area** belongs to exactly one **Managed System**.
 - A **VOC** must reference one **Primary Managed System** and may reference one **Analytics Area** within that system.
-- The core server **Analytics Area** catalog is the MVP source of truth; external analytics menu identifiers are optional metadata only.
+- The core server **Analytics Area** catalog (`core.analytics_areas`) is the MVP source of truth and is flat under one **Managed System**; external analytics menu identifiers are optional future metadata only and are not stored on the current row or DTO.
 - Automatic BI menu import or synchronization is not an MVP feature.
 - **Analytics Area** owner teams are routing/defaulting hints only and do not grant authorization.
-- **Analytics Area** is an optional classification aid on VOC, Finding, Task, and Survey records; absence of Analytics Area is valid in MVP.
+- **Analytics Area** is an optional classification reference on **VOC**, **Finding**, **Evidence Highlight**, **Task**, **Milestone**, and **Survey** records (**Task Request** has no stored Area); absence of Analytics Area is valid in MVP.
 - A **Finding** must reference exactly one **Primary Managed System**.
 - A **Task Request** must reference exactly one **Primary Managed System**.
 - A **Task** must reference exactly one **Primary Managed System**.
@@ -1354,7 +1352,7 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - **Analytics Area** does not define MVP permission boundaries.
 - A **Developer** role may be granted for one **Managed System** without granting access to sibling **Managed Systems**.
 - **Admin** is workspace-level in MVP.
-- A **Work Initiative** may group execution work, but it is not the MVP scope owner for VOC.
+- A **Work Initiative** (unimplemented) may group execution work in a future release, but it is not the MVP scope owner for VOC; **Milestone** is the implemented **Task** grouping.
 - **VOC Source Context** describes why the VOC was submitted; it does not replace **Reporter**.
 - **VOC Source Context** is optional in MVP and defaults to **Direct Use**.
 - MVP **VOC Source Context** values are **Direct Use**, **Proxy Report**, **Operational Discovery**, and **Stakeholder Request**.
@@ -1390,8 +1388,8 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - A **Task** converted from an approved **Task Request** starts in Backlog by default.
 - Approval means the work is accepted into the execution backlog; it does not mean immediate execution has started.
 - A Backlog **Task** may have an assignee, but execution has not started until it moves to Todo or Doing.
-- Assigned Backlog **Tasks** may appear in My Tasks (`/tasks?view=my`) as planned work.
-- Assigned-work views (Home's assigned-work panel, `/tasks?view=my`) aggregate work assigned to an **Actor**; they do not own the lifecycle of VOC, Task Request, Task, Survey, or Finding.
+- Assigned Backlog **Tasks** may appear in `내 Task` (`/my-tasks`, legacy phrasing `/tasks?view=my`) as planned work.
+- Assigned-work views (Home's assigned-work panel, `내 Task` `/my-tasks`) aggregate work assigned to an **Actor**; they do not own the lifecycle of VOC, Task Request, Task, Survey, or Finding.
 - A **Reporter** may see reporter-facing VOC status, public updates, and **Reporter Summary** for linked work on their own **VOC**.
 - **Reporter Summary** must not expose **Finding** detail, **Task** internal comments, backlog priority, or Developer discussion.
 - **Reporter Summary** may include public title, reporter-facing status, owning team public name, expected resolution date, last public update time, and a public update excerpt.
@@ -1539,5 +1537,5 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - "Reporter" was used like a role and also like a customer person. Resolved: in MVP, **Reporter** is the **Actor** who submitted a specific **VOC**, not a standalone role or external **Contact**.
 - "Customer" was used for the people who provide VOC. Resolved: this product is internal-only, so use **User** for the lowest internal role level; avoid external-customer language in MVP domain docs.
 - "Project" can be confused with **Managed System** when users say things like "Tableau project" or "Power BI project." Resolved for MVP discussion: Tableau, Power BI, and Looker-like independent analytics programs are **Managed Systems**, and every **VOC** must select one.
-- "Project Registry" was carrying Managed System responsibilities such as scope, defaults, and filters. Resolved: MVP uses **Managed System Registry** for those responsibilities; broader execution grouping should use **Work Initiative** only if it becomes necessary.
+- "Project Registry" was carrying Managed System responsibilities such as scope, defaults, and filters. Resolved: MVP uses **Managed System Registry** for those responsibilities; **Milestone** is the implemented Task grouping, and broader execution grouping would use **Work Initiative** (unimplemented) only if it becomes necessary.
 - "Occurrence", "Template" and "Coverage" were used by the equipment-visualization (EV) repository with other meanings than AP. Resolved: AP keeps its definitions; the EV meanings are **EV Occurrence**, **EV Template**, **EV Coverage** (section 설비 시각화(EV)). **Carrier** agrees in both (a physical wafer container; EV adds that its wafers sit in the LoadPort Holding Site).
