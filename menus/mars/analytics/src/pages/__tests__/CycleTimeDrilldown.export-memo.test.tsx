@@ -5,9 +5,9 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { groupId, menuPermission, spaceId, type ApiResponse } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
-import { manifests } from '../index';
-import { TEST_AXES } from '../test-axes';
-import { installWorkspaceGeometry } from './workspaceTestSupport';
+import { manifests } from '../../index';
+import { TEST_AXES } from '../../test-axes';
+import { installWorkspaceGeometry } from '../workspaceTestSupport';
 
 const tableProps = vi.hoisted(() => ({ refs: [] as Array<Record<string, unknown>> }));
 vi.mock('@ap/components', async importOriginal => {
@@ -22,7 +22,7 @@ vi.mock('@ap/components', async importOriginal => {
   };
 });
 
-import CycleTimeDrilldown from './CycleTimeDrilldown';
+import CycleTimeDrilldown from '../CycleTimeDrilldown';
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
 let restoreGeometry = () => {};
