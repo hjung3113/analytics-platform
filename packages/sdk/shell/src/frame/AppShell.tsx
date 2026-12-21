@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useToastList, type HostPlatform } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -97,8 +97,10 @@ function createReviewSlotStore() {
           && originLive(review.origin) && reviewShowable(readLiveScope()),
       };
     },
-    retire(expectedId: number) {
-      if (slot?.id === expectedId) setSlot(null);
+    reconcile(platform: Pick<HostPlatform, 'visit' | 'appliedUrl' | 'route' | 'scope'>) {
+      if (slot && (!originShown(slot.review.origin, platform) || !reviewShowable(platform))) {
+        setSlot(null);
+      }
     },
     toggleApproved(expectedId: number) {
       if (!visible || !slot || slot.id !== expectedId) return;
@@ -129,8 +131,10 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
   const readLiveScope = useReadLiveScreenScope();
+  const subscribeScreen = useSubscribeScreen();
   const [reviewStore] = useState(() => createReviewSlotStore());
   const slot = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot, reviewStore.getSnapshot);
+  useInsertionEffect(() => subscribeScreen(platform => reviewStore.reconcile(platform)), [subscribeScreen, reviewStore]);
   useLayoutEffect(() => {
     reviewStore.setVisible(true);
     return () => { reviewStore.setVisible(false); };
@@ -146,10 +150,6 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => reviewStore.open(review, readLiveScope), [reviewStore, readLiveScope]);
   const review = useHostPlatformSelector(platform =>
     slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
-  const invalidatedSlotId = slot && !review ? slot.id : null;
-  useLayoutEffect(() => {
-    if (invalidatedSlotId !== null) reviewStore.retire(invalidatedSlotId);
-  }, [reviewStore, invalidatedSlotId]);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = slot?.approved ? review?.approved : review?.proposal;
   const closeReview = (expectedId?: number) => reviewStore.close(expectedId);
