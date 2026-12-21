@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { actions as actionList } from './actions.mjs';
 import { analyze } from './analyze.mjs';
 import { OriginLedger, formatOriginReason } from './origin.mjs';
-import { Site, recordAction } from './record.mjs';
+import { CLEANUP_TIMEOUT_MS, Site, StopTimeout, closeBounded, raceWithDeadline, recordAction } from './record.mjs';
 import { markdown, primaryMetricOf, summarize } from './report.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +54,17 @@ async function reactRegionOf(site) {
     return nothing;
   }
 }
+
+const attachReportError = (primary, reportError) => {
+  if (primary && (typeof primary === 'object' || typeof primary === 'function')) {
+    try {
+      primary.reportError = reportError;
+    } catch {
+      // ignore non-extensible error objects
+    }
+  }
+  return primary;
+};
 
 function buildRecord(site, action, { round, repeat, captured }) {
   const record = {
@@ -100,6 +111,13 @@ function buildRecord(site, action, { round, repeat, captured }) {
     record.status = 'failed';
     record.reason = actionReason ? `${originReason} (${actionReason})` : originReason;
   }
+  if (captured.teardownError) {
+    const teardownReason = String(captured.teardownError?.message ?? captured.teardownError).split('\n')[0].slice(0, 200);
+    record.status = 'failed';
+    record.reason = record.reason && !record.reason.includes(teardownReason)
+      ? `${record.reason} (teardown: ${teardownReason})`
+      : (record.reason ?? teardownReason);
+  }
   return record;
 }
 
@@ -113,6 +131,7 @@ export async function finish({
   ledger,
   records,
   options,
+  sites = [],
   rounds,
   repeat,
   profileN,
@@ -120,11 +139,26 @@ export async function finish({
   writeFileFn = writeFile,
   mkdirFn = mkdir,
 }) {
+  const cleanupTimeoutMs = options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS;
   let closeError = null;
   for (const site of opened) {
-    try { await site.close(); } catch (err) { closeError ??= err; }
+    try {
+      await raceWithDeadline(
+        Promise.resolve().then(() => site.close()),
+        cleanupTimeoutMs,
+        () => new StopTimeout({ phase: 'site-close', timeoutMs: cleanupTimeoutMs, lastStatus: null }),
+      );
+    } catch (err) {
+      closeError ??= err;
+    }
   }
-  try { await browser.close(); } catch (err) { closeError ??= err; }
+  if (browser) {
+    try {
+      await closeBounded(browser, cleanupTimeoutMs, 'browser-close');
+    } catch (err) {
+      closeError ??= err;
+    }
+  }
   const invocationError = error ?? closeError;
   const errorMessage = invocationError
     ? String(invocationError?.message ?? invocationError)
@@ -135,46 +169,54 @@ export async function finish({
     rounds,
     repeat,
     cpu: options.cpu,
-    sites: opened.map(site => ({ name: site.name, target: site.target })),
+    sites: opened.length ? opened.map(site => ({ name: site.name, target: site.target })) : sites,
     origin,
     error: errorMessage,
   });
-  await mkdirFn(options.out, { recursive: true });
-  await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, error: errorMessage, origin, summary, records }, null, 1));
-  await writeFileFn(`${options.out}/results.md`, report);
+  try {
+    await mkdirFn(options.out, { recursive: true });
+    await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, error: errorMessage, origin, summary, records }, null, 1));
+    await writeFileFn(`${options.out}/results.md`, report);
 
-  if (profileN > 0) {
-    await mkdirFn(`${options.out}/profiles`, { recursive: true });
-    const lines = [];
-    const slowest = summary.filter(row => row.runs > row.failed).sort((a, b) => b.median - a.median).slice(0, profileN);
-    for (const row of slowest) {
-      const run = records
-        .filter(record => !record.superseded && record.site === row.site && record.id === row.id && record.status === 'ok')
-        .sort((a, b) => Math.abs(primaryMetricOf(a) - row.median) - Math.abs(primaryMetricOf(b) - row.median))[0];
-      if (!run) continue;
-      const split = {
-        window: run.done,
-        busy: run.busy,
-        longestTask: run.longestTask,
-        download: run.download,
-        dataWait: { mockAdapter: run.mockWait, otherTimers: run.otherTimers?.length ?? 0 },
-        script: { react: run.react ?? null, chartEngine: run.chartEngine ?? null, other: run.otherScript ?? null, total: run.cpu ?? null },
-      };
-      await writeFileFn(`${options.out}/profiles/${row.site}--${row.id}.json`, JSON.stringify({ action: `${row.site}/${row.id}`, split, topSelfTime: run.top ?? [], run }, null, 1));
-      lines.push(`| ${row.site}/${row.id} | ${split.window} | ${split.busy} | ${split.longestTask} | ${split.download} | ${split.dataWait.mockAdapter} | ${split.script.react ?? '–'} | ${split.script.chartEngine ?? '–'} | ${split.script.other ?? '–'} |`);
+    if (profileN > 0) {
+      await mkdirFn(`${options.out}/profiles`, { recursive: true });
+      const lines = [];
+      const slowest = summary.filter(row => row.runs > row.failed).sort((a, b) => b.median - a.median).slice(0, profileN);
+      for (const row of slowest) {
+        const run = records
+          .filter(record => !record.superseded && record.site === row.site && record.id === row.id && record.status === 'ok')
+          .sort((a, b) => Math.abs(primaryMetricOf(a) - row.median) - Math.abs(primaryMetricOf(b) - row.median))[0];
+        if (!run) continue;
+        const split = {
+          window: run.done,
+          busy: run.busy,
+          longestTask: run.longestTask,
+          download: run.download,
+          dataWait: { mockAdapter: run.mockWait, otherTimers: run.otherTimers?.length ?? 0 },
+          script: { react: run.react ?? null, chartEngine: run.chartEngine ?? null, other: run.otherScript ?? null, total: run.cpu ?? null },
+        };
+        await writeFileFn(`${options.out}/profiles/${row.site}--${row.id}.json`, JSON.stringify({ action: `${row.site}/${row.id}`, split, topSelfTime: run.top ?? [], run }, null, 1));
+        lines.push(`| ${row.site}/${row.id} | ${split.window} | ${split.busy} | ${split.longestTask} | ${split.download} | ${split.dataWait.mockAdapter} | ${split.script.react ?? '–'} | ${split.script.chartEngine ?? '–'} | ${split.script.other ?? '–'} |`);
+      }
+      if (slowest.length) {
+        await writeFileFn(`${options.out}/profiles.md`, [
+          '# CPU profile split of the slowest actions (ms, the run closest to its median)',
+          '',
+          'Collected from `ProfileChunk` trace events when `--profile` is enabled. Diagnostics (`download`, `mockAdapter`) and sampled script splits (`React`, `chart engine`, `other script`) are approximate (`≈`).',
+          '',
+          '| action | window | busy | longest | download ≈ | mock ≈ | React ≈ | chart engine ≈ | other script ≈ |',
+          '|---|---|---|---|---|---|---|---|---|',
+          ...lines,
+          '',
+        ].join('\n'));
+      }
     }
-    if (slowest.length) {
-      await writeFileFn(`${options.out}/profiles.md`, [
-        '# CPU profile split of the slowest actions (ms, the run closest to its median)',
-        '',
-        'Collected from `ProfileChunk` trace events when `--profile` is enabled. Diagnostics (`download`, `mockAdapter`) and sampled script splits (`React`, `chart engine`, `other script`) are approximate (`≈`).',
-        '',
-        '| action | window | busy | longest | download ≈ | mock ≈ | React ≈ | chart engine ≈ | other script ≈ |',
-        '|---|---|---|---|---|---|---|---|---|',
-        ...lines,
-        '',
-      ].join('\n'));
+  } catch (writeError) {
+    if (invocationError) {
+      attachReportError(invocationError, writeError);
+      throw invocationError;
     }
+    throw writeError;
   }
 
   return { origin, error: errorMessage, summary, report, exitCode: origin.ok && !errorMessage ? 0 : 1 };
@@ -227,18 +269,21 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   };
   const rounds = Math.max(1, Number(values.rounds ?? 5));
   const repeat = Math.max(1, Number(values.repeat ?? 1));
-  await mkdirFn(options.out, { recursive: true });
-  await mkdirFn(`${options.out}/failures`, { recursive: true });
-
-  const browser = await launch();
   const ledger = new OriginLedger();
-  const opened = sites.map(site => createSite(site, browser, options, ledger));
   const records = [];
+  let browser = null;
+  const opened = [];
   let attemptSeq = 0;
 
   let invocationError = null;
   let finalized = null;
   try {
+    await mkdirFn(options.out, { recursive: true });
+    await mkdirFn(`${options.out}/failures`, { recursive: true });
+    browser = await launch();
+    for (const site of sites) {
+      opened.push(createSite(site, browser, options, ledger));
+    }
     for (const site of opened) {
       await site.open();
       if (options.profile) site.reactRegion = await fetchReactRegion(site);
@@ -254,18 +299,24 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
               const rec = buildRecord(site, action, { round, repeat: iteration, captured });
               if (isRetry) rec.retried = true;
               rec.meta.loadEnd = loadavg().map(round1);
-              return rec;
+              return { rec, teardownError: captured.teardownError ?? null };
             };
-            const firstAttempt = await runOnce(false);
-            if (shouldRetry(firstAttempt)) {
-              firstAttempt.superseded = true;
-              records.push(firstAttempt);
-              const secondAttempt = await runOnce(true);
-              records.push(secondAttempt);
-              logError(`[${iteration}.${round}] ${site.name} ${action.id} (retried): ${secondAttempt.status === 'ok' ? `done ${secondAttempt.done} busy ${secondAttempt.busy} shift ${secondAttempt.shift}` : `FAILED ${secondAttempt.reason}`}`);
+            const first = await runOnce(false);
+            let teardownError = first.teardownError;
+            if (shouldRetry(first.rec) && !teardownError) {
+              first.rec.superseded = true;
+              records.push(first.rec);
+              const second = await runOnce(true);
+              teardownError = second.teardownError;
+              records.push(second.rec);
+              logError(`[${iteration}.${round}] ${site.name} ${action.id} (retried): ${second.rec.status === 'ok' ? `done ${second.rec.done} busy ${second.rec.busy} shift ${second.rec.shift}` : `FAILED ${second.rec.reason}`}`);
             } else {
-              records.push(firstAttempt);
-              logError(`[${iteration}.${round}] ${site.name} ${action.id}: ${firstAttempt.status === 'ok' ? `done ${firstAttempt.done} busy ${firstAttempt.busy} shift ${firstAttempt.shift}` : `FAILED ${firstAttempt.reason}`}`);
+              records.push(first.rec);
+              logError(`[${iteration}.${round}] ${site.name} ${action.id}: ${first.rec.status === 'ok' ? `done ${first.rec.done} busy ${first.rec.busy} shift ${first.rec.shift}` : `FAILED ${first.rec.reason}`}`);
+            }
+            if (teardownError) {
+              await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1)).catch(() => {});
+              throw teardownError;
             }
             await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, records }, null, 1));
           }
@@ -276,29 +327,48 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   } catch (error) {
     invocationError = error;
   } finally {
-    finalized = await finish({
-      opened,
-      browser,
-      ledger,
-      records,
-      options,
-      rounds,
-      repeat,
-      profileN,
-      error: invocationError,
-      writeFileFn,
-      mkdirFn,
-    });
-    const active = records.filter(record => !record.superseded);
-    log(finalized.report.split('\n').slice(0, 6).join('\n'));
-    log(`\n${active.filter(record => record.status === 'ok').length}/${active.length} runs ok (origin ok=${finalized.origin.ok}) → ${options.out}/results.md`);
-    if (!finalized.origin.ok) {
-      logError(`origin verdict FAILED (#2897): foreign=${finalized.origin.foreign.join(' ')} residual=${finalized.origin.residual.join(' ')}`);
+    try {
+      finalized = await finish({
+        opened,
+        browser,
+        ledger,
+        records,
+        options,
+        sites,
+        rounds,
+        repeat,
+        profileN,
+        error: invocationError,
+        writeFileFn,
+        mkdirFn,
+      });
+    } catch (finishErr) {
+      if (invocationError && finishErr !== invocationError) {
+        attachReportError(invocationError, finishErr);
+      } else if (!invocationError) {
+        invocationError = finishErr;
+      }
+      process.exitCode = 1;
+      const reportErr = invocationError?.reportError ?? (finishErr !== invocationError ? finishErr : null);
+      if (reportErr) {
+        logError(`final report write FAILED: ${reportErr?.message ?? reportErr}`);
+      }
     }
-    if (finalized.error) {
-      logError(`invocation FAILED: ${finalized.error}`);
-    }
-    if (finalized.exitCode !== 0) {
+    if (finalized) {
+      const active = records.filter(record => !record.superseded);
+      log(finalized.report.split('\n').slice(0, 6).join('\n'));
+      log(`\n${active.filter(record => record.status === 'ok').length}/${active.length} runs ok (origin ok=${finalized.origin.ok}) → ${options.out}/results.md`);
+      if (!finalized.origin.ok) {
+        logError(`origin verdict FAILED (#2897): foreign=${finalized.origin.foreign.join(' ')} residual=${finalized.origin.residual.join(' ')}`);
+      }
+      if (finalized.error) {
+        logError(`invocation FAILED: ${finalized.error}`);
+      }
+      if (finalized.exitCode !== 0) {
+        process.exitCode = 1;
+      }
+    } else if (invocationError) {
+      logError(`invocation FAILED: ${invocationError?.message ?? invocationError}`);
       process.exitCode = 1;
     }
   }
