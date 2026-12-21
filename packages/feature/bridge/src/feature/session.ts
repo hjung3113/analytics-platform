@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useHostPlatformSelector } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
 import { featureApi } from '../feature-api';
@@ -80,8 +80,18 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
  */
 export function useFeatureSession(): FeatureSession {
   const { adapter, revision, user, isCurrentGeneration } = useHostPlatform();
+  return useFeatureSessionGeneration({ adapter, revision, userId: user?.id ?? null, isCurrentGeneration });
+}
+
+export function useNotificationFeatureSession(): FeatureSession {
+  const identity = useHostPlatformSelector(({ adapter, revision, user, isCurrentGeneration }) => ({
+    adapter, revision, userId: user.id, isCurrentGeneration,
+  }), 'shallow');
+  return useFeatureSessionGeneration(identity);
+}
+
+function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGeneration }: Generation & { isCurrentGeneration: () => boolean }): FeatureSession {
   const api = featureApi();
-  const userId = user?.id ?? null;
   const [ready, setReady] = useState<Ready | null>(null);
   const retired = useSyncExternalStore(subscribeRetired, readRetired);
 

@@ -21,6 +21,11 @@ export type ApprovalReviewFrameProps = {
   onClose: () => void;
 };
 
+/**
+ * Review header and approve/reject/withdraw controls.
+ * Mount one instance per review (key it by review identity). `onClose` is called unconditionally after a successful action
+ * (outside the action's `try`/`catch`, so a throwing `onClose` escapes after submission state has cleared).
+ */
 export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true, canWithdraw, reviewMode = 'comparison', activeCopy, onAction, onClose }: ApprovalReviewFrameProps) {
   const m = useMessages(SHELL_MESSAGES);
   const { t, tx } = useI18n();
@@ -35,15 +40,17 @@ export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true,
   const scopeClipped = useIsTruncated(scopeRef);
   const scopeLabel = m('savedViewReviewScope', { scope });
   const reasonId = useId();
-  useLayoutEffect(() => { close.current?.focus(); }, []);
+  useLayoutEffect(() => {
+    close.current?.focus();
+  }, []);
   const run = async (action: ReviewAction, note?: string) => {
     if (busy) return;
     setSubmission({ busy: true });
-    try {
-      const result = note === undefined ? await onAction(action) : await onAction(action, note);
-      if (result.ok) { setSubmission({ busy: false }); onClose(); }
-      else setSubmission({ busy: false, error: failureText(result, tx) });
-    } catch { setSubmission({ busy: false, error: m('savedViewUnavailable') }); }
+    let result: Result<unknown>;
+    try { result = note === undefined ? await onAction(action) : await onAction(action, note); }
+    catch { setSubmission({ busy: false, error: m('savedViewUnavailable') }); return; }
+    setSubmission(result.ok ? { busy: false } : { busy: false, error: failureText(result, tx) });
+    if (result.ok) onClose();
   };
   return <div className="shrink-0 border-b border-border-chrome bg-surface-card break-keep" role="region" aria-label={m('savedViewReview')}>
     <div className="flex min-h-toolbar items-center gap-3 px-4">

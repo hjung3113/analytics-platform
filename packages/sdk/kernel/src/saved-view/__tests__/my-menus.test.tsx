@@ -8,13 +8,13 @@ function setup() {
   const at = { menuId: 'home' };
   const generation = () => true;
   const { result } = renderHook(() => useMyMenuPick({
-    isCurrentGeneration: generation, canOpen: () => true, usageNav: { current: { user: 'u1', via: null, seen: false, prev: null } },
+    isCurrentGeneration: generation, canOpen: () => true, publishVia: () => {},
     isOnMenu: menuId => at.menuId === menuId,
   }));
   const focusOrigin = vi.fn();
   const focusOriginAfterDialog = vi.fn();
   act(() => result.current.open({ menu: { id: 'home' }, viaAlias: false }, () => true, 'home', 'v1', '/home', { focusOrigin, focusOriginAfterDialog }));
-  const pick = result.current.pick;
+  const pick = result.current.read()[0];
   if (!pick) throw new Error('no pick');
   // An accepted write at the latest address, as MainScreenProvider calls it.
   const write = (menuId: string) => act(() => { at.menuId = menuId; result.current.settle(undefined, false); });

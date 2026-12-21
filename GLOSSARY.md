@@ -765,6 +765,9 @@ _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기�
 **실제 이동 기록**:
 연속된 주 화면 방문에서 Kernel이 확인한 출발 화면의 기록으로, 복귀 표시의 근거다. 전달된 선택의 출처가 확인되면 도착 칩에도 쓴다([메뉴 간 링크 계약](docs/contract/cross-menu-links.md)).
 
+**화면 방문** (`ScreenVisit`):
+한 화면에 한 번 도착해 머무는 기간을 가리키는 불투명 식별자. 주소 소유자가 도착 시마다 새로 발급하고 참조 동등성(`===`)으로만 비교한다. 같은 방문 안의 페이지 편집이나 정규화는 방문을 잇고, 뒤로·앞으로 이동(같은 URL 포함)·메뉴·경로 파라미터·Scope·세대 변경은 새 방문을 연다. `<Activity>`로 숨겨진 동안 `isCurrent()`는 `false`를 반환하며 다시 표시하면 같은 식별자로 돌아온다([§5 화면 상태 구독](docs/contract/kernel/05-05-screen-subscriptions.md)).
+
 **다음 분석** (`nextAnalysis`):
 현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175)).
 _Avoid_: 동작 막대 — #2734 초기 명세의 설명이다.

@@ -1,7 +1,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { personFallbackLabel, type PlatformAdapter } from '@ap/contracts';
 import { useI18n } from '../i18n';
-import { usePlatform } from '../platform/hooks';
+import { useHostPlatformSelector } from '../platform/subscriptions';
 import { lookupPeopleNames } from './lookupPeopleNames';
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
@@ -25,8 +25,8 @@ const idSetKey = (ids: Iterable<string>) => JSON.stringify([...new Set(ids)].sor
 
 /** The lookup itself, keyed by an id-set key and the session. */
 function useNamesOf(key: string): PeopleState {
-  const { adapter, revision, user } = usePlatform();
-  const userId = user.id;
+  const { adapter, revision, userId } = useHostPlatformSelector(
+    ({ adapter, revision, user }) => ({ adapter, revision, userId: user.id }), 'shallow');
   const [request, setRequest] = useState(() => ({ adapter, revision, userId, key, token: 1 }));
   let current = request;
   if (request.adapter !== adapter || request.revision !== revision || request.userId !== userId || request.key !== key) {
@@ -85,8 +85,8 @@ type ScopeLookup = { want(ids: readonly string[]): void };
  * first, so one request covers every caller the cascade mounted. A session change or unmount aborts what is in flight.
  */
 function useScopeNames(key: string): PeopleState {
-  const { adapter, revision, user } = usePlatform();
-  const userId = user.id;
+  const { adapter, revision, userId } = useHostPlatformSelector(
+    ({ adapter, revision, user }) => ({ adapter, revision, userId: user.id }), 'shallow');
   const [answer, setAnswer] = useState<Answer>();
   const lookup = useRef<ScopeLookup | null>(null);
   useEffect(() => {
@@ -159,9 +159,8 @@ export function useActorLabels(ids: readonly string[]): (id: string) => string {
   const { names, settled } = usePeopleState(ids);
   const key = idSetKey(ids);
   const wanted = useMemo(() => new Set(JSON.parse(key) as string[]), [key]);
-  const { user } = usePlatform();
+  const me = useHostPlatformSelector(platform => platform.user.id);
   const { t } = useI18n();
-  const me = user.id;
   return useCallback(
     (id: string) => {
       const resolved = names.get(id);

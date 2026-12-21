@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import { useLayoutEffect } from 'react';
 import { buildQuery, compareHistoryText, compareQueryHistory, emptyGlobal, parseQuery, RETURN_TO_KEY, withoutReturnTo, type GlobalContext, type Pair, type QueryHistoryEntry, type QueryHistoryKey, type QueryHistoryStore, type Session } from '@ap/contracts';
 import { useHostPlatform } from '../platform/platform';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
+import type { Derive } from '../stable-derivation';
 import type { DraftStore, DraftInputs, DraftValues } from './draft-state';
 
 export type QueryHistoryRow = { id: string; lastAppliedAt: number; count: number } & (
@@ -68,22 +69,18 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
 }
 function base(entry: Pick<QueryHistoryEntry, 'id' | 'lastAppliedAt' | 'count'>) { return { id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
-export function useScreenHistory(input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void): QueryHistory {
+export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
-  const snapshot = useSyncExternalStore(history.subscribe, history.get);
-  useLayoutEffect(() => history.retain(), [history]);
   const scopeKey = JSON.stringify(input.global.scopeId);
-  const tag = useMemo<Tag>(() => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }), [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `tag` is the deliberate trigger: a new set (and an abort of the old checks) whenever the history identity changes
-  const checks = useMemo(() => new Set<AbortController>(), [tag]);
-  useLayoutEffect(() => () => { checks.forEach(controller => controller.abort()); checks.clear(); }, [checks]);
+  const tag = derive<Tag>('query-history/tag', [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
+  const checks = derive('query-history/checks', [tag], () => new Set<AbortController>());
   const enabled = input.menu?.query?.mode === 'apply' && input.history !== undefined;
   const userId = input.session.user.id; const menuId = input.menu?.id ?? ''; const scopeId = input.global.scopeId;
-  const key = useMemo((): QueryHistoryKey => ({ userId, menuId, scopeId }), [userId, menuId, scopeId]);
-  // The history functions below are memoized on `input` (stable per content, `useScreenDraft`) so the returned object only changes with its content or input (#824).
-  const current = useCallback(() => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session, [history, tag, input, store]);
-  const authorizedScope = useCallback(() => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)), [input, key]);
-  const validate = useCallback(async (entries: readonly QueryHistoryEntry[]): Promise<QueryHistoryRow[]> => {
+  const key = derive('query-history/key', [userId, menuId, scopeId], (): QueryHistoryKey => ({ userId, menuId, scopeId }));
+  // The history actions depend on the stable draft inputs (#824).
+  const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
+  const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
+  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly QueryHistoryEntry[]): Promise<QueryHistoryRow[]> => {
     if (!entries.length) return [];
     const candidates = entries.map(entry => candidate(input, entry, normalize));
     if (!authorizedScope()) return entries.map(entry => ({ ...base(entry), status: input.scope.status === 'validating' ? 'loading' : 'unavailable', reason: input.scope.status === 'validating' ? 'checking' : 'permission' }));
@@ -98,7 +95,7 @@ export function useScreenHistory(input: DraftInputs, store: DraftStore, normaliz
           rooms = new Set(result.grantedRooms);
         } catch { return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
       }
-      if (controller.signal.aborted || !current()) return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
+      if (controller.signal.aborted || !historyCurrent()) return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
       const allowed = candidates.map(value => value !== null && (value.global.roomNames ?? []).every(room => rooms.has(room)));
       const ids = [...new Set(candidates.flatMap((value, index) => allowed[index] ? value?.global.selection ?? [] : []))];
       let resolved: Map<string, string> | null = new Map();
@@ -118,26 +115,26 @@ export function useScreenHistory(input: DraftInputs, store: DraftStore, normaliz
         return { ...base(entry), status: 'ready', candidate: value };
       });
     } finally { checks.delete(controller); }
-  }, [input, normalize, authorizedScope, checks, current, key]);
-  const fail = useCallback(() => { if (current()) history.put({ ...history.get(), status: 'unavailable', rows: [] }); }, [current, history]);
-  const load = useCallback(() => {
+  });
+  const fail = derive('query-history/fail', [historyCurrent, history], () => () => { if (historyCurrent()) history.put({ ...history.get(), status: 'unavailable', rows: [] }); });
+  const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
     const store = input.history;
-    if (!store || !current()) return;
+    if (!store || !historyCurrent()) return;
     const token = { ...history.get(), status: 'loading' as const, rows: [], raw: [] };
     history.put(token);
     void Promise.resolve().then(() => store.list(key)).then(async entries => {
-      if (!current() || history.get() !== token) return;
+      if (!historyCurrent() || history.get() !== token) return;
       const raw = [...entries].sort(compareQueryHistory).slice(0, 10);
       const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
       const pending = { ...token, status: 'ready' as const, raw, rows: checking, checking: true };
       history.put(pending);
       // Revisit checks only the newest; opening checks every displayed entry in one batch.
       const rows = await validate(pending.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
-      if (!current() || history.get() !== pending) return;
+      if (!historyCurrent() || history.get() !== pending) return;
       history.put({ ...pending, rows: [...rows, ...checking.slice(rows.length)], checking: false });
     }).catch(fail);
-  }, [input, history, current, validate, fail, key]);
-  useLayoutEffect(() => {
+  });
+  function refresh() {
     if (!enabled) return;
     const view = history.get();
     if (sameTag(view.tag, tag)) {
@@ -146,38 +143,38 @@ export function useScreenHistory(input: DraftInputs, store: DraftStore, normaliz
     }
     history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], rows: [], opened: false, checking: false });
     if (enabled) load();
-  });
-  useLayoutEffect(() => {
+  }
+  function listen() {
     const port = input.history;
     if (!port || !enabled) return;
     let listeners = changes.get(port);
     if (!listeners) { listeners = new Set(); changes.set(port, listeners); }
-    const listener = (changed: QueryHistoryKey) => { if (JSON.stringify(changed) === JSON.stringify(key) && current()) load(); };
+    const listener = (changed: QueryHistoryKey) => { if (JSON.stringify(changed) === JSON.stringify(key) && historyCurrent()) load(); };
     listeners.add(listener);
     return () => { listeners.delete(listener); };
-  });
+  }
   const visible = sameTag(snapshot.tag, tag) ? snapshot : null;
-  useLayoutEffect(() => {
+  function initializeDraft() {
     const state = store.get(); const view = history.get();
-    if (!enabled || !current() || !state || state.historyInitialized || view.status !== 'ready' || view.rows[0]?.status === 'loading' || !authorizedScope()) return;
+    if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || view.rows[0]?.status === 'loading' || !authorizedScope()) return;
     store.put({ ...state, historyInitialized: true });
     if (state.editRevision !== 0 || !historyEmpty(input) || !view.rows.length) return;
     const [row] = view.rows;
     if (row !== undefined && row.status === 'ready') replace(row.candidate);
-  });
+  }
   const status = enabled ? visible?.status ?? 'loading' : 'disabled';
   // A masked row keeps one identity while its inputs are equal, so the render converges (#824).
   const authorized = authorizedScope();
   const rows = visible?.rows;
-  const entries = useMemo(() => enabled ? (rows ?? []).map(row => row.status !== 'ready' || authorized ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : [], [enabled, rows, authorized]);
-  return useMemo((): QueryHistory => ({
+  const entries = derive('query-history/entries', [enabled, rows, authorized], () => enabled ? (rows ?? []).map(row => row.status !== 'ready' || authorized ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : []);
+  const queryHistory = derive('query-history/queryHistory', [status, entries, historyCurrent, enabled, history, load, authorizedScope, store, validate, replace, input.history, key, fail], (): QueryHistory => ({
     status, entries,
     open() {
-      if (!current() || !enabled || history.get().opened) return;
+      if (!historyCurrent() || !enabled || history.get().opened) return;
       history.put({ ...history.get(), opened: true }); load();
     },
     async restore(row) {
-      if (!current() || !authorizedScope()) return false;
+      if (!historyCurrent() || !authorizedScope()) return false;
       const source = history.get(); const index = source.rows.indexOf(row);
       if (index < 0 || row.status !== 'ready') return false;
       const entry = source.raw[index];
@@ -185,7 +182,7 @@ export function useScreenHistory(input: DraftInputs, store: DraftStore, normaliz
       const revision = store.get()?.editRevision;
       const addressGeneration = store.get()?.addressGeneration;
       const checked = await validate([entry]);
-      if (!current() || history.get() !== source || store.get()?.editRevision !== revision || store.get()?.addressGeneration !== addressGeneration) return false;
+      if (!historyCurrent() || history.get() !== source || store.get()?.editRevision !== revision || store.get()?.addressGeneration !== addressGeneration) return false;
       const [next] = checked;
       if (next === undefined || next.status !== 'ready') {
         if (next !== undefined) history.put({ ...source, rows: source.rows.map((old, i) => i === index ? next : old) });
@@ -194,12 +191,21 @@ export function useScreenHistory(input: DraftInputs, store: DraftStore, normaliz
       replace(next.candidate); return true;
     },
     async remove(id) {
-      if (!current() || !input.history) return;
-      try { await input.history.remove(key, id); if (current()) historyChanged(input.history, key); } catch { fail(); }
+      if (!historyCurrent() || !input.history) return;
+      try { await input.history.remove(key, id); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
     },
     async clear() {
-      if (!current() || !input.history) return;
-      try { await input.history.clear(key); if (current()) historyChanged(input.history, key); } catch { fail(); }
+      if (!historyCurrent() || !input.history) return;
+      try { await input.history.clear(key); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
     },
-  }), [status, entries, current, enabled, history, load, authorizedScope, store, validate, replace, input.history, key, fail]);
+  }));
+  return { history, checks, queryHistory, refresh, listen, initializeDraft };
+}
+
+export function useScreenHistoryEffects({ history, checks, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
+  useLayoutEffect(() => history.retain(), [history]);
+  useLayoutEffect(() => () => { checks.forEach(controller => controller.abort()); checks.clear(); }, [checks]);
+  useLayoutEffect(refresh);
+  useLayoutEffect(listen);
+  useLayoutEffect(initializeDraft);
 }

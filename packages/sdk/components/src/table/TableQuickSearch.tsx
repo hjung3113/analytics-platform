@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { useI18n, usePlatform } from '@ap/kernel';
+import { useI18n, usePageParam, usePlatformSelector } from '@ap/kernel';
 import { Input, useImeEnterGuard } from '@ap/ui';
 
 export type TableQuickSearchProps = {
@@ -19,10 +19,10 @@ export type TableQuickSearchProps = {
  * native × or an emptied draft) applies at once. An Enter that belongs to an IME composition only commits the text.
  */
 export function TableQuickSearch({ pageKey, label, placeholder, resetKeys = ['page'] }: TableQuickSearchProps) {
-  const { pageParam, setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const { t } = useI18n();
   const hintId = useId();
-  const applied = pageParam(pageKey) ?? '';
+  const applied = usePageParam(pageKey) ?? '';
   const [draft, setDraft] = useState(applied);
   const [synced, setSynced] = useState(applied);
   if (synced !== applied) { setSynced(applied); setDraft(applied); }

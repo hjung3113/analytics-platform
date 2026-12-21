@@ -1,12 +1,12 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
-import { usePlatform, usePreferenceController } from '@ap/kernel';
+import { usePlatformSelector, usePreferenceController } from '@ap/kernel';
 
 type DragPointer = { id: number | undefined; target: Element };
 
 /** Owns temporary listeners until the handle, its window, or its preference slot ends the drag. */
 export function useTableHandleDrag(preferenceKey: string) {
   const controller = usePreferenceController();
-  const { session: { user: { id: userId } } } = usePlatform();
+  const userId = usePlatformSelector(platform => platform.session.user.id);
   const active = useRef<{
     handle: HTMLElement;
     dispose: () => void;

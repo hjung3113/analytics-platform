@@ -1,6 +1,6 @@
-import { useInsertionEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { useInsertionEffect, useMemo, useState } from 'react';
 import { scrollMain } from './main-scroll';
-import type { Pair } from '@ap/contracts';
+import type { MainUsageVia, Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
 import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
@@ -19,11 +19,12 @@ export type MainTraversal = SavedViewTraversal & { owner: object };
 export type ReadArrival = { url: string; hidden: Pair[]; rewrite: boolean };
 export type Arrival = ReadArrival & {
   generation: symbol;
+  visitKey: symbol;
   origin?: { proofs: OriginProofs; record: OriginRecord };
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null };
+export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -93,26 +94,32 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
+  function publishVia(via: MainUsageVia | null, env: AddressEnvironment | undefined = environment) {
+    if (env) env.usageNav.current.via = via;
+  }
+
   function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
-    if (plan.visit.kind === 'traversal') {
-      requestFocus(env.pageNavigation, plan.visit.focus);
-      env.usageNav.current.via = 'history';
+    if (plan.move.kind === 'traversal') {
+      requestFocus(env.pageNavigation, plan.move.focus);
+      publishVia('history', env);
       env.guard.dropRequest();
+    } else if (plan.move.via !== undefined) {
+      publishVia(plan.move.via, env);
     }
     applyMemos(plan.memos, env.originProofs);
-    entry = plan.entry;
-    switch (plan.visit.kind) {
+    entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
+    switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
         if (scroll) scrollMain();
         env.guard.traversed();
         break;
       case 'write':
-        env.settlePick(plan.visit.pick, plan.visit.keepsPick);
+        env.settlePick(plan.move.pick, plan.move.keepsPick);
         break;
     }
     for (const listener of listeners) listener();
-    if (scroll && plan.visit.kind === 'write') scrollMain();
+    if (scroll && plan.move.kind === 'write') scrollMain();
   }
 
   function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {
@@ -137,6 +144,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
     const { options, how } = request;
+    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.isCurrent(addressPolicy)) return { kind: 'refused', cancelFocus: false, report: false };
     const raw = writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
@@ -153,6 +161,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return { kind: 'refused', cancelFocus: true, report: false };
     }
+    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.allowsWrite(addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
     const stamping = location.readState !== undefined;
     const state = location.readState?.();
@@ -179,11 +188,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return false;
       case 'held':
         if (!guard.pending()) {
-          const { via } = usageNav.current;
           const { request } = plan;
+          const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           guard.request({ change: plan.change, destination: env.menuFor(plan.raw)?.label ?? null, via, proceed: () => {
-            usageNav.current.via = via;
-            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave' } } });
+            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
         pageNavigation.cancel();
@@ -218,6 +226,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       }
       case 'compensate': {
         const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus } = plan;
+        const authority = env.originProofs.isCurrentGeneration;
         traversal = trackTraversal(traversal, { compensating: originIndex });
         try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
           traversal = trackTraversal(traversal, { compensating: undefined });
@@ -225,12 +234,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
         guard.request({ change, destination: env.menuFor(raw)?.label ?? null, via: 'history', proceed: () => {
+          if (!authority()) return;
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
           try { executeHistory(location, { kind: 'go', delta }); } catch {
             traversal = trackTraversal(traversal, { replaying: undefined });
             report('NavGuardHistoryError');
             // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop' } } });
+            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop', authority } } });
           }
         } });
         return false;
@@ -302,13 +312,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
 
   return {
     get,
-    getSnapshot: get,
     preparePolicyRead({ location, addressState, addressPolicy, arrive }: Omit<AddressOptions, 'initialUrl'>) {
       if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
       const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
       let read: { base: MainAddressEntry; admitted: MainAddressEntry } | undefined;
       if (decorator !== addressState || raw !== entry.arrival.url) {
-        read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation: Symbol() } } };
+        const generation = Symbol();
+        read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation, visitKey: generation } } };
       }
       return {
         getSnapshot: () => read?.base === entry ? read.admitted : entry,
@@ -335,6 +345,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       reporter = next;
       for (const error of earlyRefusals.splice(0)) next(error);
     },
+    publishVia,
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };
@@ -357,17 +368,13 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const state = location.readState?.();
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
-    return createMainAddress({ arrival: { ...arrive(raw), generation: Symbol() }, idx, seg }, { addressState, addressPolicy });
+    const generation = Symbol();
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg }, { addressState, addressPolicy });
   });
-  const policyRead = store.preparePolicyRead({ location, addressState, addressPolicy, arrive });
-  const getSnapshot = policyRead?.getSnapshot ?? store.getSnapshot;
-  const snapshot = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
-  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
+    [store, location, addressState, addressPolicy, arrive]);
   // Adopt the policy's read before descendants can write in layout.
   useInsertionEffect(() => { policyRead?.adopt(); }, [policyRead]);
-  useLayoutEffect(() => {
-    // A child's first layout write can publish before React has subscribed to the store.
-    if (snapshot !== store.getSnapshot()) refresh();
-  });
-  return [store, snapshot] as const;
+  const input = useMemo(() => ({ get: policyRead?.getSnapshot ?? store.get, subscribe: store.subscribe }), [policyRead, store]);
+  return [store, input] as const;
 }

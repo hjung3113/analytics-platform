@@ -58,7 +58,9 @@ export function roundTrips(registry: Registry, route: RouteMatch): boolean {
   return canonical !== null && !canonical.viaAlias && canonical.menu.id === route.menu.id && sameParams(canonical.params, route.params);
 }
 
-function originAddress(registry: Registry, url: string) {
+export type OriginAddress = ReturnType<typeof originAddress>;
+
+export function originAddress(registry: Registry, url: string) {
   const q = url.indexOf('?');
   const route = registry.matchRoute(q === -1 ? url : url.slice(0, q));
   if (!route) return null;

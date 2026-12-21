@@ -5,8 +5,8 @@ import { createPortal } from 'react-dom';
 import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
-import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
+import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '@ap/kernel';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
@@ -29,21 +29,20 @@ export type QueryBarProps = {
 
 type WorkspaceEditorSurface = 'popover' | 'retained' | 'pinned';
 
-function isQueryApplying({ route, global, queryDraft, queryPolicy }: ReturnType<typeof useHostPlatform>) {
+function isQueryApplying({ route, global, queryDraft, queryPolicy }: HostPlatform) {
   const scopeChosen = !route?.menu.requiresScope || global.scopeId !== null;
   return scopeChosen && (queryDraft.applying || queryPolicy.autoApplyingDefault === true);
 }
 
 /** The chosen Scope is being checked: nothing is asked of the user, and the check ends by itself. */
-function isScopeChecking({ route, scope }: ReturnType<typeof useHostPlatform>) {
+function isScopeChecking({ route, scope }: Pick<HostPlatform, 'route' | 'scope'>) {
   return route?.menu.requiresScope === true && scope.status === 'validating' && scope.scopeId !== null;
 }
 
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const platform = useHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
-  const pending = isQueryApplying(platform);
+  const pending = useHostPlatformSelector(isQueryApplying);
   const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
@@ -76,10 +75,12 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
-  const platform = useHostPlatform();
-  const { route, global, scope, screenMode, equipmentAxes, session } = platform;
-  const shareStickyTop = platform.arrivalNotice?.kind === 'share' ? 'top-[var(--page-query-sticky-top,50px)]' : undefined;
-  const query = useQueryDraft();
+  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }), 'shallow');
+  const isApplying = useHostPlatformSelector(isQueryApplying);
+  const readPlatform = useReadHostPlatform();
+  const shareArrival = useHostPlatformSelector(platform => platform.arrivalNotice?.kind === 'share');
+  const shareStickyTop = shareArrival ? 'top-[var(--page-query-sticky-top,50px)]' : undefined;
+  const query = useHostPlatformSelector(platform => platform.queryDraft);
   const { draft, dirty, missing, canApply, applying, setDraftGlobal, apply, revert, reset } = query;
   const extension = useQueryBarExtension();
   const compact = useCompactPageDensity();
@@ -152,12 +153,12 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const tools = { folded: overflowTools, active: tool, close: closeTool, anchorRef: overflow, reportViewAvailable: setViewAvailable };
   // Scope and metric validation settle after mount, so the arrival decision is taken once they have; an edit seals it as expanded.
   // A Scope that is absent or failed is a finished state that cannot run a query: it settles the decision as expanded, it does not wait.
-  const scopeStatus = platform.scope.status;
+  const scopeStatus = scope.status;
   const scopeSettled = scopeStatus === 'valid' || scopeStatus === 'forbidden' || scopeStatus === 'unknown_scope' || scopeStatus === 'error' || (scopeStatus === 'none' && global.scopeId === null);
-  const pendingDefault = platform.queryPolicy.autoApplyingDefault === true;
-  const settled = !pendingDefault && platform.metricInit.phase === 'skip' && (platform.queryPolicy.ready || scopeSettled);
+  const pendingDefault = queryPolicy.autoApplyingDefault === true;
+  const settled = !pendingDefault && metricInit.phase === 'skip' && (queryPolicy.ready || scopeSettled);
   if (choice === null && !pendingDefault && (dirty.length > 0 || settled)) {
-    const applied = settled && platform.queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !platform.queryPolicy.idle;
+    const applied = settled && queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !queryPolicy.idle;
     setChoice(!applied);
   }
   const [editError, setEditError] = useState<string | null>(null);
@@ -233,13 +234,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     catch { setEditError(m('queryInvalidEdit')); }
   };
   const g = draft.global;
-  const source = JSON.stringify([platform.url, g.from, g.to]);
   const [invalidDates, setInvalidDates] = useState<{ source: string; dates: PeriodDates } | null>(null);
+  const source = useHostPlatformSelector(({ url }) => invalidDates ? JSON.stringify([url, g.from, g.to]) : null);
   if (invalidDates && invalidDates.source !== source) setInvalidDates(null);
   const dates = invalidDates?.source === source ? invalidDates.dates : periodDates(g);
   const editPeriod = (next: PeriodDates) => {
     const period = periodFromDates(next);
-    setInvalidDates(period ? null : { source, dates: next });
+    setInvalidDates(period ? null : { source: JSON.stringify([readPlatform().url, g.from, g.to]), dates: next });
     if (period) write(period);
   };
   // GlobalContextBar mounts the bar only for a route whose query mode is `apply`.
@@ -247,9 +248,9 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const cap = route.menu.context;
   // A chosen custom group the query will refuse (ADR-0164): resolved here, where it outlives the folding editor, and said with the other reasons before Apply.
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
-  const applyingReason = isQueryApplying(platform) ? m('queryApplying') : null;
+  const applyingReason = isApplying ? m('queryApplying') : null;
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
-  const checkingScope = isScopeChecking(platform);
+  const checkingScope = isScopeChecking({ route, scope });
   if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m(checkingScope ? 'queryScopeChecking' : 'queryScopeRequired') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
@@ -391,7 +392,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       }}>
         <DropdownMenuItem disabled={pendingDefault} onSelect={revertDraft}>{m('queryRevertDraft')}</DropdownMenuItem>
         <DropdownMenuItem disabled={pendingDefault} onSelect={resetDraft}>{t('resetContext')}</DropdownMenuItem>
-        {overflowTools && builtInHistory && platform.queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
+        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
         {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'view'; }}>{m('queryViewSelect')}</DropdownMenuItem>}
         <DropdownMenuItem disabled={busy} aria-description={shareDescription} onSelect={copy}>{shareLabel}</DropdownMenuItem>
         {addressItem}

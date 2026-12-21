@@ -1,8 +1,8 @@
 import { Check, ChevronDown, LayoutGrid } from 'lucide-react';
-import { useEffect, useId, useRef, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, type MouseEvent, type RefObject } from 'react';
 import { badgeCountText } from '@ap/components';
 import { PlatformLink, useI18n } from '@ap/kernel';
-import { useHostPlatform, useOverlayState } from '@ap/kernel/host';
+import { useHostPlatform, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
 import { usePlatformMenu } from './platformMenu';
 import { MenuUnread } from './unread';
 import { undeclaredOnlySpaces, UndeclaredBoundary } from './undeclared';
@@ -31,7 +31,8 @@ const CARD = 'flex w-full items-start gap-2 rounded-md border px-3 py-2.5 text-l
  * from `onCloseAutoFocus`, after the focus trap is gone, so the Kernel arrival focus (ADR-0032) lands on the new title.
  */
 export function SystemSwitcher() {
-  const { currentSpace: routeSpace, visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, navigate, pathname, route, slots, setSwitcherOpen } = useHostPlatform();
+  const { currentSpace: routeSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen } = useHostPlatformSelector(
+    ({ currentSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen }) => ({ currentSpace, accessibleSpaces, registry, navigate, pathname, setSwitcherOpen }), 'shallow');
   const { switcherOpen: open, switcherSession } = useOverlayState();
   const { t, tx } = useI18n();
   const titleId = useId();
@@ -62,13 +63,6 @@ export function SystemSwitcher() {
   }, [open, pathname, switcherSession, setSwitcherOpen]);
 
   const spaceIcon = (homeMenuId: string) => registry.groupById(registry.menuById(homeMenuId).group).icon;
-  const cards = accessibleSpaces.flatMap(space => {
-    const entry = spaceEntry(space.id);
-    return entry === null ? [] : [{ space, entry }];
-  });
-  const platform = usePlatformMenu();
-  const platformItems = platform.sections.flatMap(section => section.items);
-  const planned = slots.plannedSpaces ?? [];
   // A route space the user cannot enter is not "current": the sidebar falls back to an accessible space, so the rail names no system (06 §9.1, #1314).
   const currentSpace = routeSpace !== null && accessibleSpaces.some(space => space.id === routeSpace.id) ? routeSpace : null;
   const label = currentSpace === null ? t('switcherTitle') : t('switcherCurrent', { space: tx(currentSpace.label) });
@@ -124,87 +118,109 @@ export function SystemSwitcher() {
           if (active && document.getElementById('platform-main')?.contains(active)) return;
           triggerRef.current?.focus({ preventScroll: true });
         }}>
-        <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
-          <h2 id={titleId} className="text-sm font-semibold">{t('switcherTitle')}</h2>
-        </div>
-        {platformItems.length > 0 && <nav aria-label={t('platformMenu')} className="border-b border-border-subtle px-4 py-3">
-          <p className="mb-1.5 t-nav-group text-text-muted">{t('platformMenu')} <span className="font-normal">· {t('platformMenuShared')}</span></p>
-          <ul className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">{platformItems.map((menu, at) => {
-            // A platform menu item comes from the Registry, so its destination is registered.
-            const href = linkTo(menu.id);
-            return <li key={menu.id} className="flex items-center gap-1.5">
-              {at > 0 && <span aria-hidden className="text-text-muted">·</span>}
-              <MenuUnread menuId={menu.id}>{count => {
-                const name = platform.labelOf(menu);
-                const unread = count !== null && count > 0 ? count : 0;
-                return <PlatformLink data-switcher-platform href={href} aria-current={route?.menu.id === menu.id ? 'page' : undefined} onClick={event => goPlatform(event, href)}
-                  {...(unread > 0 ? { 'aria-label': t('unreadNamed', { label: name, count: unread }) } : {})}
-                  className="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-row-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-[current=page]:font-semibold aria-[current=page]:text-text-primary">
-                  {name}
-                  {unread > 0 && <span aria-hidden className="ml-1 rounded-pill bg-surface-row-selected px-1.5 t-badge text-text-secondary">{badgeCountText(unread)}</span>}
-                </PlatformLink>;
-              }}</MenuUnread>
-            </li>;
-          })}</ul>
-        </nav>}
-        <p className="px-4 pt-3 t-nav-group text-text-muted">{t('switcherSystemsHeading')}</p>
-        <UndeclaredBoundary>{undeclared => {
-          // Operator only (#2201): a space whose menus are all undeclared is a dimmed, non-navigable card in its Registry place among the real ones.
-          const dimmed = undeclaredOnlySpaces(registry.spaces, accessibleSpaces, registry.groups, registry.menus, visibleMenus, undeclared);
-          const order = new Map(registry.spaces.map((space, at) => [space.id, at]));
-          const entries = [...cards.map(card => ({ space: card.space, entry: card.entry as typeof card.entry | null, permissions: null as string | null })), ...dimmed.map(({ space, permissions }) => ({ space, entry: null, permissions }))]
-            .sort((x, y) => (order.get(x.space.id) ?? 0) - (order.get(y.space.id) ?? 0));
-          return <><KeepFocusInside root={contentRef.current} token={entries.length} />{entries.length === 0
-          ? <p data-switcher-empty tabIndex={-1} className="rounded-md px-4 py-6 text-center text-sm text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('switcherEmpty')}</p>
-          : <ul className="grid grid-cols-2 gap-2 p-3">{entries.map(({ space, entry, permissions }) => {
-            const Icon = spaceIcon(space.homeMenuId);
-            if (entry === null) {
-              const name = t('undeclaredMenuNamed', { label: tx(space.label), permission: permissions ?? '' });
-              return <li key={space.id}>
-                <div role="button" tabIndex={0} aria-disabled="true" aria-label={name} data-switcher-undeclared={space.id} className={cn(CARD, 'cursor-default border-border-subtle text-text-muted hover:bg-transparent')}>
-                  <Icon className="mt-0.5 size-4 shrink-0 text-text-disabled" aria-hidden />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{tx(space.label)}</span>
-                    {space.subtitle && <span className="block truncate text-caption">{tx(space.subtitle)}</span>}
-                  </span>
-                  <span aria-hidden className="shrink-0 t-badge">{t('undeclaredMenu')}</span>
-                </div>
-              </li>;
-            }
-            const current = currentSpace?.id === space.id;
-            const menuName = tx(registry.menuById(entry.menuId).label);
-            return <li key={space.id}>
-              <button type="button" {...(current ? { 'data-switcher-current': true, 'aria-current': 'true' as const } : {})} data-switcher-card
-                onClick={() => close(current ? null : () => switchSpace(space.id))}
-                className={cn(CARD, current ? 'border-accent-primary bg-accent-primary-soft' : 'border-border-subtle')}>
-                <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{tx(space.label)}</span>
-                  {space.subtitle && <span className="block truncate text-caption text-text-muted">{tx(space.subtitle)}</span>}
-                  <span className="block truncate text-caption text-text-muted">{entry.resumed ? t('switcherResume', { menu: menuName }) : t('switcherStart', { menu: menuName })}</span>
-                </span>
-                {current && <span className="flex items-center gap-0.5 t-badge text-accent-primary"><Check className="size-3" aria-hidden />{t('switcherCurrentBadge')}</span>}
-              </button>
-            </li>;
-          })}</ul>}</>;
-        }}</UndeclaredBoundary>
-        {planned.length > 0 && <div className="border-t border-border-subtle p-3">
-          <p className="mb-2 t-nav-group text-text-muted">{t('switcherPlannedHeading')}</p>
-          <ul className="grid grid-cols-2 gap-2">{planned.map(item => {
-            const Icon = item.icon;
-            return <li key={item.id}>
-              <button type="button" data-switcher-planned aria-disabled="true" className={cn(CARD, 'cursor-default border-border-subtle text-text-muted')}>
-                <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{tx(item.label)}</span>
-                  {item.subtitle && <span className="block truncate text-caption">{tx(item.subtitle)}</span>}
-                  <span className="block truncate text-caption">{t('switcherPlannedBody')}</span>
-                </span>
-              </button>
-            </li>;
-          })}</ul>
-        </div>}
+        <SwitcherContent titleId={titleId} contentRef={contentRef} currentSpaceId={currentSpace?.id} close={close} goPlatform={goPlatform} />
       </PopoverContent>
     </Popover>
   </div>;
+}
+
+function SwitcherContent({ titleId, contentRef, currentSpaceId, close, goPlatform }: {
+  titleId: string;
+  contentRef: RefObject<HTMLDivElement | null>;
+  currentSpaceId?: string;
+  close: (move: (() => void) | null) => void;
+  goPlatform: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
+}) {
+  const { visibleMenus, accessibleSpaces, spaceEntry, switchSpace, registry, linkTo, route, slots } = useHostPlatform();
+  const { t, tx } = useI18n();
+  const spaceIcon = (homeMenuId: string) => registry.groupById(registry.menuById(homeMenuId).group).icon;
+  const cards = accessibleSpaces.flatMap(space => {
+    const entry = spaceEntry(space.id);
+    return entry === null ? [] : [{ space, entry }];
+  });
+  const platform = usePlatformMenu();
+  const platformItems = platform.sections.flatMap(section => section.items);
+  const planned = slots.plannedSpaces ?? [];
+  return <>
+    <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
+      <h2 id={titleId} className="text-sm font-semibold">{t('switcherTitle')}</h2>
+    </div>
+    {platformItems.length > 0 && <nav aria-label={t('platformMenu')} className="border-b border-border-subtle px-4 py-3">
+      <p className="mb-1.5 t-nav-group text-text-muted">{t('platformMenu')} <span className="font-normal">· {t('platformMenuShared')}</span></p>
+      <ul className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">{platformItems.map((menu, at) => {
+        // A platform menu item comes from the Registry, so its destination is registered.
+        const href = linkTo(menu.id);
+        return <li key={menu.id} className="flex items-center gap-1.5">
+          {at > 0 && <span aria-hidden className="text-text-muted">·</span>}
+          <MenuUnread menuId={menu.id}>{count => {
+            const name = platform.labelOf(menu);
+            const unread = count !== null && count > 0 ? count : 0;
+            return <PlatformLink data-switcher-platform href={href} aria-current={route?.menu.id === menu.id ? 'page' : undefined} onClick={event => goPlatform(event, href)}
+              {...(unread > 0 ? { 'aria-label': t('unreadNamed', { label: name, count: unread }) } : {})}
+              className="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-row-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-[current=page]:font-semibold aria-[current=page]:text-text-primary">
+              {name}
+              {unread > 0 && <span aria-hidden className="ml-1 rounded-pill bg-surface-row-selected px-1.5 t-badge text-text-secondary">{badgeCountText(unread)}</span>}
+            </PlatformLink>;
+          }}</MenuUnread>
+        </li>;
+      })}</ul>
+    </nav>}
+    <p className="px-4 pt-3 t-nav-group text-text-muted">{t('switcherSystemsHeading')}</p>
+    <UndeclaredBoundary>{undeclared => {
+      // Operator only (#2201): a space whose menus are all undeclared is a dimmed, non-navigable card in its Registry place among the real ones.
+      const dimmed = undeclaredOnlySpaces(registry.spaces, accessibleSpaces, registry.groups, registry.menus, visibleMenus, undeclared);
+      const order = new Map(registry.spaces.map((space, at) => [space.id, at]));
+      const entries = [...cards.map(card => ({ space: card.space, entry: card.entry as typeof card.entry | null, permissions: null as string | null })), ...dimmed.map(({ space, permissions }) => ({ space, entry: null, permissions }))]
+        .sort((x, y) => (order.get(x.space.id) ?? 0) - (order.get(y.space.id) ?? 0));
+      return <><KeepFocusInside root={contentRef.current} token={entries.length} />{entries.length === 0
+      ? <p data-switcher-empty tabIndex={-1} className="rounded-md px-4 py-6 text-center text-sm text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('switcherEmpty')}</p>
+      : <ul className="grid grid-cols-2 gap-2 p-3">{entries.map(({ space, entry, permissions }) => {
+        const Icon = spaceIcon(space.homeMenuId);
+        if (entry === null) {
+          const name = t('undeclaredMenuNamed', { label: tx(space.label), permission: permissions ?? '' });
+          return <li key={space.id}>
+            <div role="button" tabIndex={0} aria-disabled="true" aria-label={name} data-switcher-undeclared={space.id} className={cn(CARD, 'cursor-default border-border-subtle text-text-muted hover:bg-transparent')}>
+              <Icon className="mt-0.5 size-4 shrink-0 text-text-disabled" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{tx(space.label)}</span>
+                {space.subtitle && <span className="block truncate text-caption">{tx(space.subtitle)}</span>}
+              </span>
+              <span aria-hidden className="shrink-0 t-badge">{t('undeclaredMenu')}</span>
+            </div>
+          </li>;
+        }
+        const current = currentSpaceId === space.id;
+        const menuName = tx(registry.menuById(entry.menuId).label);
+        return <li key={space.id}>
+          <button type="button" {...(current ? { 'data-switcher-current': true, 'aria-current': 'true' as const } : {})} data-switcher-card
+            onClick={() => close(current ? null : () => switchSpace(space.id))}
+            className={cn(CARD, current ? 'border-accent-primary bg-accent-primary-soft' : 'border-border-subtle')}>
+            <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{tx(space.label)}</span>
+              {space.subtitle && <span className="block truncate text-caption text-text-muted">{tx(space.subtitle)}</span>}
+              <span className="block truncate text-caption text-text-muted">{entry.resumed ? t('switcherResume', { menu: menuName }) : t('switcherStart', { menu: menuName })}</span>
+            </span>
+            {current && <span className="flex items-center gap-0.5 t-badge text-accent-primary"><Check className="size-3" aria-hidden />{t('switcherCurrentBadge')}</span>}
+          </button>
+        </li>;
+      })}</ul>}</>;
+    }}</UndeclaredBoundary>
+    {planned.length > 0 && <div className="border-t border-border-subtle p-3">
+      <p className="mb-2 t-nav-group text-text-muted">{t('switcherPlannedHeading')}</p>
+      <ul className="grid grid-cols-2 gap-2">{planned.map(item => {
+        const Icon = item.icon;
+        return <li key={item.id}>
+          <button type="button" data-switcher-planned aria-disabled="true" className={cn(CARD, 'cursor-default border-border-subtle text-text-muted')}>
+            <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{tx(item.label)}</span>
+              {item.subtitle && <span className="block truncate text-caption">{tx(item.subtitle)}</span>}
+              <span className="block truncate text-caption">{t('switcherPlannedBody')}</span>
+            </span>
+          </button>
+        </li>;
+      })}</ul>
+    </div>}
+  </>;
 }

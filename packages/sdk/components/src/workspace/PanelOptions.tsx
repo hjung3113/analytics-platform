@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, cn } from '@ap/ui';
-import { useI18n, useMessages, usePlatform, type Text } from '@ap/kernel';
+import { useI18n, useMessages, usePlatformSelector, type Text } from '@ap/kernel';
 import { SegmentedRadio } from '../RadioGroup';
 import type { PageKeyRule } from '../table/tableUrlWarning';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -53,11 +53,11 @@ export function usePanelOptions(options: readonly PanelOption[]): {
   reset: (id: string) => void;
   rules: PageKeyRule[];
 } {
-  const { pageParam, setPage } = usePlatform();
-  const raws = options.map(option => pageParam(option.pageKey));
-  const rawKey = JSON.stringify(raws);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `rawKey` is the value identity of `raws`
-  const values = useMemo(() => Object.fromEntries(options.map((option, index) => [option.id, valueOfRaw(option, raws[index] ?? null)])), [options, rawKey]);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const values = usePlatformSelector(
+    ({ pageParam }) => Object.fromEntries(options.map(option => [option.id, valueOfRaw(option, pageParam(option.pageKey))])),
+    (previous, next) => Object.keys(previous).length === Object.keys(next).length && Object.keys(next).every(key => previous[key] === next[key]),
+  );
   const setValue = useCallback((id: string, value: string | boolean) => {
     const option = options.find(item => item.id === id);
     if (!option) return;

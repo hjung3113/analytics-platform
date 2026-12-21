@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PreferenceController, PreferenceState } from '@ap/kernel';
 
 let controller: PreferenceController | null = null;
+vi.mock('@ap/kernel/host', () => ({
+  useHostPlatformSelectorOptional: () => null,
+}));
 vi.mock('@ap/kernel', () => ({
-  usePlatformOptional: () => null,
   usePreferenceController: () => controller,
   usePreferenceState: (c: PreferenceController | null): PreferenceState => c ? c.state() : { status: 'ready', failure: null, version: 0 },
 }));

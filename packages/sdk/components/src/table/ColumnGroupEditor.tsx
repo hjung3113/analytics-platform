@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
-import { useMessages, usePlatform, useQueryContext } from '@ap/kernel';
+import { useMessages, usePlatformSelector, useQueryContext } from '@ap/kernel';
 import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { MAX_GROUP_LABEL_LENGTH, MIN_GROUP_WIDTH, validGroupName } from './columnGroups';
@@ -10,7 +10,7 @@ import { MAX_GROUP_MEMBERS, MAX_GROUP_ID_LENGTH } from '@ap/contracts';
 type Draft = { kind: 'idle' } | { kind: 'choose'; id?: string; name: string; members: string[] } | { kind: 'rename'; id: string; name: string };
 const idle: Draft = { kind: 'idle' };
 export function useColumnGroupEditor(identity: string) {
-  const { session } = usePlatform();
+  const session = usePlatformSelector(platform => platform.session);
   const { scopeId } = useQueryContext();
   const [owner, setOwner] = useState({ identity, session, scopeId });
   const [draft, setDraft] = useState<Draft>(idle);
@@ -97,7 +97,7 @@ export function ColumnGroupRowMenu({ triggerId, name, onRename, onMembers, onUng
 const RESIZE_KEY_STEP = 20;
 /** Lives with the table, outside clip boxes which may remount when the first width is set. */
 export function useColumnGroupResize(preferenceKey: string, identity: string, widthScale: number, onWidth: (id: string, width: number | undefined) => void, tableRef: RefObject<HTMLDivElement | null>) {
-  const { session } = usePlatform();
+  const session = usePlatformSelector(platform => platform.session);
   const { scopeId } = useQueryContext();
   const drag = useTableHandleDrag(preferenceKey);
   const { active, stop } = drag;

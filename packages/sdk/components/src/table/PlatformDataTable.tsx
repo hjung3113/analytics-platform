@@ -3,13 +3,13 @@ import { useCompactPageDensity } from '../pageDensity';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState } from '@tanstack/react-table';
 import type { VirtualRowsHandle } from './VirtualRows';
-import { CellSelection, TableBody, type CellTabStops } from './TableBody';
+import { ActiveRow, CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
 import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
-import { useI18n, useMessages, usePlatform } from '@ap/kernel';
+import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useEndpointWatchSnapshot, useHostPlatform } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatformSelector } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -326,17 +326,19 @@ const ALL_COLUMNS_VISIBLE: Readonly<Record<string, boolean>> = {};
 const EMPTY_PAGE_DATA: GroupedPageResult<never> = { rows: [], total: 0, groups: undefined };
 
 /** §15: platform owns interaction, loading/error, column preference, selection model, toolbar layout; domain owns columns/cells/actions/filters. */
-export function PlatformDataTable<T>({ selectedCell, ...props }: PlatformDataTableProps<T>) {
-  return <CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
-    <MemoizedDataTable {...props} />
-  </CellSelection.Provider>;
+export function PlatformDataTable<T>({ selectedCell, activeRowId, ...props }: PlatformDataTableProps<T>) {
+  const initialLeft = useMemo(() => props.columns.filter(column => column.initialPin === 'left').map(column => column.id), [props.columns]);
+  const columnPreferences = useColumnPreferences(props.preferenceKey, initialLeft);
+  return <ActiveRow.Provider value={activeRowId ?? null}><CellSelection.Provider value={props.onSelectCell ? selectedCell ?? null : null}>
+    <MemoizedDataTable {...props} columnPreferences={columnPreferences} />
+  </CellSelection.Provider></ActiveRow.Provider>;
 }
 
-function DataTable<T>(props: PlatformDataTableProps<T>) {
+function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T> & { columnPreferences: ReturnType<typeof useColumnPreferences> }) {
   const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource(props);
-  const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = useColumnPreferences(props.preferenceKey, props.columns.filter(column => column.initialPin === 'left').map(column => column.id));
+  const { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = columnPreferences;
   const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
   const dataVersion = props.rows ? source.version : watch;
@@ -364,8 +366,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const hasLead = canMerge && !descriptionByCount;
   const pageControlsOnRight = !!p.compact && titleShown;
   const hasLeftPageControls = !!p.pageControls && !pageControlsOnRight;
-  const { route, toast } = usePlatform();
-  const { screenMode } = useHostPlatform();
+  const { route, toast, screenMode } = useHostPlatformSelector(({ route, toast, screenMode }) => ({ route, toast, screenMode }), 'shallow');
   // §15: a workspace panel or board pane body scrolls too, so the row area chains the wheel outward at its edge; flow pages and drawers contain it.
   const chainWheel = inPanel || screenMode === 'pane';
   // Registry declares export capability (§5); the table never offers Export on a menu that did not declare it.
@@ -398,7 +399,6 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     if (committed && matches(committed)) return;
     setFade(previous => matches(previous) ? previous : next);
   }, []);
-  useLayoutEffect(() => { updateFade(fade); });
   const outputColumns = useMemo(() => p.columns.filter(column => column.analysisSelectionOutput), [p.columns]);
   const hasOutputs = !preview && outputColumns.length > 0;
   const grid = !preview && (!!p.onSelectCell || hasOutputs);
@@ -442,6 +442,36 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const showOutcome = shown !== null && shown.outcome !== 'ok';
   const fit = useTableFit(section, grid || !showOutcome, p.height === undefined && !p.fill);
   const bindViewport = fit.viewportRef;
+  // The fade follows the scrollport's geometry, not the table's renders: it is read on scroll, when the scrollport or its content
+  // is resized (#4443: a menu, dialog or drawer that re-renders the page must not pay a forced layout of the whole table), and
+  // when an input that can change the content's width is replaced.
+  const fadeInputs = useRef<readonly unknown[] | null>(null);
+  const fadeTarget = useRef<{ port: HTMLDivElement; child: Element | null; observer: ResizeObserver } | null>(null);
+  useLayoutEffect(() => {
+    const port = viewport.current;
+    const child = port?.firstElementChild ?? null;
+    const previousTarget = fadeTarget.current;
+    if (port !== previousTarget?.port || child !== previousTarget?.child) {
+      previousTarget?.observer.disconnect();
+      fadeTarget.current = null;
+      if (port && typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => updateFade());
+        fadeTarget.current = { port, child, observer };
+        observer.observe(port);
+        if (child) observer.observe(child);
+      }
+    }
+    const inputs = [port, child, p.columns, preferences, widthScale, tableSize, data.rows, shown, grid, preview, p.height, p.fill, fit.cap, tableContext.contextIdentity];
+    const previous = fadeInputs.current;
+    if (previous !== null && inputs.every((value, index) => value === previous[index])) return;
+    fadeInputs.current = inputs;
+    updateFade(fade);
+  });
+  useLayoutEffect(() => () => {
+    fadeTarget.current?.observer.disconnect();
+    fadeTarget.current = null;
+    fadeInputs.current = null;
+  }, []);
   const viewportRef = useCallback((node: HTMLDivElement | null) => { viewport.current = node; bindViewport(node); }, [bindViewport]);
   const onPageReadyChange = preview ? undefined : p.onPageReadyChange;
   const pageReady = !loading && success && !outOfRange;

@@ -1,6 +1,6 @@
+import { usePlatformOptional } from '@ap/kernel';
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { writeLocalStorage } from '@ap/ui';
-import { usePlatformOptional } from '@ap/kernel';
 import { browserPreferenceKey, decodeCollapse, migrateCollapseSections, readBrowserPreference } from '../preferences/browserPreference';
 
 export type CollapsePreference = {
@@ -93,12 +93,12 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
   useLayoutEffect(() => {
     if (!collapsed) {
       announcedSummary.current = null;
-      setAnnouncement({ key, text: '' });
+      setAnnouncement(previous => previous.key === key && previous.text === '' ? previous : { key, text: '' });
       return;
     }
     if (announcedSummary.current?.key !== key) {
       // First collapse or new account: record its baseline, with no previous account's announcement.
-      setAnnouncement({ key, text: '' });
+      setAnnouncement(previous => previous.key === key && previous.text === '' ? previous : { key, text: '' });
       announcedSummary.current = { key, text: summaryText };
       return;
     }

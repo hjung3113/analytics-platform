@@ -1,10 +1,11 @@
+import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 /**
  * Table size (06 §15, node 1217d): 작게 / 보통 / 크게 as a step RELATIVE to the table's context baseline (P10), one per-user setting for
  * every table. Internal module: not exported from `index.ts`.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { readLocalStorage, writeLocalStorage } from '@ap/ui';
-import { usePlatformOptional, usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
+import { usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
 
 export type TableSize = 'small' | 'normal' | 'large';
 export const TABLE_SIZES: readonly TableSize[] = ['small', 'normal', 'large'];
@@ -53,12 +54,13 @@ function subscribeLocal(key: string, listener: () => void) {
  */
 export function useTableSize(): [TableSize, (next: TableSize) => void] {
   const controller = usePreferenceController();
-  usePreferenceState(controller);
-  const localKey = tableSizeLocalKey(usePlatformOptional()?.session.user.id);
+  const localKey = tableSizeLocalKey(useHostPlatformSelectorOptional(platform => platform.session.user.id) ?? undefined);
   const subscribe = useCallback((listener: () => void) => subscribeLocal(localKey, listener), [localKey]);
   const local = useSyncExternalStore(subscribe, () => readLocal(localKey), () => 'normal' as TableSize);
   const [derived, setDerived] = useState<{ controller: PreferenceController; key: string | null } | null>(null);
   const [chosen, setChosen] = useState<{ controller: PreferenceController; size: TableSize } | null>(null);
+  const watchedKey = derived?.controller === controller ? derived.key : null;
+  usePreferenceState(controller, watchedKey === null ? [] : [watchedKey]);
   useEffect(() => {
     if (!controller) return;
     let live = true;

@@ -1,11 +1,11 @@
 import { useMessages, formatText } from '@ap/kernel';
 import { ANALYTICS_MESSAGES } from '../messages';
 import { formatWallClock, isAnswered } from '@ap/contracts';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowRight, ChartColumn, Gauge, ListFilter, RotateCw } from 'lucide-react';
 import { formatNumber, periodHours, type GlobalContext, type Pair } from '@ap/contracts';
-import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatform, useSavedViewSupport } from '@ap/kernel';
+import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatformSelector, useSavedViewSupport } from '@ap/kernel';
 import { PanelWorkspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
 import {
@@ -71,18 +71,14 @@ function summaryFor(global: GlobalContext, page: readonly Pair[], lang: 'ko' | '
 
 export default function CycleTimeDrilldown(_: PageProps) {
   const m = useMessages(ANALYTICS_MESSAGES);
-  const { t, lang } = useI18n();
-  const { global, page, pageParam, setPage, setGlobal, linkTo, toast, route } = usePlatform();
+  const { lang } = useI18n();
+  const global = usePlatformSelector(platform => platform.global);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const setGlobal = usePlatformSelector(platform => platform.setGlobal);
+  const linkTo = usePlatformSelector(platform => platform.linkTo);
+  const toast = usePlatformSelector(platform => platform.toast);
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
   useSavedViewSupport(CYCLE_TIME_SAVED_VIEW);
-  const queryDraft = useQueryDraft();
-  const draftParam = (key: string) => queryDraft.draft.page.find(([k]) => k === key)?.[1] ?? null;
-  const draftHours = periodHours(queryDraft.draft.global);
-  const draftGrain = resolveGranularity(draftParam('granularity'), draftHours);
-  const draftTail = resolveTail(draftParam('percentile'));
-  const draftSort = parseSortParam(draftParam('sort'));
-  const draftBucket = parseBucket(draftParam('bucket'), draftGrain.ok ? draftGrain.value : 'hour');
-  const draftBin = parseBin(draftParam('bin'));
-  const draftIndex = parsePageIndex(draftParam('page'));
   const granularityRaw = pageParam('granularity');
   const percentileRaw = pageParam('percentile');
   const sortRaw = pageParam('sort');
@@ -120,7 +116,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const [reload, setReload] = useState(0);
   // A global-Context change clears page/bucket/bin in the kernel (manifest contextResetKeys); pages write no reset effect.
 
-  const bucketRange = bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null;
+  const bucketRange = useMemo(() => (bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null), [bucket, granularity]);
   // The server resolves the computation version from the applied metric pair; the page only gates the unconfirmed pair.
   const kpi = useMenuQuery(cycleKpiEndpoint, NO_PARAMS, enabled);
   // keepPrevious ON (#1365, ADR-0114): another grain re-buckets the same period and Scope, so the old chart stays (refreshing) until the new buckets arrive.
@@ -135,9 +131,12 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const shownGrain = trend.resultParams?.granularity ?? granularity;
   const trendData = trend.response?.outcome === 'ok' ? trend.response.data : null;
   const cardTrend = (percentile: keyof CycleTrend) => trendData?.current[percentile].map(([, value]) => value) ?? [];
-  const listFilter = { tail: tailMode, granularity, bucket, bin };
-  const exportRows = exportRowsWhenConfirmed(cycleVersion, (request: TableExportRequest, signal: AbortSignal) =>
-    exports.fetch(exportParams(listFilter, request), signal));
+  const listFilter = useMemo(() => ({ tail: tailMode, granularity, bucket, bin }), [tailMode, granularity, bucket, bin]);
+  const fetchExportRows = useCallback(
+    (request: TableExportRequest, signal: AbortSignal) => exports.fetch(exportParams(listFilter, request), signal),
+    [exports, listFilter],
+  );
+  const exportRows = useMemo(() => exportRowsWhenConfirmed(cycleVersion, fetchExportRows), [cycleVersion, fetchExportRows]);
 
   const columns = useMemo<PlatformColumn<SlowRow>[]>(() => [
     { id: 'equipmentId', header: 'Equipment', analysisSelectionOutput: CYCLE_EQUIPMENT_OUTPUT, cell: row => <span className="t-mono">{row.equipmentId}</span> },
@@ -169,79 +168,70 @@ export default function CycleTimeDrilldown(_: PageProps) {
   ], [m, lang]);
 
   const filterKey = JSON.stringify({ tail: tailMode, granularity, bucket: bucketRange, bin, sort: sortRaw, reload });
-  const granularityPending = draftParam('granularity') === null && draftHours === null;
-
-  // Field labels and option labels shared by the edit controls and the collapsed summary. The summary states
-  // facts: pending stays pending and unknown raw values are shown as unknown, never as a default value label.
-  const { grainFieldLabel, grainLabel, tailFieldLabel, tailOptions, sortFieldLabel, sortOptions, unknownRaw } = filterVocabulary(lang);
-  const pageSummary = summaryFor(queryDraft.draft.global, queryDraft.draft.page, lang);
-  const appliedPageSummary = summaryFor(global, page, lang);
-  // ADR-0112: a chip never touches the draft; the two narrowings still clear immediately as applied-state
-  // writes. The kernel rebases the whole draft to the applied state on every address change (kernel
-  // query/draft-state reconcile), so the page re-asserts the other pending values right after the write;
-  // flushSync lands the rebase and the restore inside one paint, so the pending marker never flashes off.
-  const queryDraftRef = useRef(queryDraft);
-  useLayoutEffect(() => { queryDraftRef.current = queryDraft; });
-  const clearNarrowing = useCallback((key: 'bucket' | 'bin') => {
-    const { global: globalDraft, page: pageDraft } = queryDraft.draft;
-    const pending = queryDraft.dirty.length > 0;
-    flushSync(() => setPage({ [key]: null }));
-    if (!pending) return;
-    const restored: Partial<GlobalContext> = { ...globalDraft };
-    delete restored.scopeId;
-    queryDraftRef.current.setDraftGlobal(restored);
-    const keys = new Set([...pageDraft, ...page].map(([name]) => name));
-    keys.delete(key);
-    const values = new Map<string, string[]>();
-    for (const [name, value] of pageDraft) {
-      const group = values.get(name);
-      if (group) group.push(value);
-      else values.set(name, [value]);
-    }
-    if (keys.size > 0) queryDraftRef.current.setDraftPage(Object.fromEntries([...keys].map(name => [name, values.get(name) ?? null])));
-  }, [queryDraft, page, setPage]);
-
-  const appliedChips: PageFilterAppliedChip[] = appliedPageSummary.filter(item => item.key !== 'page').map(item => ({
-    ...item,
-    ...(item.key === 'bucket' ? { onClear: () => clearNarrowing('bucket'), clearLabel: m('cycleTimeDrilldownClearBucketFilter') }
-      : item.key === 'bin' ? { onClear: () => clearNarrowing('bin'), clearLabel: m('cycleTimeDrilldownClearHistogramFilter') }
-      : {}),
-  }));
-  const historyPageSummary = useCallback((candidate: GlobalContext, page: readonly Pair[]) => summaryFor(candidate, page, lang), [lang]);
-  const issues = [
-    ['granularity', grainFieldLabel, draftGrain.ok], ['percentile', tailFieldLabel, draftTail.ok], ['sort', sortFieldLabel, draftSort.ok],
-    ['bucket', m('cycleTimeDrilldownBucket3'), draftBucket.ok], ['bin', m('cycleTimeDrilldownHistogram3'), draftBin.ok], ['page', m('cycleTimeDrilldownPage3'), draftIndex.ok],
-  ].filter(([, , ok]) => !ok).map(([key, label]) => ({ key: String(key), label: String(label), reason: unknownRaw(draftParam(String(key))) }));
-  const resetFilters = <Button type="button" variant="ghost" size="toolbar" onClick={() => queryDraft.setDraftPage({ granularity: null, percentile: null, sort: null, bucket: null, bin: null, page: null })}>{m('cycleTimeDrilldownResetPageFilters')}</Button>;
-
   const kpiData = kpi.response?.outcome === 'ok' ? kpi.response.data : undefined;
   if (kpiData === null) throw new Error('Successful cycle-time KPI requires data');
+  const slowSubtitle = m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') });
+  const pageNumber = pageResult.ok && pageResult.page !== 1 ? pageResult.page : null;
+  const slowUrlState = useMemo<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['urlState']>>(() => ({
+    page: pageNumber,
+    sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
+    onChange: ({ page, sorting }, reason) => {
+      const first = sorting[0];
+      const nextSort = first ? encodeSort(first.id, first.desc) : null;
+      const history = { replace: reason === 'clamp' };
+      if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
+      if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
+      setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
+    },
+  }), [pageNumber, sortSpec.id, sortSpec.desc, setPage]);
+  const slowExport = useMemo(() => exportRows ? {
+    rows: exportRows,
+    filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
+    context: cycleExportEndpoint.context,
+    note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
+  } : undefined, [exportRows, listFilter, lang, m]);
+  const slowEmptyAction = useMemo(() => (bucketRange || bin || tailMode !== 'p95')
+    ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
+    : undefined, [bucketRange, bin, tailMode, setPage, m]);
+  const slowRowAction = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['rowAction']>>((row, { compact }) => {
+    const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
+    const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
+    return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
+  }, [linkTo, m]);
+  const slowBulkActions = useCallback((ids: readonly string[]) => <Button size="toolbar" onClick={() => {
+    const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
+    setGlobal({ selection: equipmentIds });
+    toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
+  }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>, [setGlobal, toast, m]);
+  const slowLoadPage = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['loadPage']>>(
+    (query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal),
+    [slowPages, listFilter, sortSpec.id, sortSpec.desc],
+  );
+  const slowTable = useMemo(() => (
+    <PlatformDataTable<SlowRow>
+      title={m('cycleTimeDrilldownSlowExecutions3')}
+      subtitle={slowSubtitle}
+      ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
+      columns={columns}
+      getRowId={executionKey}
+      preferenceKey="cycle-time-slow"
+      filterKey={filterKey}
+      pageSize={50}
+      fill
+      editableColumnGroups
+      urlState={slowUrlState}
+      export={slowExport}
+      emptyAction={slowEmptyAction}
+      rowAction={slowRowAction}
+      bulkActions={slowBulkActions}
+      loadPage={slowLoadPage}
+    />
+  ), [m, slowSubtitle, columns, filterKey, slowUrlState, slowExport, slowEmptyAction, slowRowAction, slowBulkActions, slowLoadPage]);
 
-  return <PlatformPage layout="fill"
+  return <CycleTimeFrame metric={metric}
     queryResult={{ completedAt: kpi.completedAt, status: kpi.status, failed: kpi.response != null && !isAnswered(kpi.response.outcome), message: kpi.response?.message }}
-    queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
-    description={m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}
     secondaryActions={<Button variant="secondary" size="sm" onClick={() => { kpi.refetch(); trend.refetch(); dist.refetch(); setReload(n => n + 1); if (pageRaw !== null) setPage({ page: null }, { replace: true }); }}><RotateCw className="size-3.5" aria-hidden />{m('cycleTimeDrilldownRefresh')}</Button>}
     dataTrustSummary={kpi.response?.trust ? <DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /> : undefined}
-    contextNotes={[
-      <MetricBanner key="metric" metric={metric} />,
-      <p key="grain" className="text-xs text-text-muted">
-        {!draftGrain.ok || draftGrain.explicit ? m('cycleTimeDrilldownTheDefaultGrainIsHoursWhenThe') : m('cycleTimeDefaultGrainWithCurrent', { grain: m(draftGrain.value === 'hour' ? 'cycleTimeGrainHour' : draftGrain.value === 'day' ? 'cycleTimeGrainDay' : 'cycleTimeGrainWeek') })}
-      </p>,
-    ]}
-    contextExtension={<div className="space-y-2">
-      <PageFilterBar mode="draft" hasPendingChanges={queryDraft.dirty.length > 0} label={t('pageFilter')} collapsible preferenceKey={route?.menu.id ?? ''} summaryItems={pageSummary} appliedChips={appliedChips} collapsedActions={resetFilters} fields={[
-        { kind: 'custom', key: 'granularity', label: grainFieldLabel, content: <div className="flex flex-wrap items-center gap-1">
-          {(['hour', 'day', 'week'] as const).map(value => {
-            const pressed = !granularityPending && draftGrain.ok && draftGrain.value === value;
-            return <Button key={value} type="button" size="md" variant={pressed ? 'secondary' : 'ghost'} aria-pressed={pressed}
-              onClick={() => queryDraft.setDraftPage({ granularity: value, bucket: null, page: null })}>{grainLabel[value]}</Button>;
-          })}
-        </div> },
-        { kind: 'select', key: 'percentile', label: tailFieldLabel, value: draftTail.ok ? draftTail.value : draftParam('percentile') ?? '', options: tailOptions, onValueChange: value => queryDraft.setDraftPage({ percentile: value, page: null }) },
-        { kind: 'select', key: 'sort', label: sortFieldLabel, value: draftSort.ok ? encodeSort(draftSort.id, draftSort.desc) : draftParam('sort') ?? '', options: sortOptions, onValueChange: value => queryDraft.setDraftPage({ sort: value === DEFAULT_SORT ? null : value, page: null }) },
-      ]} actions={resetFilters} />
-    </div>}
   >
     {invalidPage ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
       : kpi.status === 'idle' ? <QueryView query={kpi}>{() => null}</QueryView>
@@ -343,57 +333,101 @@ export default function CycleTimeDrilldown(_: PageProps) {
             </QueryView>
             },
           { id: 'slow', icon: ListFilter, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
-          <PlatformDataTable<SlowRow>
-            title={m('cycleTimeDrilldownSlowExecutions3')}
-            subtitle={m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') })}
-            ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
-            columns={columns}
-            getRowId={executionKey}
-            preferenceKey="cycle-time-slow"
-            filterKey={filterKey}
-            pageSize={50}
-            fill
-            editableColumnGroups
-            urlState={{
-              page: pageResult.ok && pageResult.page !== 1 ? pageResult.page : null,
-              sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
-              onChange: ({ page, sorting }, reason) => {
-                const first = sorting[0];
-                const nextSort = first ? encodeSort(first.id, first.desc) : null;
-                const history = { replace: reason === 'clamp' };
-                if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
-                if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
-                setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
-              },
-            }}
-            // Table-owned export (#173): the page only says how to read the rows; the table builds the file and toasts.
-            // No confirmed metric version → no export menu (D-9).
-            export={exportRows ? {
-              rows: exportRows,
-              filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
-              context: cycleExportEndpoint.context,
-              note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
-            } : undefined}
-            emptyAction={(bucketRange || bin || tailMode !== 'p95')
-              ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
-              : undefined}
-            rowAction={(row, { compact }) => {
-              const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
-              const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
-              return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
-            }}
-            bulkActions={ids => <Button size="toolbar" onClick={() => {
-              const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
-              setGlobal({ selection: equipmentIds });
-              toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
-            }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>}
-            loadPage={(query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal)}
-          />
+          {slowTable}
           <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
           {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
           </div> },
           ]}
         />}
+  </CycleTimeFrame>;
+}
+
+function CycleTimeFrame({ metric, queryResult, secondaryActions, dataTrustSummary, children }: Pick<ComponentProps<typeof PlatformPage>,
+  'queryResult' | 'secondaryActions' | 'dataTrustSummary'> & { metric: ResolvedMetric; children: ReactNode }) {
+  const m = useMessages(ANALYTICS_MESSAGES);
+  const { t, lang } = useI18n();
+  const menuId = usePlatformSelector(platform => platform.route?.menu.id ?? '');
+  const global = usePlatformSelector(platform => platform.global);
+  const page = usePlatformSelector(platform => platform.page);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const queryDraft = useQueryDraft();
+  const draftParam = (key: string) => queryDraft.draft.page.find(([k]) => k === key)?.[1] ?? null;
+  const draftHours = periodHours(queryDraft.draft.global);
+  const draftGrain = resolveGranularity(draftParam('granularity'), draftHours);
+  const draftTail = resolveTail(draftParam('percentile'));
+  const draftSort = parseSortParam(draftParam('sort'));
+  const draftBucket = parseBucket(draftParam('bucket'), draftGrain.ok ? draftGrain.value : 'hour');
+  const draftBin = parseBin(draftParam('bin'));
+  const draftIndex = parsePageIndex(draftParam('page'));
+  const granularityPending = draftParam('granularity') === null && draftHours === null;
+
+  // Field labels and option labels shared by the edit controls and the collapsed summary. The summary states
+  // facts: pending stays pending and unknown raw values are shown as unknown, never as a default value label.
+  const { grainFieldLabel, grainLabel, tailFieldLabel, tailOptions, sortFieldLabel, sortOptions, unknownRaw } = filterVocabulary(lang);
+  const pageSummary = summaryFor(queryDraft.draft.global, queryDraft.draft.page, lang);
+  const appliedPageSummary = summaryFor(global, page, lang);
+  // ADR-0112: a chip never touches the draft; the two narrowings still clear immediately as applied-state
+  // writes. The kernel rebases the whole draft to the applied state on every address change (kernel
+  // query/draft-state reconcile), so the page re-asserts the other pending values right after the write;
+  // flushSync lands the rebase and the restore inside one paint, so the pending marker never flashes off.
+  const queryDraftRef = useRef(queryDraft);
+  useLayoutEffect(() => { queryDraftRef.current = queryDraft; });
+  const clearNarrowing = useCallback((key: 'bucket' | 'bin') => {
+    const { global: globalDraft, page: pageDraft } = queryDraft.draft;
+    const pending = queryDraft.dirty.length > 0;
+    flushSync(() => setPage({ [key]: null }));
+    if (!pending) return;
+    const restored: Partial<GlobalContext> = { ...globalDraft };
+    delete restored.scopeId;
+    queryDraftRef.current.setDraftGlobal(restored);
+    const keys = new Set([...pageDraft, ...page].map(([name]) => name));
+    keys.delete(key);
+    const values = new Map<string, string[]>();
+    for (const [name, value] of pageDraft) {
+      const group = values.get(name);
+      if (group) group.push(value);
+      else values.set(name, [value]);
+    }
+    if (keys.size > 0) queryDraftRef.current.setDraftPage(Object.fromEntries([...keys].map(name => [name, values.get(name) ?? null])));
+  }, [queryDraft, page, setPage]);
+
+  const appliedChips: PageFilterAppliedChip[] = appliedPageSummary.filter(item => item.key !== 'page').map(item => ({
+    ...item,
+    ...(item.key === 'bucket' ? { onClear: () => clearNarrowing('bucket'), clearLabel: m('cycleTimeDrilldownClearBucketFilter') }
+      : item.key === 'bin' ? { onClear: () => clearNarrowing('bin'), clearLabel: m('cycleTimeDrilldownClearHistogramFilter') }
+      : {}),
+  }));
+  const historyPageSummary = useCallback((candidate: GlobalContext, page: readonly Pair[]) => summaryFor(candidate, page, lang), [lang]);
+  const issues = [
+    ['granularity', grainFieldLabel, draftGrain.ok], ['percentile', tailFieldLabel, draftTail.ok], ['sort', sortFieldLabel, draftSort.ok],
+    ['bucket', m('cycleTimeDrilldownBucket3'), draftBucket.ok], ['bin', m('cycleTimeDrilldownHistogram3'), draftBin.ok], ['page', m('cycleTimeDrilldownPage3'), draftIndex.ok],
+  ].filter(([, , ok]) => !ok).map(([key, label]) => ({ key: String(key), label: String(label), reason: unknownRaw(draftParam(String(key))) }));
+  const resetFilters = <Button type="button" variant="ghost" size="toolbar" onClick={() => queryDraft.setDraftPage({ granularity: null, percentile: null, sort: null, bucket: null, bin: null, page: null })}>{m('cycleTimeDrilldownResetPageFilters')}</Button>;
+
+  return <PlatformPage layout="fill" queryResult={queryResult} secondaryActions={secondaryActions} dataTrustSummary={dataTrustSummary}
+    queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
+    description={m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}
+    contextNotes={[
+      <MetricBanner key="metric" metric={metric} />,
+      <p key="grain" className="text-xs text-text-muted">
+        {!draftGrain.ok || draftGrain.explicit ? m('cycleTimeDrilldownTheDefaultGrainIsHoursWhenThe') : m('cycleTimeDefaultGrainWithCurrent', { grain: m(draftGrain.value === 'hour' ? 'cycleTimeGrainHour' : draftGrain.value === 'day' ? 'cycleTimeGrainDay' : 'cycleTimeGrainWeek') })}
+      </p>,
+    ]}
+    contextExtension={<div className="space-y-2">
+      <PageFilterBar mode="draft" hasPendingChanges={queryDraft.dirty.length > 0} label={t('pageFilter')} collapsible preferenceKey={menuId} summaryItems={pageSummary} appliedChips={appliedChips} collapsedActions={resetFilters} fields={[
+        { kind: 'custom', key: 'granularity', label: grainFieldLabel, content: <div className="flex flex-wrap items-center gap-1">
+          {(['hour', 'day', 'week'] as const).map(value => {
+            const pressed = !granularityPending && draftGrain.ok && draftGrain.value === value;
+            return <Button key={value} type="button" size="md" variant={pressed ? 'secondary' : 'ghost'} aria-pressed={pressed}
+              onClick={() => queryDraft.setDraftPage({ granularity: value, bucket: null, page: null })}>{grainLabel[value]}</Button>;
+          })}
+        </div> },
+        { kind: 'select', key: 'percentile', label: tailFieldLabel, value: draftTail.ok ? draftTail.value : draftParam('percentile') ?? '', options: tailOptions, onValueChange: value => queryDraft.setDraftPage({ percentile: value, page: null }) },
+        { kind: 'select', key: 'sort', label: sortFieldLabel, value: draftSort.ok ? encodeSort(draftSort.id, draftSort.desc) : draftParam('sort') ?? '', options: sortOptions, onValueChange: value => queryDraft.setDraftPage({ sort: value === DEFAULT_SORT ? null : value, page: null }) },
+      ]} actions={resetFilters} />
+    </div>}
+  >
+    {children}
   </PlatformPage>;
 }
 

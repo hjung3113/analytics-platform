@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { LayoutGrid } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { takeChipFocus, useBoardPresentation } from './boardPresentation';
 import { boardText } from './text';
@@ -13,7 +13,7 @@ import { boardText } from './text';
  * is looking at (or has just left) when the board hides.
  */
 export function BoardRestoreChip() {
-  const { user } = useHostPlatform();
+  const user = useHostPlatformSelector(platform => platform.user);
   const { lang } = useI18n();
   const text = boardText(lang);
   const board = useBoardPresentation();

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, MapPin, RotateCw, ShieldAlert } from 'lucide-react';
 import { useI18n, useMessages, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
 import { useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
@@ -19,7 +19,6 @@ function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
  */
 export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) {
   const bar = layout === 'bar';
-  const { global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector } = useHostPlatform();
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const accessRequest = useScopeAccessRequest();
@@ -28,6 +27,9 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
   // so it is not unmounted with the menu content. Closing it returns focus to the Scope trigger.
   const chosenSite = useRef<string | null>(null);
   const [requestSite, setRequestSite] = useState<string | null>(null);
+  const { scopeId, status: scopeStatus, setGlobal, retryScope, session, url, navigate, scopeSelector } = useHostPlatformSelector(
+    host => ({ scopeId: host.global.scopeId, status: host.scope.status, setGlobal: host.setGlobal, retryScope: host.retryScope,
+      session: host.session, url: requestSite === null ? '' : host.url, navigate: host.navigate, scopeSelector: host.scopeSelector }), 'shallow');
   const [closedDialogs, setClosedDialogs] = useState(0);
   // A page's `Scope 선택` (host request, #1938) opens the list; only the title-row chip answers, because a minimized board keeps its
   // bar selector mounted but hidden. Closing without a pick returns focus to the element that asked (the gate button).
@@ -53,22 +55,22 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     ...session.scopes.filter(s => s.grantedRooms < s.totalRooms).map(s => ({ id: s.id, label: s.label, missing: s.totalRooms - s.grantedRooms })),
     ...(session.requestableScopes ?? []).map(s => ({ id: s.id, label: s.label, missing: s.totalRooms })),
   ] : [];
-  const current = session.scopes.find(s => s.id === global.scopeId);
-  const name = current?.label ?? global.scopeId ?? t('scopeNone');
+  const current = session.scopes.find(s => s.id === scopeId);
+  const name = current?.label ?? scopeId ?? t('scopeNone');
   const descriptionId = useId();
-  const status = scope.status === 'none' ? t('scopeNone') : scope.status === 'valid' ? t('scopeValid')
-    : scope.status === 'validating' ? t('scopeValidating') : scope.status === 'unknown_scope' ? t('scopeUnknown')
-      : scope.status === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
-  const warn = !['none', 'valid', 'validating'].includes(scope.status);
+  const status = scopeStatus === 'none' ? t('scopeNone') : scopeStatus === 'valid' ? t('scopeValid')
+    : scopeStatus === 'validating' ? t('scopeValidating') : scopeStatus === 'unknown_scope' ? t('scopeUnknown')
+      : scopeStatus === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
+  const warn = !['none', 'valid', 'validating'].includes(scopeStatus);
   const capture = bar ? undefined : recordScopeSelectorEvent;
   const trigger = <DropdownMenuTrigger asChild>
-    <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? global.scopeId ?? t('scopeNone')}`}
+    <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? scopeId ?? t('scopeNone')}`}
       aria-describedby={descriptionId}
       onFocusCapture={capture} onPointerDownCapture={capture}
       className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
       <span className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
-        {scope.status === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
-          : scope.status === 'none' ? <MapPin className="size-3" aria-hidden />
+        {scopeStatus === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
+          : scopeStatus === 'none' ? <MapPin className="size-3" aria-hidden />
             : warn ? <ShieldAlert className="size-3" aria-hidden /> : <span aria-hidden>{name.slice(0, 1)}</span>}
       </span>
       <span className="min-w-0 flex-1">
@@ -95,18 +97,18 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
         setRequestSite(site);
       }}>
         <DropdownMenuLabel>{m('requestedScopeLabel')}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={global.scopeId ?? ''} onValueChange={v => {
+        <DropdownMenuRadioGroup value={scopeId ?? ''} onValueChange={v => {
           picked.current = true;
           // Re-picking the current Scope from a failed check retries the validation — setGlobal(same) is a
           // no-op and the check would never re-run (#183). Any other pick navigates as before.
-          if (v === global.scopeId && scope.status === 'error') retryScope(); else setGlobal({ scopeId: v });
+          if (v === scopeId && scopeStatus === 'error') retryScope(); else setGlobal({ scopeId: v });
         }}>
           {session.scopes.map(s => <DropdownMenuRadioItem key={s.id} value={s.id} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
             <span className="flex-1">{s.label}</span>
             <span className="text-tiny text-text-secondary">{t('roomNames')} {s.grantedRooms}/{s.totalRooms}</span>
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
-        {scope.status === 'error' && <DropdownMenuItem onSelect={() => retryScope()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        {scopeStatus === 'error' && <DropdownMenuItem onSelect={() => retryScope()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
           <RotateCw className="mr-2 size-3.5" aria-hidden />{t('scopeRetryCheck')}
         </DropdownMenuItem>}
         {accessRequest && requestSites.length > 0 && <>

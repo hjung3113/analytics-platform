@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SHARE_SNAPSHOT_ID_PATTERN } from '@ap/contracts';
-import { ScreenContext } from './contexts';
+import { useMainMetadata } from './subscriptions';
 
 export type ShareArrivalState =
   | { kind: 'loading' }
@@ -8,12 +8,11 @@ export type ShareArrivalState =
   | { kind: 'error'; retry: () => void }
   | { kind: 'done' };
 
-type ShareArrivalSource = {
+export type ShareArrivalSource = {
   id: string;
   fallbackHref?: string;
   open?: (signal: AbortSignal) => Promise<boolean>;
 };
-export const ShareArrivalContext = createContext<ShareArrivalSource | null>(null);
 
 type Phase = ShareArrivalState['kind'];
 type Attempt = { source: ShareArrivalSource; phase: Phase; number: number };
@@ -30,9 +29,7 @@ function transition(attempt: Attempt, event: Transition): Attempt {
 
 /** Resolves a short share link on the main platform screen. A stale or unmounted screen cannot accept the response. */
 export function useShareArrival(): ShareArrivalState {
-  const main = useContext(ScreenContext)?.screenMode === 'main';
-  const entry = useContext(ShareArrivalContext);
-  const source = main ? entry : null;
+  const source = useMainMetadata(main => main?.shareArrival) ?? null;
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const active = attempt?.source === source ? attempt : null;
   const number = active?.number ?? 0;

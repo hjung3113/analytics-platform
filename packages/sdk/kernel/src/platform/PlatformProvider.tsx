@@ -18,7 +18,7 @@ import { commitQueryEngine, createQueryClient, createQueryEngine, invalidateEndp
 import { CUSTOM_GROUP_AXIS, menuPermissions, type AddressMode, type AddressStateStore, type EquipmentAxisDescriptor, type JsonValue, type ModuleScopedId, type PeopleSearch, type Permission, type PlatformAdapter, type QueryHistoryStore, type SavedViewStore, type ShareSnapshotStore, type SpaceDef, type SpaceId } from '@ap/contracts';
 import type { PlatformSlots, Recent, Toast, ToastOptions } from './types';
 import { PreferenceContext, usePreferenceState } from './preferenceContext';
-import { createPreferenceController } from './preferenceController';
+import { createPreferenceController, type PreferenceController } from './preferenceController';
 import { sameItems, useStable } from '../stable';
 import { ServerLanguage, textFor } from '../i18n';
 import { decodeFavorites, decodeRecent, decodeScopeId, readPreference, readStoredPreference, writePreference } from './preferences';
@@ -92,6 +92,66 @@ function removeToast(state: ToastState, id: number): ToastState {
   return entries.length === state.entries.length ? state : { ...state, entries };
 }
 
+function createPreferenceList<T>(initial: T[]) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next: T[]) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function createFavoritesView(registry: Registry, local: ReturnType<typeof createPreferenceList<string>>, controller: PreferenceController | null) {
+  const read = () => {
+    const stored = controller ? decodeFavorites(controller.get('favorites')) ?? [] : local.get();
+    // Retired IDs read as their successor. Hidden IDs stay in storage so a later unhide restores them.
+    return favoritesWithSuccessors(registry, stored).filter(id => !(registry.has(id) && registry.menuById(id).navHidden));
+  };
+  const list = createPreferenceList(read());
+  const upstream = controller ?? local;
+  return {
+    get: list.get,
+    subscribe: list.subscribe,
+    connect: () => upstream.subscribe(() => {
+      const next = read();
+      if (!sameItems(list.get(), next)) list.set(next);
+    }),
+  };
+}
+
+function RecentVisits({ local, preferences, registry, recentRef, children }: {
+  local: ReturnType<typeof createPreferenceList<Recent>>;
+  preferences: ReturnType<typeof createPreferenceController> | null;
+  registry: Registry;
+  recentRef: { current: Recent[] };
+  children: ReactNode;
+}) {
+  const localList = useSyncExternalStore(local.subscribe, local.get);
+  const { version } = usePreferenceState(preferences, ['recents']);
+  // The watched version advances only for recents or preference health.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the subscribed version is the cache key for the controller read
+  const list = useMemo(() => preferences ? decodeRecent(preferences.get('recents')) ?? [] : localList, [preferences, localList, version]);
+  const recent = useMemo(() => recentWithSuccessors(registry, list), [registry, list]);
+  useLayoutEffect(() => { recentRef.current = recent; }, [recent, recentRef]);
+  return <RecentContext.Provider value={recent}>{children}</RecentContext.Provider>;
+}
+
+function CommitGeneration({ authority, generation }: { authority: { current: string | null }; generation: string }) {
+  // Insertion effects survive layout replay and hiding.
+  useInsertionEffect(() => {
+    authority.current = generation;
+    return () => { authority.current = null; };
+  }, [authority, generation]);
+  return null;
+}
+
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
 export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, downloadAhead, children }: { addressMode?: AddressMode; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; /** The Host's runner for code downloaded ahead of need (#4380); without it a rest on a menu link downloads nothing. */ downloadAhead?: DownloadAhead; children: ReactNode }) {
@@ -156,11 +216,6 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   const can = useCallback((p: Permission | ModuleScopedId) => user.permissions.includes(p), [user]);
   // Space entry gate (06 §9.1): a space without permission is open to every signed-in user.
   const canEnter = useCallback((space: SpaceDef) => !space.permission || can(space.permission), [can]);
-  // A global utility menu skips space entry; a space menu still has to pass it.
-  const enters = useCallback((menu: MenuEntry) => {
-    const space = registry.spaceOf(menu);
-    return space === null || canEnter(space);
-  }, [registry, canEnter]);
   // An unregistered id is not openable (06 §22, ADR-0158): `false`, never a throw.
   const canOpen = useCallback((menuId: string) => {
     if (!registry.has(menuId)) return false;
@@ -226,7 +281,7 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   }, [preferences]);
   const [hierarchyRefresh] = useState(createHierarchyRefresh);
   const wasHidden = useRef(false);
-  const preferenceState = usePreferenceState(preferences);
+  const preferenceState = usePreferenceState(preferences, ['lastScope']);
   // Another tab of the account may have changed a list since this tab's snapshot (#2033): coming back to the tab re-reads the server once,
   // so the next change applies on top of the fresh value. The controller skips the read while any edit of this account is pending or in flight.
   useEffect(() => {
@@ -249,30 +304,12 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   useEffect(() => onlineManager.subscribe(online => {
     if (online) hierarchyRefresh.publish({ reason: 'reconnect' });
   }), [hierarchyRefresh]);
-  const [localFavorites, setFavorites] = useState<string[]>(() => serverPreferences ? [] : readPreference(`platform:favorites:${userId}`, decodeFavorites, []));
-  const [localRecent, setRecent] = useState<Recent[]>(() => serverPreferences ? [] : readPreference(`platform:recent:${userId}`, decodeRecent, []));
+  const localFavorites = useMemo(() => createPreferenceList<string>(serverPreferences ? [] : readPreference(`platform:favorites:${userId}`, decodeFavorites, [])), [userId, serverPreferences]);
+  const favorites = useMemo(() => createFavoritesView(registry, localFavorites, preferences), [registry, localFavorites, preferences]);
+  useInsertionEffect(() => favorites.connect(), [favorites]);
+  const localRecent = useMemo(() => createPreferenceList<Recent>(serverPreferences ? [] : readPreference(`platform:recent:${userId}`, decodeRecent, [])), [userId, serverPreferences]);
   const [localLastScope, setLastScope] = useState<string | null>(() => serverPreferences ? null : readPreference(`platform:lastScope:${userId}`, decodeScopeId, null));
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `preferenceState.version` is the trigger: the controller is read through it
-  const decodedFavorites = useMemo(() => preferences ? decodeFavorites(preferences.get('favorites')) ?? [] : null, [preferences, preferenceState.version]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- same trigger
-  const decodedRecent = useMemo(() => preferences ? decodeRecent(preferences.get('recents')) ?? [] : null, [preferences, preferenceState.version]);
-  // Decoding builds new arrays on every controller notice; equal content keeps one identity so `usePlatform()` consumers are not woken (#1671).
-  const serverFavorites = useStable(decodedFavorites, (held, next) => held === null || next === null ? held === next : sameItems(held, next));
-  const serverRecent = useStable(decodedRecent, (held, next) => held === null || next === null ? held === next : held.length === next.length && held.every((r, i) => {
-    const other = next[i];
-    if (other === undefined) throw new Error('Equal-length recent lists must have matching entries');
-    return r.menuId === other.menuId && r.url === other.url && r.at === other.at;
-  }));
   const serverScope = preferences ? decodeScopeId(preferences.get('lastScope')) ?? null : null;
-  // Server mode: a favorite toggled before the account's list is known is an ordered edit on the account lane of the controller (it survives a controller replacement of the same account) and is applied to the delivered list.
-  // A stored retired menu id reads as its successor (#2330); the stored list is rewritten at the next edit.
-  // A hidden menu (`navHidden`) stored before it was hidden is not offered (#3689): filtered here only. The stored list keeps the id, so the
-  // preference survives a later unhide, and an id the Registry does not know stays as is.
-  const favorites = useMemo(
-    () => favoritesWithSuccessors(registry, serverFavorites ?? localFavorites).filter(id => !(registry.has(id) && registry.menuById(id).navHidden)),
-    [registry, serverFavorites, localFavorites],
-  );
-  const recent = useMemo(() => recentWithSuccessors(registry, serverRecent ?? localRecent), [registry, serverRecent, localRecent]);
   const lastScope = preferences ? serverScope : localLastScope;
   // Tab-scoped usage session id (docs/05): sessionStorage, never localStorage — tabs must not share it.
   const [savedViewChanges] = useState(createSavedViewChanges);
@@ -298,8 +335,6 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
   if (loadedFor !== userId) {
     setLoadedFor(userId);
     if (!serverPreferences) {
-      setFavorites(readPreference(`platform:favorites:${userId}`, decodeFavorites, []));
-      setRecent(readPreference(`platform:recent:${userId}`, decodeRecent, []));
       setLastScope(readPreference(`platform:lastScope:${userId}`, decodeScopeId, null));
     }
   }
@@ -364,8 +399,9 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     committedGen.current = gen;
   }, [gen]);
   useLayoutEffect(() => { writeAttempts.retainGeneration(gen); }, [writeAttempts, gen]);
-  const isCurrentGeneration = useCallback(() => revisions.state === 'active' && revisions.get() === revision
-    && !retiredGens.current.has(gen) && adapter.session() === session, [revisions, revision, gen, adapter, session]);
+  const [generationAuthority] = useState(() => ({ current: null as null | string }));
+  const isCurrentGeneration = useCallback(() => generationAuthority.current === gen && revisions.get() === revision
+    && adapter.session() === session, [generationAuthority, revisions, revision, gen, adapter, session]);
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
     const { tone = 'info', detail, action, durationMs } = options;
     // The counter advances at the notice itself. During a swap commit the state guard also rejects adds from old layout cleanups.
@@ -453,13 +489,12 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     }
     // Browser-storage mode: on top of the stored list (another tab may have changed it, #2033), this tab's list only when storage has none.
     const held = memoryLists(userId).favorites;
-    const next = editStoredList(`platform:favorites:${userId}`, decodeFavorites, held, held.memory ?? localFavorites, flip, menuId);
-    setFavorites(next);
+    const next = editStoredList(`platform:favorites:${userId}`, decodeFavorites, held, held.memory ?? localFavorites.get(), flip, menuId);
+    localFavorites.set(next);
   }, [userId, preferences, localFavorites, memoryLists, registry]);
 
   // `readRecent` reads this ref: it follows the state in a layout effect and at once in `recordVisit` (never written during render).
-  const recentRef = useRef(recent);
-  useLayoutEffect(() => { recentRef.current = recent; }, [recent]);
+  const recentRef = useRef<Recent[]>([]);
   const readRecent = useCallback((): readonly Recent[] => recentRef.current, []);
   const recordVisit = useCallback((menuId: string, url: string) => {
     const visit: Recent = { menuId, url: stripDetailExpansion(stripReturnToFromUrl(url)), at: Date.now() };
@@ -477,8 +512,8 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     const held = memoryLists(userId).recents;
     const next = editStoredList(`platform:recent:${userId}`, decodeRecent, held, recentRef.current, merge, visit);
     recentRef.current = next;
-    setRecent(next);
-  }, [userId, preferences, memoryLists, registry]);
+    localRecent.set(next);
+  }, [userId, preferences, memoryLists, registry, localRecent]);
   const rememberScope = useCallback((scopeId: string) => {
     if (preferences) { preferences.set('lastScope', scopeId); return; }
     setLastScope(scopeId);
@@ -505,22 +540,24 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     pub: {
       registry, adapter, location, absoluteUrl, equipmentAxes, queryHistoryStore: queryHistory, savedViewStore: savedViews, searchPeople, shareSnapshotStore: shareSnapshots,
       addressStateMode: addressState !== undefined, ...(addressState && { ensureAddressStored: addressState.ensureAddressStored }),
-      session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
+      session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, toggleFavorite, readRecent,
       toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector,
     },
-    internal: { downloadAhead, sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
+    internal: { downloadAhead, favorites, sessionDrafts, currentRevision: revisions.get, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, mainNavigation: pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations },
   }), [registry, adapter, location, absoluteUrl, equipmentAxes, queryHistory, savedViews, searchPeople, shareSnapshots, session, user, revision, isCurrentGeneration, refreshEpochs, writeAttempts, can, canOpen, globalMenus, menusInSpace, accessibleSpaces, lastScope, favorites, toggleFavorite, readRecent,
-    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, enters, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead]);
+    toast, dismissToast, holdToast, defaultRangeTo, slots, homeTodo, setPaletteOpen, setSwitcherOpen, scopeSelector, revisions, selectionPortCache, queryEngine, registerIsolatedReadClient, hierarchyRefresh, screenSessionGeneration, sessionDrafts, usageSessionId, savedViewChanges, savedViewSupports, savedViewSlots, userIdRef, usageNav, pageNavigation, guard, initialUrl, addressState, addressPolicy, recordVisit, rememberScope, spaceIdMigrations, downloadAhead]);
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>
+      {/* Replace the session authority before layout cleanups in its subtree. */}
+      <CommitGeneration authority={generationAuthority} generation={gen} />
       <ToastsContext.Provider value={toasts}>
         <OverlayContext.Provider value={overlay}>
-          <RecentContext.Provider value={recent}>
+          <RecentVisits local={localRecent} preferences={preferences} registry={registry} recentRef={recentRef}>
             <PreferenceContext.Provider value={preferences}>
               {preferences ? <ServerLanguage><MainScreenProvider app={value}>{children}</MainScreenProvider></ServerLanguage> : <MainScreenProvider app={value}>{children}</MainScreenProvider>}
             </PreferenceContext.Provider>
-          </RecentContext.Provider>
+          </RecentVisits>
         </OverlayContext.Provider>
       </ToastsContext.Provider>
     </AppContext.Provider>

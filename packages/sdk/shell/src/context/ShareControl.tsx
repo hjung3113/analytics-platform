@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { createPortal } from 'react-dom';
 import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
-import { useHoldsPanels, useHostPlatform } from '@ap/kernel/host';
+import { useHoldsPanels, useHostPlatformSelector } from '@ap/kernel/host';
 import { useCopyLink } from '@ap/components';
 import { Button, copyText, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
@@ -92,7 +92,7 @@ function matchesCopyTarget(target: CopyTarget, inputs: Omit<Parameters<typeof bu
 
 /** Owns issuance across the controls of one bar, including the folded menu and the live actions popover. */
 export function ShareControlSession({ children }: { children: ReactNode }) {
-  const { global, route, page, url, screenMode, addressStateMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore } = useHostPlatform();
+  const { global, route, page, url, screenMode, addressStateMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore } = useHostPlatformSelector(({ global, route, page, url, screenMode, addressStateMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore }) => ({ global, route, page, url, screenMode, addressStateMode, ensureAddressStored, absoluteUrl, toast, isCurrentGeneration, shareSnapshotStore }), 'shallow');
   const { scopeId } = global;
   const menuId = route?.menu.id;
   const [owner, setOwner] = useState(() => ({ isCurrentGeneration, shareSnapshotStore, scopeId, menuId, issued: new Map<string, ShareSnapshotIssued>() }));
