@@ -1505,12 +1505,13 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     await act(async () => { ui.rerender(tree('hidden')); });
     const beforeWorld = captureWorldSnapshot(readObservers());
     act(() => { retainedRetry(); });
+    const afterWorld = captureWorldSnapshot(readObservers());
+    // Compare right after the hidden retry call so reveal's own usage-entry timer cannot race the snapshot.
+    expectSameWorld(afterWorld, beforeWorld);
     recording = true;
     await act(async () => { ui.rerender(tree('visible')); });
-    const afterWorld = captureWorldSnapshot(readObservers());
     // First layout effect on reveal runs before validateScope's useEffect; a hidden retry would mask the verdict to 'validating'.
     expect(seenOnReveal[0]).toBe('valid');
-    expectSameWorld(afterWorld, beforeWorld);
     kernelCells.record('retryScope', 'hidden', {
       expect: seenOnReveal[0] === 'valid' ? 'dropped' : 'runs',
       guard: 'M3-post',
