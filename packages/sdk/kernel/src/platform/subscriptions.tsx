@@ -222,6 +222,29 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
     let delivered: HostPlatform | null = null;
     const queue: HostPlatform[] = [];
     let delivering = false;
+    const wakes: (() => void)[] = [];
+    let wakeScheduled = false;
+    let drainingWakes = false;
+    const scheduleWakes = () => {
+      if (wakeScheduled) return;
+      wakeScheduled = true;
+      queueMicrotask(() => {
+        wakeScheduled = false;
+        drainWakes();
+      });
+    };
+    const drainWakes = () => {
+      if (drainingWakes) return;
+      drainingWakes = true;
+      try {
+        while (wakes.length > 0 && !wakeScheduled) {
+          wakes.shift()!();
+        }
+      } finally {
+        drainingWakes = false;
+        if (wakes.length > 0) scheduleWakes();
+      }
+    };
     const owner: CommittedScreen = {
       current: null,
       visible: false,
@@ -240,7 +263,7 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
         queue.push(platform);
         if (delivering) return;
         delivering = true;
-        const wakes: (() => void)[] = [];
+        let failed = true;
         try {
           for (let next = queue.shift(); next; next = queue.shift()) {
             for (const listener of [...subscribers]) {
@@ -248,13 +271,15 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
               if (wake) wakes.push(wake);
             }
           }
+          failed = false;
         } finally {
           delivering = false;
           queue.length = 0;
+          if (failed && wakes.length > 0) scheduleWakes();
         }
         if (wakes.length === 0) return;
-        if (phase === 'commit') queueMicrotask(() => { for (const wake of wakes) wake(); });
-        else for (const wake of wakes) wake();
+        if (phase === 'commit') scheduleWakes();
+        else drainWakes();
       },
     };
     return owner;

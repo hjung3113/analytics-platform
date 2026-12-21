@@ -1,6 +1,6 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { Activity, useInsertionEffect, useLayoutEffect, useState } from 'react';
+import { Activity, useInsertionEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId, type MenuView } from '@ap/contracts';
@@ -374,5 +374,159 @@ describe('useSubscribeScreen single publication path (DESIGN3)', () => {
 
     act(() => { setPage({ page: '2' }); });
     expect(secondLog).toEqual(['2', '3']);
+  });
+
+  const formatState = (page: string | null, favorites: readonly string[]) => `${page}:${favorites.includes('main-menu') ? 1 : 0}`;
+
+  describe('cross-phase returned notification ordering', () => {
+    afterEach(() => {
+      window.localStorage.clear();
+    });
+
+    it('K7: drains commit and following same-turn event returned notifications in acceptance order', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const trace: string[] = [];
+    let toggleFavorite!: (menuId: string) => void;
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      toggleFavorite = useHostPlatformSelector(p => p.toggleFavorite);
+      const live = useHostPlatformSelector(p => formatState(p.pageParam('page'), p.favorites));
+      const [rendered, setRendered] = useState('2:0');
+      useInsertionEffect(() => subscribe(platform => {
+        const next = formatState(platform.pageParam('page'), platform.favorites);
+        trace.push(`accept ${next}`);
+        return () => {
+          trace.push(`wake ${next}`);
+          setRendered(next);
+        };
+      }), [subscribe]);
+      return (
+        <>
+          <span data-testid="k7-rendered">{rendered}</span>
+          <span data-testid="k7-live">{live}</span>
+        </>
+      );
+    }
+    const tree = (page: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <PaneScreenProvider paneId="k7" screen={paneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+            <Probe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('2'));
+    await act(async () => { await flushMicrotasks(); });
+    trace.length = 0;
+
+    flushSync(() => { ui.rerender(tree('3')); });
+    toggleFavorite('main-menu');
+
+    await act(async () => { await flushMicrotasks(); });
+    expect(ui.getByTestId('k7-live').textContent).toBe('3:1');
+    expect(ui.getByTestId('k7-rendered').textContent).toBe('3:1');
+    expect(trace).toEqual(['accept 3:0', 'accept 3:1', 'wake 3:0', 'wake 3:1']);
+  });
+
+  it('K8: drains commit and child layout-effect event returned notifications in acceptance order', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const trace: string[] = [];
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      const toggleFavorite = useHostPlatformSelector(p => p.toggleFavorite);
+      const live = useHostPlatformSelector(p => formatState(p.pageParam('page'), p.favorites));
+      const toggled = useRef(false);
+      const [rendered, setRendered] = useState('2:0');
+      useInsertionEffect(() => subscribe(platform => {
+        const next = formatState(platform.pageParam('page'), platform.favorites);
+        trace.push(`accept ${next}`);
+        return () => {
+          trace.push(`wake ${next}`);
+          setRendered(next);
+        };
+      }), [subscribe]);
+      useLayoutEffect(() => {
+        if (live === '3:0' && !toggled.current) {
+          toggled.current = true;
+          toggleFavorite('main-menu');
+        }
+      }, [live, toggleFavorite]);
+      return (
+        <>
+          <span data-testid="k8-rendered">{rendered}</span>
+          <span data-testid="k8-live">{live}</span>
+        </>
+      );
+    }
+    const tree = (page: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <PaneScreenProvider paneId="k8" screen={paneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+            <Probe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('2'));
+    await act(async () => { await flushMicrotasks(); });
+    trace.length = 0;
+
+    flushSync(() => { ui.rerender(tree('3')); });
+
+    await act(async () => { await flushMicrotasks(); });
+    expect(ui.getByTestId('k8-live').textContent).toBe('3:1');
+    expect(ui.getByTestId('k8-rendered').textContent).toBe('3:1');
+    expect(trace).toEqual(['accept 3:0', 'accept 3:1', 'wake 3:0', 'wake 3:1']);
+  });
+
+  it('K9: keeps returned notifications in acceptance order when a notification triggers another acceptance', async () => {
+    window.history.replaceState(null, '', '/mars/main-menu?v=1&page=1');
+    const adapter = makeAdapter();
+    const wakeTrace: string[] = [];
+    function Probe() {
+      const subscribe = useSubscribeScreen();
+      const toggleFavorite = useHostPlatformSelector(p => p.toggleFavorite);
+      const [rendered, setRendered] = useState('2:0');
+      useInsertionEffect(() => {
+        const unsub1 = subscribe(platform => {
+          const next = formatState(platform.pageParam('page'), platform.favorites);
+          return () => {
+            wakeTrace.push(`w1 ${next}`);
+            if (next === '3:0') toggleFavorite('main-menu');
+          };
+        });
+        const unsub2 = subscribe(platform => {
+          const next = formatState(platform.pageParam('page'), platform.favorites);
+          return () => {
+            wakeTrace.push(`w2 ${next}`);
+            setRendered(next);
+          };
+        });
+        return () => { unsub1(); unsub2(); };
+      }, [subscribe, toggleFavorite]);
+      return <span data-testid="k9-rendered">{rendered}</span>;
+    }
+    const tree = (page: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <PaneScreenProvider paneId="k9" screen={paneScreen(page)} onChange={() => {}} onLeave={() => {}}>
+            <Probe />
+          </PaneScreenProvider>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('2'));
+    await act(async () => { await flushMicrotasks(); });
+    wakeTrace.length = 0;
+
+    flushSync(() => { ui.rerender(tree('3')); });
+    await act(async () => { await flushMicrotasks(); });
+
+    expect(ui.getByTestId('k9-rendered').textContent).toBe('3:1');
+    expect(wakeTrace).toEqual(['w1 3:0', 'w2 3:0', 'w1 3:1', 'w2 3:1']);
+    });
   });
 });
