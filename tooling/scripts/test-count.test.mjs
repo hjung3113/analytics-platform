@@ -217,11 +217,23 @@ test('raise line matches template comment, blank reasons, leading whitespace, bu
     ['leading space', ' Test-Budget-Raise: packages/alpha: indented\n'],
     ['leading tab', '\tTest-Budget-Raise: packages/alpha: indented\n'],
     ['bullet without space', '-Test-Budget-Raise: packages/alpha: missing space\n'],
+    ['hyphenated sibling package with blank reason', 'Test-Budget-Raise: menus/tools/topview-studio:\n'],
+    ['lowercase directive', 'test-budget-raise: packages/alpha: lowercase\n'],
+    ['hyphen separator', 'Test-Budget-Raise: packages/alpha - hyphen separator\n'],
+    ['em dash separator', 'Test-Budget-Raise: packages/alpha — em dash separator\n'],
   ];
 
   for (const [label, body] of failingCases) {
     assert.equal(parseBudgetRaises(body).size, 0, label);
   }
+
+  const siblingComparison = compareCounts(
+    { packages: { 'menus/tools/topview': { files: 1, declarations: 109 } } },
+    { packages: { 'menus/tools/topview': { files: 1, declarations: 108 } } },
+    { prBody: 'Test-Budget-Raise: menus/tools/topview-studio:\n' },
+  );
+  assert.equal(siblingComparison.ok, false, 'blank topview-studio raise must not approve topview growth');
+  assert.deepEqual(siblingComparison.unjustified.map((item) => item.pkg), ['menus/tools/topview']);
 
   const plainRaise = 'Test-Budget-Raise: packages/alpha: real reason\n';
   const nestedFenceWithComment = [
@@ -769,14 +781,16 @@ test('grammar 1: a call of it/test through a registration modifier is one site w
   ]);
 });
 
-test('grammar 2: an itX/testX call counts only with a literal title and a later non-literal argument', () => {
+test('grammar 2: an itX/testX call counts only with a literal title and a later inline function', () => {
   const source = [
     'import { itVerified, testSmoke } from "./verified-runners";',
     'const CASES = [1, 2];',
+    'const alternatePath = { path: "/other" };',
     'itVerified("inline body", () => {});',
     'itVerified("named body", verifyProbe);',
     'itVerified(`template ${CASES.length}`, () => {});',
     'testSmoke("options", { tag: "x" }, () => {});',
+    'testMenu("first", alternatePath);',
     'itVerified(CASES, "title after a table", () => {});',
     'itVerified(titleFor(CASES), () => {});',
     'itVerified("title only");',
@@ -792,7 +806,7 @@ test('grammar 2: an itX/testX call counts only with a literal title and a later 
   ].join('\n');
   const parsed = findDeclarationSites('grammar2.test.ts', source);
   assert.deepEqual(parsed.sites.map((s) => s.title), [
-    'inline body', 'named body', '`template ${CASES.length}`', 'options',
+    'inline body', '`template ${CASES.length}`', 'options',
   ]);
 });
 
@@ -840,14 +854,17 @@ test('grammar 3: skip, fixme and fail are a registration or zero', () => {
   assert.deepEqual(unparsed.sites, []);
 });
 
-test('grammar 4 and 5: a subtest needs a non-function title and an inline body, or a literal title and a later non-literal; helpers and tables count once, the rest zero', () => {
+test('grammar 4 and 5: a subtest needs a non-function title and a later inline function; helpers and tables count once, the rest zero', () => {
   const source = [
     'import test from "node:test";',
     'const names = ["a", "b"];',
+    'const opts = { timeout: 1000 };',
     'test("parent", async (t) => {',
     '  for (const name of names) { await t.test(name, () => {}); }',
     '  await t.test("literal title", () => {});',
     '  await t.test("title", { timeout: 1000 }, () => {});',
+    '  await t.test("named body", verifyProbe);',
+    '  await t.test("extracted options", opts);',
     '  await t.test("one argument");',
     '  await t.test("no body", "ignored");',
     '  await t.test("all literals", "ignored", 1);',

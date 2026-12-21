@@ -76,44 +76,29 @@ function isStringOrTemplate(arg) {
   return ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
 }
 
-/** Grammar literal: string, template, number, boolean, null, object, array. */
-function isLiteralArg(arg) {
-  if (!arg) return false;
-  const node = unwrapExpr(arg);
-  return ts.isStringLiteralLike(node)
-    || ts.isTemplateExpression(node)
-    || ts.isNumericLiteral(node)
-    || node.kind === ts.SyntaxKind.BigIntLiteral
-    || node.kind === ts.SyntaxKind.TrueKeyword
-    || node.kind === ts.SyntaxKind.FalseKeyword
-    || node.kind === ts.SyntaxKind.NullKeyword
-    || ts.isObjectLiteralExpression(node)
-    || ts.isArrayLiteralExpression(node);
+function hasLaterInlineFunction(args) {
+  return args.slice(1).some(isFunctionBody);
 }
 
 /**
  * Returns true if one runner-named call is a declaration site by the grammar in ./AGENTS.md.
  */
 function classifyRunnerCall(root, mods, args) {
+  const first = args[0];
   if (mods.some((m) => AMBIGUOUS_MODIFIERS.has(m))) {
-    const [first, ...rest] = args;
-    return (args.length > 0 && !isFunctionBody(first) && rest.some(isFunctionBody))
+    return (!isFunctionBody(first) && hasLaterInlineFunction(args))
       || (args.length === 1 && isStringOrTemplate(first));
   }
   // parseCallee passes registration modifiers only; hooks, `describe`, `step` never reach here.
   if (RUN_GLOBALS.has(root)) return true;
-  const hasTitle = args.length > 0 && isStringOrTemplate(args[0]);
-  return hasTitle && args.slice(1).some((arg) => !isLiteralArg(arg));
+  return isStringOrTemplate(first) && hasLaterInlineFunction(args);
 }
 
 /**
- * Grammar rule 4: `<identifier>.test(...)` with at least two arguments, a first argument that is not a
- * function, and either a later inline function, or a literal title and a later non-literal argument.
+ * Grammar rule 4: `<identifier>.test(...)` with a non-function first argument and a later inline function.
  */
 function isSubtestCall(args) {
-  const [first, ...rest] = args;
-  if (rest.length === 0 || isFunctionBody(first)) return false;
-  return rest.some(isFunctionBody) || (isStringOrTemplate(first) && rest.some((arg) => !isLiteralArg(arg)));
+  return !isFunctionBody(args[0]) && hasLaterInlineFunction(args);
 }
 
 /** True for `it.each(rows)`, `it.skipIf(cond)`: the head of a modifier chain, which a following call completes. */
@@ -445,9 +430,10 @@ export function countRepo(root, { files, reports, timingsPath, timingEntries } =
 
 export function parseBudgetRaises(prBody = '') {
   const raises = new Map();
-  const pattern = /^(?:[-*] )?Test-Budget-Raise:[ \t]*`?([^\s`:]+)`?[ \t]*[:—-][ \t]*(\S[^\r\n]*?)[ \t]*$/gim;
+  const pattern = /^(?:[-*] )?Test-Budget-Raise:[ \t]*`?([^\s`:]+)`?[ \t]*:[ \t]*([^\r\n]*)$/gm;
   for (const match of (prBody ?? '').matchAll(pattern)) {
-    raises.set(match[1], match[2].trim());
+    const reason = match[2].trim();
+    if (reason) raises.set(match[1], reason);
   }
   return raises;
 }
