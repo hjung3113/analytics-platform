@@ -1,0 +1,70 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './origin-guard';
+import { signInAs } from './support';
+
+/**
+ * #4493 baseline of `main`: what HW Time renders today on the linked Module, for the geometry a component test cannot
+ * observe. Rows: M02 (four wide columns, and the two compact columns shown while the equipment detail is open).
+ */
+
+const queryPath = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00';
+const drillPath = queryPath + '&moduleType=PM&drillMotion=Pump&drillModule=PM1';
+const pane = (page: Page, id: string) => page.locator(`[data-dock-panel="${id}"]`);
+const tab = (page: Page, id: string) => page.locator(`[data-tab-panel-id="${id}"]`);
+const group = (page: Page, id: string) => tab(page, id).locator('xpath=ancestor::*[@role="tablist"][1]');
+const groupPanels = (group: Locator) => group.locator('[role="tab"]').evaluateAll(nodes =>
+  nodes.map(node => node.getAttribute('data-tab-panel-id')));
+const workspace = (page: Page) => page.locator('[data-panel-workspace]');
+
+test.beforeEach(async ({ page }) => { await signInAs(page, 'admin'); });
+
+test('M02 lays the linked Module out in four 20/25/23/32 columns above a full-width trend at 1440×900', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(drillPath);
+  const list = pane(page, 'motion-equipment');
+  await expect(list.getByRole('table')).toBeVisible();
+
+  await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
+  await expect(workspace(page)).not.toHaveAttribute('data-workspace-compact', /.*/);
+  await expect(workspace(page).locator('[data-workspace-primary]')).toHaveAttribute('data-dock-panel', 'motion-breakdown');
+
+  // Column groups, left to right. A group's box is read from its first panel: tabs of one group share it.
+  const columns = [['tree', 'previous'], ['motion-breakdown', 'current'], ['motion-distribution'], ['motion-equipment']];
+  const boxes: { x: number; y: number; width: number }[] = [];
+  for (const [lead, ...rest] of columns) {
+    expect(await groupPanels(group(page, lead!))).toEqual([lead, ...rest]);
+    boxes.push((await pane(page, lead!).boundingBox())!);
+  }
+  for (let index = 1; index < boxes.length; index++) expect(boxes[index]!.x).toBeGreaterThanOrEqual(boxes[index - 1]!.x + boxes[index - 1]!.width - 1);
+
+  // 20 / 25 / 23 / 32 of the width the four columns share (separators excluded).
+  const shared = boxes.reduce((sum, box) => sum + box.width, 0);
+  [0.2, 0.25, 0.23, 0.32].forEach((share, index) => expect(Math.abs(boxes[index]!.width - share * shared)).toBeLessThanOrEqual(3));
+  const width = (await workspace(page).boundingBox())!.width;
+
+  // Trend alone spans the whole row below the columns.
+  const trend = (await pane(page, 'default-trend').boundingBox())!;
+  const top = boxes[0]!;
+  expect(trend.y).toBeGreaterThan(top.y);
+  expect(Math.abs(trend.x - top.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trend.width - width)).toBeLessThanOrEqual(2);
+});
+
+test('M02 shows two 49/51 tab columns with the trend below while the equipment detail is open', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(drillPath);
+  await expect(pane(page, 'motion-equipment').getByRole('table')).toBeVisible();
+  await pane(page, 'motion-equipment').locator('tbody tr button').first().click();
+
+  await expect(workspace(page)).toHaveAttribute('data-workspace-compact', '');
+  expect(await groupPanels(group(page, 'motion-breakdown'))).toEqual(['motion-breakdown', 'motion-distribution', 'tree']);
+  expect(await groupPanels(group(page, 'motion-equipment'))).toEqual(['motion-equipment', 'previous', 'current']);
+  const left = (await pane(page, 'motion-breakdown').boundingBox())!;
+  const right = (await pane(page, 'motion-equipment').boundingBox())!;
+  expect(right.x).toBeGreaterThanOrEqual(left.x + left.width - 1);
+  const shared = left.width + right.width;
+  expect(Math.abs(left.width - 0.49 * shared)).toBeLessThanOrEqual(3);
+  const trend = (await pane(page, 'default-trend').boundingBox())!;
+  expect(trend.y).toBeGreaterThan(left.y + left.height - 1);
+  expect(Math.abs(trend.width - (await workspace(page).boundingBox())!.width)).toBeLessThanOrEqual(2);
+});
