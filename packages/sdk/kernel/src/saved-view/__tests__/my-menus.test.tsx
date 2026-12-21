@@ -8,7 +8,7 @@ function setup() {
   const at = { menuId: 'home' };
   const generation = () => true;
   const { result } = renderHook(() => useMyMenuPick({
-    isCurrentGeneration: generation, canOpen: () => true, usageNav: { current: { user: 'u1', via: null, seen: false, prev: null } },
+    isCurrentGeneration: generation, canOpen: () => true, publishVia: () => {},
     isOnMenu: menuId => at.menuId === menuId,
   }));
   const focusOrigin = vi.fn();

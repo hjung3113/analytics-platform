@@ -1,6 +1,6 @@
 import { useInsertionEffect, useMemo, useState } from 'react';
 import { scrollMain } from './main-scroll';
-import type { Pair } from '@ap/contracts';
+import type { MainUsageVia, Pair } from '@ap/contracts';
 import { isAppPath, type PlatformLocation } from '../context/location';
 import { withHiddenState } from '../context/hiddenState';
 import type { AppValue, SavedViewTraversal } from './contexts';
@@ -94,13 +94,17 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
+  function publishVia(via: MainUsageVia | null, env: AddressEnvironment | undefined = environment) {
+    if (env) env.usageNav.current.via = via;
+  }
+
   function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
-      env.usageNav.current.via = 'history';
+      publishVia('history', env);
       env.guard.dropRequest();
     } else if (plan.move.via !== undefined) {
-      env.usageNav.current.via = plan.move.via;
+      publishVia(plan.move.via, env);
     }
     applyMemos(plan.memos, env.originProofs);
     entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
@@ -341,6 +345,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       reporter = next;
       for (const error of earlyRefusals.splice(0)) next(error);
     },
+    publishVia,
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };

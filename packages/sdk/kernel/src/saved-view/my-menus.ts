@@ -1,6 +1,6 @@
 import { useCallback, useContext, useRef, useState, useSyncExternalStore } from 'react';
-import { incompleteMetricPair, parseQuery, type MenuView } from '@ap/contracts';
-import { AppContext, type UsageNavTrail } from '../platform/contexts';
+import { incompleteMetricPair, parseQuery, type MainUsageVia, type MenuView } from '@ap/contracts';
+import { AppContext } from '../platform/contexts';
 import { useHostPlatformSelector, useMainScreenMetadata } from '../platform/subscriptions';
 import { compareEquipmentSelection } from '../platform/equipment-selection-notice';
 import { classifyMetricInit } from '../registry/metric-init';
@@ -45,10 +45,10 @@ type PickRoute = { menu: { id: string }; viaAlias?: boolean } | null | undefined
  * The main screen's sidebar pick: the one live pick, when a committed write keeps or drops it, and how a sidebar row opens a view.
  * `MainScreenProvider` calls the members at its write points; every rule about a pick lives here.
  */
-export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu }: {
+export function useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu }: {
   isCurrentGeneration: () => boolean;
   canOpen: (menuId: string) => boolean;
-  usageNav: { current: UsageNavTrail };
+  publishVia: (via: MainUsageVia | null) => void;
   /** Whether the latest accepted address is on this menu (no alias). Read after each accepted write or traversal. */
   isOnMenu: (menuId: string) => boolean;
 }) {
@@ -109,7 +109,7 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
         ...ownFocus(options),
         accept: () => {
           if (!isCurrentGeneration() || !canOpen(menuId)) return;
-          usageNav.current.via = 'my-menus';
+          publishVia('my-menus');
           const revision = active.current[1] + 1;
           withoutPick.current = [undefined, revision];
           active.current = active.current[0] ? [active.current[0], revision] : withoutPick.current;
@@ -124,7 +124,7 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu
       return;
     }
     commit(href, 'push', { focus: 'page', myMenuPick: request, via: 'my-menus' });
-  }, [isCurrentGeneration, canOpen, usageNav, listeners, setPick]);
+  }, [isCurrentGeneration, canOpen, publishVia, listeners, setPick]);
 
   return { read, subscribe, admits, settle, drop, open };
 }

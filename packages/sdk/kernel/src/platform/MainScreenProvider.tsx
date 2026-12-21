@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useM
 import { addressPath, addressStateReference } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
-import { addressStateId, isAddressStateHref, isShareSnapshotHref, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
+import { addressStateId, isAddressStateHref, isShareSnapshotHref, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
 import { readSpaceLast, writeSpaceLast } from './preferences';
 import { resolveStoredResume } from './resume';
 import { type AppValue, type MainBound, type ScreenSource } from './contexts';
@@ -57,7 +57,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const route = matchRoute(path);
     return route?.menu.id === menuId && !route.viaAlias;
   }, [matchRoute, readAddress]);
-  const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, usageNav, isOnMenu });
+  const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
+  const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
   useInsertionEffect(() => {
     mainAddress.bind({ location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
