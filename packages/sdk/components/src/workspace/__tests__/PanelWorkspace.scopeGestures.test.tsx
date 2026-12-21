@@ -92,7 +92,7 @@ afterEach(() => {
   localStorage.removeItem(indexKey);
 });
 
-it('stops a stack row resize at the scope boundary and saves the already applied height to the old scope', async () => {
+it('cancels an uncommitted stack row resize at the scope boundary and leaves the old scope intact', async () => {
   const workspace = await mount('stack');
   const separator = () => document.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
   const height = () => Number(separator().getAttribute('aria-valuenow'));
@@ -107,6 +107,7 @@ it('stops a stack row resize at the scope boundary and saves the already applied
     expect(height()).toBe(300);
     act(() => pointer('pointerdown', separator(), 0, 300));
     act(() => pointer('pointermove', separator(), 0, 324));
+    await paint();
     expect(height()).toBe(324);
     workspace.switchScope();
     expect(height()).toBe(300);
@@ -117,7 +118,7 @@ it('stops a stack row resize at the scope boundary and saves the already applied
     expect(height()).toBe(300);
     expect(release).toHaveBeenCalledWith(1);
     pagehide();
-    expect(readScope('A')?.layout).toMatchObject({ rows: [{ px: 324 }, { px: 300 }] });
+    expect(readScope('A')).toEqual(workspace.initial);
     expect(readScope('B')).toEqual(workspace.initial);
 
     act(() => pointer('pointerdown', separator(), 0, 300));

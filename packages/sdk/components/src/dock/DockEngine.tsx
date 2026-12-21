@@ -228,5 +228,5 @@ function MeasuredSeparators({ surface, size, props, onEdit, onSash, enabled, sep
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
     panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
-    containerRef={containerRef} layoutScope={layoutScope} gestureScope={gestureScope} onSash={onSash} separators={separators} render={render} enabled={enabled} />;
+    containerRef={containerRef} surfaceRef={surface} layoutScope={layoutScope} gestureScope={gestureScope} onSash={onSash} separators={separators} render={render} enabled={enabled} />;
 }

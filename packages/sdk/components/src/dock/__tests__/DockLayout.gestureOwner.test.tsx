@@ -94,14 +94,17 @@ it('releases a held Stack row when gesture ownership changes within the same lay
   });
   pointer('pointerdown', sash, 100, 300);
   pointer('pointermove', sash, 100, 330);
-  expect(edit).toHaveBeenCalledWith({ kind: 'resizeRow', index: 0, heights: [330, 300] });
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  expect(sash).toHaveAttribute('aria-valuenow', '330');
+  expect(edit).not.toHaveBeenCalled();
   expect(captured).toBe(true);
   rerender(stackDock({}, edit));
   expect(container.querySelector('[data-dock-row-separator="0"]')).toBe(sash);
   expect(captured).toBe(false);
+  expect(sash).toHaveAttribute('aria-valuenow', '300');
   pointer('pointermove', sash, 100, 350);
   pointer('pointerup', sash, 100, 350);
-  expect(edit).toHaveBeenCalledOnce();
+  expect(edit).not.toHaveBeenCalled();
 });
 
 it.each(['reset', 'ArrowDown'])('ends a held Stack row when %s changes its height, and keeps the new height', async change => {
@@ -119,13 +122,15 @@ it.each(['reset', 'ArrowDown'])('ends a held Stack row when %s changes its heigh
   await screen.findAllByRole('tab');
   const sash = container.querySelector('[data-dock-row-separator="0"]')!;
   pointer('pointerdown', sash, 100, 300);
-  // The row's own writes come back as its new height and must not end the hold.
+  // Previews stay local until release while external updates cancel the held drag.
   pointer('pointermove', sash, 100, 320);
   pointer('pointermove', sash, 100, 330);
-  expect(screen.getByRole('status')).toHaveTextContent('330 300');
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  expect(sash).toHaveAttribute('aria-valuenow', '330');
+  expect(screen.getByRole('status')).toHaveTextContent('300 300');
   if (change === 'reset') fireEvent.click(screen.getByRole('button', { name: 'reset' }));
   else fireEvent.keyDown(sash, { key: change });
-  const changed = change === 'reset' ? '500 300' : '354 300';
+  const changed = change === 'reset' ? '500 300' : '324 300';
   expect(screen.getByRole('status')).toHaveTextContent(changed);
   pointer('pointermove', sash, 100, 340);
   pointer('pointerup', sash, 100, 340);

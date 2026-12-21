@@ -11,6 +11,7 @@ import type { DockChartCloseFocus } from '../dock/DockChartHead';
 import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
+import { RESIZE_END } from '../dock/panelGeometry';
 import type { DockPanel, DockRows } from '../dock/dockTypes';
 import { DOCK_GAP } from '../dock/layoutGeometry';
 import { dockLayoutMenu } from '../dock/layoutMenu';
@@ -729,7 +730,18 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       const next = readViewport();
       setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
     };
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    let deferred = false;
+    const dockElement = () => fitSlot.current?.querySelector('[data-dock-layout]') ?? null;
+    const schedule = () => {
+      if (dockElement()?.hasAttribute('data-dock-resizing')) { deferred = true; return; }
+      measure();
+    };
+    const flushDeferred = (event: Event) => {
+      if (!deferred || event.target !== dockElement()) return;
+      deferred = false;
+      measure();
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     const container = scrollContainerOf(element);
     let observed = new Set<Element>();
     const bind = () => {
@@ -747,11 +759,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       targets.forEach(target => { if (!observed.has(target)) resize?.observe(target); });
       observed = targets;
     };
-    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { bind(); measure(); });
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { bind(); schedule(); });
     bind();
     measure();
-    window.addEventListener('resize', measure);
-    return () => { resize?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', measure); };
+    element.addEventListener(RESIZE_END, flushDeferred, true);
+    window.addEventListener('resize', schedule);
+    return () => {
+      resize?.disconnect();
+      mutations?.disconnect();
+      element.removeEventListener(RESIZE_END, flushDeferred, true);
+      window.removeEventListener('resize', schedule);
+    };
   }, [narrow, visible, readViewport]);
 
   const isFloating = (id: string) => state.panels?.[id]?.place.at === 'float'

@@ -284,18 +284,23 @@ describe('DockLayout rows (workspace stack mode)', () => {
     expect(onHeightsChange.mock.calls[0]![0]).toEqual([876, 400]);
   });
 
-  it('pointer drag resizes only the row above, sample by sample, and stops on release', async () => {
+  it('pointer drag previews only the row above during move, commits once on release, and stops after release', async () => {
     const { onHeightsChange } = mountRows(column([40, 60], group(['a']), group(['c'])));
     await ready();
     const separator = screen.getAllByRole('separator')[0]!;
     const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
     fireEvent.pointerDown(separator, at(100));
     fireEvent.pointerMove(separator, at(130));
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(separator).toHaveAttribute('aria-valuenow', '330');
     fireEvent.pointerMove(separator, at(-50));
-    expect(onHeightsChange.mock.calls.map(call => call[0])).toEqual([[330, 400], [200, 400]]);
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(separator).toHaveAttribute('aria-valuenow', '200');
+    expect(onHeightsChange).not.toHaveBeenCalled();
     fireEvent.pointerUp(separator, at(-50));
+    expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([200, 400]);
     fireEvent.pointerMove(separator, at(300));
-    expect(onHeightsChange).toHaveBeenCalledTimes(2);
+    expect(onHeightsChange).toHaveBeenCalledTimes(1);
   });
 
   it('a single-group layout has its one row separator; nested boundaries inside a row stay percent', async () => {
@@ -592,7 +597,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     };
     const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
 
-    it('scrolls the page while the pointer rests in the bottom 48px, the row keeps following it, and everything stops on release', async () => {
+    it('scrolls the page while the pointer rests in the bottom 48px, the row keeps following it, and commits once on release', async () => {
       const onHeightsChange = vi.fn();
       const { main } = mountScroll(onHeightsChange);
       await ready();
@@ -600,11 +605,14 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       fireEvent.pointerDown(separator, at(500));
       fireEvent.pointerMove(separator, at(790));
       await waitFor(() => { expect(main.scrollTop).toBeGreaterThan(40); });
-      const heights = onHeightsChange.mock.calls.map(call => (call[0] as number[])[0]!);
-      expect(heights.at(-1)!).toBeGreaterThan(300 + (790 - 500));
-      // The untouched row never changes.
-      expect(onHeightsChange.mock.calls.every(call => (call[0] as number[])[1] === 400)).toBe(true);
+      expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThan(300 + (790 - 500));
+      expect(onHeightsChange).not.toHaveBeenCalled();
       fireEvent.pointerUp(separator, at(790));
+      expect(onHeightsChange).toHaveBeenCalledTimes(1);
+      const committed = onHeightsChange.mock.calls[0]![0] as number[];
+      expect(committed[0]!).toBeGreaterThan(300 + (790 - 500));
+      // The untouched row never changes.
+      expect(committed[1]).toBe(400);
       const stopped = main.scrollTop;
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(stopped);
@@ -620,11 +628,13 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(0);
       fireEvent.pointerMove(separator, at(795));
-      await waitFor(() => { expect(Math.max(...onHeightsChange.mock.calls.map(call => (call[0] as number[])[0]!))).toBe(900); });
+      await waitFor(() => { expect(separator).toHaveAttribute('aria-valuenow', '900'); });
+      expect(onHeightsChange).not.toHaveBeenCalled();
       const stopped = main.scrollTop;
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(stopped);
       fireEvent.pointerUp(separator, at(795));
+      expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([900, 400]);
     });
 
     it('lost pointer capture ends the drag', async () => {
@@ -647,11 +657,14 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       const separator = screen.getAllByRole('separator')[0]!;
       fireEvent.pointerDown(separator, at(500));
       fireEvent.pointerMove(separator, at(790));
-      expect(onHeightsChange).toHaveBeenCalledOnce();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      const beforeUnmount = main.scrollTop;
+      expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(590);
+      expect(onHeightsChange).not.toHaveBeenCalled();
       view.unmount();
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
-      expect(main.scrollTop).toBe(0);
-      expect(onHeightsChange).toHaveBeenCalledOnce();
+      expect(main.scrollTop).toBe(beforeUnmount);
+      expect(onHeightsChange).not.toHaveBeenCalled();
     });
   });
 });
