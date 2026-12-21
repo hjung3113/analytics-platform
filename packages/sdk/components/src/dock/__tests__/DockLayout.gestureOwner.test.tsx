@@ -131,8 +131,11 @@ it.each(['reset', 'ArrowDown'])('ends a held Stack row when %s changes its heigh
   if (change === 'reset') fireEvent.click(screen.getByRole('button', { name: 'reset' }));
   else fireEvent.keyDown(sash, { key: change });
   const changed = change === 'reset' ? '500 300' : '324 300';
+  const expectedValue = change === 'reset' ? '500' : '324';
   expect(screen.getByRole('status')).toHaveTextContent(changed);
+  expect(sash).toHaveAttribute('aria-valuenow', expectedValue);
   pointer('pointermove', sash, 100, 340);
   pointer('pointerup', sash, 100, 340);
   expect(screen.getByRole('status')).toHaveTextContent(changed);
+  expect(sash).toHaveAttribute('aria-valuenow', expectedValue);
 });

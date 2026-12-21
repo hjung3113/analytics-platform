@@ -294,4 +294,81 @@ describe('PanelWorkspace separator drag stays off React/store/chart work until r
     expect(panelB).toBeInTheDocument();
     rectSpy.mockRestore();
   });
+
+  it('stack mode row separator: editing another row cancels the preview so heights, separators and surface agree', async () => {
+    const mounted = mountCase({
+      key: 'perf-stack-other-row',
+      mode: 'stack',
+      layout: column([50, 50], group(['a']), group(['b'])),
+      rows: [300, 350],
+      panelIds: ['a', 'b'],
+    });
+    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="1"]')).not.toBeNull());
+    await flush();
+
+    const sep0 = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    const sep1 = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="1"]')!;
+    const surface = mounted.container.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+    const frameA = mounted.container.querySelector<HTMLElement>('[data-dock-panel="a"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    const frameB = mounted.container.querySelector<HTMLElement>('[data-dock-panel="b"]')!.closest<HTMLElement>('[data-dock-group]')!;
+    const surfaceHeight = () => Number.parseFloat(surface.style.height || surface.style.getPropertyValue('--dock-rows-box'));
+    const box = (el: HTMLElement) => drawnBounds(el, 1200, surfaceHeight());
+
+    pointer('pointerdown', sep0, 100, 300);
+    pointer('pointermove', document, 100, 360);
+    await nextFrame();
+    expect(surfaceHeight()).toBe(718);
+    expect(box(frameA).height).toBe(360);
+    expect(box(frameB).height).toBe(350);
+    expect(box(frameB).y).toBe(368);
+    expect(box(sep1).y + 6).toBe(718);
+
+    fireEvent.keyDown(sep1, { key: 'ArrowDown' });
+    await flush();
+    expect(surface.style.height).toBe('');
+    expect(surfaceHeight()).toBe(682);
+    expect(sep0).toHaveAttribute('aria-valuenow', '300');
+    expect(sep1).toHaveAttribute('aria-valuenow', '374');
+    expect(box(frameA).height).toBe(300);
+    expect(box(frameB).height).toBe(374);
+    expect(box(frameB).y).toBe(308);
+    expect(box(sep1).y + 6).toBe(682);
+    expect(frameA.closest('[data-dock-layout]')).not.toHaveAttribute('data-dock-resizing');
+  });
+
+  it('stack mode row separator: viewport height change during a hold defers the workspace rect read until resize-end', async () => {
+    const mounted = mountCase({
+      key: 'perf-stack-viewport-rebind',
+      mode: 'stack',
+      layout: column([50, 50], group(['a']), group(['b'])),
+      rows: [300, 350],
+      panelIds: ['a', 'b'],
+    });
+    await waitFor(() => expect(mounted.container.querySelector('[data-dock-row-separator="0"]')).not.toBeNull());
+    await flush();
+
+    const separator = mounted.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
+    const workspaceRoot = mounted.container.querySelector<HTMLElement>('[data-panel-workspace]')!;
+    const originalInnerHeight = window.innerHeight;
+    const rectSpy = vi.spyOn(workspaceRoot, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 700));
+    try {
+      pointer('pointerdown', separator, 100, 300);
+      expect(dock).toHaveAttribute('data-dock-resizing');
+      rectSpy.mockClear();
+
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight + 200 });
+      act(() => { window.dispatchEvent(new Event('resize')); });
+      await nextFrame();
+      expect(rectSpy).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(separator, { key: 'Escape' });
+      await flush();
+      expect(dock).not.toHaveAttribute('data-dock-resizing');
+      expect(rectSpy).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+      rectSpy.mockRestore();
+    }
+  });
 });

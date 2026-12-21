@@ -288,19 +288,66 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const { onHeightsChange } = mountRows(column([40, 60], group(['a']), group(['c'])));
     await ready();
     const separator = screen.getAllByRole('separator')[0]!;
+    const lastSeparator = screen.getAllByRole('separator')[1]!;
+    const surface = document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+    const surfaceHeight = () => Number.parseFloat(surface.style.height || surface.style.getPropertyValue('--dock-rows-box'));
+    const box = (el: HTMLElement) => drawnBounds(el, 900, surfaceHeight());
     const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
     fireEvent.pointerDown(separator, at(100));
     fireEvent.pointerMove(separator, at(130));
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
     expect(separator).toHaveAttribute('aria-valuenow', '330');
+    expect(box(nativeGroup('a')).height).toBe(330);
+    expect(box(nativeGroup('c')).height).toBe(400);
+    expect(box(nativeGroup('c')).y).toBe(338);
+    expect(box(lastSeparator).y + 6).toBe(738);
     fireEvent.pointerMove(separator, at(-50));
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
     expect(separator).toHaveAttribute('aria-valuenow', '200');
+    expect(box(nativeGroup('a')).height).toBe(200);
+    expect(box(nativeGroup('c')).height).toBe(400);
+    expect(box(nativeGroup('c')).y).toBe(208);
+    expect(box(lastSeparator).y + 6).toBe(608);
     expect(onHeightsChange).not.toHaveBeenCalled();
     fireEvent.pointerUp(separator, at(-50));
-    expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([200, 400]);
+    await waitFor(() => expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([200, 400]));
     fireEvent.pointerMove(separator, at(300));
     expect(onHeightsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['blur', 'pointercancel'] as const)('cancels a held row drag on %s and restores committed geometry and ARIA value', async event => {
+    const { onHeightsChange } = mountRows(column([40, 60], group(['a']), group(['c'])));
+    await ready();
+    const separator = screen.getAllByRole('separator')[0]!;
+    const surface = document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+    const dock = separator.closest<HTMLElement>('[data-dock-layout]')!;
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    fireEvent.pointerDown(separator, at(100));
+    fireEvent.pointerMove(separator, at(160));
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(separator).toHaveAttribute('aria-valuenow', '360');
+    expect(surface.style.height).toBe('768px');
+    expect(dock).toHaveAttribute('data-dock-resizing');
+    if (event === 'blur') fireEvent.blur(window);
+    else fireEvent.pointerCancel(window, at(160));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+    expect(surface.style.height).toBe('');
+    expect(dock).not.toHaveAttribute('data-dock-resizing');
+    expect(onHeightsChange).not.toHaveBeenCalled();
+  });
+
+  it('cancels a released-unsettled row drag if the dock unmounts before settle fires', async () => {
+    const { onHeightsChange, unmount } = mountRows(column([40, 60], group(['a']), group(['c'])));
+    await ready();
+    const separator = screen.getAllByRole('separator')[0]!;
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    fireEvent.pointerDown(separator, at(100));
+    fireEvent.pointerMove(separator, at(160));
+    fireEvent.pointerUp(separator, at(160));
+    unmount();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    expect(onHeightsChange).not.toHaveBeenCalled();
   });
 
   it('a single-group layout has its one row separator; nested boundaries inside a row stay percent', async () => {
@@ -606,9 +653,13 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       fireEvent.pointerMove(separator, at(790));
       await waitFor(() => { expect(main.scrollTop).toBeGreaterThan(40); });
       expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThan(300 + (790 - 500));
+      const surface = document.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+      const surfaceHeight = Number.parseFloat(surface.style.height || surface.style.getPropertyValue('--dock-rows-box'));
+      // The untouched row keeps its live height while the page scrolls.
+      expect(drawnBounds(nativeGroup('c'), 900, surfaceHeight).height).toBe(400);
       expect(onHeightsChange).not.toHaveBeenCalled();
       fireEvent.pointerUp(separator, at(790));
-      expect(onHeightsChange).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(onHeightsChange).toHaveBeenCalledTimes(1));
       const committed = onHeightsChange.mock.calls[0]![0] as number[];
       expect(committed[0]!).toBeGreaterThan(300 + (790 - 500));
       // The untouched row never changes.
@@ -634,7 +685,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
       await act(async () => { await vi.advanceTimersByTimeAsync(80); });
       expect(main.scrollTop).toBe(stopped);
       fireEvent.pointerUp(separator, at(795));
-      expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([900, 400]);
+      await waitFor(() => expect(onHeightsChange).toHaveBeenCalledExactlyOnceWith([900, 400]));
     });
 
     it('lost pointer capture ends the drag', async () => {

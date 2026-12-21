@@ -761,7 +761,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     };
     const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { bind(); schedule(); });
     bind();
-    measure();
+    schedule();
     element.addEventListener(RESIZE_END, flushDeferred, true);
     window.addEventListener('resize', schedule);
     return () => {
