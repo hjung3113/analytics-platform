@@ -868,7 +868,7 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
             await ctx.store.get(ctx.waiting.id);
             if (!handle?.isOpen()) return { ok: false as const, reason: 'unavailable' as const };
             withdrawn = true;
-            const res = await ctx.store.withdraw!(ctx.waiting.id);
+            const res = await ctx.store.withdraw!(ctx.waiting.id, { expectedVersion: ctx.waiting.version });
             if (handle.isOpen()) ctx.getHost().toast(SHELL_MESSAGES.savedViewReviewDone.ko);
             return res;
           },
