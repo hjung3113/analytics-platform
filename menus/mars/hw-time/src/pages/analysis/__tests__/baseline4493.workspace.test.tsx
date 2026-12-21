@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Baseline of `main` for #4493 rows T01, T04, T05, T08, T10, T21, T28, T30, T39, T42. Tests only.
+// Baseline of `main` for #4493 rows T01, T04, T05, T08, T10, T21, T30, T39, T42 (T28 owner delta lives in hw-time-motion-range.spec.ts:793). Tests only.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MenuQuery } from '@ap/contracts';
@@ -86,21 +86,31 @@ it('T01 leaves a drill the hierarchy does not know on the root layout with a war
 it('T04 selecting a source bar keeps the full source population and offers comparison and trend from the bar', async () => {
   await renderOverview(step4, respond);
   await panel('motion-equipment').findByRole('table');
-  const source = JSON.parse(screen.getByTestId('hw-current').textContent!);
+  const source = () => JSON.parse(screen.getByTestId('hw-current').textContent!) as {
+    actions: string[];
+    activeCategory?: string;
+    series: { points: [string, number | null][] }[];
+  };
   const means = () => JSON.parse(screen.getByTestId('hw-motion-breakdown').textContent!).series[0].points;
   const rows = () => panel('motion-equipment').getAllByRole('row').map(row => row.textContent);
+  const fullSourcePoints = source().series[0]!.points;
+  expect(fullSourcePoints.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(fullSourcePoints.map(([category]) => category)).size).toBe(fullSourcePoints.length);
   const fullMeans = means();
   const fullRows = rows();
+  expect(source().actions).toEqual(['HTM 추세 열기', '다른 설비와 비교']);
   fireEvent.click(screen.getByRole('button', { name: `select hw-current ${first}` }));
   await settle();
-  expect(source.actions).toEqual(['HTM 추세 열기', '다른 설비와 비교']);
+  expect(source().actions).toEqual(['HTM 추세 열기', '다른 설비와 비교']);
+  expect(source().series[0]!.points).toEqual(fullSourcePoints);
+  expect(source().activeCategory).toBe(first);
   expect(means()).toEqual(fullMeans);
-  expect(JSON.parse(screen.getByTestId('hw-current').textContent!).activeCategory).toBe(first);
   expect(search().get('motionEquipment')).toBeNull();
   expect(rows()).toEqual(fullRows);
   const baseline = requests.length;
   fireEvent.click(screen.getAllByRole('button').find(button => /^point action hw-current .*equipment-comparison$/.test(button.textContent!))!);
   await settle();
+  expect(source().series[0]!.points).toEqual(fullSourcePoints);
   expect(search().get('motionEquipment')).toBeNull();
   expect(search().getAll('compareSource')).toEqual([`${first}/PM/PM1/Chuck`]);
   expect(search().get('compareActive')).toBe(`${first}/PM/PM1/Chuck`);
@@ -151,57 +161,94 @@ it('T10 drops the detach flag when the drill target changes and keeps the valid 
   expect(search().get('trendRange')).toBe('09-20/09-20');
 });
 
-it('T05 keeps every linked answer mounted while the range changes and the equipment comparison opens and closes', async () => {
-  await renderOverview(step4 + '&trendRange=09-20/09-20', respond);
-  await panel('motion-equipment').findByRole('table');
+it('T05 keeps an edited dock arrangement and every linked answer mounted while the range changes and the equipment comparison opens and closes outside the dock', async () => {
+  await renderOverview(step4 + '&trendRange=09-20/09-20', respond, { realWorkspace: true });
+  const dock = () => document.querySelector('[data-panel-workspace]')!;
+  const dockPane = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
+  const tabs = () => [...dock().querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  await waitFor(() => expect(dockPane('motion-equipment')).not.toBeNull());
+  // Edit the real dock arrangement by hiding a non-answer panel so any dock reset would restore it.
+  fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="previous"]')!, { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+  await waitFor(() => expect(dockPane('previous')).toBeNull());
+  const editedTabs = tabs();
+  expect(editedTabs).not.toContain('previous');
   const ids = ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'tree', 'default-trend'];
-  const nodes = ids.map(id => screen.getByRole('region', { name: `panel ${id}` }));
+  const nodes = ids.map(id => dockPane(id));
   const address = () => JSON.stringify([search().getAll('compareSource'), search().get('compareActive'), search().get('motionEquipment')]);
   const subject = JSON.stringify([[`${first}/PM/PM1/Chuck`], `${first}/PM/PM1/Chuck`, null]);
 
-  fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
-  await waitFor(() => expect(summary().getByText(/9회차/)).toBeTruthy());
-  expect(address()).toBe(JSON.stringify([[], null, null]));
+  // Activate the `current` tab via ArrowRight (DockLayout's keyboard tab navigation) so its point-action button is visible.
+  const currentTab = dock().querySelector('[role="tab"][data-tab-panel-id="current"]')!;
+  fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="motion-breakdown"]')!, { key: 'ArrowRight' });
+  await waitFor(() => expect(currentTab.getAttribute('aria-selected')).toBe('true'));
+  await waitFor(() => expect(screen.getAllByRole('button').some(button => /^point action hw-current .*equipment-comparison$/.test(button.textContent!))).toBe(true));
   fireEvent.click(screen.getAllByRole('button').find(button => /^point action hw-current .*equipment-comparison$/.test(button.textContent!))!);
   await settle();
   expect(address()).toBe(subject);
   const comparison = screen.getByRole('tablist', { name: '다른 설비와 비교' });
-  fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
-  await settle();
+  expect(dock().contains(comparison)).toBe(false);
+  expect(dockPane('previous')).toBeNull();
+  expect(tabs()).toEqual(editedTabs);
+
+  fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
+  await waitFor(() => expect(summary().getByText(/9회차/)).toBeTruthy());
   expect(screen.getByRole('tablist', { name: '다른 설비와 비교' })).toBe(comparison);
+  expect(dock().contains(comparison)).toBe(false);
   expect(address()).toBe(subject);
+  expect(dockPane('previous')).toBeNull();
+  expect(tabs()).toEqual(editedTabs);
+
   const close = document.querySelector('button[aria-label="설비 비교 닫기"]')!;
   expect(close).toBeTruthy();
   fireEvent.click(close);
   await settle();
   expect(screen.queryByRole('tablist', { name: '다른 설비와 비교' })).toBeNull();
   expect(address()).toBe(JSON.stringify([[], null, null]));
-  ids.forEach((id, index) => expect(screen.getByRole('region', { name: `panel ${id}` }), id).toBe(nodes[index]));
-  expect(config().ids).toEqual(config().ids);
+  expect(dockPane('previous')).toBeNull();
+  expect(tabs()).toEqual(editedTabs);
+  ids.forEach((id, index) => expect(dockPane(id), id).toBe(nodes[index]));
 });
 
-it('T08 and T28 keep the dock mode and layout preset through a live drill out of the linked step and back in', async () => {
+it('T08 preserves the trend-radio round trip and surviving dock arrangement across a live drill out of the linked step and back in', async () => {
+  // T28 raw-membership mode expectation is recorded as an owner delta in apps/platform-e2e/tests/hw-time-motion-range.spec.ts:793.
   await renderOverview(step4, respond, { realWorkspace: true });
   const dock = () => document.querySelector('[data-panel-workspace]')!;
+  const dockPane = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
   const tabs = () => [...dock().querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  const groupOf = (id: string) => [...dock().querySelectorAll('.dv-groupview')].find(group =>
+    group.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`))!;
+  const groupTabs = (id: string) => [...groupOf(id).querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
   const linked = ['tree', 'previous', 'motion-breakdown', 'current', 'motion-distribution', 'motion-equipment', 'default-trend'];
   expect([dock().getAttribute('data-workspace-mode'), dock().hasAttribute('data-workspace-compact'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
     .toEqual(['fit', false, 'true', 'PM1', linked]);
+  // Edit a surviving panel group (hide `previous`, which belongs to both step 4 and step 3).
+  fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="previous"]')!, { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+  await waitFor(() => expect(dockPane('previous')).toBeNull());
+  const editedLinked = linked.filter(id => id !== 'previous');
+  expect(groupTabs('tree')).toEqual(['tree']);
+
   fireEvent.click(screen.getByRole('radio', { name: '나눠 보기' }));
   await settle();
-  expect([stack().getAttribute('aria-checked'), tabs()]).toEqual(['false', linked]);
+  expect([stack().getAttribute('aria-checked'), tabs()]).toEqual(['false', editedLinked]);
 
   fireEvent.click(within(tree()).getAllByText('Chuck', { exact: true })[0]!);
   await settle();
   expect([dock().getAttribute('data-workspace-mode'), screen.queryByRole('radio', { name: '겹쳐 보기' }), search().has('drillModule'), tabs()])
-    .toEqual(['fit', null, false, ['tree', 'previous', 'current']]);
+    .toEqual(['fit', null, false, ['tree', 'current']]);
+  expect(dockPane('previous')).toBeNull();
+  expect(groupTabs('tree')).toEqual(['tree']);
 
   fireEvent.click(within(tree()).getAllByText('PM1', { exact: true })[0]!);
   await screen.findByTestId('hw-motion-breakdown', {}, { timeout: 5000 });
   await settle();
-  // Main today: the split choice made on the linked step is not kept across the round trip.
+  // Main today: the surviving hidden edit is preserved (`previous` stays hidden and `tree` stays alone),
+  // while the split radio resets and `default-trend` precedes the re-added answer tabs.
   expect([dock().getAttribute('data-workspace-mode'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
-    .toEqual(['fit', 'true', 'PM1', linked]);
+    .toEqual(['fit', 'true', 'PM1', ['tree', 'current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment']]);
+  expect(dockPane('previous')).toBeNull();
+  expect(groupTabs('tree')).toEqual(['tree']);
 });
 
 it('T30 «기본 배치» brings a hidden answer back in the current Stack layout', async () => {
@@ -233,24 +280,48 @@ it('T21 and T39 relink a detached distribution with 24 saved instances without a
     chartOptions: {}, layout: null, panels: { version: 1, instances },
   })]);
   let views!: SavedViews;
-  function Probe() { views = useSavedViews(); return null; }
-  await renderOverview(step4, respond, { savedViews: store, children: <Probe /> });
+  function Probe() {
+    views = useSavedViews();
+    const { setPage } = usePlatform();
+    return <button onClick={() => setPage({ trendRange: '09-20/09-20' })}>Apply live range</button>;
+  }
+  await renderOverview(step4, respond, { realWorkspace: true, savedViews: store, children: <Probe /> });
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { expect(await views.select('full')).toMatchObject({ ok: true }); });
-  await panel('motion-equipment').findByRole('table', {}, { timeout: 5000 });
+  // `trendRange` is excluded from SAVED_VIEW_SUPPORT.pageKeys, so apply the live range after selecting the saved view.
+  fireEvent.click(screen.getByRole('button', { name: 'Apply live range' }));
+  await waitFor(() => expect(search().get('trendRange')).toBe('09-20/09-20'));
+  const dock = () => document.querySelector('[data-panel-workspace]')!;
+  const distTab = () => dock().querySelector('[role="tab"][data-tab-panel-id="motion-distribution"]')!;
+  const distGroupTabs = () => [...distTab().closest('.dv-groupview')!.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  const bins = () => JSON.parse(screen.getByTestId('hw-motion-distribution').textContent!).bins.map((bin: { count: number }) => bin.count);
+  await waitFor(() => expect(document.querySelector('[data-dock-panel="motion-equipment"] table')).not.toBeNull(), { timeout: 5000 });
+  expect(search().get('trendRange')).toBe('09-20/09-20');
   expect(detachedButton().getAttribute('aria-pressed')).toBe('false');
-  expect(config().ids.filter(id => id === 'motion-distribution')).toHaveLength(1);
-  const before = config().ids;
+  expect(dock().querySelectorAll('[role="tab"][data-tab-panel-id="motion-distribution"]')).toHaveLength(1);
+  expect(bins()).toEqual([1, 2]);
+  const tabBefore = distTab();
+  const groupBefore = distGroupTabs();
+  const beforeSaved = await act(() => views.saveAs({ name: 'Detached', kind: 'menu-view' }));
+  expect(beforeSaved.ok).toBe(true);
+  const beforeGraph = beforeSaved.ok && beforeSaved.value.view.kind === 'menu-view' ? beforeSaved.value.view.panels : undefined;
+  expect(beforeGraph).toEqual({ version: 1, instances });
+  expect(search().get('trendRange')).toBe('09-20/09-20');
 
   fireEvent.click(detachedButton());
   await waitFor(() => expect(linkedButton().getAttribute('aria-pressed')).toBe('true'));
   expect(search().has('distributionLink')).toBe(false);
-  expect(config().ids).toEqual(before);
-  const result = await act(() => views.saveAs({ name: 'Relinked', kind: 'menu-view' }));
-  expect(result).toMatchObject({ ok: true, value: { view: { panels: { version: 1, instances: Array.from({ length: 24 }, () => expect.objectContaining({ source: { kind: 'declared', panel: 'donut' } })) } } } });
+  expect(search().get('trendRange')).toBe('09-20/09-20');
+  expect(distTab()).toBe(tabBefore);
+  expect(distGroupTabs()).toEqual(groupBefore);
+  await waitFor(() => expect(bins()).toEqual([0, 2]));
+  const afterSaved = await act(() => views.saveAs({ name: 'Relinked', kind: 'menu-view' }));
+  expect(afterSaved.ok).toBe(true);
+  const afterGraph = afterSaved.ok && afterSaved.value.view.kind === 'menu-view' ? afterSaved.value.view.panels : undefined;
+  expect(afterGraph).toEqual(beforeGraph);
 });
 
-it('T42 orders the Runs table columns as main does today', async () => {
+it('T42 orders the Runs table columns as main does today (legacy baseline)', async () => {
   await renderOverview(step4, respond);
   await summary().findByText(/9회차/);
   fireEvent.click(screen.getByRole('button', { name: '회차 원본 보기' }));

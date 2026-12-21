@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// #4493 baseline: what main does today in the Configuration panel workspace. Rows G01, G03, G04, G07, G11, G12, G13 of W-4493-DESIGN §3.
+// #4493 baseline: what main does today in the Configuration panel workspace. Rows G01, G03, G04 (released one-slot behavior), G07, G11, G12, G13 of W-4493-DESIGN-2 §3.
+// G14 (drawer History reopen and body remount identity) is not covered here.
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -214,7 +215,7 @@ describe('G01 Configuration workspace constraints', () => {
     expect(host.querySelectorAll('[role="tab"]').length).toBe(3);
   });
 
-  it('G14 the height-mode menu offers both Fit and Stack even with compactBelow set to 0', async () => {
+  it('G01 the height-mode menu offers both Fit and Stack even with compactBelow set to 0', async () => {
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     const modeMenu = workspaceButton('높이 방식')!;
@@ -250,9 +251,9 @@ describe('G03 Configuration lending gate', () => {
     expect(requests.mock.calls.map(([request]) => (request as Request).endpoint)).not.toContain(sourceRuns.id);
   });
 
-  it('G03 a late mapping for an earlier item never shows its Motion: the linked slot follows the latest selection', async () => {
+  it('G03 a late mapping for an earlier item never shows its Motion or issues its source read: the linked slot follows the latest selection', async () => {
     const completions = new Map<string, () => void>();
-    await mountPage(LINKED_URL, { respond: async request => {
+    const requests = await mountPage(LINKED_URL, { respond: async request => {
       if (request.endpoint === configurationLendingEndpoint.id) {
         const { itemId } = request.params as LendingParams;
         return new Promise(resolve => { completions.set(itemId, () => resolve(ok({ linkedMotion: linkedMotionForItem(itemId) }))); });
@@ -262,10 +263,14 @@ describe('G03 Configuration lending gate', () => {
     await select('cfg-000001');
     expect(param('hwTrendItem')).toBe('cfg-000001');
     await vi.waitFor(() => expect(completions.has('cfg-000001')).toBe(true));
-    await act(async () => { completions.get('cfg-000001')!(); completions.get('cfg-000000')!(); });
+    await act(async () => { completions.get('cfg-000001')!(); });
     await settleQueries();
     await vi.waitFor(() => expect(sourceResults()).toEqual(['LK2 motion']));
+    await act(async () => { completions.get('cfg-000000')!(); });
+    await settleQueries();
+    expect(sourceResults()).toEqual(['LK2 motion']);
     expect(slot(LIVE)?.textContent).not.toContain('LK1');
+    expect(sourceRequests(requests).map(request => (request.params as { module: string }).module)).toEqual(['LK2']);
   });
 
   it('G03 an unregistered lending menu or non-ok target state sends no mapping or source read', async () => {
@@ -304,7 +309,7 @@ describe('G03 Configuration lending gate', () => {
 });
 
 describe('G04 Configuration reopen and reveal', () => {
-  it('G04 reopening the same item restores both hidden slots; a passive selection never reopens them', async () => {
+  it('G04 (released one-slot baseline) reopening the same item restores the linked slot while the local trend stays hidden; a passive selection never reopens them', async () => {
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     await openPanelMenu(LIVE);
@@ -441,69 +446,87 @@ describe('G07 Configuration follow-selection truth table', () => {
 });
 
 describe('G11 Configuration saved graph shapes', () => {
-  async function savedInstances() {
-    let instances: unknown[] | undefined;
+  async function savedGraph() {
+    let graph: unknown;
     await act(async () => {
       const saved = await views.saveAs({ name: 'Baseline shape', kind: 'menu-view' });
       expect(saved).toMatchObject({ ok: true });
-      if (saved.ok && saved.value.view.kind === 'menu-view') instances = saved.value.view.panels?.instances.map(instance => [instance.id, instance.inputs]);
+      if (saved.ok && saved.value.view.kind === 'menu-view') graph = saved.value.view.panels;
     });
-    return instances;
+    return graph;
   }
-  it('G11 the page-derived pair is omitted; the copy alone, the original alone and a graph-opened matrix alone each save their exact v1 instances', async () => {
+  it('G11 the page-derived pair is omitted; the copy alone, the original alone and a graph-opened matrix alone each save their exact v1 graph', async () => {
+    const matrixOnlyGraph = { version: 1 as const, instances: [
+      { id: 'matrix', source: { kind: 'declared' as const, panel: 'matrix' }, inputs: [], outputs: [] },
+    ] };
+    const originalOnlyGraph = { version: 1 as const, instances: [
+      { id: 'matrix', source: { kind: 'declared' as const, panel: 'matrix' }, inputs: [], outputs: [] },
+      { id: LIVE, source: { kind: 'declared' as const, panel: 'hw-time/trend' }, inputs: [], outputs: [] },
+    ] };
     const matrixOnly = testSavedView({
       id: 'matrix-only', kind: 'menu-view', menuId: 'configuration', menuSchemaVersion: SAVED_VIEW_SUPPORT.menuSchemaVersion,
       context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] }, page: [['trendItem', 'cfg-000000']],
-      chartOptions: {}, layout: null, panels: { version: 1, instances: [
-        { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [] },
-      ] },
+      chartOptions: {}, layout: null, panels: matrixOnlyGraph,
     });
     const originalOnly = testSavedView({
       id: 'original-only', kind: 'menu-view', menuId: 'configuration', menuSchemaVersion: SAVED_VIEW_SUPPORT.menuSchemaVersion,
       context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] }, page: [['trendItem', 'cfg-000000']],
-      chartOptions: {}, layout: null, panels: { version: 1, instances: [
-        { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [] },
-        { id: LIVE, source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [], outputs: [] },
-      ] },
+      chartOptions: {}, layout: null, panels: originalOnlyGraph,
     });
     assert(matrixOnly.kind === 'menu-view');
     await mountPage(LINKED_URL, { savedViews: createFakeSavedViewStore([matrixOnly, originalOnly]) });
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
-    // Nothing is opened off the page keys, so the saved view carries no graph.
-    expect(await savedInstances()).toBeUndefined();
+    // Nothing is opened off the page keys, so the saved view carries no graph (null in MenuView).
+    expect(await savedGraph()).toBeNull();
     await addHeldTrend();
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
-    // The held copy is graph state the page keys cannot express: matrix and copy, with the held period bound to the matrix time output.
-    expect(await savedInstances()).toEqual([['matrix', []], [COPY, [expect.objectContaining({ key: 'time', mode: 'hold', from: 'matrix.time' })]]]);
+    // The held copy is graph state the page keys cannot express: matrix (with time output) and copy (with exact held period).
+    expect(await savedGraph()).toEqual({
+      version: 1,
+      instances: [
+        { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [
+          { key: 'time', dimension: 'wall-clock', shape: 'range' },
+        ] },
+        { id: COPY, source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [
+          { key: 'time', mode: 'hold', from: 'matrix.time', value: { shape: 'range', from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00' } },
+        ], outputs: [] },
+      ],
+    });
     await act(async () => { expect(await views.select(matrixOnly.id)).toMatchObject({ ok: true }); });
     await settleQueries();
     await vi.waitFor(() => expect(slot(COPY)).toBeNull());
     expect(slot(LIVE)).toBeNull();
-    expect(await savedInstances()).toEqual([['matrix', []]]);
+    expect(await savedGraph()).toEqual(matrixOnlyGraph);
     // An original reopened from the page keys is page-derived again: the graph is left out.
     await clickButton('추세 닫기');
     await activate('cfg-000001');
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
-    expect(await savedInstances()).toBeUndefined();
+    expect(await savedGraph()).toBeNull();
     // Closing that original beside no copy keeps the page-derived state; with a copy it is the matrix alone.
     await addHeldTrend();
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
     await clickButton('HW Time 비교 닫기');
-    expect(await savedInstances()).toBeUndefined();
+    expect(await savedGraph()).toBeNull();
     // A graph that owns the original slot keeps it off the page keys: matrix and original alone.
     await act(async () => { expect(await views.select(originalOnly.id)).toMatchObject({ ok: true }); });
     await settleQueries();
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     expect(slot(COPY)).toBeNull();
-    expect(await savedInstances()).toEqual([['matrix', []], [LIVE, []]]);
+    expect(await savedGraph()).toEqual(originalOnlyGraph);
     // Switching a held copy to Follow saves matrix and copy with empty inputs.
     await addHeldTrend();
     await clickButton('따라가기로 바꾸기');
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
-    expect(await savedInstances()).toEqual([['matrix', []], [COPY, []]]);
+    expect(await savedGraph()).toEqual({
+      version: 1,
+      instances: [
+        { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [] },
+        { id: COPY, source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [], outputs: [] },
+      ],
+    });
   });
 
   it('G11 a new owner (another Scope or user) resets the slot state: an original closed beside a copy comes back from the page keys', async () => {
@@ -586,7 +609,8 @@ describe('G12 Configuration affordances', () => {
 });
 
 describe('G13 Configuration slot states', () => {
-  it('G13 a too-large population keeps the original slot closeable with its reason while the held copy keeps the same reason and a Retry, and nothing spins', async () => {
+  it('G13 a too-large population keeps the original slot closeable with its reason while the held copy keeps the same reason without spinning', async () => {
+    // Held-slot Retry click behavior is covered by Configuration.lifecycle.test.tsx:2238.
     let block = false;
     const oneUnitPage = { equipment: ['PHOTO0103'], nodes: [], offset: 0, totalVisible: 0, totalItems: 0, expanded: ['collapsed'], sameColumns: [], firstItem: null, counts: { all: 0, review: 0, diff: 0, missing: 0, violation: 0 } };
     const tooLarge: ApiResponse<unknown> = { outcome: 'too_large', data: null, assessments: [], trust: null, correlationId: 'too-large', message: 'fixed_equipment_limit: 22/20' };
@@ -608,7 +632,7 @@ describe('G13 Configuration slot states', () => {
     expect(host.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
     const close = workspaceButton('HW Time 추세 닫기')!;
     expect(close.disabled).toBe(false);
-    expect(slot(COPY)?.querySelectorAll('button').length).toBeGreaterThan(0);
+    expect(slot(COPY)?.querySelector('[data-outcome-retry]')).toBeNull();
     await clickButton('HW Time 추세 닫기');
     await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
     expect(slot(COPY)).not.toBeNull();
@@ -625,15 +649,14 @@ describe('G13 Configuration slot states', () => {
     });
     const requests = await mountPage(LINKED_URL, { savedViews: createFakeSavedViewStore([badCopy]) });
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+    // Capture source-read count before opening badCopy so any read issued during Open is caught.
+    const callsBefore = sourceRequests(requests).length;
     await act(async () => { expect(await views.select(badCopy.id)).toMatchObject({ ok: true }); });
     await settleQueries();
     await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
     expect(slot(COPY)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.');
     // badCopy omits the original slot from its saved graph, so selecting it closes LIVE.
     expect(slot(LIVE)).toBeNull();
-    // No new source read should fire for the unreadable copy itself.
-    const callsBefore = sourceRequests(requests).length;
-    await settleQueries();
     expect(sourceRequests(requests).length).toBe(callsBefore);
 
     act(() => root.unmount());

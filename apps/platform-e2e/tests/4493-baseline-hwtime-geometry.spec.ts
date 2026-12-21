@@ -30,7 +30,7 @@ test('M02 lays the linked Module out in four 20/25/23/32 columns above a full-wi
 
   // Column groups, left to right. A group's box is read from its first panel: tabs of one group share it.
   const columns = [['tree', 'previous'], ['motion-breakdown', 'current'], ['motion-distribution'], ['motion-equipment']];
-  const boxes: { x: number; y: number; width: number }[] = [];
+  const boxes: { x: number; y: number; width: number; height: number }[] = [];
   for (const [lead, ...rest] of columns) {
     expect(await groupPanels(group(page, lead!))).toEqual([lead, ...rest]);
     boxes.push((await pane(page, lead!).boundingBox())!);
@@ -42,12 +42,19 @@ test('M02 lays the linked Module out in four 20/25/23/32 columns above a full-wi
   [0.2, 0.25, 0.23, 0.32].forEach((share, index) => expect(Math.abs(boxes[index]!.width - share * shared)).toBeLessThanOrEqual(3));
   const width = (await workspace(page).boundingBox())!.width;
 
-  // Trend alone spans the whole row below the columns.
+  // Trend alone spans the whole row below the columns, with a 60 / 40 vertical split.
   const trend = (await pane(page, 'default-trend').boundingBox())!;
   const top = boxes[0]!;
   expect(trend.y).toBeGreaterThan(top.y);
   expect(Math.abs(trend.x - top.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(trend.width - width)).toBeLessThanOrEqual(2);
+  // The split is between whole groups, tab strips included.
+  const groupHeight = (id: string) => page.locator('.dv-groupview', { has: tab(page, id) }).evaluate(node => node.getBoundingClientRect().height);
+  const topHeight = await groupHeight('motion-breakdown');
+  const trendHeight = await groupHeight('default-trend');
+  const sharedHeight = topHeight + trendHeight;
+  expect(Math.abs(topHeight - 0.6 * sharedHeight)).toBeLessThanOrEqual(3);
+  expect(Math.abs(trendHeight - 0.4 * sharedHeight)).toBeLessThanOrEqual(3);
 });
 
 test('M02 shows two 49/51 tab columns with the trend below while the equipment detail is open', async ({ page }) => {

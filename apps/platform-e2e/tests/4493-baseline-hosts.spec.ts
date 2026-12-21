@@ -2,7 +2,7 @@
 // Rows C03, C12, G01, G12, R01, R05 of the #4493 requirement inventory. Synthetic data only.
 import type { Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, layoutMenuClosed, signInAs } from './support';
 
 const CYCLE = '/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-26T00:00:00&to=2026-09-26T09:00:00';
 const CONFIGURATION = '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&trendItem=cfg-000000';
@@ -19,11 +19,13 @@ const openLayoutMenu = (page: Page) => page.getByRole('button', { name: '배치'
 const choose = async (page: Page, name: string) => {
   await openLayoutMenu(page);
   await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await layoutMenuClosed(page);
 };
 const expectChosen = async (page: Page, ...names: string[]) => {
   await openLayoutMenu(page);
   await expect(page.getByRole('menu').locator('[aria-checked="true"]')).toHaveText(names);
   await page.keyboard.press('Escape');
+  await layoutMenuClosed(page);
 };
 const dragBy = async (page: Page, name: string, dx: number) => {
   const box = (await page.getByRole('separator', { name, exact: true }).boundingBox())!;
@@ -45,29 +47,52 @@ test.describe('4493 baseline hosts', () => {
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     const rows = async () => Promise.all(['trend', 'summary', 'distribution', 'slow'].map(async id => (await groupBox(page, id)).height));
     await expect.poll(rows).toEqual([460, 480, 480, 460]);
+    const stackSummary = await groupBox(page, 'summary');
+    const stackDist = await groupBox(page, 'distribution');
+    expect(Math.abs(stackSummary.width - 0.4 * (stackSummary.width + stackDist.width))).toBeLessThanOrEqual(3);
     await expectChosen(page, '세로', '아래로 쌓기');
     await evidence(page, testInfo, 'c03-stack-1440');
 
-    // The workspace is the viewport minus 324px of shell; its own width decides the compact form.
+    // Measure the workspace's own width at both sides of the 900px compact boundary before asserting the arrangement.
+    const workspaceWidth = async () => Math.round((await workspace(page).boundingBox())!.width);
     await page.setViewportSize({ width: 1224, height: 900 });
+    await expect.poll(workspaceWidth).toBe(900);
+    await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     await expect(page.locator('.dv-groupview')).toHaveCount(4);
     await page.setViewportSize({ width: 1223, height: 900 });
+    await expect.poll(workspaceWidth).toBe(899);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
     await expect(page.locator('.dv-groupview')).toHaveCount(1);
     await expectChosen(page, '세로', '아래로 쌓기');
     await page.setViewportSize({ width: 1224, height: 900 });
+    await expect.poll(workspaceWidth).toBe(900);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     await expect(page.locator('.dv-groupview')).toHaveCount(4);
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(workspaceWidth).toBe(1116);
 
     await choose(page, '화면 맞춤');
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
     await expectChosen(page, '기본', '화면 맞춤');
     await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(755);
     await expect.poll(async () => (await groupBox(page, 'summary')).height).toBe(293);
-    expect(await groupBox(page, 'distribution')).toEqual(await groupBox(page, 'slow'));
-    expect((await groupBox(page, 'distribution')).height).toBe(480);
+    const fitTrend = await groupBox(page, 'trend');
+    const fitSummary = await groupBox(page, 'summary');
+    const fitDist = await groupBox(page, 'distribution');
+    expect(fitTrend.width).toBeGreaterThanOrEqual(480);
+    expect(Math.abs(fitTrend.width - 0.68 * (fitTrend.width + fitSummary.width))).toBeLessThanOrEqual(3);
+    expect(fitSummary.height).toBeGreaterThanOrEqual(160);
+    expect(Math.abs(fitSummary.height - 0.38 * (fitSummary.height + fitDist.height))).toBeLessThanOrEqual(3);
+    expect(fitDist).toEqual(await groupBox(page, 'slow'));
+    expect(fitDist.height).toBe(480);
     await evidence(page, testInfo, 'c03-fit-1440');
+
+    await choose(page, '집중');
+    await expectChosen(page, '집중', '화면 맞춤');
+    const focusTrend = await groupBox(page, 'trend');
+    const focusRight = await groupBox(page, 'summary');
+    expect(focusTrend.width).toBeGreaterThanOrEqual(480);
+    expect(Math.abs(focusTrend.width - 0.7 * (focusTrend.width + focusRight.width))).toBeLessThanOrEqual(3);
   });
 
   test('C12 Cycle Time: a Fit edit survives the switch to Stack as hidden panels only; 기본 배치 restores them across reload', async ({ page }, testInfo) => {
@@ -97,6 +122,7 @@ test.describe('4493 baseline hosts', () => {
     await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(755);
     await openLayoutMenu(page);
     await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
+    await layoutMenuClosed(page);
     await expect(panel(page, 'summary')).toBeVisible();
     await page.reload();
     await expect(panel(page, 'summary')).toBeVisible();
@@ -158,6 +184,8 @@ test.describe('4493 baseline hosts', () => {
     await expect(panel(page, 'layers')).toBeVisible();
     await dragBy(page, 'Layer · 설비별 Layer 시간 사이 너비', 120);
     await expect.poll(treeWidth).toBe(356);
+    // Leave only after the depth's record is written: main drops a resize when Back follows the release immediately.
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(key => key.includes('rcc-comparison-side-1')))).toBe(true);
 
     await page.goBack();
     await expect(panel(page, 'layers')).toHaveCount(0);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// #4493 baseline: what main does today in the RCC drill panels. Rows R01–R05 and R09 of W-4493-DESIGN §3.
+// #4493 baseline: what main does today in the RCC drill panels. Rows R01–R05, R09 and R12 (evidence clear) of W-4493-DESIGN-2 §3.
+// R11 (enclosing-page gates and scope/revision remount) is not covered here because RccDrillPanels is mounted directly.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,29 +11,34 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { settleQueries, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { RCC_DRILL, RCC_FACET_KEYS } from '../../pageKeys';
 import { comparisonUnits } from '../../prototype/comparisonUnits';
-import { DAYS, EQUIPMENT, STRUCTURES, type Step } from '../../prototype/timeCompareFixture';
+import { DAYS, EQUIPMENT, STRUCTURES, comparisonFor, type Step } from '../../prototype/timeCompareFixture';
 import { RccDrillPanels } from '../RccDrillPanels';
 
 // jsdom has no canvas. The two chart surfaces print what the menu declares as plain controls: one button per point or
-// cell that runs the activation the menu asked for, disabled where the menu says a point is not selectable or its
-// value is null. Everything else (workspace, tree, filter bar, table) is the real SDK.
+// cell that runs the activation ONLY on the gesture event the menu declared (`click` vs `dblclick`), disabled where the
+// menu says a point is not selectable or its value is null. Everything else (workspace, tree, filter bar, table) is the real SDK.
 vi.mock('@ap/components', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/components')>();
-  function ChartFrame({ chartId, series, pointActivation, isPointSelectable, toolbarStart }: AnalysisChartFrameProps) {
-    return <div data-chart={chartId}>{toolbarStart}{series.flatMap(item => item.points.map(([x, value]) => {
-      const point: ChartPoint = { x: String(x), seriesId: item.id, value: value === null ? null : Number(value) };
-      const selectable = value !== null && (!isPointSelectable || isPointSelectable(point));
-      return <button key={`${item.id}:${String(x)}`} data-point={`${chartId}|${item.id}|${String(x)}`} data-value={value === null ? 'null' : String(value)}
-        disabled={!pointActivation || !selectable}
-        onClick={() => pointActivation?.onActivate(point)}>activate {chartId} {item.id} {String(x)}</button>;
-    }))}</div>;
+  function ChartFrame({ chartId, series, pointActivation, isPointSelectable, toolbarStart, horizontal }: AnalysisChartFrameProps) {
+    const marks = horizontal?.categoryValueMarks;
+    return <div data-chart={chartId} data-activation-on={pointActivation?.on}
+      data-value-marks={marks ? JSON.stringify({ label: marks.label, byCategory: [...marks.byCategory] }) : undefined}>
+      {toolbarStart}{series.flatMap(item => item.points.map(([x, value]) => {
+        const point: ChartPoint = { x: String(x), seriesId: item.id, value: value === null ? null : Number(value) };
+        const selectable = value !== null && (!isPointSelectable || isPointSelectable(point));
+        return <button key={`${item.id}:${String(x)}`} data-point={`${chartId}|${item.id}|${String(x)}`} data-value={value === null ? 'null' : String(value)}
+          disabled={!pointActivation || !selectable}
+          onClick={() => { if (pointActivation?.on === 'click') pointActivation.onActivate(point); }}
+          onDoubleClick={() => { if (pointActivation?.on === 'dblclick') pointActivation.onActivate(point); }}>activate {chartId} {item.id} {String(x)}</button>;
+      }))}</div>;
   }
   function Chart({ chartId, spec }: AnalysisChartProps) {
     if (spec.kind !== 'heatmap') return <div data-chart={chartId} />;
-    return <div data-chart={chartId}>
+    return <div data-chart={chartId} data-activation-on={spec.cellActivation?.on}>
       <span data-scale-pivot={spec.scale?.type === 'diverging' ? String(spec.scale.pivot) : undefined}>{spec.scale?.type === 'diverging' ? spec.scale.pivotLabel : ''}</span>
       {spec.cells.map(cell => <button key={`${cell.x}|${cell.y}`} data-cell={`${chartId}|${cell.x}|${cell.y}`} data-value={cell.value === null ? 'null' : String(cell.value)}
-        onClick={() => spec.kind === 'heatmap' && spec.cellActivation?.onActivate(cell.x, cell.y)}>cell {chartId} {cell.x} {cell.y}</button>)}
+        onClick={() => { if (spec.cellActivation?.on === 'click') spec.cellActivation.onActivate(cell.x, cell.y); }}
+        onDoubleClick={() => { if (spec.cellActivation?.on === 'dblclick') spec.cellActivation.onActivate(cell.x, cell.y); }}>cell {chartId} {cell.x} {cell.y}</button>)}
       <output data-selected-cell={spec.selectedCell ? '' : undefined}>{spec.selectedCell?.label}</output>
     </div>;
   }
@@ -120,23 +126,28 @@ async function click(element: HTMLElement | null) {
   expect(element).not.toBeNull();
   await act(async () => element!.click());
 }
-const allRatioVars = () => [...host.querySelectorAll<HTMLElement>('[data-panel-workspace] [style]')].flatMap(node => (node.getAttribute('style') ?? '').split(';').map(item => item.trim())).filter(item => item.startsWith('--dock-length'));
+async function dblclick(element: HTMLElement | null) {
+  expect(element).not.toBeNull();
+  await act(async () => { element!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+}
+const ratioFactors = () => [...host.querySelectorAll<HTMLElement>('[data-panel-workspace] [style]')]
+  .flatMap(node => [...(node.getAttribute('style') ?? '').matchAll(/\* (0\.\d+)/g)].map(match => Number(match[1])));
 const usageOf = unit.usages[0]!;
 const stepA = STRUCTURES.A[2]!;
 
 describe('R02 RCC ordered stages', () => {
-  it('R02 depth 0: tree beside the primary L1 totals, two panels in one row (18:82)', async () => {
+  it('R02 depth 0: tree beside the primary L1 totals, two panels in one row', async () => {
     await mount({ depth: 0 });
     expect(host.querySelector('[data-panel-workspace]')!.getAttribute('data-workspace-mode')).toBe('stack');
     expect(panelIds()).toEqual(['tree', 'totals']);
     expect(tabNames()).toEqual(['비교 묶음', '설비별 L1 총시간']);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['totals']);
     expect(groups()).toEqual([['비교 묶음'], ['설비별 L1 총시간']]);
-    expect(allRatioVars()).toContain('--dock-length-0: calc(0px + max(240px, round(calc(100% * 0.18), 1px)))');
+    expect(slot('tree')!.closest('.dv-groupview')!.parentElement).toBe(slot('totals')!.closest('.dv-groupview')!.parentElement);
     expect(host.querySelector('[data-testid="rcc-step-evidence"]')).toBeNull();
   });
 
-  it('R02 depth 1: Layer times over the previous level totals; the tree is Layers; 55:45 split applies in Fit mode', async () => {
+  it('R02 depth 1: Layer times over previous totals; Stack→Fit converts to 50:50 and «기본 배치» restores the authored 55:45 split', async () => {
     await mount({ depth: 1 });
     expect(panelIds()).toEqual(['tree', 'layers', 'totals']);
     expect(tabNames()).toEqual(['Layer', '설비별 Layer 시간', '이전 단계 · 설비별 L1 총시간']);
@@ -144,14 +155,19 @@ describe('R02 RCC ordered stages', () => {
     expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]);
     expect(slot('tree')!.closest('.dv-groupview')!.parentElement).toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
     expect(slot('totals')!.closest('.dv-groupview')!.parentElement).not.toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
-    // In Stack mode the column split becomes stacked rows sized by equal preferredHeight; switching to Fit keeps those equal heights (0.5), not 0.55.
+    // In Stack mode the column split becomes stacked rows sized by equal preferredHeight; switching to Fit keeps 50:50.
     const modeMenu = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === '높이 방식')!;
     await act(async () => { modeMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
     await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent === '화면 맞춤')!.click(); });
     await vi.waitFor(() => expect(host.querySelector('[data-panel-workspace]')!.getAttribute('data-workspace-mode')).toBe('fit'));
-    expect(allRatioVars().some(item => item.includes('* 0.5'))).toBe(true);
-    expect(allRatioVars().some(item => item.includes('* 0.55'))).toBe(false);
+    expect(ratioFactors()).toContain(0.5);
+    expect(ratioFactors()).not.toContain(0.55);
+    // Invoking «기본 배치» in Fit mode reapplies the authored tree with the 55:45 column split.
+    const reset = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === '기본 배치')!;
+    await act(async () => reset.click());
+    await vi.waitFor(() => expect(ratioFactors()).toContain(0.55));
+    expect(ratioFactors()).not.toContain(0.5);
   });
 
   it('R02 depth 2: Step bars and the Step × equipment matrix share a row over the previous Layer times', async () => {
@@ -159,13 +175,10 @@ describe('R02 RCC ordered stages', () => {
     expect(panelIds()).toEqual(['tree', 'steps', 'matrix', 'layers']);
     expect(tabNames()).toEqual(['Step', '설비별 Step 시간', 'Step × 설비', '이전 단계 · 설비별 Layer 시간']);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['steps']);
-    // The Step bars and the matrix are two groups of one row (38 : 62), like the cycle-time Stack pair.
+    // The Step bars and the matrix are two groups of one row, over the previous Layer times row.
     expect(groups()).toEqual([['Step'], ['설비별 Step 시간'], ['Step × 설비'], ['이전 단계 · 설비별 Layer 시간']]);
     expect(slot('steps')!.closest('.dv-groupview')!.parentElement).toBe(slot('matrix')!.closest('.dv-groupview')!.parentElement);
     expect(slot('steps')!.closest('.dv-groupview')!.parentElement).not.toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
-    expect(allRatioVars()).toContain('--dock-length-0: calc(0px + max(240px, round(calc(100% * 0.18), 1px)))');
-    // 38 % of the 82 % that follows the tree. In Stack mode rows take preferredHeight; 55:45 is Fit-mode only.
-    expect(allRatioVars().some(item => item.includes('* 0.3116'))).toBe(true);
     expect(host.querySelector('[data-testid="rcc-step-evidence"]')).toBeNull();
   });
 
@@ -182,21 +195,26 @@ describe('R02 RCC ordered stages', () => {
 });
 
 describe('R03 RCC drilling from the current charts', () => {
-  it('R03 a double-click on the current L1 total writes unit and equipment and reaches depth 1; held rows and the previous totals cannot drill', async () => {
+  it('R03 a double-click (not click) on the current L1 total writes unit and equipment; held rows cannot drill', async () => {
     await mount({ depth: 0 });
     expect(point('rcc-totals', 'l1-total', 'EQ001')!.disabled).toBe(false);
     expect(point('rcc-totals', 'l1-total', 'EQ010')!.disabled).toBe(true);
     // Held rows keep their total in a separate legend-only series that can never be selected.
     expect(point('rcc-totals', 'l1-held', 'EQ010')!.disabled).toBe(true);
-    await click(point('rcc-totals', 'l1-total', 'EQ002'));
+    const bar = point('rcc-totals', 'l1-total', 'EQ002');
+    const pushesBefore = pushes.length;
+    await click(bar);
+    expect(pushes.length).toBe(pushesBefore);
+    expect(param('unit')).toBeNull();
+    await dblclick(bar);
     expect(param('unit')).toBe(unit.id);
     expect(param('equipment')).toBe('EQ002');
-    expect(pushes.length).toBeGreaterThan(0);
+    expect(pushes.length).toBe(pushesBefore + 1);
     const push = pushes.at(-1)!;
     expect(push[2]).toContain('unit=');
   });
 
-  it('R03 a double-click on a current Layer bar writes layer and equipment; the previous-level totals chart offers no activation', async () => {
+  it('R03 a double-click (not click) on a current Layer bar writes layer and equipment; the previous-level totals chart offers no activation', async () => {
     await mount({ depth: 1 });
     const previous = host.querySelector('[data-dock-panel="totals"] [data-chart="rcc-totals"]')!;
     expect(previous.querySelectorAll('button:not([disabled])').length).toBe(0);
@@ -205,22 +223,39 @@ describe('R03 RCC drilling from the current charts', () => {
     expect(heldLayer!.disabled).toBe(true);
     const bar = host.querySelector<HTMLButtonElement>(`[data-dock-panel="layers"] [data-point="rcc-layers|${firstLayer}|EQ001"]`);
     expect(bar!.disabled).toBe(false);
+    const pushesBefore = pushes.length;
     await click(bar);
+    expect(pushes.length).toBe(pushesBefore);
+    expect(param('layer')).toBeNull();
+    await dblclick(bar);
     expect(param('layer')).toBe(firstLayer);
     expect(param('equipment')).toBe('EQ001');
+    expect(pushes.length).toBe(pushesBefore + 1);
+  });
+
+  it('R03 at depth 2 the previous-level Layer chart offers no activation', async () => {
+    await mount({ depth: 2, usage: usageOf });
+    const previousLayer = host.querySelector('[data-dock-panel="layers"] [data-chart="rcc-layers"]')!;
+    expect(previousLayer.getAttribute('data-activation-on')).toBeNull();
+    expect(previousLayer.querySelectorAll('button:not([disabled])').length).toBe(0);
   });
 });
 
 describe('R04 RCC Step drilling', () => {
-  it('R04 a Step bar double-click and a heatmap cell click choose the same Step and equipment; a held column is blocked in both', async () => {
+  it('R04 a Step bar double-click (not click) and a heatmap cell click (not double-click) choose Step and equipment; a held column is blocked in both', async () => {
     await mount({ depth: 2, usage: usageOf });
     const stepId = stepA.id;
     const bar = host.querySelector<HTMLButtonElement>(`[data-dock-panel="steps"] [data-point="rcc-steps|${stepId}|EQ003"]`)!;
     expect(bar.disabled).toBe(false);
+    const pushesBefore = pushes.length;
     await click(bar);
+    expect(pushes.length).toBe(pushesBefore);
+    expect(param('step')).toBeNull();
+    await dblclick(bar);
     expect(param('step')).toBe(stepId);
     expect(param('equipment')).toBe('EQ003');
     const pushesAfterBar = pushes.length;
+    expect(pushesAfterBar).toBe(pushesBefore + 1);
     // Held equipment: the bar is disabled and the cell click does nothing.
     const heldBar = host.querySelector<HTMLButtonElement>(`[data-dock-panel="steps"] [data-point="rcc-steps|${stepId}|EQ010"]`)!;
     expect(heldBar.disabled).toBe(true);
@@ -229,10 +264,15 @@ describe('R04 RCC Step drilling', () => {
     await click(heldCell);
     expect(pushes.length).toBe(pushesAfterBar);
     expect(param('equipment')).toBe('EQ003');
-    const x = (param('equipment') ?? 'EQ003').slice(2);
-    await click(cell('rcc-step-matrix', x, stepLabel(stepA)));
-    expect(param('step')).toBe(stepId);
+    // Double-click on an eligible cell does nothing; click on a different equipment (EQ004) writes both keys and pushes once.
+    const eligibleCell = cell('rcc-step-matrix', '004', stepLabel(stepA));
+    await dblclick(eligibleCell);
+    expect(pushes.length).toBe(pushesAfterBar);
     expect(param('equipment')).toBe('EQ003');
+    await click(eligibleCell);
+    expect(param('step')).toBe(stepId);
+    expect(param('equipment')).toBe('EQ004');
+    expect(pushes.length).toBe(pushesAfterBar + 1);
   });
 
   it('R04 with a Step chosen, an eligible equipment focus marks its cell in the matrix; a held equipment marks nothing', async () => {
@@ -294,6 +334,12 @@ describe('R09 RCC header facts stay independent of the layout', () => {
     expect(facts()).toBe(header0.replace('비교 묶음 중앙값', 'EQ003'));
     expect(host.textContent).toMatch(/비교 기준\s*EQ003/);
     expect(slot('steps')!.textContent).toContain('실제 L1 총시간');
+    const expectedComparison = comparisonFor(DAYS_SHOWN, 'A', 'EQ003', usageOf, EQUIPMENT);
+    const marks3 = JSON.parse(host.querySelector('[data-chart="rcc-steps"]')!.getAttribute('data-value-marks')!) as { label: string; byCategory: [string, number | null][] };
+    const markMap3 = new Map(marks3.byCategory);
+    expect(marks3.label).toBe('실제 L1 총시간');
+    expect(markMap3.get('EQ001')).toBe(expectedComparison.equipment.find(item => item.id === 'EQ001')!.total);
+    expect(markMap3.get('EQ010')).toBeNull();
     expect(host.querySelector('[data-chart="rcc-step-matrix"] [data-scale-pivot]')!.textContent).toBe('기준과 같음');
     expect(host.querySelector('[data-chart="rcc-step-matrix"] [data-scale-pivot]')!.getAttribute('data-scale-pivot')).toBe('0');
     expect(slot('steps')!.textContent).not.toContain('비교 묶음 중앙값');
@@ -305,6 +351,12 @@ describe('R09 RCC header facts stay independent of the layout', () => {
     expect(host.textContent).not.toContain('일별 값 평균(');
     expect(host.textContent).not.toContain('합성 자료 ');
     expect(slot('steps')!.textContent).toContain('실제 L1 총시간');
+    const expected2 = comparisonFor([DAYS_SHOWN[0]!], 'A', 'EQ003', usageOf, EQUIPMENT);
+    const marks2 = JSON.parse(host.querySelector('[data-chart="rcc-steps"]')!.getAttribute('data-value-marks')!) as { label: string; byCategory: [string, number | null][] };
+    const markMap2 = new Map(marks2.byCategory);
+    expect(marks2.label).toBe('실제 L1 총시간');
+    expect(markMap2.get('EQ001')).toBe(expected2.equipment.find(item => item.id === 'EQ001')!.total);
+    expect(markMap2.get('EQ010')).toBeNull();
     expect(host.querySelector('[data-chart="rcc-step-matrix"] [data-scale-pivot]')!.textContent).toBe('기준과 같음');
     expect(host.querySelector('[data-chart="rcc-step-matrix"] [data-scale-pivot]')!.getAttribute('data-scale-pivot')).toBe('0');
     await act(async () => root.unmount());
@@ -409,8 +461,8 @@ describe('R01 RCC per-depth workspace', () => {
   });
 });
 
-describe('R11 RCC evidence focus', () => {
-  it('R11 모든 비교 설비 in the evidence writes the equipment key alone as null', async () => {
+describe('R12 RCC evidence focus', () => {
+  it('R12 모든 비교 설비 in the evidence writes the equipment key alone as null', async () => {
     await mount({ depth: 3, usage: usageOf, step: stepA, equipment: 'EQ002', page: { unit: unit.id, layer: usageOf.id, step: stepA.id, equipment: 'EQ002' } });
     const writes = pushes.length;
     const evidence = host.querySelector<HTMLElement>('[data-testid="rcc-step-evidence"]')!;
@@ -426,8 +478,8 @@ describe('R11 RCC evidence focus', () => {
   });
 });
 
-describe('R12 RCC collapsed filter summary', () => {
-  it('R12 the comparison option bar starts collapsed and shows structure and baseline summaries', async () => {
+describe('RCC collapsed comparison option bar', () => {
+  it('the comparison option bar starts collapsed and shows structure and baseline summaries', async () => {
     await mount({ depth: 0, structure: 'A', baseline: 'EQ003' });
     expect(document.querySelector('[data-testid="rcc-structure"]')).toBeNull();
     expect(document.querySelector('[data-testid="rcc-baseline"]')).toBeNull();

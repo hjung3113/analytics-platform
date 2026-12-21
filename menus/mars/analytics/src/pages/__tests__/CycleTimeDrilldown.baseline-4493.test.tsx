@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// #4493 baseline: what main does today in the Cycle Time panel workspace. Rows C03, C07, C10 of W-4493-DESIGN §3.
+// #4493 baseline: what main does today in the Cycle Time panel workspace. Rows C03 (groups/mode/heights; measured ratios in 4493-baseline-hosts.spec.ts), C04 (KPI population caption), C07, C10, C12 of W-4493-DESIGN-2 §3.
+// C13 (metric/version/trust/assessments path) and C14 (conditionSet/saved-view v2/returnTo) are not covered here.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Timer } from 'lucide-react';
@@ -119,13 +120,11 @@ beforeEach(() => {
 afterEach(() => { listTotal = SLOW_TOTAL; cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 const TREND_TAB = '사이클타임 추세'; const SUMMARY_TAB = '사이클타임 요약'; const DIST_TAB = '사이클타임 분포'; const SLOW_TAB = '느린 실행';
-const ratioVars = () => [...workspace().querySelectorAll('[style]')].flatMap(node => (node.getAttribute('style') ?? '').split(';').map(item => item.trim())).filter(item => item.startsWith('--dock-length') && !item.includes('var('));
-const groupTop = (tabName: string) => (groupOf(tabName).getAttribute('style') ?? '').match(/--dock-group-top: ([^;]+)/)?.[1];
 const stackGroups = [[TREND_TAB], [SUMMARY_TAB], [DIST_TAB], [SLOW_TAB]];
 const balancedGroups = [[TREND_TAB], [SUMMARY_TAB], [DIST_TAB, SLOW_TAB]];
 const radios = () => [...workspace().querySelectorAll('[role="radio"]')].map(node => `${node.textContent}=${node.getAttribute('aria-checked')}`).join(',');
 
-describe('C03 Cycle Time trees, ratios and the below-900 fallback', () => {
+describe('C03 Cycle Time panel groups, mode and the below-900 fallback', () => {
   it('C03 starts on the 세로 Stack preset: trend, then summary beside distribution, then slow; trend is the one primary', async () => {
     mount();
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
@@ -133,13 +132,11 @@ describe('C03 Cycle Time trees, ratios and the below-900 fallback', () => {
     expect(workspace().getAttribute('data-workspace-mode')).toBe('stack');
     expect(workspace().hasAttribute('data-workspace-compact')).toBe(false);
     expect(radios()).toBe('기본=false,집중=false,세로=true');
-    // Four groups in DOM order; summary and distribution sit in one row, each alone in its group.
+    // Four groups in DOM order; summary and distribution share one row container while trend and slow each have their own.
     expect(groups().map(group => tabNamesOf(group))).toEqual(stackGroups);
-    expect(groupTop(TREND_TAB)).toBe('0px');
-    expect(groupTop(SUMMARY_TAB)).toBe(groupTop(DIST_TAB));
-    expect(groupTop(SLOW_TAB)).not.toBe(groupTop(TREND_TAB));
-    // That row shares 40 : 60 between summary and distribution.
-    expect(ratioVars()).toContainEqual('--dock-length-0: calc(0px + max(240px, round(calc(100% * 0.4), 1px)))');
+    expect(groupOf(SUMMARY_TAB).parentElement).toBe(groupOf(DIST_TAB).parentElement);
+    expect(groupOf(TREND_TAB).parentElement).not.toBe(groupOf(SUMMARY_TAB).parentElement);
+    expect(groupOf(SLOW_TAB).parentElement).not.toBe(groupOf(SUMMARY_TAB).parentElement);
     expect([...document.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['trend']);
     await screen.findByRole('figure', { name: TREND_TAB });
   });
@@ -158,7 +155,7 @@ describe('C03 Cycle Time trees, ratios and the below-900 fallback', () => {
     expect(heightOf(SLOW_TAB)).toBe('460px');
   });
 
-  it('C03 화면 맞춤 from Stack shows the 기본 Fit tree: trend 68 % (at least 480 px), then summary 38 % over distribution and slow', async () => {
+  it('C03 화면 맞춤 from Stack shows the 기본 Fit groups: trend beside summary over distribution and slow', async () => {
     mount();
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
     fireEvent.keyDown(screen.getByRole('button', { name: '높이 방식' }), { key: 'Enter' });
@@ -166,20 +163,10 @@ describe('C03 Cycle Time trees, ratios and the below-900 fallback', () => {
     await waitFor(() => expect(workspace().getAttribute('data-workspace-mode')).toBe('fit'));
     expect(groups().map(group => tabNamesOf(group))).toEqual(balancedGroups);
     expect(radios()).toBe('기본=true,집중=false,세로=false');
-    expect(groupTop(TREND_TAB)).toBe('0px');
-    // Summary starts at the top of the right column (length-10 is 0) above the distribution and slow group.
-    expect(groupTop(SUMMARY_TAB)).toBe('var(--dock-length-10)');
-    expect(ratioVars()).toContain('--dock-length-10: calc(0px + calc(0px + 0px))');
-    expect(groupTop(DIST_TAB)).not.toBe(groupTop(SUMMARY_TAB));
-    expect(groupTop(DIST_TAB)).toBe(groupTop(SLOW_TAB));
-    expect(ratioVars()).toEqual(expect.arrayContaining([
-      '--dock-length-0: calc(0px + max(480px, round(calc(100% * 0.68), 1px)))',
-      '--dock-length-7: calc(0px + max(160px, round(calc(100% * 0.38), 1px)))',
-    ]));
     expect([...document.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['trend']);
   });
 
-  it('C03 the 집중 Fit preset puts trend at 70 % beside one tree of summary, distribution and slow', async () => {
+  it('C03 the 집중 Fit preset puts trend beside one tabbed group of summary, distribution and slow', async () => {
     mount();
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
     fireEvent.keyDown(screen.getByRole('button', { name: '높이 방식' }), { key: 'Enter' });
@@ -188,9 +175,6 @@ describe('C03 Cycle Time trees, ratios and the below-900 fallback', () => {
     fireEvent.click(screen.getByRole('radio', { name: '집중' }));
     await waitFor(() => expect(groups().map(group => tabNamesOf(group))).toEqual([[TREND_TAB], [SUMMARY_TAB, DIST_TAB, SLOW_TAB]]));
     expect(radios()).toBe('기본=false,집중=true,세로=false');
-    expect(groupTop(TREND_TAB)).toBe(groupTop(SUMMARY_TAB));
-    expect(ratioVars()).toContainEqual('--dock-length-0: calc(0px + max(480px, round(calc(100% * 0.7), 1px)))');
-    expect(ratioVars().some(item => item.includes('* 0.38'))).toBe(false);
   });
 
   it('C03 below 900 Stack turns off and Fit shows; at 900 the Stack 세로 arrangement returns', async () => {
@@ -246,20 +230,22 @@ describe('C07 Cycle Time trend and histogram gestures narrow the list', () => {
   it('C07 a previous-period point is refused with a toast and writes no bucket', async () => {
     mountWithToasts();
     await screen.findByRole('figure', { name: TREND_TAB });
+    const entries = history.length;
     await clickPoint('2026-09-25T01:00:00', 'p50-prev');
     await waitFor(() => expect(log()).toContain('이전 기간 점은 비교용입니다. 목록은 현재 전역 기간의 버킷만 필터합니다.'));
     await clickPoint('2026-09-25T01:00:00', 'p95-prev');
     expect(params().has('bucket')).toBe(false);
-    expect(history.length).toBe(1);
+    expect(history.length).toBe(entries);
   });
 
   it('C07 a point outside the applied period is ignored', async () => {
     mountWithToasts();
     await screen.findByRole('figure', { name: TREND_TAB });
+    const entries = history.length;
     await clickPoint('2026-09-26T09:00:00', 'p50');
     await clickPoint('2026-09-25T23:00:00', 'p95');
     expect(params().has('bucket')).toBe(false);
-    expect(history.length).toBe(1);
+    expect(history.length).toBe(entries);
     expect(log()).toBe('');
   });
 
@@ -272,7 +258,7 @@ describe('C07 Cycle Time trend and histogram gestures narrow the list', () => {
     await clickPoint('2026-09-26T02:00:00', 'p95');
     await waitFor(() => expect(params().get('bucket')).toBe('2026-09-26T02:00:00'));
     expect(params().has('page')).toBe(false);
-    expect(history.length).toBe(3);
+    expect(history.length).toBe(entries + 1);
 
     expect(params().get('percentile')).toBe('p50');
     expect(params().get('sort')).toBe('delta:desc');
@@ -327,11 +313,12 @@ describe('C10 Cycle Time slow-execution table sequence', () => {
   beforeEach(() => { restoreTable = stubCompactTableGeometry(1200); });
   afterEach(() => restoreTable());
 
-  it('C10 a header sort on page 2 removes the page key, pushes one entry per sort gesture and reaches only the list and export', async () => {
-    const requests = mountWithToasts();
+  it('C10 a header sort on page 2 removes the page key, pushes one entry per sort gesture and refetches only the list', async () => {
+    mountWithToasts();
     await screen.findByRole('figure', { name: TREND_TAB });
     await screen.findAllByRole('row');
     await pageTwo();
+    await settleQueries();
     const entries = history.length;
     lastRequests.length = 0;
     fireEvent.click(screen.getByRole('button', { name: 'P95 대비', hidden: true }));
@@ -342,9 +329,8 @@ describe('C10 Cycle Time slow-execution table sequence', () => {
     await waitFor(() => expect(params().get('sort')).toBe('delta:asc'));
     expect(history.length).toBe(entries + 2);
     await waitFor(() => expect(slowRequests().at(-1)?.params).toEqual(expect.objectContaining({ page: 0, sorting: [{ id: 'delta', desc: false }] })));
-    for (const [request] of requests.mock.calls) {
-      if (!request.endpoint.endsWith('.slow')) expect(JSON.stringify(request.params), request.endpoint).not.toContain('"delta"');
-    }
+    await settleQueries();
+    expect([...new Set(lastRequests.map(request => request.endpoint))]).toEqual(['analytics.cycle.slow']);
   });
 
   it('C10 a point, a histogram range and a header sort each reset page 3 to the first page in the same push', async () => {
@@ -381,7 +367,7 @@ describe('C10 Cycle Time slow-execution table sequence', () => {
   });
 
   it('C10 an empty list with list filters offers 목록 필터 해제; it clears bucket, bin and percentile only', async () => {
-    mountWithToasts(undefined, '&bucket=2026-09-26T01:00:00&sort=delta:desc');
+    mountWithToasts(undefined, '&bucket=2026-09-26T01:00:00&bin=45-60&sort=delta:desc');
     await screen.findByRole('figure', { name: TREND_TAB });
     const clear = await screen.findByRole('button', { name: '목록 필터 해제', hidden: true });
     const entries = history.length;
@@ -441,8 +427,8 @@ describe('C10 Cycle Time slow-execution table sequence', () => {
   });
 });
 
-describe('C13 Cycle Time list facts the row list did not name', () => {
-  it('C13 the export menu names its scope and the filtered row count, and offers Excel and CSV', async () => {
+describe('C04 and C10 Cycle Time export scope and KPI population caption', () => {
+  it('C10 the export menu names its scope and the filtered row count, and offers Excel and CSV', async () => {
     mountWithToasts();
     await screen.findByRole('figure', { name: TREND_TAB });
     await screen.findAllByRole('row');
@@ -455,14 +441,20 @@ describe('C13 Cycle Time list facts the row list did not name', () => {
     expect(document.querySelector('[data-dock-panel="slow"]')!.textContent).toContain('10건 · 1/1 페이지');
   });
 
-  it('C13 the slow-execution table names its population from the KPI count, not from the list total', async () => {
-    mountWithToasts();
+  it('C04 the slow-execution table names its population from the KPI count, not from the list total', async () => {
+    const kpiPopulation = 245;
+    mountWithToasts(request => request.endpoint.endsWith('.kpi')
+      ? ok({ p50: 41.2, p95: 68.5, count: kpiPopulation, slowCount: 4, prevP50: 40, prevP95: 70 })
+      : undefined);
     await screen.findByRole('figure', { name: TREND_TAB });
     const table = await screen.findByRole('grid', { name: '느린 실행 목록', hidden: true });
     const section = table.closest('section')!;
-    expect(section.textContent).toContain('120건 · 1/3 페이지');
+    await waitFor(() => {
+      expect(section.textContent).toContain(`${SLOW_TOTAL}건 · 1/3 페이지`);
+      expect(section.textContent).toContain(`모집단 ${kpiPopulation}건`);
+    });
     expect(section.textContent).toContain('페이지 조건 적용 목록입니다');
-    expect(section.textContent).toContain('모집단 120건');
+    expect(section.textContent).not.toContain(`모집단 ${SLOW_TOTAL}건`);
   });
 });
 
@@ -495,7 +487,7 @@ describe('C12 Cycle Time mode switch and reset under edited nondefault preset', 
     fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
     await waitFor(() => expect(document.querySelector('[data-dock-panel="summary"]')).not.toBeNull());
     expect(radios()).toBe('기본=true,집중=false,세로=false');
-    expect(ratioVars()).toContainEqual('--dock-length-0: calc(0px + max(480px, round(calc(100% * 0.68), 1px)))');
+    expect(groups().map(group => tabNamesOf(group))).toEqual(balancedGroups);
     // Flush preference write and remount on the same storage.
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
     cleanup();
@@ -508,8 +500,8 @@ describe('C12 Cycle Time mode switch and reset under edited nondefault preset', 
   });
 });
 
-describe('C14 Cycle Time slow panel trust note', () => {
-  it('C14 slow panel shows the unconfirmed-executions note and renders without error when KPI returns ok', async () => {
+describe('Cycle Time slow panel unconfirmed-executions note', () => {
+  it('slow panel shows the unconfirmed-executions note and renders without error when KPI returns ok', async () => {
     mountWithToasts();
     await screen.findByRole('figure', { name: TREND_TAB });
     const slow = document.querySelector('[data-dock-panel="slow"]')!;

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Baseline of `main` for #4493 rows M02, M04, M05, M07, M08, M10. Tests only: each asserts what the menu renders today.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// Baseline of `main` for #4493 rows M02 (titles/primary; geometry in 4493-baseline-hwtime-geometry.spec.ts), M04, M05, M07, M08, M10.
+// Tests only: each asserts observable behavior through the mounted workspace without importing private controls.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { I18nProvider, useMenuQuery } from '@ap/kernel';
+import { useMenuQuery, usePlatform } from '@ap/kernel';
 import { hwTimeOverview } from '../../../endpoints';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
@@ -31,19 +32,9 @@ function respond(request: MenuQuery) {
   const runs = response.data as HwTimeRuns;
   return { ...response, data: { ...runs, daily: [...runs.daily, ...runs.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
 }
-type LayoutNode = { dir?: string; sizes?: number[]; panels?: string[]; children?: LayoutNode[] };
-function layout() {
-  return JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!) as {
-    ids: string[]; primary: string; preset: { layout: LayoutNode & { children: LayoutNode[] } };
-  };
-}
 const chart = (id: string) => JSON.parse(screen.getByTestId(id).textContent!);
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
-
-// Loaded after test-support so the components see its canvas-less chart harness.
-const { MotionDistributionLinkControl, MotionRangeControl } = await import('../MotionRangePanels');
-const { createMotionRangeSelection } = await import('../motionRangeSelection');
 
 beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= vi.fn(); });
 beforeEach(() => {
@@ -57,56 +48,71 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('M02 keeps the mean-by-equipment answer primary, the 20/25/23/32 column widths and a 60/40 row share with the trend alone below', async () => {
-  await renderOverview(moduleStep, respond);
-  await panel('motion-equipment').findByRole('table');
-  const config = layout();
-  expect(config.primary).toBe('motion-breakdown');
-  expect(config.ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend']);
-  expect(config.preset.layout.sizes).toEqual([60, 40]);
-  const top = config.preset.layout.children[0]!;
-  expect(top).toMatchObject({ dir: 'row', sizes: [20, 25, 23, 32] });
-  expect((top.children ?? []).map(group => group.panels)).toEqual([
-    ['tree', 'previous'], ['motion-breakdown', 'current'], ['motion-distribution'], ['motion-equipment'],
-  ]);
-  expect(config.preset.layout.children[1]).toEqual({ type: 'group', panels: ['default-trend'] });
-});
-
-it('M02 declares the minimum widths and titles of the three linked answers', async () => {
-  await renderOverview(moduleStep, respond);
-  await panel('motion-equipment').findByRole('table');
-  const titles = JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!).titles;
-  expect(titles).toMatchObject({ 'motion-breakdown': '설비별 평균', 'motion-distribution': '구간 분포', 'motion-equipment': '설비 목록' });
-  expect(panel('motion-breakdown').getByText('설비별 평균')).toBeTruthy();
-  expect(panel('motion-distribution').getByRole('region', { name: '구간 분포' })).toBeTruthy();
+it('M02 marks the mean-by-equipment answer primary and shows the three answer titles in the real dock', async () => {
+  await renderOverview(moduleStep, respond, { realWorkspace: true });
+  const dock = () => document.querySelector('[data-panel-workspace]')!;
+  await waitFor(() => expect(dock().querySelector('[data-dock-panel="motion-equipment"] table')).not.toBeNull());
+  expect([...dock().querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['motion-breakdown']);
+  expect(dock().querySelector('[role="tab"][data-tab-panel-id="motion-breakdown"]')?.textContent).toBe('설비별 평균');
+  expect(dock().querySelector('[role="tab"][data-tab-panel-id="motion-distribution"]')?.textContent).toBe('구간 분포');
+  expect(dock().querySelector('[role="tab"][data-tab-panel-id="motion-equipment"]')?.textContent).toBe('설비 목록');
+  expect(within(dock().querySelector<HTMLElement>('[data-dock-panel="motion-breakdown"]')!).getByText('설비별 평균')).toBeTruthy();
+  expect(within(dock().querySelector<HTMLElement>('[data-dock-panel="motion-distribution"]')!).getByRole('region', { name: '구간 분포' })).toBeTruthy();
 });
 
 it.each([
-  ['2026-09-20', '2026-09-20', '09-20'],
-  ['2026-09-19', '2026-09-22', '09-19 → 09-22'],
-  ['2025-12-30', '2026-01-02', '2025-12-30 → 2026-01-02'],
-])('M04 shows %s → %s as «%s» and enables the clear button', async (from, to, label) => {
-  const store = createMotionRangeSelection();
-  store.setLocal({ from, to });
-  const clearBrush = vi.fn();
-  render(<I18nProvider><MotionRangeControl link={{ store, brush: { from, to }, clearBrush, distributionLinked: true, toggleDistributionLink: () => {}, trendDates: { kind: 'none' } }} /></I18nProvider>);
-  expect(screen.getByText(label, { selector: '[data-motion-range]' })).toBeTruthy();
-  const clear = screen.getByRole('button', { name: '구간 지우기' });
+  ['2026-09-20', '2026-09-20', '09-20/09-20', '09-20'],
+  ['2026-09-19', '2026-09-22', '09-19/09-22', '09-19 → 09-22'],
+  ['2025-12-30', '2026-01-02', '2025-12-30/2026-01-02', '2025-12-30 → 2026-01-02'],
+])('M04 shows %s → %s as «%s» in the mounted trend controls and clears the address range', async (from, to, rangeParam, label) => {
+  const crossYear = from.slice(0, 4) !== to.slice(0, 4);
+  const rangeData: HwTimeMotionDays = {
+    ...data,
+    days: [
+      { date: from, equipment: [{ equipmentId, count: 1, sumSeconds: 2 }], binCounts: [1, 0] },
+      ...(from === to ? [] : [{ date: to, equipment: [{ equipmentId: otherId, count: 2, sumSeconds: 8 }], binCounts: [0, 2] }]),
+    ],
+  };
+  await renderOverview(`${moduleStep}&trendRange=${rangeParam}`, request => {
+    const response = answer(request);
+    if (request.endpoint === 'hwTime.motionDays') return { ...answer({ ...request, endpoint: 'hwTime.runs' }), data: rangeData };
+    if (request.endpoint === 'hwTime.runs') {
+      const runs = response.data as HwTimeRuns;
+      const base = runs.daily[0]!;
+      const dates = crossYear ? [from, to, '2025-01-02'] : [from, to];
+      return { ...response, data: { ...runs, daily: dates.map((date, i) => ({ ...base, id: `r-${i}`, at: `${date}T00:00:00` })) } };
+    }
+    return respond(request);
+  });
+  await panel('motion-equipment').findByRole('table');
+  expect(trend().getByText(label, { selector: '[data-motion-range]' })).toBeTruthy();
+  const clear = trend().getByRole('button', { name: '구간 지우기' });
   expect(clear.hasAttribute('disabled')).toBe(false);
   fireEvent.click(clear);
-  expect(clearBrush).toHaveBeenCalledOnce();
-  expect(screen.getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
-  expect(clear.hasAttribute('disabled')).toBe(false);
+  await waitFor(() => expect(new URLSearchParams(location.search).has('trendRange')).toBe(false));
+  expect(trend().getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
+  expect(clear.hasAttribute('disabled')).toBe(true);
 });
 
-it('M04 shows «전체 기간» and disables clear without a range or a Brush, and enables it for a Brush alone', async () => {
-  const store = createMotionRangeSelection();
-  const link = { store, brush: null as { from: string; to: string } | null, clearBrush: () => {}, distributionLinked: true, toggleDistributionLink: () => {}, trendDates: { kind: 'none' as const } };
-  const view = render(<I18nProvider><MotionRangeControl link={link} /></I18nProvider>);
-  expect(screen.getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '구간 지우기' }).hasAttribute('disabled')).toBe(true);
-  view.rerender(<I18nProvider><MotionRangeControl link={{ ...link, brush: { from: '2026-09-19', to: '2026-09-20' }, trendDates: { kind: 'pending' } }} /></I18nProvider>);
-  expect(screen.getByRole('button', { name: '구간 지우기' }).hasAttribute('disabled')).toBe(false);
+it('M04 shows «전체 기간» and disables clear without a range or a Brush, and enables it for a Brush alone without resolved dates', async () => {
+  await renderOverview(moduleStep, respond);
+  await panel('motion-equipment').findByRole('table');
+  expect(trend().getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
+  expect(trend().getByRole('button', { name: '구간 지우기' }).hasAttribute('disabled')).toBe(true);
+
+  cleanup();
+  await renderOverview(moduleStep + '&trendRange=09-19/09-20', request => {
+    const response = answer(request);
+    if (request.endpoint === 'hwTime.runs') return { ...response, data: { ...(response.data as HwTimeRuns), daily: [] } };
+    return respond(request);
+  });
+  await waitFor(() => expect(screen.getByTestId('hw-overview-trend')).toBeTruthy());
+  const clear = trend().getByRole('button', { name: '구간 지우기' });
+  expect(trend().getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
+  expect(clear.hasAttribute('disabled')).toBe(false);
+  fireEvent.click(clear);
+  await waitFor(() => expect(new URLSearchParams(location.search).has('trendRange')).toBe(false));
+  expect(clear.hasAttribute('disabled')).toBe(true);
 });
 
 it('M05 reports linked, detached and relinked as a pressed toggle, writes the address flag each way and keeps the same button', async () => {
@@ -126,23 +132,18 @@ it('M05 reports linked, detached and relinked as a pressed toggle, writes the ad
   expect(button.getAttribute('aria-pressed')).toBe('true');
   expect(new URLSearchParams(location.search).has('distributionLink')).toBe(false);
   await waitFor(() => expect(panel('motion-distribution').queryByText(/^선택 미적용/)).toBeNull());
-  const id = JSON.parse(screen.getByTestId('workspace').getAttribute('data-config')!).ids;
-  expect(id.filter((value: string) => value.startsWith('motion-'))).toEqual(['motion-breakdown', 'motion-distribution', 'motion-equipment']);
 });
 
-it('M05 names the toggle after the distribution in both languages', () => {
-  const run = (lang: string) => {
-    const storage = memoryStorage();
-    storage.setItem('platform:lang', lang);
-    vi.stubGlobal('localStorage', storage);
-    render(<I18nProvider><MotionDistributionLinkControl link={{ store: createMotionRangeSelection(), brush: null, clearBrush: () => {}, distributionLinked: false, toggleDistributionLink: () => {}, trendDates: { kind: 'none' } }} /></I18nProvider>);
-    const button = screen.getByRole('button');
-    const text = button.textContent!;
-    cleanup();
-    return { text, pressed: button.getAttribute('aria-pressed') };
-  };
-  expect(run('ko')).toEqual({ text: '구간 분포 연결 해제됨', pressed: 'false' });
-  expect(run('en')).toEqual({ text: 'Range distribution unlinked', pressed: 'false' });
+it.each([
+  ['ko', '구간 분포 연결 해제됨'],
+  ['en', 'Range distribution unlinked'],
+])('M05 names the mounted toggle after the distribution in %s', async (lang, label) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  await renderOverview(moduleStep + '&distributionLink=detached', respond);
+  const button = trend().getByRole('button', { name: label });
+  expect(button.getAttribute('aria-pressed')).toBe('false');
 });
 
 it('M07 isolates a failed trend: the answers show the failure and no rows, and a retry from an answer restores the range counts', async () => {
@@ -168,31 +169,42 @@ it('M07 isolates a failed trend: the answers show the failure and no rows, and a
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('M07 keeps the settled range, count and rows while the trend is read again, then takes the new answer', async () => {
+it('M07 keeps the settled range, count and rows while the trend is read again, then takes the new answer when the selected date disappears', async () => {
   let resolve!: (value: ApiResponse<unknown>) => void;
   const promise = new Promise<ApiResponse<unknown>>(done => { resolve = done; });
   let replace = false;
+  let entered = false;
   function RefreshTrend() {
     const query = useMenuQuery(hwTimeOverview.runs, { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' });
     return <button onClick={query.refetch}>Refresh fixture trend</button>;
   }
-  await renderOverview(moduleStep + '&trendRange=09-20/09-20', request =>
-    request.endpoint === 'hwTime.runs' && replace ? promise : respond(request), { children: <RefreshTrend /> });
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', request => {
+    if (request.endpoint === 'hwTime.runs' && replace) {
+      entered = true;
+      return promise;
+    }
+    return respond(request);
+  }, { children: <RefreshTrend /> });
   await summary().findByText(/5회차/);
   const table = await panel('motion-equipment').findByRole('table');
+  const distBins = () => chart('hw-motion-distribution').bins.map((bin: { count: number }) => bin.count);
+  expect(distBins()).toEqual([0, 2]);
 
   replace = true;
   fireEvent.click(screen.getByRole('button', { name: 'Refresh fixture trend' }));
+  await waitFor(() => expect(entered).toBe(true));
+  // While the refreshed runs request is pending, keep the settled range, count, table node, and bins.
   expect(summary().getByText(/5회차/)).toBeTruthy();
   expect(screen.getByRole('table', { name: '설비 목록' })).toBe(table);
-  expect(screen.getByTestId('hw-motion-distribution')).toBeTruthy();
+  expect(distBins()).toEqual([0, 2]);
 
   const next = respond(requests.filter(request => request.endpoint === 'hwTime.runs').at(-1)!);
-  const narrowed = { ...next, data: { ...(next.data as HwTimeRuns), daily: (next.data as HwTimeRuns).daily.filter(row => row.at.startsWith('2026-09-20')) } } as ApiResponse<unknown>;
-  await act(async () => resolve(narrowed));
-  await panel('motion-equipment').findByRole('cell', { name: '3.00' });
-  expect(screen.getByRole('table', { name: '설비 목록' })).toBeTruthy();
-  expect(summary().getByText(/5회차/)).toBeTruthy();
+  // Remove the selected date (2026-09-20) so the settled result must visibly change from 5회차 to the full-period 9회차.
+  const withoutSelectedDate = { ...next, data: { ...(next.data as HwTimeRuns), daily: (next.data as HwTimeRuns).daily.filter(row => !row.at.startsWith('2026-09-20')) } } as ApiResponse<unknown>;
+  await act(async () => resolve(withoutSelectedDate));
+  await summary().findByText(/9회차/);
+  expect(trend().getByText('전체 기간', { selector: '[data-motion-range]' })).toBeTruthy();
+  expect(distBins()).toEqual([1, 2]);
 });
 
 it('M08 keeps the histogram ceiling on the full period, with bounds only when the server has them', async () => {
@@ -227,17 +239,49 @@ it('M08 draws horizontal mean bars at a 28px row pitch', async () => {
   expect(frame.rowPitch).toBe(28);
 });
 
-it('M10 lists means in descending order with signed deltas against the full period and marks the current row', async () => {
-  await renderOverview(moduleStep + '&trendRange=09-20/09-20&focus=' + equipmentId, respond, { showDetail: true });
-  const table = within(screen.getByRole('table', { name: '설비 목록' }));
+it('M10 lists means in descending order with signed deltas, keeps a sticky header on scroll, marks the current row and reorders when the range changes', async () => {
+  const reorderData: HwTimeMotionDays = {
+    bounds: { lower: null, upper: null },
+    bins: [{ start: 2, end: 3, count: 1 }, { start: 3, end: 4, count: 2 }],
+    days: [
+      { date: '2026-09-19', equipment: [{ equipmentId, count: 1, sumSeconds: 8 }, { equipmentId: otherId, count: 2, sumSeconds: 4 }], binCounts: [1, 0] },
+      { date: '2026-09-20', equipment: [{ equipmentId, count: 2, sumSeconds: 6 }, { equipmentId: otherId, count: 3, sumSeconds: 18 }], binCounts: [0, 2] },
+    ],
+  };
+  function RangeSwitch() {
+    const { setPage } = usePlatform();
+    return <button onClick={() => setPage({ trendRange: '09-19/09-19' })}>Select 09-19</button>;
+  }
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20&focus=' + equipmentId, request => {
+    if (request.endpoint === 'hwTime.motionDays') return { ...answer({ ...request, endpoint: 'hwTime.runs' }), data: reorderData };
+    return respond(request);
+  }, { showDetail: true, children: <RangeSwitch /> });
+  const tableEl = await screen.findByRole('table', { name: '설비 목록' });
+  const table = within(tableEl);
   await table.findByRole('row', { name: /PHOTO0105/ });
+  const header = tableEl.querySelector('thead')!;
+  expect(header.className).toContain('sticky');
+  expect(header.className).toContain('top-0');
+  const scrollContainer = tableEl.closest('.overflow-auto')!;
+  expect(scrollContainer).not.toBeNull();
+  scrollContainer.scrollTop = 120;
+  fireEvent.scroll(scrollContainer);
+  expect(header.className).toContain('sticky');
+  expect(header.className).toContain('top-0');
+
   expect(table.getByRole('columnheader', { name: /평균/ }).getAttribute('aria-sort')).toBe('descending');
-  const rows = within(table.getAllByRole('rowgroup')[1]!).getAllByRole('row');
-  expect(rows.map(row => [row.getAttribute('aria-current'), ...within(row).getAllByRole('cell').map(cell => cell.textContent)])).toEqual([
-    [null, otherId, '3', '6.00', '+2.000'],
-    ['true', equipmentId, '2', '3.00', '+0.333'],
+  const readRows = () => within(table.getAllByRole('rowgroup')[1]!).getAllByRole('row')
+    .map(row => [row.getAttribute('aria-current'), ...within(row).getAllByRole('cell').map(cell => cell.textContent)]);
+  expect(readRows()).toEqual([
+    [null, otherId, '3', '6.00', '+1.600'],
+    ['true', equipmentId, '2', '3.00', '-1.667'],
   ]);
-  expect(rows[1]!.getAttribute('aria-current')).toBe('true');
-  expect(rows[0]!.getAttribute('aria-current')).toBeNull();
-  expect(within(rows[1]!).getByRole('button', { name: 'PHOTO0103 상세 열기' })).toBeTruthy();
+  expect(within(within(table.getAllByRole('rowgroup')[1]!).getAllByRole('row')[1]!).getByRole('button', { name: 'PHOTO0103 상세 열기' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Select 09-19' }));
+  await waitFor(() => expect(readRows().map(row => row[1])).toEqual([equipmentId, otherId]));
+  expect(readRows()).toEqual([
+    ['true', equipmentId, '1', '8.00', '+3.333'],
+    [null, otherId, '2', '2.00', '-2.400'],
+  ]);
 });
