@@ -1126,11 +1126,11 @@ An actor-centered queue that gathers assigned VOC triage work, Task Requests, Ta
 _Avoid_: Domain owner, task board
 
 **Inbox**:
-An ambiguous label for three distinct surfaces: `VOC 처리함` (`/flow/inbox`, legacy phrasing `/vocs?view=inbox`), Task views (`Task 보드` `/flow/tasks` and `Task 목록` `/flow/task-list`, legacy phrasing `/tasks?view=inbox`), and `알림` (`/notifications`, legacy phrasing `/home?tab=inbox`). Name the surface when referring to one.
+An ambiguous label for three distinct surfaces: `VOC 처리함` (`/flow/inbox`, legacy phrasing `/vocs?view=inbox`), Task views (`Task 보드` `/flow/tasks`, legacy phrasing `/tasks?view=board`; `Task 목록` `/flow/task-list`, legacy phrasing `/tasks?view=inbox` — list alias only), and `알림` (`/notifications`, legacy phrasing `/home?tab=inbox`). Name the surface when referring to one.
 _Avoid_: Unqualified inbox
 
 **Notification**:
-A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in the Home notification Inbox; it is not an audit record (FO ADR-0014).
+A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in `알림` (`/notifications`); it is not an audit record (FO ADR-0014).
 _Avoid_: Audit event, Dashboard action queue
 
 **Survey**:
@@ -1292,7 +1292,7 @@ A current operational snapshot of readable **VOC**, **Finding**, **Task**, and *
 _Avoid_: Funnel, improvement score, historical Area snapshot
 
 **Integration Coverage** (qualified alias: `Coverage` in Dashboard/integration context only):
-The ratio of records with an expected follow-up connection to eligible records of that kind (for example **VOC** records linked to a **Task**, active **Findings** with execution work, released **Tasks** with a **Public Update**), shown as value, total, percent, and a `good`/`warn`/`bad` status on the **Dashboard** (`/flow/dashboard`) and `/flow/coverage` (legacy screen-host path `/integration/coverage`). Configurable per-metric bands apply, an empty eligible denominator (`total === 0`) renders as neutral `no_data` (`집계 대상 없음`), and unavailable/omitted metrics remain distinct from zero (FO ADR-0067), so partial integration is not mistaken for total system truth. Distinct from **Data Trust** Coverage and **EV Coverage**.
+The ratio of eligible records meeting a metric's required condition, classification, or follow-up to eligible records of that kind (for example open **VOC** records linked to a **Task**, open **VOC** records with an **Analytics Area** assigned, active **Findings** with execution work, and released **Tasks** linked from a non-archived **VOC** that have a **Public Update**), shown as value, total, percent, and a `good`/`warn`/`bad` status on the **Dashboard** (`/flow/dashboard`) and `/flow/coverage` (legacy screen-host path `/integration/coverage`). Configurable per-metric bands apply, an empty eligible denominator (`total === 0`) renders as neutral `no_data` (`집계 대상 없음`), and unavailable/omitted metrics remain distinct from a measured zero (FO ADR-0067), so partial integration is not mistaken for total system truth. Distinct from **Data Trust** Coverage and **EV Coverage**.
 _Avoid_: Unqualified Coverage, test coverage, BI metric
 
 **VOC Cluster**:
