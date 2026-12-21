@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { actions as actionList } from './actions.mjs';
 import { analyze } from './analyze.mjs';
-import { Site, recordAction } from './record.mjs';
+import { Site, guardedLaunchOptions, recordAction } from './record.mjs';
 import { serve, serializeError } from './worker-host.mjs';
 
 const firstLine = error => String(error?.message ?? error).split('\n')[0].slice(0, 400);
@@ -36,7 +36,7 @@ async function defaultFetchReactRegion(site) {
  */
 export function createHandlers(deps = {}) {
   const {
-    launch = () => chromium.launch(),
+    launch = () => chromium.launch(guardedLaunchOptions(chromium)),
     actions: providedActions = actionList,
     runRecord = recordAction,
     createSite = (site, browser, options, onRequest) => new Site(site, browser, options, onRequest),

@@ -1,13 +1,24 @@
 // Process-isolated supervisor for the action-speed benchmark (#4443, design §7).
-// Contains NO Playwright import. Owns spawn, one timer per call, kill procedure K
-// (including the browser's detached process group), and death verification.
+// Contains NO Playwright import. Owns spawn, one timer per call, continuous browser-group
+// ownership (pgidDir + stop.flag handshake), kill procedure K, reply validation hook,
+// and zombie-aware OS death verification.
 import { execFileSync, fork } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const DEFAULT_DEADLINES = {
   open: 120_000,
   close: 30_000,
   contract: 60_000,
   killWait: 5_000,
+  psTimeout: 2_000,
+};
+
+export const SIGNAL_EXIT_CODES = {
+  SIGINT: 130,
+  SIGTERM: 143,
+  SIGHUP: 129,
 };
 
 /** Hard supervisor deadline for one attempt call (matches design §7). */
@@ -15,9 +26,28 @@ export const attemptDeadline = timeoutMs => 3 * timeoutMs + 60_000;
 
 const STDERR_TAIL_BYTES = 4096;
 
-/** Parses `ps -A -o pid=,ppid=,pgid=` into `{ pid, ppid, pgid }[]`. POSIX only. */
-export function listProcesses() {
-  const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8' });
+/** Returns false when a `ps` row stat marks a zombie or dead process (Z, X, x). */
+export const isRowLive = row => !(typeof row?.stat === 'string' && /^[ZXx]/.test(row.stat.trim()));
+
+/** Parses the single state character from Linux `/proc/<pid>/stat` (safe when comm contains spaces or parens). */
+export function parseProcStatState(content) {
+  if (typeof content !== 'string') return null;
+  const closeParen = content.lastIndexOf(')');
+  if (closeParen < 0) return null;
+  const rest = content.slice(closeParen + 1).trimStart();
+  return rest.length > 0 ? rest[0] : null;
+}
+
+/**
+ * Parses `ps -A -o pid= -o ppid= -o pgid= -o stat= -o lstart=` into `{ pid, ppid, pgid, stat, start }[]`.
+ * Uses repeated `-o` flags to avoid procps comma-list personality ambiguity (C14) and a hard timeout (C2).
+ */
+export function listProcesses({ timeoutMs = DEFAULT_DEADLINES.psTimeout } = {}) {
+  const out = execFileSync(
+    'ps',
+    ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'stat=', '-o', 'lstart='],
+    { encoding: 'utf8', timeout: Math.max(100, timeoutMs) },
+  );
   const rows = [];
   for (const line of out.split('\n')) {
     const trimmed = line.trim();
@@ -28,7 +58,13 @@ export function listProcesses() {
     const ppid = Number(parts[1]);
     const pgid = Number(parts[2]);
     if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isInteger(pgid)) {
-      rows.push({ pid, ppid, pgid });
+      rows.push({
+        pid,
+        ppid,
+        pgid,
+        stat: parts.length >= 4 ? parts[3] : null,
+        start: parts.length >= 5 ? parts.slice(4).join(' ') : null,
+      });
     }
   }
   return rows;
@@ -59,13 +95,47 @@ export function snapshotDescendants(rootPid, rows) {
   return out;
 }
 
-/** Default POSIX liveness probe. */
-export function isAlive(pid) {
+/**
+ * Zombie-aware POSIX liveness probe (C14).
+ * - `ESRCH` -> dead (`false`).
+ * - `EPERM` -> alive (`true`).
+ * - Linux: inspects `/proc/<pid>/stat` state; treats `Z`, `X`, `x` and `ENOENT` as dead.
+ * - Other POSIX (macOS/BSD): inspects `ps -o stat= -p <pid>`; treats `Z*`, `X*`, and empty exit-1 as dead.
+ */
+export function isAlive(pid, deps = {}) {
+  const {
+    platform = process.platform,
+    killFn = (target, sig) => process.kill(target, sig),
+    readFileFn = (path, enc) => readFileSync(path, enc),
+    execFileFn = (cmd, args, opts) => execFileSync(cmd, args, opts),
+  } = deps;
+
   try {
-    process.kill(pid, 0);
-    return true;
+    killFn(pid, 0);
   } catch (error) {
+    if (error?.code === 'ESRCH') return false;
     return error?.code === 'EPERM';
+  }
+
+  if (platform === 'linux') {
+    try {
+      const stat = readFileFn(`/proc/${pid}/stat`, 'utf8');
+      const state = parseProcStatState(stat);
+      if (state === null) return true;
+      return !/^[ZXx]$/.test(state);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return false;
+      return true;
+    }
+  }
+
+  try {
+    const out = String(execFileFn('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 1_000 }) ?? '').trim();
+    if (!out) return false;
+    return !/^[ZXx]/.test(out);
+  } catch (error) {
+    if (error?.status === 1 && !String(error?.stdout ?? '').trim()) return false;
+    return true;
   }
 }
 
@@ -83,25 +153,70 @@ const getSupervisorPgid = (rows, supervisorPid = process.pid) => {
   return self ? self.pgid : null;
 };
 
-const safeKill = (killFn, target, signal) => {
+const readRegisteredPgids = pgidDir => {
+  if (!pgidDir || !existsSync(pgidDir)) return { pgids: [], error: null };
+  try {
+    const pgids = [];
+    for (const name of readdirSync(pgidDir)) {
+      const n = Number(name);
+      if (Number.isInteger(n) && n > 1) pgids.push(n);
+    }
+    return { pgids, error: null };
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { pgids: [], error: null };
+    return { pgids: [], error: `pgidDir read failed: ${error?.message ?? error}` };
+  }
+};
+
+const safeKill = (killFn, target, signal, signalErrors = null) => {
   try {
     killFn(target, signal);
   } catch (error) {
-    if (error?.code !== 'ESRCH') {
-      // Ignore unexpected errors here; verification step checks actual survival.
+    if (error?.code !== 'ESRCH' && signalErrors) {
+      signalErrors.push({ target, signal, code: error?.code ?? null, message: String(error?.message ?? error) });
     }
+  }
+};
+
+const isGroupRecycled = (pgid, rows, recordedGroupsMeta) => {
+  const meta = recordedGroupsMeta?.get?.(pgid);
+  if (!meta?.leaderStart) return false;
+  const leader = rows.find(row => row.pid === pgid && isRowLive(row));
+  if (!leader || !leader.start) return false;
+  return leader.start !== meta.leaderStart;
+};
+
+const isPidRecycled = (pid, rows, recordedPidsMeta) => {
+  const meta = recordedPidsMeta?.get?.(pid);
+  if (!meta?.start) return false;
+  const row = rows.find(item => item.pid === pid && isRowLive(item));
+  if (!row || !row.start) return false;
+  return row.start !== meta.start;
+};
+
+const runInventory = (psFn, timeoutMs) => {
+  try {
+    const rows = psFn({ timeoutMs });
+    if (!Array.isArray(rows)) {
+      return { rows: [], error: 'process inventory returned non-array' };
+    }
+    return { rows, error: null };
+  } catch (error) {
+    return { rows: [], error: `process inventory failed: ${error?.message ?? error}` };
   }
 };
 
 const defaultSleep = ms => new Promise(done => setTimeout(done, ms));
 
 /**
- * Kill procedure K (design §7):
- * 1. SIGSTOP the worker so it cannot spawn more children.
- * 2. Snapshot its descendants (`ps -A -o pid=,ppid=,pgid=`) and merge recorded PIDs/groups.
- * 3. SIGKILL each recorded/descendant group and the worker's own group (never the supervisor's group).
- * 4. Wait up to `waitMs` for the worker exit event and for every recorded PID to be gone.
- * 5. Return `{ verified, survivingPids }`.
+ * Kill procedure K (design §7, C2, C14):
+ * 1. Write `stopFlag` (prevents any in-flight `launch-browser.sh` wrapper from exec'ing Chromium).
+ * 2. SIGSTOP the worker so it cannot spawn more children.
+ * 3. Take a bounded `ps` snapshot and read `pgidDir`, failing loudly if inventory fails.
+ * 4. Merge recorded PIDs/groups (skipping recycled PGIDs whose leader start changed) and SIGKILL them
+ *    plus the worker's own group (never the supervisor's group). Record non-ESRCH signal errors.
+ * 5. Verify worker exit, all live non-zombie tracked PIDs, AND all live non-zombie members of owned groups.
+ * 6. Return `{ verified, survivingPids, error }`.
  */
 export async function killProcessTree({
   workerPid,
@@ -109,6 +224,10 @@ export async function killProcessTree({
   isWorkerExited = () => true,
   recordedPids = [],
   recordedGroups = [],
+  recordedPidsMeta = new Map(),
+  recordedGroupsMeta = new Map(),
+  pgidDir = null,
+  stopFlag = null,
   psFn = listProcesses,
   killFn = sendSignal,
   aliveFn = isAlive,
@@ -117,84 +236,160 @@ export async function killProcessTree({
   waitMs = DEFAULT_DEADLINES.killWait,
   supervisorPid = process.pid,
 }) {
-  // 1. Freeze worker so it cannot fork new children while we snapshot.
+  // 1. Disallow any pending browser launcher wrapper from exec'ing Chromium.
+  if (stopFlag) {
+    try {
+      writeFileSync(stopFlag, '1');
+    } catch { /* best-effort; SIGSTOP + ps + verification still run */ }
+  }
+
+  // 2. Freeze worker so it cannot fork new children while we snapshot.
   if (workerPid && !isWorkerExited()) {
     safeKill(killFn, workerPid, 'SIGSTOP');
   }
 
-  // 2. Snapshot descendants and combine with previously recorded PIDs/groups.
-  let rows = [];
-  try {
-    rows = psFn() ?? [];
-  } catch {
-    rows = [];
-  }
+  const deadline = nowFn() + waitMs;
+  const signalErrors = [];
+  let inventoryError = null;
+
+  // 3. Bounded process inventory + pre-open pgidDir registrations.
+  const firstInv = runInventory(psFn, Math.min(DEFAULT_DEADLINES.psTimeout, Math.max(100, waitMs)));
+  if (firstInv.error) inventoryError = firstInv.error;
+  const rows = firstInv.rows;
+  const reg = readRegisteredPgids(pgidDir);
+  if (reg.error && !inventoryError) inventoryError = reg.error;
+
   const supervisorPgid = getSupervisorPgid(rows, supervisorPid);
   const pids = new Set(recordedPids.filter(pid => Number.isInteger(pid) && pid > 0 && pid !== supervisorPid));
-  const groups = new Set(recordedGroups.filter(pgid => Number.isInteger(pgid) && pgid > 1 && pgid !== supervisorPgid));
+  const candidateGroups = new Set([
+    ...recordedGroups,
+    ...reg.pgids,
+  ].filter(pgid => Number.isInteger(pgid) && pgid > 1 && pgid !== supervisorPgid));
 
   if (workerPid) {
     const desc = snapshotDescendants(workerPid, rows);
     for (const row of desc) {
-      if (row.pid > 0 && row.pid !== supervisorPid) pids.add(row.pid);
-      if (row.pgid > 1 && row.pgid !== supervisorPgid) groups.add(row.pgid);
+      if (row.pid > 0 && row.pid !== supervisorPid) {
+        pids.add(row.pid);
+        if (row.start && !recordedPidsMeta.has(row.pid)) {
+          recordedPidsMeta.set(row.pid, { start: row.start, pgid: row.pgid });
+        }
+      }
+      if (row.pgid > 1 && row.pgid !== supervisorPgid) {
+        candidateGroups.add(row.pgid);
+      }
     }
     const workerRow = rows.find(row => row.pid === workerPid);
     const workerPgid = workerRow?.pgid ?? workerPid;
     if (workerPgid > 1 && workerPgid !== supervisorPgid) {
-      groups.add(workerPgid);
+      candidateGroups.add(workerPgid);
     }
   }
 
-  // 3. SIGKILL every descendant/browser group and the worker's own group.
-  for (const pgid of groups) {
-    safeKill(killFn, -pgid, 'SIGKILL');
-  }
-  if (workerPid && workerPid !== supervisorPid && workerPid !== supervisorPgid) {
-    safeKill(killFn, -workerPid, 'SIGKILL');
-  }
-  // Ensure worker PID itself is killed even if a fake/special setup didn't put it in its own group.
-  if (workerPid && !isWorkerExited() && workerPid !== supervisorPid) {
-    safeKill(killFn, workerPid, 'SIGKILL');
+  // Filter out recycled PGIDs whose leader start timestamp changed since we recorded ownership.
+  const groups = new Set();
+  for (const pgid of candidateGroups) {
+    if (isGroupRecycled(pgid, rows, recordedGroupsMeta)) continue;
+    groups.add(pgid);
+    const leader = rows.find(row => row.pid === pgid && isRowLive(row));
+    if (leader?.start && !recordedGroupsMeta.has(pgid)) {
+      recordedGroupsMeta.set(pgid, { leaderStart: leader.start });
+    }
   }
 
-  // 4. Wait up to `waitMs` for worker exit event AND all recorded PIDs to disappear.
-  const deadline = nowFn() + waitMs;
+  // Also include any live non-zombie member of an owned group (even if reparented before snapshot).
+  for (const row of rows) {
+    if (row.pid > 0 && row.pid !== supervisorPid && groups.has(row.pgid) && isRowLive(row)) {
+      pids.add(row.pid);
+    }
+  }
+
+  // 4. SIGKILL every owned group and the worker's own group.
+  for (const pgid of groups) {
+    safeKill(killFn, -pgid, 'SIGKILL', signalErrors);
+  }
+  if (workerPid && workerPid !== supervisorPid && workerPid !== supervisorPgid) {
+    safeKill(killFn, -workerPid, 'SIGKILL', signalErrors);
+  }
+  if (workerPid && !isWorkerExited() && workerPid !== supervisorPid) {
+    safeKill(killFn, workerPid, 'SIGKILL', signalErrors);
+  }
+
+  // 5. Wait up to `waitMs` for worker exit AND all owned PIDs/group members to be gone (non-zombie).
   let exitDone = isWorkerExited();
   workerExited.then(() => { exitDone = true; }, () => { exitDone = true; });
 
-  const surviving = () => {
-    const alive = [];
-    if (workerPid && !exitDone && aliveFn(workerPid)) alive.push(workerPid);
+  const checkSurviving = (snapRows) => {
+    const byPid = new Map();
+    for (const row of snapRows) byPid.set(row.pid, row);
+    const alive = new Set();
+
+    const checkOne = pid => {
+      if (!Number.isInteger(pid) || pid <= 0 || pid === supervisorPid) return;
+      const row = byPid.get(pid);
+      if (row) {
+        if (!isRowLive(row)) return; // zombie / dead process
+        if (isPidRecycled(pid, snapRows, recordedPidsMeta)) return;
+      }
+      if (aliveFn(pid)) alive.add(pid);
+    };
+
+    if (workerPid && !exitDone) checkOne(workerPid);
     for (const pid of pids) {
       if (pid === workerPid && exitDone) continue;
-      if (aliveFn(pid)) alive.push(pid);
+      checkOne(pid);
     }
-    return alive;
+    // Check EVERY live non-zombie member currently belonging to an owned group (catches reparented renderers).
+    for (const row of snapRows) {
+      if (row.pid <= 0 || row.pid === supervisorPid) continue;
+      if (!groups.has(row.pgid)) continue;
+      if (isGroupRecycled(row.pgid, snapRows, recordedGroupsMeta)) continue;
+      if (!isRowLive(row)) continue;
+      if (aliveFn(row.pid)) alive.add(row.pid);
+    }
+    return [...alive];
   };
 
-  while (nowFn() < deadline) {
-    const rem = surviving();
-    if (exitDone && rem.length === 0) {
-      return { verified: true, survivingPids: [] };
+  let latestRows = rows;
+  let remaining = checkSurviving(latestRows);
+
+  while (!inventoryError && nowFn() < deadline) {
+    if (exitDone && remaining.length === 0) {
+      return { verified: true, survivingPids: [], error: null, signalErrors };
     }
     await sleepFn(Math.min(10, Math.max(1, deadline - nowFn())));
+    const inv = runInventory(psFn, Math.min(DEFAULT_DEADLINES.psTimeout, Math.max(100, deadline - nowFn())));
+    if (inv.error) {
+      inventoryError = inv.error;
+      break;
+    }
+    latestRows = inv.rows;
+    remaining = checkSurviving(latestRows);
   }
 
-  // 5. Final check after wait expires.
-  const remaining = surviving();
   if (!exitDone && workerPid && !remaining.includes(workerPid)) {
-    remaining.push(workerPid);
+    const workerRow = latestRows.find(row => row.pid === workerPid);
+    if (!workerRow || isRowLive(workerRow)) remaining.push(workerPid);
+  }
+
+  const verified = !inventoryError && exitDone && remaining.length === 0;
+  const parts = [];
+  if (inventoryError) parts.push(inventoryError);
+  if (signalErrors.length) {
+    parts.push(`signal errors: ${signalErrors.map(e => `${e.signal}(${e.target})=${e.code ?? e.message}`).join(', ')}`);
   }
   return {
-    verified: exitDone && remaining.length === 0,
+    verified,
     survivingPids: remaining,
+    error: parts.length ? parts.join('; ') : null,
+    signalErrors,
   };
 }
 
-const defaultSpawnWorker = workerPath => fork(workerPath, [], {
+const defaultSpawnWorker = (workerPath, extraEnv = {}) => fork(workerPath, [], {
   detached: true,
   stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  env: { ...process.env, ...extraEnv },
 });
 
 const releaseChildHandles = child => {
@@ -210,7 +405,8 @@ const releaseChildHandles = child => {
 /**
  * Opens one isolated worker segment (`{ call, snapshotGroups, end, number }`).
  * Listeners for `message`, `exit`, `error`, and `stderr` are attached at spawn (L1).
- * `call` never rejects and never hangs; any non-reply result means the caller must end the segment via K (L2).
+ * `call` never rejects and never hangs; any non-reply (including reply schema validation failure)
+ * means the caller must record the gap and end the segment via K before any report I/O (L2, C10, C12).
  */
 export function openSegment(workerPath, deps = {}) {
   const {
@@ -225,9 +421,24 @@ export function openSegment(workerPath, deps = {}) {
     setTimer = (fn, ms) => setTimeout(fn, ms),
     clearTimer = id => clearTimeout(id),
     supervisorPid = process.pid,
+    validateReply = null,
+    controlDir = true,
   } = deps;
 
-  const child = spawnWorker(workerPath);
+  let segDir = null;
+  let pgidDir = null;
+  let stopFlag = null;
+  const segEnv = {};
+  if (controlDir) {
+    segDir = mkdtempSync(join(tmpdir(), 'ap-bench-seg-'));
+    pgidDir = join(segDir, 'pgids');
+    stopFlag = join(segDir, 'stop.flag');
+    mkdirSync(pgidDir, { recursive: true });
+    segEnv.AP_BENCH_PGID_DIR = pgidDir;
+    segEnv.AP_BENCH_STOP_FLAG = stopFlag;
+  }
+
+  const child = spawnWorker(workerPath, segEnv);
   let stderrTail = '';
   let exitInfo = null;
   let exited = false;
@@ -238,6 +449,8 @@ export function openSegment(workerPath, deps = {}) {
   const workerExited = new Promise(done => { resolveExit = done; });
   const recordedPids = new Set();
   const recordedGroups = new Set();
+  const recordedPidsMeta = new Map();
+  const recordedGroupsMeta = new Map();
 
   const appendStderr = chunk => {
     stderrTail += String(chunk);
@@ -286,6 +499,25 @@ export function openSegment(workerPath, deps = {}) {
       return;
     }
     if (message.ok === true) {
+      if (validateReply) {
+        let validationError = null;
+        try {
+          validationError = validateReply(pending.op, message.value, pending.args);
+        } catch (err) {
+          validationError = err?.message ?? String(err);
+        }
+        if (validationError) {
+          finishPending({
+            failed: 'protocol',
+            error: { message: `invalid ${pending.op} reply: ${validationError}` },
+            phase: pending.phase,
+            lastStatus: pending.lastStatus,
+            exit: exitInfo,
+            stderrTail,
+          });
+          return;
+        }
+      }
       finishPending({ reply: message.value });
     } else if (message.ok === false) {
       finishPending({
@@ -338,17 +570,16 @@ export function openSegment(workerPath, deps = {}) {
   });
 
   /**
-   * Snapshots descendants of the worker right after `open` so the browser's detached
-   * process group is recorded before any attempt can freeze or kill the worker (L9).
+   * Snapshots detached browser process groups after `open` (L9, C2).
+   * Never falls back to the worker's own process group, and records leader start times
+   * so K cannot kill a recycled PGID.
    */
   const snapshotGroups = () => {
-    if (!child.pid) return { pids: [], groups: [] };
-    let rows = [];
-    try {
-      rows = psFn() ?? [];
-    } catch {
-      rows = [];
-    }
+    if (!child.pid) return { pids: [], groups: [], error: null };
+    const inv = runInventory(psFn, DEFAULT_DEADLINES.psTimeout);
+    const reg = readRegisteredPgids(pgidDir);
+    const error = inv.error ?? reg.error;
+    const rows = inv.rows;
     const supervisorPgid = getSupervisorPgid(rows, supervisorPid);
     const desc = snapshotDescendants(child.pid, rows);
     const pids = [];
@@ -356,6 +587,9 @@ export function openSegment(workerPath, deps = {}) {
     for (const row of desc) {
       if (row.pid > 0 && row.pid !== supervisorPid) {
         recordedPids.add(row.pid);
+        if (row.start && !recordedPidsMeta.has(row.pid)) {
+          recordedPidsMeta.set(row.pid, { start: row.start, pgid: row.pgid });
+        }
         pids.push(row.pid);
       }
       if (row.pgid > 1 && row.pgid !== supervisorPgid && row.pgid !== child.pid) {
@@ -363,16 +597,19 @@ export function openSegment(workerPath, deps = {}) {
         groups.add(row.pgid);
       }
     }
-    // Also accept descendants that share worker's pgid when no separate pgid exists (reported separately if needed).
-    if (groups.size === 0) {
-      for (const row of desc) {
-        if (row.pgid > 1 && row.pgid !== supervisorPgid) {
-          recordedGroups.add(row.pgid);
-          groups.add(row.pgid);
-        }
+    for (const pgid of reg.pgids) {
+      if (pgid > 1 && pgid !== supervisorPgid && pgid !== child.pid) {
+        recordedGroups.add(pgid);
+        groups.add(pgid);
       }
     }
-    return { pids, groups: [...groups] };
+    for (const pgid of groups) {
+      const leader = rows.find(row => row.pid === pgid && isRowLive(row));
+      if (leader?.start && !recordedGroupsMeta.has(pgid)) {
+        recordedGroupsMeta.set(pgid, { leaderStart: leader.start });
+      }
+    }
+    return { pids, groups: [...groups], error };
   };
 
   /**
@@ -404,6 +641,7 @@ export function openSegment(workerPath, deps = {}) {
     const state = {
       id,
       op,
+      args,
       attemptId: args?.attemptId ?? null,
       phase: op,
       lastStatus: null,
@@ -452,27 +690,37 @@ export function openSegment(workerPath, deps = {}) {
           stderrTail,
         });
       }
-      const result = await killProcessTree({
-        workerPid: child.pid,
-        workerExited,
-        isWorkerExited: () => exited,
-        recordedPids: [...recordedPids],
-        recordedGroups: [...recordedGroups],
-        psFn,
-        killFn,
-        aliveFn,
-        sleepFn,
-        nowFn,
-        waitMs: killWaitMs,
-        supervisorPid,
-      });
-      // L9: Ensure child handles cannot hold the supervisor CLI open even if K was unverified.
-      releaseChildHandles(child);
-      return {
-        ...result,
-        exit: exitInfo,
-        stderrTail,
-      };
+      try {
+        const result = await killProcessTree({
+          workerPid: child.pid,
+          workerExited,
+          isWorkerExited: () => exited,
+          recordedPids: [...recordedPids],
+          recordedGroups: [...recordedGroups],
+          recordedPidsMeta,
+          recordedGroupsMeta,
+          pgidDir,
+          stopFlag,
+          psFn,
+          killFn,
+          aliveFn,
+          sleepFn,
+          nowFn,
+          waitMs: killWaitMs,
+          supervisorPid,
+        });
+        return {
+          ...result,
+          exit: exitInfo,
+          stderrTail,
+        };
+      } finally {
+        // L9: Ensure child handles cannot hold the supervisor CLI open even if K was unverified.
+        releaseChildHandles(child);
+        if (segDir) {
+          try { rmSync(segDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+      }
     })();
     return endPromise;
   };

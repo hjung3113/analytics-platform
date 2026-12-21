@@ -3,7 +3,7 @@
 // Each entry has at most one claimant; unclaimed foreign entries are `residual`.
 // A segment ending without a `close` reply records a `gap`.
 // The invocation verdict is computed from the ledger alone after kill procedure K is verified.
-import { foreignRequests } from '../../tests/origin-guard.ts';
+import { foreignRequests } from '../../tests/foreign-requests.ts';
 
 const unique = urls => [...new Set(urls)];
 

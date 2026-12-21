@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { TraceSession } from './record.mjs';
+import { TraceSession, guardedLaunchOptions } from './record.mjs';
 import { serve } from './worker-host.mjs';
 
 const DISCRETE_HTML = `<!doctype html>
@@ -242,7 +242,7 @@ async function runScenario({ browser, origin, scenario, cpu, profile, sessionFac
 
 export function createContractHandlers(deps = {}) {
   const {
-    launch = () => chromium.launch(),
+    launch = () => chromium.launch(guardedLaunchOptions(chromium)),
     startServer = defaultStartSyntheticServer,
     sessionFactory = (page, cdp, opts) => new TraceSession(page, cdp, opts),
   } = deps;
