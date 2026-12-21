@@ -44,6 +44,9 @@ import { RecipePanel } from './RecipeFace';
 import { ChartPanel } from './ChartPanel';
 import { HW_TIME_CHART_FIELDS } from '../../chartFields';
 
+/** `pins` values accepted on read only, so an address written by a newer build still opens after a rollback (#4493). Never catalog panels or writers. */
+const TOLERATED_FUTURE_PINS: readonly string[] = ['motion-distribution', 'motion-equipment'];
+
 /** Lowest plot height before its panel body scrolls (px). */
 const CHART_FILL_MIN = 200;
 const BAR_ROW_PITCH = 28;
@@ -658,9 +661,9 @@ export function AnalysisWorkspace() {
   // (one replace) instead of warning; until then the rule accepts it. A plain address with an unknown pin still warns.
   const missingPins = savedPanels.config.kind === 'custom' ? savedPanels.config.added.flatMap(({ instance }) => {
     const panel = declaredPanelId(instance);
-    return panel !== undefined && !CATALOG_IDS.some(id => id === panel) ? [panel] : [];
+    return panel !== undefined && !CATALOG_IDS.some(id => id === panel) && !TOLERATED_FUTURE_PINS.includes(panel) ? [panel] : [];
   }) : [];
-  const pinRules = pins.rules.map(rule => ({ ...rule, valid: (raw: string) => rule.valid(raw) || missingPins.includes(raw) }));
+  const pinRules = pins.rules.map(rule => ({ ...rule, valid: (raw: string) => rule.valid(raw) || missingPins.includes(raw) || TOLERATED_FUTURE_PINS.includes(raw) }));
   const rawPins = pageParams('pins');
   const stalePins = rawPins.filter(id => missingPins.includes(id));
   const stalePinsKey = JSON.stringify([rawPins, stalePins]);
