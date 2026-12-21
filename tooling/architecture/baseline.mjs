@@ -63,16 +63,31 @@ export function checkBaselineGrowth(
     return 0;
   }
   const rel = relative(root, path).split(sep).join('/');
-  let baseText;
-  for (const candidate of basePaths ?? [rel]) {
-    try {
-      baseText = git('show', `${mergeBase}:${candidate}`);
-      break;
-    } catch {
-      // try the next location
-    }
+  const candidates = basePaths ?? [rel];
+  let listed;
+  try {
+    listed = new Set(
+      git('ls-tree', '--full-tree', '-z', '--name-only', mergeBase, '--', ...candidates)
+        .split('\0')
+        .filter(Boolean),
+    );
+  } catch (err) {
+    const detail = String(err?.stderr || err?.message || err).trim();
+    error(
+      `${prefix} cannot inspect baseline at ${mergeBase} (${candidates.join(', ')}): ${detail}`,
+    );
+    return 1;
   }
-  if (baseText === undefined) return 0; // the merge-base has no baseline file: nothing to compare with
+  const basePath = candidates.find((candidate) => listed.has(candidate));
+  if (!basePath) return 0; // the merge-base tree confirmed no baseline file exists
+  let baseText;
+  try {
+    baseText = git('show', `${mergeBase}:${basePath}`);
+  } catch (err) {
+    const detail = String(err?.stderr || err?.message || err).trim();
+    error(`${prefix} cannot read baseline at ${mergeBase}:${basePath}: ${detail}`);
+    return 1;
+  }
   if (headPairs === null) {
     error(`${prefix} ${rel} exists at the merge-base but is missing here; ${missingMessage}`);
     return 1;

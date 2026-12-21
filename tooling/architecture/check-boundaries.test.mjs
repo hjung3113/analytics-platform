@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -1647,6 +1648,317 @@ gitCase('rule 13 growth: moved schema baseline is compared against its old path 
   trailer: 'Boundary-Baseline-Growth: #4031 fixture reason',
   expectExit0: false,
   expectOutput: ['schema baseline pair added since the merge-base', schemaImportPair],
+});
+
+const REAL_GIT = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+const { [SCHEMA_BASELINE]: _unusedSchemaBaseline, ...schemaTreeNoBaseline } = schemaTree;
+
+function gitFaultCase(
+  name,
+  { base, head, trailer, env = {}, fault, expectExit0, expectOutput = [], forbidOutput = [] },
+) {
+  const tmp = mkdtempSync(join(tmpdir(), 'boundary-git-fault-'));
+  const git = (...args) =>
+    execFileSync(
+      REAL_GIT,
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: tmp, encoding: 'utf8', stdio: 'pipe' },
+    );
+  const write = (files) => {
+    for (const [rel, content] of Object.entries(files)) {
+      const dest = join(tmp, rel);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content);
+    }
+  };
+  try {
+    git('init', '-q', '-b', 'main');
+    write(base);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    const mergeBase = git('rev-parse', 'main').trim();
+    git('checkout', '-q', '-b', 'feat');
+    write(head);
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', trailer ? `change\n\n${trailer}` : 'change');
+    const extraEnv = { FEATURE_LINT_BASE: 'main', ...env };
+    if (fault) {
+      const binDir = join(tmp, '.fake-bin');
+      mkdirSync(binDir, { recursive: true });
+      const wrapper = join(binDir, 'git');
+      const lines = ['#!/bin/sh'];
+      if (fault.kind === 'show') {
+        lines.push(
+          `if [ "$1" = "show" ] && [ "$2" = "${mergeBase}:${fault.path}" ]; then`,
+          '  echo "fatal: simulated read failure" >&2',
+          '  exit 128',
+          'fi',
+        );
+      } else if (fault.kind === 'ls-tree') {
+        lines.push(
+          'if [ "$1" = "ls-tree" ]; then',
+          '  echo "fatal: simulated tree lookup failure" >&2',
+          '  exit 128',
+          'fi',
+        );
+      }
+      lines.push(`exec "${REAL_GIT}" "$@"`);
+      writeFileSync(wrapper, `${lines.join('\n')}\n`);
+      chmodSync(wrapper, 0o755);
+      extraEnv.PATH = `${binDir}:${process.env.PATH ?? ''}`;
+    }
+    let out = '';
+    let exit = 0;
+    try {
+      out = execFileSync('node', fixtureArgs(tmp), {
+        encoding: 'utf8',
+        env: fixtureEnv(extraEnv),
+      });
+    } catch (err) {
+      exit = err.status ?? 1;
+      out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    }
+    assert.equal(exit, expectExit0 ? 0 : 1, `${name}: exit ${exit}\n${out}`);
+    const resolveText = (value) => value.replaceAll('<mergeBase>', mergeBase);
+    for (const fragment of expectOutput) {
+      const expected = resolveText(fragment);
+      assert.ok(out.includes(expected), `${name}: output missing "${expected}"\n${out}`);
+    }
+    for (const fragment of forbidOutput) {
+      const forbidden = resolveText(fragment);
+      assert.ok(
+        !out.includes(forbidden),
+        `${name}: output unexpectedly had "${forbidden}"\n${out}`,
+      );
+    }
+    process.stdout.write(`ok - ${name}\n`);
+  } catch (err) {
+    failures++;
+    console.error(`not ok - ${name}\n${err.message}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+for (const [rule, kind, layout, spec] of [
+  [
+    'rule 12',
+    'growth',
+    'old only',
+    {
+      base: { ...zero, [OLD_BASELINE]: baselineOf() },
+      head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+      faultPath: OLD_BASELINE,
+      forbid: 'pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 12',
+    'growth',
+    'new only',
+    {
+      base: { ...zero, [BASELINE]: baselineOf() },
+      head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+      faultPath: BASELINE,
+      forbid: 'pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 12',
+    'growth',
+    'both',
+    {
+      base: { ...zero, [OLD_BASELINE]: baselineOf(OFF), [BASELINE]: baselineOf() },
+      head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+      faultPath: BASELINE,
+      forbid: 'pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 12',
+    'shrink',
+    'old only',
+    {
+      base: { ...zero, [SERVICE]: grown[SERVICE], [OLD_BASELINE]: baselineOf(OFF) },
+      head: { [SERVICE]: 'export const x = 1;\n', [BASELINE]: baselineOf() },
+      faultPath: OLD_BASELINE,
+    },
+  ],
+  [
+    'rule 12',
+    'shrink',
+    'new only',
+    {
+      base: { ...zero, [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+      head: { [SERVICE]: 'export const x = 1;\n', [BASELINE]: baselineOf() },
+      faultPath: BASELINE,
+    },
+  ],
+  [
+    'rule 12',
+    'shrink',
+    'both',
+    {
+      base: {
+        ...zero,
+        [SERVICE]: grown[SERVICE],
+        [OLD_BASELINE]: baselineOf(),
+        [BASELINE]: baselineOf(OFF),
+      },
+      head: { [SERVICE]: 'export const x = 1;\n', [BASELINE]: baselineOf() },
+      faultPath: BASELINE,
+    },
+  ],
+  [
+    'rule 13',
+    'growth',
+    'old only',
+    {
+      base: {
+        ...schemaTreeNoBaseline,
+        [SCHEMA_USER]: 'export {};',
+        [OLD_SCHEMA_BASELINE]: baselineOf(),
+      },
+      head: schemaWithImport,
+      faultPath: OLD_SCHEMA_BASELINE,
+      forbid: 'schema baseline pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 13',
+    'growth',
+    'new only',
+    {
+      base: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+      head: schemaWithImport,
+      faultPath: SCHEMA_BASELINE,
+      forbid: 'schema baseline pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 13',
+    'growth',
+    'both',
+    {
+      base: {
+        ...schemaTree,
+        [SCHEMA_USER]: 'export {};',
+        [OLD_SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+      },
+      head: schemaWithImport,
+      faultPath: SCHEMA_BASELINE,
+      forbid: 'schema baseline pair added since the merge-base',
+    },
+  ],
+  [
+    'rule 13',
+    'shrink',
+    'old only',
+    {
+      base: {
+        ...schemaTreeNoBaseline,
+        [SCHEMA_USER]: schemaWithImport[SCHEMA_USER],
+        [OLD_SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+      },
+      head: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+      faultPath: OLD_SCHEMA_BASELINE,
+    },
+  ],
+  [
+    'rule 13',
+    'shrink',
+    'new only',
+    {
+      base: schemaWithImport,
+      head: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+      faultPath: SCHEMA_BASELINE,
+    },
+  ],
+  [
+    'rule 13',
+    'shrink',
+    'both',
+    {
+      base: { ...schemaWithImport, [OLD_SCHEMA_BASELINE]: baselineOf() },
+      head: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+      faultPath: SCHEMA_BASELINE,
+    },
+  ],
+]) {
+  gitFaultCase(
+    `${rule} ${kind}: read failure at merge-base (${layout}) fails naming ref and path`,
+    {
+      base: spec.base,
+      head: spec.head,
+      fault: { kind: 'show', path: spec.faultPath },
+      expectExit0: false,
+      expectOutput: ['<mergeBase>', spec.faultPath],
+      forbidOutput: spec.forbid ? [spec.forbid] : [],
+    },
+  );
+}
+
+gitFaultCase('rule 12 lookup failure at merge-base fails naming ref and paths', {
+  base: baseTree,
+  head: grown,
+  fault: { kind: 'ls-tree' },
+  expectExit0: false,
+  expectOutput: ['<mergeBase>', BASELINE, OLD_BASELINE],
+  forbidOutput: ['pair added since the merge-base'],
+});
+
+gitFaultCase('rule 13 lookup failure at merge-base fails naming ref and paths', {
+  base: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+  head: schemaWithImport,
+  fault: { kind: 'ls-tree' },
+  expectExit0: false,
+  expectOutput: ['<mergeBase>', SCHEMA_BASELINE, OLD_SCHEMA_BASELINE],
+  forbidOutput: ['schema baseline pair added since the merge-base'],
+});
+
+gitFaultCase('rule 12 both paths: new empty baseline beats stale populated old path', {
+  base: { ...zero, [OLD_BASELINE]: baselineOf(OFF), [BASELINE]: baselineOf() },
+  head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+  expectExit0: false,
+  expectOutput: ['pair added since the merge-base', OFF],
+});
+
+gitFaultCase('rule 12 both paths: new populated baseline beats stale empty old path', {
+  base: {
+    ...zero,
+    [SERVICE]: grown[SERVICE],
+    [OLD_BASELINE]: baselineOf(),
+    [BASELINE]: baselineOf(OFF),
+  },
+  head: { [SERVICE]: grown[SERVICE], [BASELINE]: baselineOf(OFF) },
+  expectExit0: true,
+  expectOutput: ['boundaries: OK'],
+});
+
+gitFaultCase('rule 13 both paths: new empty schema baseline beats stale populated old path', {
+  base: {
+    ...schemaTree,
+    [SCHEMA_USER]: 'export {};',
+    [OLD_SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+  },
+  head: schemaWithImport,
+  trailer: 'Boundary-Baseline-Growth: #4031 fixture reason',
+  expectExit0: false,
+  expectOutput: ['schema baseline pair added since the merge-base', schemaImportPair],
+});
+
+gitFaultCase('rule 13 both paths: new populated schema baseline beats stale empty old path', {
+  base: { ...schemaWithImport, [OLD_SCHEMA_BASELINE]: baselineOf() },
+  head: schemaWithImport,
+  expectExit0: true,
+  expectOutput: ['boundaries: OK'],
+});
+
+gitCase('rule 13 growth: a merge-base without a schema baseline file compares nothing', {
+  base: { ...schemaTreeNoBaseline, [SCHEMA_USER]: 'export {};' },
+  head: schemaWithImport,
+  expectExit0: true,
+  expectOutput: ['boundaries: OK'],
 });
 
 if (failures > 0) {

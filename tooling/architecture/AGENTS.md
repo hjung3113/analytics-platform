@@ -21,6 +21,7 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 
 - Baselines only shrink. A pair added since the merge-base fails unless a commit in the range carries `Boundary-Baseline-Growth: #<issue> <reason>`; the schema baseline never accepts the trailer.
 - The growth check reads the merge-base's baseline at this folder and, for a base older than the move, at `ops/platform-api/scripts/`. Drop that fallback once no open branch predates the move.
+- Conclude a baseline is absent at the merge-base only from a successful tree listing (`git ls-tree`); fail loudly with the ref and path on any lookup or read error so the fallback never masks an unreadable canonical blob.
 - Paths of the checked code come from `ops/platform-api/paths.mjs`; this folder adds no second copy of the path map.
 - Keep flags, defaults and exit codes of the checker unchanged; the feature gates call it by script name.
 - Gate code stays out of the API image. Nothing here may be a build input of `apps/platform-api`.
