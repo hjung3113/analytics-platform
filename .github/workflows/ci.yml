@@ -144,7 +144,18 @@ jobs:
         run: |
           set -euo pipefail
           ARCH_TREE=""
-          trap 'rc=$?; if [ -n "$ARCH_TREE" ]; then git worktree remove --force "$ARCH_TREE" >/dev/null 2>&1 || rm -rf "$ARCH_TREE"; fi; exit "$rc"' EXIT
+          cleanup() {
+            rc=$?
+            if [ -n "$ARCH_TREE" ]; then
+              if ! git worktree remove --force "$ARCH_TREE" >/dev/null; then
+                echo "::warning::git worktree remove failed for $ARCH_TREE" >&2
+                rm -rf "$ARCH_TREE" || echo "::warning::rm -rf failed for $ARCH_TREE" >&2
+              fi
+              git worktree prune || echo "::warning::git worktree prune failed" >&2
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
           check_regular_files() {
             local dir="$1" rel
             for rel in .nvmrc tooling/architecture/check-gate.mjs tooling/architecture/snapshot.mjs tooling/architecture/policy-approval.mjs tooling/architecture/check-gate.test.mjs; do

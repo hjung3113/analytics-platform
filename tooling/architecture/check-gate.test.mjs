@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -9,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -18,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadBaseline } from './baseline.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ARCH_DIR = fileURLToPath(new URL('./', import.meta.url));
@@ -27,6 +30,10 @@ const SURFACES = 'tooling/architecture/check-boundaries.surfaces.json';
 const BASELINE = 'tooling/architecture/check-boundaries.baseline.json';
 const SCHEMA_OWNERS = 'tooling/architecture/check-boundaries.schema-owners.json';
 const SCHEMA_BASELINE = 'tooling/architecture/check-boundaries.schema-baseline.json';
+const OLD_SURFACES = 'ops/platform-api/scripts/check-boundaries.surfaces.json';
+const OLD_BASELINE = 'ops/platform-api/scripts/check-boundaries.baseline.json';
+const OLD_SCHEMA_OWNERS = 'ops/platform-api/scripts/check-boundaries.schema-owners.json';
+const OLD_SCHEMA_BASELINE = 'ops/platform-api/scripts/check-boundaries.schema-baseline.json';
 const TRAILER_KEY = 'Architecture-Policy-Growth';
 const NODE_PIN = process.versions.node;
 const GATE_FILES = ['check-gate.mjs', 'snapshot.mjs', 'policy-approval.mjs'];
@@ -54,8 +61,14 @@ const BASE_SCHEMA_BASELINE = {
   pairs: ['apps/api/src/modules/beta/read.ts -> import widgets'],
 };
 const MARKER_FIXTURE =
-  "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\n" +
-  "test('m', () => { if (process.env.ARCH_MARKER_FILE) appendFileSync(process.env.ARCH_MARKER_FILE, process.cwd() + '\\n'); });\n";
+  "import { execFileSync } from 'node:child_process';\n" +
+  "import { appendFileSync } from 'node:fs';\n" +
+  "import { test } from 'node:test';\n" +
+  "test('m', () => {\n" +
+  '  if (!process.env.ARCH_MARKER_FILE) return;\n' +
+  "  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();\n" +
+  "  appendFileSync(process.env.ARCH_MARKER_FILE, JSON.stringify({ cwd: process.cwd(), sha, node: process.versions.node, hasSummary: Boolean(process.env.GITHUB_STEP_SUMMARY) }) + '\\n');\n" +
+  '});\n';
 const FAILING_FIXTURE =
   "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n" +
   "test('f', () => { assert.fail('intentional fixture failure'); });\n";
@@ -83,7 +96,10 @@ const git = (cwd, ...args) =>
 const write = (root, rel, val) => {
   const abs = join(root, rel);
   mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, typeof val === 'string' ? val : `${JSON.stringify(val, null, 2)}\n`);
+  writeFileSync(
+    abs,
+    Buffer.isBuffer(val) || typeof val === 'string' ? val : `${JSON.stringify(val, null, 2)}\n`,
+  );
 };
 const syncSources = (dir) => {
   for (const name of GATE_FILES)
@@ -106,31 +122,64 @@ const clone = () => {
   return d;
 };
 const readRuns = (marker) =>
-  existsSync(marker) ? readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean) : [];
+  existsSync(marker)
+    ? readFileSync(marker, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : [];
 
-function runGate(cwd, args) {
+function fakeBin(scripts) {
+  const dir = tmp('arch-bin-');
+  for (const [name, body] of Object.entries(scripts)) {
+    const abs = join(dir, name);
+    writeFileSync(abs, `#!/bin/sh\n${body}\n`);
+    chmodSync(abs, 0o755);
+  }
+  return dir;
+}
+
+const worktreePaths = (repo) =>
+  git(repo, 'worktree', 'list', '--porcelain')
+    .split('\n')
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => realpathSync(line.slice(9)));
+
+function runGate(cwd, args, envExtra = {}) {
   const marker = join(tmp('arch-m-'), 'runs.log');
+  const env = {
+    ...process.env,
+    ARCH_MARKER_FILE: marker,
+    ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: '1',
+    ...envExtra,
+  };
+  for (const [k, v] of Object.entries(envExtra)) if (v === undefined) delete env[k];
   const res = spawnSync(process.execPath, [join(ARCH_DIR, 'check-gate.mjs'), ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ARCH_MARKER_FILE: marker },
+    env,
   });
   return { ...res, output: `${res.stdout ?? ''}${res.stderr ?? ''}`, runs: readRuns(marker) };
 }
-const runPr = (cwd, base, head, extra = []) =>
-  runGate(cwd, [
-    '--root',
+const runPr = (cwd, base, head, extra = [], envExtra = {}) =>
+  runGate(
     cwd,
-    '--event',
-    'pull_request',
-    '--base',
-    base,
-    '--head',
-    head,
-    '--fixtures',
-    FIXTURE_SCRIPT,
-    ...extra,
-  ]);
+    [
+      '--root',
+      cwd,
+      '--event',
+      'pull_request',
+      '--base',
+      base,
+      '--head',
+      head,
+      '--fixtures',
+      FIXTURE_SCRIPT,
+      ...extra,
+    ],
+    envExtra,
+  );
 function printDigest(cwd, base, head) {
   const res = runGate(cwd, [
     '--root',
@@ -288,6 +337,56 @@ test('provenance rejects mismatched head, dirty tree, shallow history, ambiguous
   assert.equal(ambRes.status, 2);
   assert.match(ambRes.output, /invalid-merge-base/);
   assert.equal(ambRes.runs.length, 0);
+
+  // --root is bound to the running CLI checkout unless test harness opts out.
+  const rootMismatch = runGate(
+    repo,
+    ['--root', repo, '--event', 'pull_request', '--base', base, '--head', head],
+    { ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: undefined },
+  );
+  assert.equal(rootMismatch.status, 2, rootMismatch.output);
+  assert.match(rootMismatch.output, /--root must match/);
+  assert.equal(rootMismatch.runs.length, 0);
+
+  // --local is refused whenever CI is present (any value, including empty).
+  for (const ciVal of ['', '1', 'true']) {
+    const refused = runGate(
+      repo,
+      [
+        '--root',
+        repo,
+        '--event',
+        'pull_request',
+        '--base',
+        base,
+        '--head',
+        head,
+        '--print-digest',
+        '--local',
+      ],
+      { CI: ciVal },
+    );
+    assert.equal(refused.status, 2, `CI=${JSON.stringify(ciVal)}:\n${refused.output}`);
+    assert.match(refused.output, /--local is not permitted in CI/);
+  }
+  const localOk = runGate(
+    repo,
+    [
+      '--root',
+      repo,
+      '--event',
+      'pull_request',
+      '--base',
+      base,
+      '--head',
+      head,
+      '--print-digest',
+      '--local',
+    ],
+    { CI: undefined },
+  );
+  assert.equal(localOk.status, 0, localOk.output);
+  assert.match(localOk.output, /digest:\s*[0-9a-f]{64}/);
 });
 
 test('base advance with fixed head and merge-base invalidates approval digest', () => {
@@ -350,6 +449,58 @@ test('partial base absence fails exit 2 and joint-absence bootstrap requires app
   const dRes = runPr(dRepo, dBase, commit(dRepo, 'delete'));
   assert.equal(dRes.status, 1);
   assert.match(dRes.output, /missing-head-file/);
+
+  // Pre-move merge base under ops/platform-api/scripts/ resolves without false bootstrap.
+  const mRepo = clone();
+  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE]) unlinkSync(join(mRepo, f));
+  write(mRepo, OLD_SURFACES, BASE_SURFACES);
+  write(mRepo, OLD_BASELINE, BASE_BASELINE);
+  write(mRepo, OLD_SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
+  write(mRepo, OLD_SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
+  const oldBase = commit(mRepo, 'pre-move base');
+  git(mRepo, 'checkout', '-b', 'move');
+  for (const f of [OLD_SURFACES, OLD_BASELINE, OLD_SCHEMA_OWNERS, OLD_SCHEMA_BASELINE])
+    unlinkSync(join(mRepo, f));
+  write(mRepo, SURFACES, BASE_SURFACES);
+  write(mRepo, BASELINE, BASE_BASELINE);
+  write(mRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
+  write(mRepo, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
+  const moveOk = runPr(mRepo, oldBase, commit(mRepo, 'unchanged move'));
+  assert.equal(moveOk.status, 0, moveOk.output);
+  assert.equal(moveOk.runs.length, 1);
+
+  git(mRepo, 'checkout', '-b', 'move-grow', oldBase);
+  for (const f of [OLD_SURFACES, OLD_BASELINE, OLD_SCHEMA_OWNERS, OLD_SCHEMA_BASELINE])
+    unlinkSync(join(mRepo, f));
+  write(mRepo, SURFACES, BASE_SURFACES);
+  write(mRepo, BASELINE, BASE_BASELINE);
+  write(mRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
+  write(mRepo, SCHEMA_BASELINE, {
+    total: 2,
+    pairs: [...BASE_SCHEMA_BASELINE.pairs, 'apps/api/src/modules/beta/new.ts -> import widgets'],
+  });
+  const mgHead = commit(mRepo, 'move with rule-13 growth');
+  const mgDigest = printDigest(mRepo, oldBase, mgHead);
+  const mgRes = runPr(
+    mRepo,
+    oldBase,
+    amend(mRepo, `move with rule-13 growth\n\n${TRAILER_KEY}: #1 v2 ${mgDigest} override`),
+  );
+  assert.equal(mgRes.status, 1, mgRes.output);
+  assert.match(mgRes.output, /strict-baseline-growth/);
+  assert.equal(mgRes.runs.length, 1);
+
+  // Present but broken canonical base file stays terminal instead of falling back.
+  const cRepo = clone();
+  write(cRepo, OLD_SURFACES, BASE_SURFACES);
+  write(cRepo, SURFACES, '{broken json\n');
+  const cBase = commit(cRepo, 'broken canonical base');
+  git(cRepo, 'checkout', '-b', 'c-fix');
+  write(cRepo, SURFACES, BASE_SURFACES);
+  const cRes = runPr(cRepo, cBase, commit(cRepo, 'fix canonical'));
+  assert.equal(cRes.status, 2, cRes.output);
+  assert.match(cRes.output, /invalid-json/);
+  assert.equal(cRes.runs.length, 1);
 });
 
 test('formatting and pure shrink pass free; rule 13 schema baseline is strictly shrink-only', () => {
@@ -433,6 +584,34 @@ test('JSON intake rejects duplicate raw keys and preserves own-property reason m
   const d4 = runPr(r4, b4, commit(r4, 'proto'));
   assert.equal(d4.status, 1);
   assert.match(d4.output, /missing-trailer/);
+
+  // Leading UTF-8 BOM is preserved and rejected consistently with the legacy reader.
+  const bomRepo = clone();
+  const bomBase = commit(bomRepo, 'bom base');
+  git(bomRepo, 'checkout', '-b', 'bom');
+  const bomBytes = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from(`${JSON.stringify(BASE_BASELINE, null, 2)}\n`),
+  ]);
+  write(bomRepo, BASELINE, bomBytes);
+  assert.throws(() => loadBaseline(join(bomRepo, BASELINE)), SyntaxError);
+  const bomRes = runPr(bomRepo, bomBase, commit(bomRepo, 'bom baseline'));
+  assert.equal(bomRes.status, 2, bomRes.output);
+  assert.match(bomRes.output, /invalid-json/);
+  assert.equal(bomRes.runs.length, 1);
+
+  const bomPinRepo = clone();
+  const bomPinBase = commit(bomPinRepo, 'bom pin base');
+  git(bomPinRepo, 'checkout', '-b', 'bom-pin');
+  write(
+    bomPinRepo,
+    '.nvmrc',
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(`${NODE_PIN}\n`)]),
+  );
+  const bomPinRes = runPr(bomPinRepo, bomPinBase, commit(bomPinRepo, 'bom nvmrc'));
+  assert.equal(bomPinRes.status, 2, bomPinRes.output);
+  assert.match(bomPinRes.output, /invalid-nvmrc/);
+  assert.equal(bomPinRes.runs.length, 0);
 });
 
 test('trailer verification enforces exactly-one matching keyed trailer across commits', () => {
@@ -477,10 +656,28 @@ test('post-provenance acquisition failure runs fixtures once and keeps exit 2; f
   write(repo, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 3;\n');
   const head = commit(repo, 'change');
   unlinkSync(obj);
-  const res = runPr(repo, base, head);
+  const summaryFile = join(tmp('arch-sum-'), 'summary.md');
+  const res = runPr(repo, base, head, [], { GITHUB_STEP_SUMMARY: summaryFile });
   assert.equal(res.status, 2);
   assert.match(res.output, /git-command-failed/);
   assert.equal(res.runs.length, 1, 'fixtures must run once even when acquisition fails');
+  assert.equal(res.runs[0].hasSummary, false, 'fixture child must not inherit GITHUB_STEP_SUMMARY');
+  assert.match(readFileSync(summaryFile, 'utf8'), /### Architecture gate \(full\)/);
+
+  // Nonzero base ls-tree runs in the policy phase: fixtures run once and exit stays 2.
+  const lsRepo = clone();
+  const lsBase = commit(lsRepo, 'ls base');
+  git(lsRepo, 'checkout', '-b', 'ls-feat');
+  write(lsRepo, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 5;\n');
+  const lsHead = commit(lsRepo, 'ls change');
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const lsBin = fakeBin({
+    git: `if [ "$1" = "ls-tree" ] && [ "$2" = "-r" ] && [ "$3" = "-z" ] && [ "$4" = "${lsBase}" ]; then echo "simulated ls-tree failure" >&2; exit 128; fi\nexec "${realGit}" "$@"`,
+  });
+  const lsRes = runPr(lsRepo, lsBase, lsHead, [], { PATH: `${lsBin}:${process.env.PATH}` });
+  assert.equal(lsRes.status, 2, lsRes.output);
+  assert.match(lsRes.output, /simulated ls-tree failure/);
+  assert.equal(lsRes.runs.length, 1, 'fixtures must run once when base ls-tree fails');
 
   const fRepo = clone();
   const fBase = commit(fRepo, 'f base');
@@ -527,16 +724,17 @@ test('non-PR events run full check and fixtures without inventing PR ancestry', 
 test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and cleanup', () => {
   const step = extractCiStep();
   assert.equal(spawnSync('/bin/bash', ['-n'], { input: step, encoding: 'utf8' }).status, 0);
-  const runStep = (cwd, env) => {
+  const runStep = (cwd, env, envExtra = {}) => {
     const marker = join(tmp('arch-cm-'), 'runs.log');
     const rt = tmp('arch-rt-');
     const res = spawnSync('/bin/bash', ['-c', step], {
       cwd,
       encoding: 'utf8',
-      env: { ...process.env, RUNNER_TEMP: rt, ARCH_MARKER_FILE: marker, ...env },
+      env: { ...process.env, RUNNER_TEMP: rt, ARCH_MARKER_FILE: marker, ...env, ...envExtra },
     });
     return {
       ...res,
+      rt,
       output: `${res.stdout ?? ''}${res.stderr ?? ''}`,
       runs: readRuns(marker),
       leftovers: readdirSync(rt).filter((n) => n.startsWith('arch-head.')),
@@ -547,16 +745,29 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
   git(repo, 'checkout', '-b', 'ci-pr');
   write(repo, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 4;\n');
   const head = commit(repo, 'change');
+  // Distinct merge checkout in repo so event-head selection is observable.
+  git(repo, 'checkout', '-b', 'ci-merge', base);
+  write(repo, 'merge-only.txt', 'merge\n');
+  const mergeSha = commit(repo, 'synthetic merge');
+  assert.notEqual(mergeSha, head);
+
   const ok = runStep(repo, {
     ARCH_EVENT: 'pull_request',
     ARCH_BASE_SHA: base,
     ARCH_HEAD_SHA: head,
-    ARCH_PUSH_SHA: head,
+    ARCH_PUSH_SHA: mergeSha,
   });
   assert.equal(ok.status, 0, ok.output);
   assert.equal(ok.runs.length, 1);
+  assert.equal(ok.runs[0].sha, head);
+  assert.notEqual(ok.runs[0].sha, mergeSha);
+  assert.ok(ok.runs[0].cwd.startsWith(realpathSync(ok.rt)));
+  assert.notEqual(ok.runs[0].cwd, realpathSync(repo));
+  assert.equal(ok.runs[0].node, NODE_PIN);
   assert.deepEqual(ok.leftovers, []);
+  assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
 
+  git(repo, 'checkout', 'ci-pr');
   write(repo, SURFACES, {
     surfaces: [
       ...BASE_SURFACES.surfaces,
@@ -564,15 +775,59 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
     ],
   });
   const unapproved = commit(repo, 'grow');
+  git(repo, 'checkout', 'ci-merge');
   const fail = runStep(repo, {
     ARCH_EVENT: 'pull_request',
     ARCH_BASE_SHA: base,
     ARCH_HEAD_SHA: unapproved,
-    ARCH_PUSH_SHA: unapproved,
+    ARCH_PUSH_SHA: mergeSha,
   });
   assert.equal(fail.status, 1, fail.output);
   assert.equal(fail.runs.length, 1);
+  assert.equal(fail.runs[0].sha, unapproved);
   assert.deepEqual(fail.leftovers, []);
+  assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
+
+  // Cleanup fallback prunes registration and never masks the gate exit status.
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const rmFailGit = fakeBin({
+    git: `if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then echo "simulated remove failure" >&2; exit 1; fi\nexec "${realGit}" "$@"`,
+  });
+  const cf1 = runStep(
+    repo,
+    {
+      ARCH_EVENT: 'pull_request',
+      ARCH_BASE_SHA: base,
+      ARCH_HEAD_SHA: unapproved,
+      ARCH_PUSH_SHA: mergeSha,
+    },
+    { PATH: `${rmFailGit}:${process.env.PATH}` },
+  );
+  assert.equal(cf1.status, 1, cf1.output);
+  assert.match(cf1.output, /simulated remove failure/);
+  assert.deepEqual(cf1.leftovers, []);
+  assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
+
+  const rmBothFail = fakeBin({
+    git: `if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then echo "simulated remove failure" >&2; exit 1; fi\nexec "${realGit}" "$@"`,
+    rm: 'echo "simulated rm failure" >&2; exit 1',
+  });
+  const cf2 = runStep(
+    repo,
+    {
+      ARCH_EVENT: 'pull_request',
+      ARCH_BASE_SHA: base,
+      ARCH_HEAD_SHA: unapproved,
+      ARCH_PUSH_SHA: mergeSha,
+    },
+    { PATH: `${rmBothFail}:${process.env.PATH}` },
+  );
+  assert.equal(cf2.status, 1, cf2.output);
+  assert.match(cf2.output, /simulated remove failure/);
+  assert.match(cf2.output, /rm -rf failed/);
+  rmSync(cf2.rt, { recursive: true, force: true });
+  git(repo, 'worktree', 'prune');
+  assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
 
   const sr = clone();
   const sb = commit(sr, 'sb');
@@ -585,22 +840,28 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
     ARCH_EVENT: 'pull_request',
     ARCH_BASE_SHA: sb,
     ARCH_HEAD_SHA: sh,
-    ARCH_PUSH_SHA: sh,
+    ARCH_PUSH_SHA: sb,
   });
   assert.equal(sf.status, 2, sf.output);
   assert.equal(sf.runs.length, 0);
   assert.deepEqual(sf.leftovers, []);
+  assert.deepEqual(worktreePaths(sr), [realpathSync(sr)]);
   assert.equal(lstatSync(join(sr, GATE_SCRIPT)).isSymbolicLink(), true);
 
-  const pr = clone();
-  const ph = commit(pr, 'push');
-  const po = runStep(pr, {
-    ARCH_EVENT: 'push',
-    ARCH_BASE_SHA: '',
-    ARCH_HEAD_SHA: '',
-    ARCH_PUSH_SHA: ph,
-  });
-  assert.equal(po.status, 0, po.output);
-  assert.equal(po.runs.length, 1);
-  assert.deepEqual(po.leftovers, []);
+  for (const ev of ['push', 'workflow_dispatch']) {
+    const pr = clone();
+    const ph = commit(pr, ev);
+    const po = runStep(pr, {
+      ARCH_EVENT: ev,
+      ARCH_BASE_SHA: '',
+      ARCH_HEAD_SHA: '',
+      ARCH_PUSH_SHA: ph,
+    });
+    assert.equal(po.status, 0, po.output);
+    assert.equal(po.runs.length, 1);
+    assert.equal(po.runs[0].sha, ph);
+    assert.equal(po.runs[0].cwd, realpathSync(pr));
+    assert.equal(po.runs[0].node, NODE_PIN);
+    assert.deepEqual(po.leftovers, []);
+  }
 });

@@ -14,7 +14,7 @@ export class GateIntakeError extends Error {
 const VALID_MODES = new Set(['100644', '100755', '120000', '160000']);
 const HEX_OID_RE = /^[0-9a-f]{40,64}$/;
 const STRICT_NODE_PIN_RE = /^\d+\.\d+\.\d+\r?\n?$/;
-const utf8 = new TextDecoder('utf-8', { fatal: true });
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const fail = (code, msg) => {
   throw new GateIntakeError(code, msg);
@@ -107,16 +107,14 @@ export function parseLsTreeRecords(rawBuffer, label) {
 function readBlob(git, entries, refLabel, rel) {
   if (!isNormalizedPosixPath(rel)) fail('invalid-path', `invalid relative path '${rel}'`);
   const entry = entries.get(rel);
-  if (!entry) return { exists: false, path: null, bytes: null, text: null, oid: null };
+  if (!entry) return { exists: false, path: null, text: null };
   if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755'))
     fail('unexpected-git-mode', `${rel} at ${refLabel}: got ${entry.mode} ${entry.type}`);
   const bytes = git('cat-file', 'blob', entry.oid);
   return {
     exists: true,
     path: rel,
-    bytes,
     text: decodeUtf8(bytes, `${refLabel}:${rel}`),
-    oid: entry.oid,
   };
 }
 
@@ -163,7 +161,6 @@ export function openSnapshot({
 
   let resolvedBase = null;
   let mergeBase = null;
-  let baseEntries = null;
   if (baseRef) {
     resolvedBase = gitStr('base', 'rev-parse', '--verify', `${baseRef}^{commit}`);
     if (!HEX_OID_RE.test(resolvedBase)) fail('invalid-base-ref', `invalid base '${resolvedBase}'`);
@@ -174,8 +171,15 @@ export function openSnapshot({
     if (mbs.length !== 1 || !HEX_OID_RE.test(mbs[0]))
       fail('invalid-merge-base', `expected unique merge-base, got ${mbs.length}`);
     mergeBase = mbs[0];
-    baseEntries = parseLsTreeRecords(git('ls-tree', '-r', '-z', mergeBase), `base:${mergeBase}`);
   }
+  let baseEntries = null;
+  const ensureBaseEntries = () => {
+    if (!mergeBase) fail('missing-base-ref', 'cannot read base blob without merge-base');
+    if (!baseEntries) {
+      baseEntries = parseLsTreeRecords(git('ls-tree', '-r', '-z', mergeBase), `base:${mergeBase}`);
+    }
+    return baseEntries;
+  };
   const headEntries = parseLsTreeRecords(
     git('ls-tree', '-r', '-z', resolvedHead),
     `head:${resolvedHead}`,
@@ -215,12 +219,8 @@ export function openSnapshot({
     resolvedBase,
     mergeBase,
     headEntries,
-    baseEntries,
     readHeadBlob: (rel) => readBlob(git, headEntries, resolvedHead, rel),
-    readBaseBlob: (rel) => {
-      if (!baseEntries) fail('missing-base-ref', 'cannot read base blob without merge-base');
-      return readBlob(git, baseEntries, mergeBase, rel);
-    },
+    readBaseBlob: (rel) => readBlob(git, ensureBaseEntries(), mergeBase, rel),
     verifyCommittedRegularFiles,
     readTrailers,
   };

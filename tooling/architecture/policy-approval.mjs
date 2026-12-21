@@ -3,10 +3,12 @@
 import { createHash } from 'node:crypto';
 import { GateIntakeError } from './snapshot.mjs';
 
-export const SURFACES_REL = 'tooling/architecture/check-boundaries.surfaces.json';
-export const BASELINE_REL = 'tooling/architecture/check-boundaries.baseline.json';
-export const SCHEMA_OWNERS_REL = 'tooling/architecture/check-boundaries.schema-owners.json';
-export const SCHEMA_BASELINE_REL = 'tooling/architecture/check-boundaries.schema-baseline.json';
+const ARCH_DIR = 'tooling/architecture';
+const OLD_ARCH_DIR = 'ops/platform-api/scripts';
+export const SURFACES_REL = `${ARCH_DIR}/check-boundaries.surfaces.json`;
+export const BASELINE_REL = `${ARCH_DIR}/check-boundaries.baseline.json`;
+export const SCHEMA_OWNERS_REL = `${ARCH_DIR}/check-boundaries.schema-owners.json`;
+export const SCHEMA_BASELINE_REL = `${ARCH_DIR}/check-boundaries.schema-baseline.json`;
 export const GOVERNED_FILES = Object.freeze([
   SURFACES_REL,
   BASELINE_REL,
@@ -272,12 +274,14 @@ const SPECS = [
 ];
 
 function readSide(snapshot, side) {
-  const ref = side === 'head' ? snapshot.headSha : snapshot.mergeBase;
-  const reader = side === 'head' ? snapshot.readHeadBlob : snapshot.readBaseBlob;
+  const isHead = side === 'head';
+  const ref = isHead ? snapshot.headSha : snapshot.mergeBase;
   const out = {};
   for (const [key, rel, decode] of SPECS) {
-    const blob = reader(rel);
-    out[key] = { blob, decoded: blob.exists ? decode(blob.text, `${ref}:${rel}`) : null };
+    let blob = isHead ? snapshot.readHeadBlob(rel) : snapshot.readBaseBlob(rel);
+    if (!isHead && !blob.exists)
+      blob = snapshot.readBaseBlob(`${OLD_ARCH_DIR}/${rel.slice(ARCH_DIR.length + 1)}`);
+    out[key] = { blob, decoded: blob.exists ? decode(blob.text, `${ref}:${blob.path}`) : null };
   }
   return out;
 }

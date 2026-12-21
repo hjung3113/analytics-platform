@@ -2,8 +2,8 @@
 // Full verified-head architecture gate (#4464 PR 2, option f). Node builtins only.
 // Exit: 0 pass | 1 policy or fixture failure | 2 invalid evidence / runtime provenance failure.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GOVERNED_FILES, TRAILER_KEY, evaluatePolicyApproval } from './policy-approval.mjs';
 import {
@@ -30,7 +30,6 @@ function parseArgs(argv) {
     base: null,
     head: null,
     fixtures: 'tooling/architecture/check-gate.test.mjs',
-    noFixtures: false,
     mergeNvmrc: null,
     printDigest: false,
     local: false,
@@ -42,7 +41,6 @@ function parseArgs(argv) {
     else if (a === '--base') out.base = argv[++i];
     else if (a === '--head') out.head = argv[++i];
     else if (a === '--fixtures') out.fixtures = argv[++i];
-    else if (a === '--no-fixtures') out.noFixtures = true;
     else if (a === '--merge-nvmrc') out.mergeNvmrc = argv[++i];
     else if (a === '--print-digest') out.printDigest = true;
     else if (a === '--local') out.local = true;
@@ -50,7 +48,7 @@ function parseArgs(argv) {
   }
   if (!VALID_EVENTS.has(out.event))
     throw new GateIntakeError('usage-error', `unsupported event '${out.event}'`);
-  if (out.local && process.env.CI === 'true')
+  if (out.local && Object.hasOwn(process.env, 'CI'))
     throw new GateIntakeError('usage-error', '--local is not permitted in CI');
   if (out.fixtures && !isNormalizedPosixPath(out.fixtures))
     throw new GateIntakeError('usage-error', `invalid --fixtures path '${out.fixtures}'`);
@@ -82,11 +80,24 @@ function verifyNodePins(snapshot, mergeNvmrcPath) {
     );
 }
 
+function assertBoundRoot(root) {
+  if (process.env.ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT === '1') return;
+  let actual;
+  try {
+    actual = realpathSync(resolve(root));
+  } catch (err) {
+    throw new GateIntakeError('input-read-error', `--root: cannot resolve (${err?.code})`);
+  }
+  if (actual !== realpathSync(resolve(CHECKOUT_ROOT)))
+    throw new GateIntakeError('usage-error', '--root must match the running CLI checkout');
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  assertBoundRoot(opts.root);
   const mode = opts.event === 'pull_request' ? 'pr' : opts.event;
   const allowWorkingTree = opts.local && opts.printDigest;
-  const runFixtures = !opts.printDigest && !opts.noFixtures;
+  const runFixtures = !opts.printDigest;
 
   // Phase 1: Provenance failures are terminal (exit 2); never run unverified fixtures.
   const snapshot = openSnapshot({
@@ -120,10 +131,8 @@ function main() {
   let approval = 'ok';
   const diags = [];
   try {
-    if (!allowWorkingTree) {
-      const present = GOVERNED_FILES.filter((rel) => snapshot.headEntries.has(rel));
-      if (present.length) snapshot.verifyCommittedRegularFiles(present);
-    }
+    const present = GOVERNED_FILES.filter((rel) => snapshot.headEntries.has(rel));
+    if (present.length) snapshot.verifyCommittedRegularFiles(present);
     const res = evaluatePolicyApproval({ snapshot });
     checkExit = res.exitCode;
     approval = res.ok ? (res.requiresApproval ? 'approved' : 'no-growth') : 'failed';
@@ -138,8 +147,13 @@ function main() {
 
   let fixtureExit = 0;
   if (runFixtures) {
-    // Omit NODE_TEST_CONTEXT so nested invocations never silently skip running the fixture file.
-    const { NODE_TEST_CONTEXT: _ignored, ...fixtureEnv } = process.env;
+    // Omit NODE_TEST_CONTEXT so nested invocations never silently skip running the fixture file;
+    // omit GITHUB_STEP_SUMMARY so synthetic runs never append to the hosting summary.
+    const {
+      NODE_TEST_CONTEXT: _ignored,
+      GITHUB_STEP_SUMMARY: _summary,
+      ...fixtureEnv
+    } = process.env;
     const run = spawnSync(process.execPath, ['--test', join(snapshot.root, opts.fixtures)], {
       cwd: snapshot.root,
       env: fixtureEnv,
