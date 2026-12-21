@@ -130,10 +130,13 @@ export class Site {
     if (!fresh) this.contexts.set(key, entry);
     return entry;
   }
-  /** Closes the warm contexts; resolves to the requests of them that left the origin after an action's last check. */
+  /**
+   * Closes the warm contexts; resolves to the requests of them that left the origin after an action's last check. The lists are
+   * read once every context has closed: a context still open while an earlier one closes can record a request during that time.
+   */
   async close() {
-    const foreign = [...this.contexts.values()].flatMap(({ requests }) => foreignRequests(requests, this.url));
     for (const { context } of this.contexts.values()) await context.close().catch(() => {});
+    const foreign = [...this.contexts.values()].flatMap(({ requests }) => foreignRequests(requests, this.url));
     await this.server?.close();
     return { name: this.name, foreign };
   }
@@ -168,7 +171,8 @@ export const windowReached = windowMs => state => state.t0 !== null && state.fra
 /**
  * The snapshot that ended a fixed window, cut at its end frame: the first frame on or after the window's end (the last frame
  * when the snapshot stops short). That frame is `done`, and it bounds everything the record reports: later frames, a DOM change
- * after it and timers started after it are dropped.
+ * after it and timers started after it are dropped. A timer that starts while the end frame runs is before what the user sees of
+ * that frame: timers are cut at the frame's painted time, like the other windows.
  */
 export const endOfWindow = (snapshot, windowMs) => {
   const at = snapshot.frames.findIndex(frame => frame - snapshot.t0 >= windowMs);
@@ -177,8 +181,11 @@ export const endOfWindow = (snapshot, windowMs) => {
   return { ...snapshot, done,
     frames: snapshot.frames.slice(0, last + 1), paints: snapshot.paints.slice(0, last + 1),
     lastChange: snapshot.lastChange !== null && snapshot.lastChange <= done ? snapshot.lastChange : null,
-    timers: (snapshot.timers ?? []).filter(timer => timer.start <= done) };
+    timers: (snapshot.timers ?? []).filter(timer => timer.start <= (snapshot.paints[last] ?? done)) };
 };
+
+/** Only an action that failed on a locator (a control not ready in time) gets a second attempt. A request to another origin is not retried. */
+export const shouldRetry = record => record.status === 'failed' && !record.foreign && /^locator\./.test(record.reason);
 
 /** Self-time of the sampled JS in `[from, to]` (page clock, ms), split by what the running code is. */
 function splitScript(profile, session, from, to, reactRegion) {
@@ -418,7 +425,8 @@ export async function runAction(site, action, { round, repeat, trace }) {
       // The context goes away with the action: what it requested after the last check is judged with the action.
       await context.close().catch(() => {});
       const left = unchecked();
-      if (left && record.status === 'ok') Object.assign(record, { status: 'failed', reason: left, pageErrors: errors.slice(0, 5) });
+      if (left) Object.assign(record, { foreign: true, status: 'failed', pageErrors: errors.slice(0, 5) },
+        record.status === 'ok' ? { reason: left } : { reason: `${left} (${record.reason})` });
     }
     page.off('pageerror', onError);
     page.off('console', onConsole);
@@ -544,8 +552,8 @@ async function main() {
           for (const action of actions) {
             let record = await runAction(site, action, { round, repeat: iteration, trace: options.trace });
             // A control that was not ready in time (a chart still laying out under slowdown) gets one second attempt;
-            // the record says so. A missing observable is a real failure and is not retried.
-            if (record.status === 'failed' && /^locator\./.test(record.reason)) record = { ...await runAction(site, action, { round, repeat: iteration, trace: options.trace }), retried: true };
+            // the record says so. A missing observable or a request to another origin is a real failure and is not retried.
+            if (shouldRetry(record)) record = { ...await runAction(site, action, { round, repeat: iteration, trace: options.trace }), retried: true };
             record.loadEnd = loadavg().map(round1);
             records.push(record);
             console.error(`[${iteration}.${round}] ${site.name} ${action.id}: ${record.status === 'ok' ? `done ${record.done} first ${record.first} longest ${record.longest} cpu ${record.cpu} mock ${record.mockWait}` : `FAILED ${record.reason}`}`);

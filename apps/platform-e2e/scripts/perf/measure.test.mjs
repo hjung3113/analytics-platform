@@ -1,7 +1,7 @@
 // Run: node --test apps/platform-e2e/scripts/perf/measure.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Site, endOfWindow, runAction, until, windowReached } from './measure.mjs';
+import { Site, endOfWindow, runAction, shouldRetry, until, windowReached } from './measure.mjs';
 
 const ORIGIN = 'http://app.test';
 const FOREIGN = 'http://other.test/beacon.png';
@@ -105,4 +105,41 @@ test('closing a site reports a request to another origin that no action was runn
   const site = Object.assign(new Site({ name: 'test', target: ORIGIN }, null, { out: '/tmp' }), { url: ORIGIN });
   site.contexts.set('admin:false', { requests: [`${ORIGIN}/`, 'data:image/png;base64,AAAA', FOREIGN], context: { close: async () => {} } });
   assert.deepEqual((await site.close()).foreign, [FOREIGN]);
+});
+
+test('a second warm context that requests another origin while the first one is closing is reported', async () => {
+  const site = Object.assign(new Site({ name: 'test', target: ORIGIN }, null, { out: '/tmp' }), { url: ORIGIN });
+  const later = [];
+  site.contexts.set('admin:false', { requests: [`${ORIGIN}/`], context: { close: async () => {} } });
+  site.contexts.set('viewer:false', { requests: later, context: { close: async () => { later.push(FOREIGN); } } });
+  assert.deepEqual((await site.close()).foreign, [FOREIGN]);
+});
+
+test('a fresh context that hits a locator timeout and then requests another origin while closing is not retried', async () => {
+  const requests = [];
+  const page = fakePage();
+  page.getByRole = () => { throw new Error('locator.waitFor: Timeout 30000ms exceeded.'); };
+  const session = sessionOf(busyProfile(2000));
+  const site = siteOf(page, session, requests);
+  const entry = entryOf(page, session, requests);
+  entry.context.close = async () => { requests.push(FOREIGN); };
+  site.context = async () => entry;
+  const record = await runAction(site, { ...windowAction, fresh: true }, { round: 1, repeat: 1 });
+  assert.equal(record.status, 'failed');
+  assert.match(record.reason, /^requests to another origin \(#2897\)/);
+  assert.match(record.reason, /locator\.waitFor/);
+  assert.equal(shouldRetry(record), false);
+  assert.equal(shouldRetry({ status: 'failed', reason: 'locator.waitFor: Timeout 30000ms exceeded.' }), true);
+  assert.equal(shouldRetry({ status: 'ok', reason: undefined }), false);
+});
+
+test('a mock timer started after the end frame timestamp but before it is painted counts toward the window', async () => {
+  const page = fakePage();
+  page.snapshot = { ...windowSnapshot, lastChange: 1802, timers: [{ ms: 80, start: 1804, fire: 1812 }],
+    frames: [984, 1000, 1016, 1100, 1300, 1802, 1820, 1850], paints: [984, 1001, 1017, 1101, 1301, 1809, 1824, 1852] };
+  const record = await runAction(siteOf(page, sessionOf(busyProfile(2000)), []), windowAction, { round: 1, repeat: 1 });
+  assert.equal(record.status, 'ok');
+  assert.equal(record.done, 809);
+  assert.deepEqual(record.mockTimers, [80]);
+  assert.equal(record.mockTimerMs, 5);
 });
