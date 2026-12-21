@@ -15,9 +15,13 @@ import { noContext, testAdapter, testMenu, testSavedView, testScreen, testSessio
 import { LentPanelOutputsContext, type LentPanelOutputs } from '../contexts';
 import { useLeaveRequest } from '../hooks';
 import { PaneScreenProvider, PlatformProvider, useHostPlatform, type HostPlatform, type PaneScreen } from '../platform';
-import { assertTableComplete, captureWorldSnapshot, createCellRecorder, type Boundary } from './visit-table';
+import { assertTableComplete, captureWorldSnapshot, createCellRecorder, expectSameWorld, parseVisitTable, VISIT_TABLE_FILE, type Boundary, type Guard } from './visit-table';
 
 const kernelCells = createCellRecorder('kernel');
+const recordWriter = (thing: 'main-writer' | 'draft-setter' | 'pane-writer' | 'pane-switchSpace' | 'preview-switchSpace' | 'lent-output', boundary: Boundary | undefined, ran: boolean, guard: Guard | readonly Guard[], observable: 'url' | 'pane-url') => {
+  if (!boundary) return;
+  kernelCells.record(thing, boundary, { expect: ran ? 'runs' : 'refused', guard, observable });
+};
 const COL_TO_BOUNDARY: Partial<Record<Column, Boundary>> = {
   a: 'departure-sync',
   c: 'departure-committed',
@@ -182,7 +186,7 @@ const PANE_PAGE_2: PaneScreen = { menuId: 'menu-a', params: {}, query: `?v=1&sco
 const currentUrl = () => window.location.pathname + window.location.search;
 const paneUrlOf = (p: PaneScreen) => `/${p.menuId}${p.query}`;
 
-function makeAdapter(initialSession: Session = sessionA, onValidate?: (scopeId: string) => void) {
+function makeAdapter(initialSession: Session = sessionA, onValidate?: (scopeId: string) => void, writes?: string[]) {
   let current = initialSession;
   const listeners = new Set<() => void>();
   const adapter: PlatformAdapter = testAdapter({
@@ -194,6 +198,10 @@ function makeAdapter(initialSession: Session = sessionA, onValidate?: (scopeId: 
     async validateScope(scopeId) {
       onValidate?.(scopeId);
       return { status: 'valid', grantedRooms: [] };
+    },
+    async recordUsage(events) {
+      for (const e of events) writes?.push(`usage:${e.name}:${e.menuId}`);
+      return { accepted: events.length };
     },
   });
   return {
@@ -409,7 +417,8 @@ describe('visit table — main writers', () => {
       checkOrRecordBase(`main/${writer}/${col}`, actual);
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('main-writer', boundary);
+    const refusedCol = col === 'd' || col === 'e';
+    recordWriter('main-writer', boundary, !refusedCol && (writer === 'navigate' ? (result as boolean | undefined) !== false : currentUrl() !== urlBeforeCall), refusedCol ? 'K8-generation-gate' : 'base-parity', 'url');
   });
 });
 
@@ -437,7 +446,8 @@ describe('visit table — draft live setters', () => {
       checkOrRecordBase(`draft/${writer}/${col}`, { url: currentUrl() });
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('draft-setter', boundary);
+    const refusedCol = col === 'd' || col === 'e';
+    recordWriter('draft-setter', boundary, !refusedCol, refusedCol ? 'K8-generation-gate' : 'base-parity', 'url');
   });
 });
 
@@ -565,7 +575,10 @@ describe('visit table — five pane writers (pane moves)', () => {
       checkOrRecordBase(`pane/${writer}/${col}`, actual);
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary && boundary !== 'pop-away-and-back') kernelCells.record('pane-writer', boundary);
+    if (boundary && boundary !== 'pop-away-and-back') {
+      const refusedCol = col === 'd' || col === 'e';
+      recordWriter('pane-writer', boundary, !refusedCol, refusedCol ? 'K8-generation-gate' : 'base-parity', 'pane-url');
+    }
   });
 });
 
@@ -604,7 +617,8 @@ describe('visit table — pane switchSpace (main moves)', () => {
       checkOrRecordBase(`pane-switchSpace/${name}/${col}`, { url: currentUrl() });
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('pane-switchSpace', boundary);
+    const refusedCol = col === 'd' || col === 'e';
+    recordWriter('pane-switchSpace', boundary, !refusedCol, refusedCol ? 'K8-generation-gate' : 'base-parity', 'url');
   });
 
   it('round 2 Major 1: pane switchSpace captured on Mars after main moves to Beta', async () => {
@@ -668,7 +682,8 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       if (!RECORDING) expect(currentUrl()).toBe(before);
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('preview-switchSpace', boundary);
+    const refusedCol = col === 'd';
+    recordWriter('preview-switchSpace', boundary, !refusedCol, refusedCol ? 'K8-generation-gate' : 'base-parity', 'url');
   });
 
   it.each(['c', 'd', 'e', 'g'] as const)('lent-output-setPage/%s', async col => {
@@ -716,14 +731,14 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       if (!RECORDING) expect(currentUrl()).toBe(before);
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('lent-output', boundary);
+    const refusedCol = col === 'd' || col === 'e';
+    recordWriter('lent-output', boundary, !refusedCol, refusedCol ? ['lent-alive', 'K8-generation-gate'] : 'base-parity', 'url');
   });
 });
 
 describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
   it.each(ALL_COLS)('retryScope/main/%s', async col => {
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('retryScope', boundary);
     const calls: string[] = [];
     const owned = makeErrorAdapter(scopeId => calls.push(scopeId));
     const ctx = mountMain(col === 'j' ? START_NO_PREFIX : START, owned.adapter);
@@ -737,6 +752,9 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
       countBefore = calls.length;
       verdictBefore = ctx.getHost().scope.status;
     };
+    const recordRetry = (ran: boolean) => {
+      if (boundary) kernelCells.record('retryScope', boundary, { expect: ran ? 'runs' : 'refused', guard: 'M3-post', observable: 'scope-validate' });
+    };
     switch (col) {
       case 'a':
         act(() => {
@@ -746,6 +764,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         });
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
+        recordRetry(false);
         return;
       case 'b': {
         const beforeVisit = captured.visit;
@@ -762,6 +781,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         act(() => { retainedRetry(); });
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(settledCount);
+        recordRetry(false);
         return;
       }
       case 'c':
@@ -772,6 +792,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       case 'd': {
         const nextOwned = makeErrorAdapter(scopeId => calls.push(scopeId));
@@ -782,6 +803,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       }
       case 'e':
@@ -792,6 +814,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       case 'f':
         act(() => { retainedNav.navigate(MENU_B); });
@@ -802,6 +825,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       case 'g':
         act(() => { popTo(MENU_B); });
@@ -812,6 +836,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       case 'h':
         act(() => { retainedNav.setGlobal({ scopeId: 'scope-b' }); });
@@ -822,6 +847,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore);
         expect(ctx.getHost().scope.status).toBe(verdictBefore);
+        recordRetry(calls.length > countBefore);
         return;
       case 'i':
         act(() => { ctx.getHost().setPage({ page: '2' }); });
@@ -830,6 +856,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         act(() => { retainedRetry(); });
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore + 1);
+        recordRetry(calls.length === countBefore + 1);
         return;
       case 'j':
         await act(async () => { await flushMicrotasks(); });
@@ -837,6 +864,7 @@ describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
         act(() => { retainedRetry(); });
         await act(async () => { await flushMicrotasks(); });
         expect(calls.length).toBe(countBefore + 1);
+        recordRetry(calls.length === countBefore + 1);
         return;
     }
   });
@@ -968,7 +996,14 @@ describe('visit table — stored refused-basis notice', () => {
       expect(actual.notice).toBeNull();
     }
     const boundary = COL_TO_BOUNDARY[col];
-    if (boundary) kernelCells.record('basis-notice', boundary);
+    if (boundary) {
+      const kept = col === 'i' || col === 'j';
+      kernelCells.record('basis-notice', boundary, {
+        expect: kept ? 'runs' : 'dropped',
+        guard: kept ? 'base-parity' : 'K7-notice-owner',
+        observable: 'drill-notice',
+      });
+    }
   });
 
   it.skipIf(RECORDING)('clears the refused-basis notice on a direct equal-URL pop without leaving to another menu', async () => {
@@ -1267,8 +1302,35 @@ describe.skipIf(RECORDING)('visit table — identity, nested pane, nested previe
 });
 
 describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
-  it('checks the shared Thing × Boundary table is complete with no todo cells', () => {
+  it('checks the shared Thing × Boundary table is complete with no todo cells and rejects malformed metadata', () => {
     assertTableComplete();
+    const clone = () => structuredClone(VISIT_TABLE_FILE) as unknown as {
+      things: string[]; boundaries: string[]; table: Record<string, Record<string, Record<string, unknown>>>; extra?: boolean;
+    };
+    const withExtraRoot = clone();
+    withExtraRoot.extra = true;
+    expect(() => parseVisitTable(withExtraRoot)).toThrow(/Invalid keys/);
+
+    const withExtraCellKey = clone();
+    withExtraCellKey.table['main-writer']!['control']!.extra = true;
+    expect(() => parseVisitTable(withExtraCellKey)).toThrow(/Invalid keys/);
+
+    const withMixedNa = clone();
+    withMixedNa.table['main-writer']!['pane-replacement'] = {
+      na: 'reason', expect: 'runs', guard: 'base-parity', fault: 'none', observable: 'url',
+    };
+    expect(() => parseVisitTable(withMixedNa)).toThrow(/Invalid keys/);
+
+    const withBadFault = clone();
+    withBadFault.table['main-writer']!['session-change'] = {
+      expect: 'refused', guard: 'K8-generation-gate', fault: 'P2', observable: 'url',
+    };
+    expect(() => parseVisitTable(withBadFault)).toThrow(/does not match guard/);
+
+    const badRecorder = createCellRecorder('kernel');
+    expect(() => badRecorder.record('main-writer', 'control', {
+      expect: 'refused', guard: 'base-parity', observable: 'url',
+    })).toThrow();
   });
 
   it('R3-1: drops a pane staged Scope proposal on a same-session revision notice', async () => {
@@ -1301,7 +1363,11 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { paneHost.setPage({ page: '2' }); });
     expect(sent.at(-1)?.query).toContain('scopeId=scope-a');
     expect(sent.at(-1)?.query).toContain('page=2');
-    kernelCells.record('pane-buffer', 'revision-same-session');
+    kernelCells.record('pane-buffer', 'revision-same-session', {
+      expect: sent.at(-1)?.query.includes('scopeId=scope-b') ? 'runs' : 'dropped',
+      guard: 'M1-entry',
+      observable: 'pane-buffer',
+    });
   });
 
   it('R3-1b: useControlledEntry drops a staged preview write base on generation change', async () => {
@@ -1327,7 +1393,11 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     expect(current.visitKey).not.toBe(first.visitKey);
     expect(current.accepted).toBe(START);
     expect(current.url).toBe(START);
-    kernelCells.record('preview-address', 'revision-same-session');
+    kernelCells.record('preview-address', 'revision-same-session', {
+      expect: current.url === START ? 'dropped' : 'runs',
+      guard: 'M1-entry',
+      observable: 'preview-entry',
+    });
   });
 
   it('R3-3: visit.isCurrentAt answers accepted address, not pane proposal, and useReadAppliedUrl is removed', async () => {
@@ -1354,8 +1424,16 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
 
     const hostEntry = await import('../../host');
     expect('useReadAppliedUrl' in hostEntry).toBe(false);
-    kernelCells.record('isCurrentAt', 'same-visit-edit');
-    kernelCells.record('isCurrentAt', 'control');
+    kernelCells.record('isCurrentAt', 'same-visit-edit', {
+      expect: visit.isCurrentAt!(proposal) ? 'runs' : 'refused',
+      guard: 'M2-isCurrentAt',
+      observable: 'isCurrentAt',
+    });
+    kernelCells.record('isCurrentAt', 'control', {
+      expect: visit.isCurrentAt!(accepted) ? 'runs' : 'refused',
+      guard: 'M2-isCurrentAt',
+      observable: 'isCurrentAt',
+    });
   });
 
   it('R3-5: drops a refused-basis notice dispatched while hidden by Activity', async () => {
@@ -1384,11 +1462,17 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
 
     expect(drill.rejectedBasis).toBeNull();
-    kernelCells.record('basis-notice', 'hidden');
+    kernelCells.record('basis-notice', 'hidden', {
+      expect: drill.rejectedBasis === null ? 'dropped' : 'runs',
+      guard: 'M3-post',
+      observable: 'drill-notice',
+    });
   });
 
   it('retryScope × hidden: drops retryScope dispatched while hidden by Activity with world snapshot unchanged', async () => {
-    const owned = makeAdapter(sessionA);
+    const adapterWrites: string[] = [];
+    const paneEvents: string[] = [];
+    const owned = makeAdapter(sessionA, undefined, adapterWrites);
     let host!: HostPlatform;
     const seenOnReveal: string[] = [];
     let recording = false;
@@ -1411,21 +1495,37 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     await act(async () => { await flushMicrotasks(); });
     expect(host.scope.status).toBe('valid');
     const retainedRetry = host.retryScope;
+    const readObservers = () => ({
+      adapterWrites: [...adapterWrites],
+      paneEvents: [...paneEvents],
+      usageTrail: host.scope.status,
+      notice: null,
+    });
 
     await act(async () => { ui.rerender(tree('hidden')); });
-    const beforeWorld = captureWorldSnapshot();
+    const beforeWorld = captureWorldSnapshot(readObservers());
     act(() => { retainedRetry(); });
     recording = true;
     await act(async () => { ui.rerender(tree('visible')); });
+    const afterWorld = captureWorldSnapshot(readObservers());
     // First layout effect on reveal runs before validateScope's useEffect; a hidden retry would mask the verdict to 'validating'.
     expect(seenOnReveal[0]).toBe('valid');
-    expect(captureWorldSnapshot()).toEqual(beforeWorld);
-    kernelCells.record('retryScope', 'hidden');
+    expectSameWorld(afterWorld, beforeWorld);
+    kernelCells.record('retryScope', 'hidden', {
+      expect: seenOnReveal[0] === 'valid' ? 'dropped' : 'runs',
+      guard: 'M3-post',
+      observable: 'scope-validate',
+      worldBefore: beforeWorld,
+      worldAfter: afterWorld,
+    });
   });
 
   it('parked-filters × session-change: session-replacing adapter leaves parked return filters unchanged', async () => {
     window.sessionStorage.clear();
-    const owned = makeAdapter(sessionA);
+    const adapterWrites: string[] = [];
+    const paneEvents: string[] = [];
+    const owned = makeAdapter(sessionA, undefined, adapterWrites);
+    const nextAdapter = makeAdapter(sessionB, undefined, adapterWrites).adapter;
     let host!: HostPlatform;
     function Probe() { host = useHostPlatform(); return null; }
     const tree = (adapter: PlatformAdapter) => (
@@ -1439,22 +1539,35 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { host.setPage({ filter: ['old'] }); });
     const oldNavigate = host.navigate;
 
-    ui.rerender(tree(makeAdapter(sessionB).adapter));
+    ui.rerender(tree(nextAdapter));
     await act(async () => { await flushMicrotasks(); });
     act(() => { host.setPage({ filter: ['new'] }); });
     const detailUrl = host.linkTo('detail', { returnTo: true });
     act(() => { expect(host.navigate(detailUrl)).toBe(true); });
-    const beforeWorld = captureWorldSnapshot();
+    const readObservers = () => ({
+      adapterWrites: [...adapterWrites],
+      paneEvents: [...paneEvents],
+      usageTrail: host.returnTarget(),
+      notice: null,
+    });
+    const beforeWorld = captureWorldSnapshot(readObservers());
 
     let moved = true;
     act(() => { moved = oldNavigate(detailUrl); });
+    const afterWorld = captureWorldSnapshot(readObservers());
     expect(moved).toBe(false);
-    expect(captureWorldSnapshot()).toEqual(beforeWorld);
+    expectSameWorld(afterWorld, beforeWorld);
 
     act(() => { host.navigate(host.returnTarget()); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
-    kernelCells.record('parked-filters', 'session-change');
+    kernelCells.record('parked-filters', 'session-change', {
+      expect: moved ? 'runs' : 'refused',
+      guard: 'M4-onWritten',
+      observable: 'parked-storage',
+      worldBefore: beforeWorld,
+      worldAfter: afterWorld,
+    });
   });
 
   it('isCurrentAt rejects departure, hidden, session change, and same-session revision notice', async () => {
@@ -1476,34 +1589,41 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     expect(v0.isCurrentAt(url0)).toBe(true);
 
     await act(async () => { ui.rerender(tree(owned.adapter, 'hidden')); });
-    expect(v0.isCurrentAt(url0)).toBe(false);
+    const hiddenOk = v0.isCurrentAt(url0);
+    expect(hiddenOk).toBe(false);
     await act(async () => { ui.rerender(tree(owned.adapter, 'visible')); await flushMicrotasks(); });
-    expect(v0.isCurrentAt(url0)).toBe(true);
+    const revealedOk = v0.isCurrentAt(url0);
+    expect(revealedOk).toBe(true);
 
     act(() => { owned.bump(sessionA); });
-    expect(v0.isCurrentAt(url0)).toBe(false);
+    const revOk = v0.isCurrentAt(url0);
+    expect(revOk).toBe(false);
     await act(async () => { await flushMicrotasks(); });
     const v1 = host.visit;
     expect(v1.isCurrentAt(url0)).toBe(true);
 
     ui.rerender(tree(makeAdapter(sessionB).adapter));
-    expect(v1.isCurrentAt(url0)).toBe(false);
+    const sessOk = v1.isCurrentAt(url0);
+    expect(sessOk).toBe(false);
     await act(async () => { await flushMicrotasks(); });
     const v2 = host.visit;
     expect(v2.isCurrentAt(url0)).toBe(true);
 
     act(() => { host.navigate(MENU_B); });
-    expect(v2.isCurrentAt(url0)).toBe(false);
-    kernelCells.record('isCurrentAt', 'hidden');
-    kernelCells.record('isCurrentAt', 'hidden-then-revealed');
-    kernelCells.record('isCurrentAt', 'revision-same-session');
-    kernelCells.record('isCurrentAt', 'session-change');
-    kernelCells.record('isCurrentAt', 'departure-sync');
+    const depOk = v2.isCurrentAt(url0);
+    expect(depOk).toBe(false);
+    kernelCells.record('isCurrentAt', 'hidden', { expect: hiddenOk ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
+    kernelCells.record('isCurrentAt', 'hidden-then-revealed', { expect: revealedOk ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
+    kernelCells.record('isCurrentAt', 'revision-same-session', { expect: revOk ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
+    kernelCells.record('isCurrentAt', 'session-change', { expect: sessOk ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
+    kernelCells.record('isCurrentAt', 'departure-sync', { expect: depOk ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
   });
 
   it('R3-6: retired main navigate leaves parked return filters byte-identical', async () => {
     window.sessionStorage.clear();
-    const owned = makeAdapter(sessionA);
+    const adapterWrites: string[] = [];
+    const paneEvents: string[] = [];
+    const owned = makeAdapter(sessionA, undefined, adapterWrites);
     let host!: HostPlatform;
     function Probe() { host = useHostPlatform(); return null; }
     window.history.replaceState(null, '', '/mars/items?v=1&q=x');
@@ -1524,19 +1644,32 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { host.setPage({ filter: ['new'] }); });
     const detailUrl = host.linkTo('detail', { returnTo: true });
     act(() => { expect(host.navigate(detailUrl)).toBe(true); });
-    const storageBefore = captureWorldSnapshot().sessionStorage;
+    const readObservers = () => ({
+      adapterWrites: [...adapterWrites],
+      paneEvents: [...paneEvents],
+      usageTrail: host.returnTarget(),
+      notice: null,
+    });
+    const beforeWorld = captureWorldSnapshot(readObservers());
 
     // Refused call on the retired writer must not touch sessionStorage.
     let moved = true;
     act(() => { moved = oldNavigate(detailUrl); });
+    const afterWorld = captureWorldSnapshot(readObservers());
     expect(moved).toBe(false);
-    expect(captureWorldSnapshot().sessionStorage).toBe(storageBefore);
+    expectSameWorld(afterWorld, beforeWorld);
 
     // Following the real return link must restore ['new'], not ['old'].
     act(() => { host.navigate(host.returnTarget()); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
-    kernelCells.record('parked-filters', 'revision-same-session');
+    kernelCells.record('parked-filters', 'revision-same-session', {
+      expect: moved ? 'runs' : 'refused',
+      guard: 'M4-onWritten',
+      observable: 'parked-storage',
+      worldBefore: beforeWorld,
+      worldAfter: afterWorld,
+    });
   });
 
   it('R3-6b: leave-guarded navigate parks return filters only when proceeded, not when cancelled', async () => {
@@ -1592,9 +1725,9 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
-    kernelCells.record('parked-filters', 'departure-committed');
-    kernelCells.record('parked-filters', 'leave-and-return');
-    kernelCells.record('parked-filters', 'control');
+    kernelCells.record('parked-filters', 'departure-committed', { expect: 'runs', guard: 'M4-onWritten', observable: 'parked-storage' });
+    kernelCells.record('parked-filters', 'leave-and-return', { expect: 'runs', guard: 'M4-onWritten', observable: 'parked-storage' });
+    kernelCells.record('parked-filters', 'control', { expect: 'runs', guard: 'M4-onWritten', observable: 'parked-storage' });
   });
 
   it('F1a: held navigation whose onDiscard publishes a same-session revision neither writes nor parks filters', async () => {
@@ -1854,7 +1987,8 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
 
 describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
   it('covers remaining non-na kernel writer, buffer, retry, notice, isCurrentAt, and parked-filters cells', async () => {
-    const owned = makeAdapter(sessionA);
+    const validateCalls: string[] = [];
+    const owned = makeAdapter(sessionA, scopeId => validateCalls.push(scopeId));
     let host!: HostPlatform;
     let drill!: ReturnType<typeof useDrill>;
     function Probe() {
@@ -1881,32 +2015,46 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     // hidden & hidden-then-revealed writers
     await act(async () => { ui.rerender(tree('hidden')); });
     act(() => { retainedSetPage({ page: '2' }); });
-    expect(currentUrl()).toContain('page=2');
+    const mainHiddenRan = currentUrl().includes('page=2');
+    expect(mainHiddenRan).toBe(true);
     act(() => { retainedDraft({ page: '3' }); });
-    expect(currentUrl()).toContain('page=3');
-    kernelCells.record('main-writer', 'hidden');
-    kernelCells.record('draft-setter', 'hidden');
+    const draftHiddenRan = currentUrl().includes('page=3');
+    expect(draftHiddenRan).toBe(true);
+    kernelCells.record('main-writer', 'hidden', { expect: mainHiddenRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('draft-setter', 'hidden', { expect: draftHiddenRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
     await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
     act(() => { retainedSetPage({ page: '4' }); });
-    expect(currentUrl()).toContain('page=4');
+    const mainRevRan = currentUrl().includes('page=4');
+    expect(mainRevRan).toBe(true);
+    const beforeRevealRetry = validateCalls.length;
     act(() => { retainedDraft({ page: '5' }); retainedRetry(); });
-    expect(currentUrl()).toContain('page=5');
-    kernelCells.record('main-writer', 'hidden-then-revealed');
-    kernelCells.record('draft-setter', 'hidden-then-revealed');
-    kernelCells.record('retryScope', 'hidden-then-revealed');
+    await act(async () => { await flushMicrotasks(); });
+    const draftRevRan = currentUrl().includes('page=5');
+    const retryRevRan = validateCalls.length === beforeRevealRetry + 1;
+    expect(draftRevRan).toBe(true);
+    expect(retryRevRan).toBe(true);
+    kernelCells.record('main-writer', 'hidden-then-revealed', { expect: mainRevRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('draft-setter', 'hidden-then-revealed', { expect: draftRevRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('retryScope', 'hidden-then-revealed', { expect: retryRevRan ? 'runs' : 'refused', guard: 'M3-post', observable: 'scope-validate' });
 
     // precommit acceptance (visit-changing Scope change -> retry dropped; main/draft still write)
+    const beforePrecommitRetry = validateCalls.length;
+    let precommitIsCurrentAt = true;
     act(() => {
       host.setGlobal({ scopeId: 'scope-b' });
       retainedSetPage({ page: '6' });
       retainedDraft({ page: '7' });
       retainedRetry();
+      precommitIsCurrentAt = v0.isCurrentAt(url0);
     });
-    expect(v0.isCurrentAt(url0)).toBe(false);
-    kernelCells.record('main-writer', 'precommit-acceptance');
-    kernelCells.record('draft-setter', 'precommit-acceptance');
-    kernelCells.record('retryScope', 'precommit-acceptance');
-    kernelCells.record('isCurrentAt', 'precommit-acceptance');
+    await act(async () => { await flushMicrotasks(); });
+    expect(precommitIsCurrentAt).toBe(false);
+    // Only scope-b's mandatory validation may run — never a retry of scope-a!
+    expect(validateCalls.slice(beforePrecommitRetry)).toEqual(['scope-b']);
+    kernelCells.record('main-writer', 'precommit-acceptance', { expect: currentUrl().includes('page=6') || currentUrl().includes('page=7') ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('draft-setter', 'precommit-acceptance', { expect: currentUrl().includes('page=7') ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('retryScope', 'precommit-acceptance', { expect: validateCalls.slice(beforePrecommitRetry).includes('scope-a') ? 'runs' : 'refused', guard: 'M3-post', observable: 'scope-validate' });
+    kernelCells.record('isCurrentAt', 'precommit-acceptance', { expect: precommitIsCurrentAt ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
 
     // departure-committed, leave-and-return, pop-away-and-back for isCurrentAt
     await act(async () => { await flushMicrotasks(); });
@@ -1914,16 +2062,19 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     const urlB = host.appliedUrl;
     act(() => { host.navigate(MENU_B); });
     await act(async () => { await flushMicrotasks(); });
-    expect(vB.isCurrentAt(urlB)).toBe(false);
-    kernelCells.record('isCurrentAt', 'departure-committed');
+    const depCommittedAt = vB.isCurrentAt(urlB);
+    expect(depCommittedAt).toBe(false);
+    kernelCells.record('isCurrentAt', 'departure-committed', { expect: depCommittedAt ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
     act(() => { host.navigate(START); });
     await act(async () => { await flushMicrotasks(); });
-    expect(v0.isCurrentAt(url0)).toBe(false);
-    kernelCells.record('isCurrentAt', 'leave-and-return');
+    const leaveReturnAt = v0.isCurrentAt(url0);
+    expect(leaveReturnAt).toBe(false);
+    kernelCells.record('isCurrentAt', 'leave-and-return', { expect: leaveReturnAt ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
     act(() => { popTo(MENU_B); popTo(START); });
     await act(async () => { await flushMicrotasks(); });
-    expect(v0.isCurrentAt(url0)).toBe(false);
-    kernelCells.record('isCurrentAt', 'pop-away-and-back');
+    const popBackAt = v0.isCurrentAt(url0);
+    expect(popBackAt).toBe(false);
+    kernelCells.record('isCurrentAt', 'pop-away-and-back', { expect: popBackAt ? 'runs' : 'refused', guard: 'M2-isCurrentAt', observable: 'isCurrentAt' });
 
     // basis-notice: departure-sync, hidden-then-revealed, precommit-acceptance
     const vCur = host.visit;
@@ -1933,35 +2084,71 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     });
     expect(vCur.isCurrent()).toBe(false);
     expect(drill.rejectedBasis).toBeNull();
-    kernelCells.record('basis-notice', 'departure-sync');
+    kernelCells.record('basis-notice', 'departure-sync', { expect: drill.rejectedBasis === null ? 'dropped' : 'runs', guard: 'M3-post', observable: 'drill-notice' });
     act(() => { host.navigate(START); });
     await act(async () => { await flushMicrotasks(); });
     await act(async () => { ui.rerender(tree('hidden')); });
     await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
     act(() => { host.setPage({ step: 'a', basis: 'raw' }); });
     await act(async () => { await flushMicrotasks(); });
-    expect(drill.rejectedBasis).toEqual({ levelKey: 'step', addressKept: true });
-    kernelCells.record('basis-notice', 'hidden-then-revealed');
+    const basisRevOk = drill.rejectedBasis?.levelKey === 'step' && drill.rejectedBasis.addressKept === true;
+    expect(basisRevOk).toBe(true);
+    kernelCells.record('basis-notice', 'hidden-then-revealed', { expect: basisRevOk ? 'runs' : 'dropped', guard: 'base-parity', observable: 'drill-notice' });
     act(() => {
       host.setGlobal({ scopeId: 'scope-b' });
       host.setPage({ step: 'a', basis: 'raw' });
     });
     await act(async () => { await flushMicrotasks(); });
     expect(drill.rejectedBasis).toBeNull();
-    kernelCells.record('basis-notice', 'precommit-acceptance');
+    kernelCells.record('basis-notice', 'precommit-acceptance', { expect: drill.rejectedBasis === null ? 'dropped' : 'runs', guard: 'M3-post', observable: 'drill-notice' });
+    cleanup();
 
-    // parked-filters: precommit-acceptance (same-session revision before replay tested in F1a/F1b/F1c)
-    kernelCells.record('parked-filters', 'precommit-acceptance');
+    // parked-filters: precommit-acceptance (same-session revision + retained navigate inside one synchronous batch)
+    window.sessionStorage.clear();
+    const pkWrites: string[] = [];
+    const pkOwned = makeAdapter(sessionA, undefined, pkWrites);
+    let pkHost!: HostPlatform;
+    function PkProbe() { pkHost = useHostPlatform(); return null; }
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={pkOwned.adapter} registry={registry}><PkProbe /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { pkHost.setPage({ filter: ['old'] }); });
+    const pkOldNav = pkHost.navigate;
+    const pkDetail = pkHost.linkTo('detail', { returnTo: true });
+    const pkBefore = captureWorldSnapshot({ adapterWrites: [...pkWrites], paneEvents: [], usageTrail: pkHost.url, notice: null });
+    let pkMoved = true;
+    act(() => {
+      pkOwned.bump(sessionA);
+      pkMoved = pkOldNav(pkDetail);
+    });
+    const pkAfter = captureWorldSnapshot({ adapterWrites: [...pkWrites], paneEvents: [], usageTrail: pkHost.url, notice: null });
+    expect(pkMoved).toBe(false);
+    expectSameWorld(pkAfter, pkBefore);
+    kernelCells.record('parked-filters', 'precommit-acceptance', {
+      expect: pkMoved ? 'runs' : 'refused',
+      guard: 'M4-onWritten',
+      observable: 'parked-storage',
+      worldBefore: pkBefore,
+      worldAfter: pkAfter,
+    });
+    window.sessionStorage.clear();
     cleanup();
 
     // pane-writer hidden/hidden-then-revealed, pane-switchSpace hidden/hidden-then-revealed/precommit-acceptance,
-    // pane-buffer remaining cells, retryScope/basis-notice/isCurrentAt pane-replacement
+    // pane-buffer remaining cells (reading buffer after EVERY transition), retryScope/basis-notice/isCurrentAt pane-replacement (same adapter!)
     const sent: PaneScreen[] = [];
+    const paneValidateCalls: string[] = [];
     let paneHost!: HostPlatform;
     let mainInPane!: HostPlatform;
-    function PaneProbe() { paneHost = useHostPlatform(); return null; }
+    let paneDrill!: ReturnType<typeof useDrill>;
+    function PaneProbe() { paneHost = useHostPlatform(); paneDrill = useDrill(); return null; }
     function MainInPane() { mainInPane = useHostPlatform(); return null; }
-    const paneTree = (paneId: string, mode: 'visible' | 'hidden', adapter: PlatformAdapter = makeAdapter(sessionA).adapter, paneScreen: PaneScreen = PANE_START) => (
+    const pAdapter = makeAdapter(sessionA, scopeId => paneValidateCalls.push(scopeId));
+    const paneTree = (paneId: string, mode: 'visible' | 'hidden', adapter: PlatformAdapter = pAdapter.adapter, paneScreen: PaneScreen = PANE_START) => (
       <Activity mode={mode}>
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry}>
@@ -1974,51 +2161,99 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
       </Activity>
     );
     window.history.replaceState(null, '', START);
-    const pAdapter = makeAdapter(sessionA);
     const pUi = render(paneTree('pane-x', 'visible', pAdapter.adapter));
     await act(async () => { await flushMicrotasks(); });
     const pSetPage = paneHost.setPage;
     const pSwitch = paneHost.switchSpace;
-    const pRetry = paneHost.retryScope;
-    const pVisit = paneHost.visit;
-    const pUrl = paneHost.appliedUrl;
 
-    // pane-buffer same-visit-edit & control
+    // pane-buffer same-visit-edit & control (unanswered scope-b proposal composes)
     act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); paneHost.setPage({ page: '2' }); });
-    expect(sent.at(-1)?.query).toContain('scopeId=scope-b');
-    kernelCells.record('pane-buffer', 'same-visit-edit');
-    kernelCells.record('pane-buffer', 'control');
+    const bufKept = sent.at(-1)?.query.includes('scopeId=scope-b') ?? false;
+    expect(bufKept).toBe(true);
+    kernelCells.record('pane-buffer', 'same-visit-edit', { expect: bufKept ? 'runs' : 'dropped', guard: 'M1-entry', observable: 'pane-buffer' });
+    kernelCells.record('pane-buffer', 'control', { expect: bufKept ? 'runs' : 'dropped', guard: 'M1-entry', observable: 'pane-buffer' });
 
     // pane hidden / hidden-then-revealed
     await act(async () => { pUi.rerender(paneTree('pane-x', 'hidden', pAdapter.adapter)); });
     act(() => { pSetPage({ page: '3' }); pSwitch(gamma.id); });
-    kernelCells.record('pane-writer', 'hidden');
-    kernelCells.record('pane-switchSpace', 'hidden');
+    const paneHiddenRan = sent.at(-1)?.query.includes('page=3') ?? false;
+    const switchHiddenRan = currentUrl().includes('/gamma/menu-d');
+    expect(paneHiddenRan).toBe(true);
+    expect(switchHiddenRan).toBe(true);
+    kernelCells.record('pane-writer', 'hidden', { expect: paneHiddenRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'pane-url' });
+    kernelCells.record('pane-switchSpace', 'hidden', { expect: switchHiddenRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
     await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter)); await flushMicrotasks(); });
-    act(() => { pSetPage({ page: '4' }); pSwitch(gamma.id); });
-    kernelCells.record('pane-writer', 'hidden-then-revealed');
-    kernelCells.record('pane-switchSpace', 'hidden-then-revealed');
-    kernelCells.record('pane-buffer', 'hidden-then-revealed');
+    act(() => { pSetPage({ page: '4' }); pSwitch(beta.id); });
+    const paneRevRan = sent.at(-1)?.query.includes('page=4') ?? false;
+    const bufRevKept = sent.at(-1)?.query.includes('scopeId=scope-b') ?? false;
+    const switchRevRan = currentUrl().includes('/beta/menu-c');
+    expect(paneRevRan).toBe(true);
+    expect(bufRevKept).toBe(true);
+    expect(switchRevRan).toBe(true);
+    kernelCells.record('pane-writer', 'hidden-then-revealed', { expect: paneRevRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'pane-url' });
+    kernelCells.record('pane-switchSpace', 'hidden-then-revealed', { expect: switchRevRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
+    kernelCells.record('pane-buffer', 'hidden-then-revealed', { expect: bufRevKept ? 'runs' : 'dropped', guard: 'M1-entry', observable: 'pane-buffer' });
     act(() => { mainInPane.setGlobal({ scopeId: 'scope-b' }); pSwitch(gamma.id); });
-    kernelCells.record('pane-switchSpace', 'precommit-acceptance');
+    const switchPreRan = currentUrl().includes('/gamma/menu-d');
+    expect(switchPreRan).toBe(true);
+    kernelCells.record('pane-switchSpace', 'precommit-acceptance', { expect: switchPreRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
 
-    // pane-buffer departure-committed / leave-and-return / session-change
+    // pane-buffer departure-committed (stage scope-b on pane-x, move to PANE_B, fresh setPage must NOT carry scope-b)
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); });
     await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_B)); await flushMicrotasks(); });
-    kernelCells.record('pane-buffer', 'departure-committed');
-    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_START)); await flushMicrotasks(); });
-    kernelCells.record('pane-buffer', 'leave-and-return');
-    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', makeAdapter(sessionB).adapter, PANE_START)); await flushMicrotasks(); });
-    kernelCells.record('pane-buffer', 'session-change');
+    act(() => { paneHost.setPage({ page: '5' }); });
+    const bufDepDropped = !(sent.at(-1)?.query.includes('scopeId=scope-b') ?? true);
+    expect(bufDepDropped).toBe(true);
+    kernelCells.record('pane-buffer', 'departure-committed', { expect: bufDepDropped ? 'dropped' : 'runs', guard: 'M1-entry', observable: 'pane-buffer' });
 
-    // pane-replacement
-    await act(async () => { pUi.rerender(paneTree('pane-y', 'visible', makeAdapter(sessionB).adapter, PANE_START)); await flushMicrotasks(); });
-    expect(pVisit.isCurrentAt(pUrl)).toBe(false);
-    act(() => { pSetPage({ page: '9' }); pRetry(); pSetPage({ step: 'a', basis: 'raw' }); });
-    kernelCells.record('pane-writer', 'pane-replacement');
-    kernelCells.record('pane-buffer', 'pane-replacement');
-    kernelCells.record('retryScope', 'pane-replacement');
-    kernelCells.record('basis-notice', 'pane-replacement');
-    kernelCells.record('isCurrentAt', 'pane-replacement');
+    // pane-buffer leave-and-return
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); });
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_START)); await flushMicrotasks(); });
+    act(() => { paneHost.setPage({ page: '6' }); });
+    const bufLeaveDropped = !(sent.at(-1)?.query.includes('scopeId=scope-b') ?? true);
+    expect(bufLeaveDropped).toBe(true);
+    kernelCells.record('pane-buffer', 'leave-and-return', { expect: bufLeaveDropped ? 'dropped' : 'runs', guard: 'M1-entry', observable: 'pane-buffer' });
+
+    // pane-buffer session-change
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); });
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', makeAdapter(sessionB).adapter, PANE_START)); await flushMicrotasks(); });
+    act(() => { paneHost.setPage({ page: '7' }); });
+    const bufSessDropped = !(sent.at(-1)?.query.includes('scopeId=scope-b') ?? true);
+    expect(bufSessDropped).toBe(true);
+    kernelCells.record('pane-buffer', 'session-change', { expect: bufSessDropped ? 'dropped' : 'runs', guard: 'M1-entry', observable: 'pane-buffer' });
+
+    // pane-replacement (KEEP same adapter so M1-instance is NOT masked by session swap!)
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_START)); await flushMicrotasks(); });
+    const repSetPage = paneHost.setPage;
+    const repRetry = paneHost.retryScope;
+    const repVisit = paneHost.visit;
+    const repUrl = paneHost.appliedUrl;
+    expect(repVisit.isCurrentAt(repUrl)).toBe(true);
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); });
+    await act(async () => { pUi.rerender(paneTree('pane-y', 'visible', pAdapter.adapter, PANE_START)); await flushMicrotasks(); });
+    const repAt = repVisit.isCurrentAt(repUrl);
+    expect(repAt).toBe(false);
+    const sentBeforeRep = sent.length;
+    const valBeforeRep = paneValidateCalls.length;
+    act(() => {
+      repSetPage({ page: '9' });
+      repRetry();
+      repSetPage({ step: 'a', basis: 'raw' });
+    });
+    const repWriterRan = sent.length > sentBeforeRep;
+    const repRetryRan = paneValidateCalls.length > valBeforeRep;
+    const repNoticeRan = paneDrill.rejectedBasis !== null;
+    expect(repWriterRan).toBe(false);
+    expect(repRetryRan).toBe(false);
+    expect(repNoticeRan).toBe(false);
+    act(() => { paneHost.setPage({ page: '8' }); });
+    const repBufDropped = !(sent.at(-1)?.query.includes('scopeId=scope-b') ?? true);
+    expect(repBufDropped).toBe(true);
+    kernelCells.record('pane-writer', 'pane-replacement', { expect: repWriterRan ? 'runs' : 'refused', guard: 'M1-instance', observable: 'pane-url' });
+    kernelCells.record('pane-buffer', 'pane-replacement', { expect: repBufDropped ? 'dropped' : 'runs', guard: 'M1-instance', observable: 'pane-buffer' });
+    kernelCells.record('retryScope', 'pane-replacement', { expect: repRetryRan ? 'runs' : 'refused', guard: ['M1-instance', 'M3-post'], observable: 'scope-validate' });
+    kernelCells.record('basis-notice', 'pane-replacement', { expect: repNoticeRan ? 'runs' : 'dropped', guard: ['M1-instance', 'M3-post'], observable: 'drill-notice' });
+    kernelCells.record('isCurrentAt', 'pane-replacement', { expect: repAt ? 'runs' : 'refused', guard: 'M1-instance', observable: 'isCurrentAt' });
     cleanup();
 
     // preview-switchSpace revision-same-session & control
@@ -2037,11 +2272,13 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     await act(async () => { await flushMicrotasks(); });
     const pvSwitch = pvHost.switchSpace;
     act(() => { pvSwitch(gamma.id); });
-    expect(currentUrl()).toContain('/gamma/menu-d');
-    kernelCells.record('preview-switchSpace', 'control');
+    const pvCtrlRan = currentUrl().includes('/gamma/menu-d');
+    expect(pvCtrlRan).toBe(true);
+    kernelCells.record('preview-switchSpace', 'control', { expect: pvCtrlRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
     act(() => { pvOwned.bump(sessionA); pvSwitch(beta.id); });
-    expect(currentUrl()).toContain('/gamma/menu-d');
-    kernelCells.record('preview-switchSpace', 'revision-same-session');
+    const pvRevRan = currentUrl().includes('/beta/menu-c');
+    expect(pvRevRan).toBe(false);
+    kernelCells.record('preview-switchSpace', 'revision-same-session', { expect: pvRevRan ? 'runs' : 'refused', guard: 'K8-generation-gate', observable: 'url' });
     cleanup();
 
     // lent-output control
@@ -2061,8 +2298,9 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     );
     await act(async () => { await flushMicrotasks(); });
     act(() => { capOut!.receiver.setPage({ out: 'ok-cov' }); });
-    expect(currentUrl()).toContain('out=ok-cov');
-    kernelCells.record('lent-output', 'control');
+    const lentCtrlRan = currentUrl().includes('out=ok-cov');
+    expect(lentCtrlRan).toBe(true);
+    kernelCells.record('lent-output', 'control', { expect: lentCtrlRan ? 'runs' : 'refused', guard: 'base-parity', observable: 'url' });
     cleanup();
 
     // preview-address remaining cells via useControlledEntry directly
@@ -2079,12 +2317,14 @@ describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
     e1.url = START.replace('scopeId=scope-a', 'scopeId=scope-b');
     await act(async () => { pvUi.rerender(<Activity mode="hidden"><PvEntryProbe gen={g1} /></Activity>); });
     await act(async () => { pvUi.rerender(<Activity mode="visible"><PvEntryProbe gen={g1} /></Activity>); });
-    expect(pvEntry).toBe(e1);
-    kernelCells.record('preview-address', 'hidden-then-revealed');
-    kernelCells.record('preview-address', 'control');
+    const pvEntryKept = pvEntry === e1;
+    expect(pvEntryKept).toBe(true);
+    kernelCells.record('preview-address', 'hidden-then-revealed', { expect: pvEntryKept ? 'runs' : 'dropped', guard: 'M1-entry', observable: 'preview-entry' });
+    kernelCells.record('preview-address', 'control', { expect: pvEntryKept ? 'runs' : 'dropped', guard: 'M1-entry', observable: 'preview-entry' });
     await act(async () => { pvUi.rerender(<Activity mode="visible"><PvEntryProbe gen={g2} /></Activity>); });
-    expect(pvEntry.url).toBe(START);
-    kernelCells.record('preview-address', 'session-change');
+    const pvEntryDropped = pvEntry.url === START;
+    expect(pvEntryDropped).toBe(true);
+    kernelCells.record('preview-address', 'session-change', { expect: pvEntryDropped ? 'dropped' : 'runs', guard: 'M1-entry', observable: 'preview-entry' });
 
     kernelCells.assertComplete();
   });

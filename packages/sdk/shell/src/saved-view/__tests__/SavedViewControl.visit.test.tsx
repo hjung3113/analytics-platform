@@ -24,41 +24,103 @@ const BOUNDARIES = [
 type ShellThing = typeof SHELL_THINGS[number];
 type Boundary = typeof BOUNDARIES[number];
 const VALID_EXPECTS = new Set(['refused', 'runs', 'dropped', 'settles']);
+const VALID_OBSERVABLES = new Set([
+  'url', 'pane-url', 'pane-buffer', 'preview-entry', 'scope-validate', 'drill-notice',
+  'isCurrentAt', 'parked-storage', 'review-open', 'review-slot', 'focus-target', 'done-toast', 'frame-busy',
+]);
 const VALID_GUARDS = new Set([
   'base-parity', 'K8-generation-gate', 'lent-alive', 'M1-entry', 'M1-instance', 'M2-isCurrentAt',
   'M3-post', 'K7-notice-owner', 'M4-onWritten', 'M6-pending', 'M6-openReview', 'M6-slot-identity',
   'M6-originShown', 'M6-originLive', 'M6-handle-isOpen', 'M6-frame-key', 'M7-settles-always',
 ]);
-const VALID_FAULTS = new Set(['none', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9', 'P10', 'P11', 'P12', 'P13', 'P14']);
+const VALID_FAULTS = new Set([
+  'none', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7',
+  'P8', 'P9', 'P10', 'P11', 'P12', 'P13', 'P14',
+  'P15', 'P16', 'P17', 'P18',
+]);
+const GUARD_FAULTS: Record<string, readonly string[]> = {
+  'base-parity': ['none'],
+  'K8-generation-gate': ['P12'],
+  'lent-alive': ['P15'],
+  'M1-entry': ['P1'],
+  'M1-instance': ['P11'],
+  'M2-isCurrentAt': ['P4', 'P5'],
+  'M3-post': ['P2'],
+  'K7-notice-owner': ['P16'],
+  'M4-onWritten': ['P3'],
+  'M6-pending': ['P17'],
+  'M6-openReview': ['P14'],
+  'M6-slot-identity': ['P7'],
+  'M6-originShown': ['P8', 'P18'],
+  'M6-originLive': ['P9'],
+  'M6-handle-isOpen': ['P13'],
+  'M6-frame-key': ['P10'],
+  'M7-settles-always': ['P6'],
+};
+const assertExactKeys = (obj: Record<string, unknown>, expected: readonly string[], label: string) => {
+  const actual = Object.keys(obj).sort();
+  const wanted = [...expected].sort();
+  if (actual.length !== wanted.length || actual.some((k, i) => k !== wanted[i])) {
+    throw new Error(`Invalid keys in ${label}: expected [${wanted.join(', ')}], got [${actual.join(', ')}]`);
+  }
+};
+const asList = (v: unknown): readonly unknown[] => Array.isArray(v) ? v : [v];
+const sameList = (a: unknown, b: unknown): boolean => {
+  const la = asList(a);
+  const lb = asList(b);
+  return la.length === lb.length && la.every((item, i) => item === lb[i]);
+};
 
 function loadValidatedVisitTable(): { things: string[]; boundaries: string[]; table: Record<string, Record<string, Record<string, unknown>>> } {
   const raw = JSON.parse(readFileSync(VISIT_TABLE_PATH, 'utf8')) as unknown;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('visit-table.json must be an object');
   const obj = raw as Record<string, unknown>;
+  assertExactKeys(obj, ['boundaries', 'table', 'things'], 'visit-table.json');
   if (!Array.isArray(obj.things) || !Array.isArray(obj.boundaries) || typeof obj.table !== 'object' || obj.table === null || Array.isArray(obj.table)) {
     throw new Error('visit-table.json missing axes or table');
   }
   const things = obj.things.map(t => { if (typeof t !== 'string') throw new Error('non-string thing'); return t; });
   const boundaries = obj.boundaries.map(b => { if (typeof b !== 'string') throw new Error('non-string boundary'); return b; });
+  if (boundaries.length !== BOUNDARIES.length || boundaries.some((b, i) => b !== BOUNDARIES[i])) {
+    throw new Error('visit-table.json boundaries axis mismatch');
+  }
   const table = obj.table as Record<string, Record<string, Record<string, unknown>>>;
-  const checkList = (val: unknown, allowed: ReadonlySet<string>, label: string) => {
-    if (typeof val === 'string') { if (!allowed.has(val)) throw new Error(`Invalid ${label}: ${val}`); return; }
-    if (Array.isArray(val) && val.length > 0 && val.every(item => typeof item === 'string' && allowed.has(item))) return;
+  assertExactKeys(table, things, 'visit-table.json table');
+  const checkList = (val: unknown, allowed: ReadonlySet<string>, label: string): readonly string[] => {
+    if (typeof val === 'string') { if (!allowed.has(val)) throw new Error(`Invalid ${label}: ${val}`); return [val]; }
+    if (Array.isArray(val) && val.length > 0 && val.every((item): item is string => typeof item === 'string' && allowed.has(item))) return val;
     throw new Error(`Invalid ${label}: ${JSON.stringify(val)}`);
   };
   for (const thing of things) {
     const row = table[thing];
-    if (!row || typeof row !== 'object') throw new Error(`Missing row ${thing}`);
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`Missing row ${thing}`);
+    assertExactKeys(row, boundaries, `visit-table.json row ${thing}`);
     for (const boundary of boundaries) {
       const cell = row[boundary];
-      if (!cell || typeof cell !== 'object') throw new Error(`Missing cell ${thing} × ${boundary}`);
-      if ('todo' in cell) throw new Error(`Todo cell ${thing} × ${boundary}`);
+      const key = `${thing} × ${boundary}`;
+      if (!cell || typeof cell !== 'object' || Array.isArray(cell)) throw new Error(`Missing cell ${key}`);
+      if ('todo' in cell) {
+        assertExactKeys(cell, ['todo'], key);
+        throw new Error(`Todo cell ${key}`);
+      }
       if ('na' in cell) {
-        if (typeof cell.na !== 'string' || cell.na.trim().length === 0) throw new Error(`Invalid na reason in ${thing} × ${boundary}`);
+        assertExactKeys(cell, ['na'], key);
+        if (typeof cell.na !== 'string' || cell.na.trim().length === 0) throw new Error(`Invalid na reason in ${key}`);
       } else {
-        if (typeof cell.expect !== 'string' || !VALID_EXPECTS.has(cell.expect)) throw new Error(`Invalid expect in ${thing} × ${boundary}`);
-        checkList(cell.guard, VALID_GUARDS, `guard in ${thing} × ${boundary}`);
-        checkList(cell.fault, VALID_FAULTS, `fault in ${thing} × ${boundary}`);
+        assertExactKeys(cell, ['expect', 'fault', 'guard', 'observable'], key);
+        if (typeof cell.expect !== 'string' || !VALID_EXPECTS.has(cell.expect)) throw new Error(`Invalid expect in ${key}`);
+        if (typeof cell.observable !== 'string' || !VALID_OBSERVABLES.has(cell.observable)) throw new Error(`Invalid observable in ${key}`);
+        const guards = checkList(cell.guard, VALID_GUARDS, `guard in ${key}`);
+        const faults = checkList(cell.fault, VALID_FAULTS, `fault in ${key}`);
+        if (faults.includes('none') && (cell.expect !== 'runs' || cell.guard !== 'base-parity')) {
+          throw new Error(`Cell ${key} may use fault 'none' only for base-parity 'runs' rows`);
+        }
+        if (guards.length !== faults.length) throw new Error(`Cell ${key} guard/fault length mismatch`);
+        for (let i = 0; i < guards.length; i++) {
+          if (!GUARD_FAULTS[guards[i]!]?.includes(faults[i]!)) {
+            throw new Error(`Cell ${key} fault ${faults[i]} does not match guard ${guards[i]}`);
+          }
+        }
       }
     }
   }
@@ -70,8 +132,12 @@ const TABLE = VALIDATED_TABLE.table;
 const isExecutableCell = (thing: ShellThing, boundary: Boundary) => !('na' in TABLE[thing]![boundary]!);
 const executedShellCells = new Set<string>();
 const shellCells = {
-  record(thing: ShellThing, boundary: Boundary) {
-    if (!isExecutableCell(thing, boundary)) throw new Error(`Cell ${thing} × ${boundary} is na`);
+  record(thing: ShellThing, boundary: Boundary, evidence: { expect: string; guard: string | readonly string[]; observable: string }) {
+    const cell = TABLE[thing]![boundary]!;
+    if ('na' in cell) throw new Error(`Cell ${thing} × ${boundary} is na`);
+    expect(evidence.expect, `${thing} × ${boundary} expect`).toBe(cell.expect);
+    expect(evidence.observable, `${thing} × ${boundary} observable`).toBe(cell.observable);
+    expect(sameList(evidence.guard, cell.guard), `${thing} × ${boundary} guard`).toBe(true);
     executedShellCells.add(`${thing} × ${boundary}`);
   },
   assertComplete() {
@@ -1282,67 +1348,147 @@ describe('visit table — shell approval review', () => {
     });
 
     const user = userEvent.setup();
-    const runActionAcross = async (boundary: Boundary, mutate: () => Promise<void> | void) => {
+    const runActionAcross = async (
+      boundary: Boundary,
+      mutate: () => Promise<void> | void,
+      opts: { returnError?: boolean; syncPrecommit?: boolean } = {},
+    ) => {
       const gate = deferred();
       const settled = deferred();
       const handleRef: { current: import('../approvalReview').ReviewHandle | null } = { current: null };
       const origVisit = host.visit;
       const origEntry = host.appliedUrl;
+      const openerToast = host.toast;
       act(() => {
         handleRef.current = openWith(origEntry, origVisit, async () => {
           await gate.promise;
           settled.resolve();
-          return { ok: true as const, value: null };
+          const res = opts.returnError
+            ? { ok: false as const, reason: 'unavailable' as const }
+            : { ok: true as const, value: null };
+          if (res.ok && handleRef.current?.isOpen()) openerToast(SHELL_MESSAGES.savedViewReviewDone.ko);
+          return res;
         });
       });
       const region = await screen.findByRole('region', { name: '승인 검토' });
       const approveBtn = within(region).getByRole('button', { name: '승인' });
       await user.click(approveBtn);
-      await mutate();
+      expect(approveBtn).toBeDisabled();
+      let reopened: import('../approvalReview').ReviewHandle | null = null;
+      let openAtMutation = false;
+      if (opts.syncPrecommit) {
+        act(() => {
+          mutate();
+          openAtMutation = handleRef.current?.isOpen() === true;
+          reopened = openWith(origEntry, origVisit);
+        });
+      } else {
+        await mutate();
+        openAtMutation = handleRef.current?.isOpen() === true;
+        if (boundary !== 'hidden-then-revealed') {
+          act(() => { reopened = openWith(origEntry, origVisit); });
+        }
+      }
       if (boundary !== 'control' && boundary !== 'hidden-then-revealed') {
-        expect(handleRef.current?.isOpen()).toBe(false);
-        expect(openWith(origEntry, origVisit)).toBeNull();
-        if (isExecutableCell('review-start', boundary)) shellCells.record('review-start', boundary);
+        expect(openAtMutation).toBe(false);
+        expect(reopened).toBeNull();
+        if (isExecutableCell('review-start', boundary)) {
+          const expectedGuard = boundary === 'same-visit-edit' || boundary === 'precommit-acceptance' ? 'M2-isCurrentAt' : 'M6-pending';
+          shellCells.record('review-start', boundary, { expect: reopened === null ? 'refused' : 'runs', guard: expectedGuard, observable: 'review-open' });
+        }
       } else if (boundary === 'control') {
-        expect(handleRef.current?.isOpen()).toBe(true);
-        shellCells.record('review-start', 'control');
+        expect(openAtMutation).toBe(true);
+        shellCells.record('review-start', 'control', { expect: reopened !== null ? 'runs' : 'refused', guard: 'M6-openReview', observable: 'review-open' });
+        // Re-open the original review so close focus / toast tests the control path cleanly.
+        const freshGate = deferred();
+        const freshSettled = deferred();
+        act(() => {
+          handleRef.current = openWith(origEntry, origVisit, async () => {
+            await freshGate.promise;
+            freshSettled.resolve();
+            if (handleRef.current?.isOpen()) openerToast(SHELL_MESSAGES.savedViewReviewDone.ko);
+            return { ok: true as const, value: null };
+          });
+        });
+        await user.click(within(await screen.findByRole('region', { name: '승인 검토' })).getByRole('button', { name: '승인' }));
+        await act(async () => { freshGate.release(); await freshSettled.promise; await flushMicrotasks(); flushRaf(); });
+        const ctrlFocus = document.activeElement === document.getElementById('platform-main');
+        expect(ctrlFocus).toBe(true);
+        const ctrlToast = captureWorldSnapshot().toasts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko));
+        expect(ctrlToast).toBe(true);
+        shellCells.record('review-slot', 'control', { expect: 'runs', guard: 'M6-slot-identity', observable: 'review-slot' });
+        shellCells.record('review-focus', 'control', { expect: ctrlFocus ? 'runs' : 'dropped', guard: 'M6-originLive', observable: 'focus-target' });
+        shellCells.record('review-toast', 'control', { expect: ctrlToast ? 'runs' : 'dropped', guard: 'M6-handle-isOpen', observable: 'done-toast' });
+        shellCells.record('frame-submission', 'control', { expect: 'settles', guard: 'M6-frame-key', observable: 'frame-busy' });
+        gate.release();
+        return;
       } else {
-        expect(handleRef.current?.isOpen()).toBe(true);
+        expect(openAtMutation).toBe(true);
       }
+
       if (boundary === 'hidden') {
-        expect(screen.queryByRole('region', { name: '승인 검토', hidden: true })).not.toBeNull();
-        shellCells.record('review-slot', 'hidden');
+        const slotKept = screen.queryByRole('region', { name: '승인 검토', hidden: true }) !== null;
+        expect(slotKept).toBe(true);
+        shellCells.record('review-slot', 'hidden', { expect: slotKept ? 'runs' : 'dropped', guard: 'M6-originShown', observable: 'review-slot' });
       } else if (boundary === 'hidden-then-revealed') {
-        expect(frame()).not.toBeNull();
-        shellCells.record('review-slot', 'hidden-then-revealed');
-      } else if (boundary === 'control') {
-        shellCells.record('review-slot', 'control');
+        const slotKept = frame() !== null;
+        expect(slotKept).toBe(true);
+        shellCells.record('review-slot', 'hidden-then-revealed', { expect: slotKept ? 'runs' : 'dropped', guard: 'M6-originShown', observable: 'review-slot' });
+      } else if (boundary === 'precommit-acceptance') {
+        shellCells.record('review-slot', 'precommit-acceptance', { expect: reopened === null ? 'refused' : 'runs', guard: 'M6-openReview', observable: 'review-slot' });
       } else {
-        shellCells.record('review-slot', boundary);
+        const slotGone = frame() === null;
+        expect(slotGone).toBe(true);
+        shellCells.record('review-slot', boundary, { expect: slotGone ? 'dropped' : 'runs', guard: 'M6-originShown', observable: 'review-slot' });
       }
+
+      const toastsBefore = captureWorldSnapshot().toasts.filter(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko)).length;
+      const decoyFocus = document.createElement('button');
+      decoyFocus.textContent = 'Decoy focus';
+      document.body.append(decoyFocus);
+      decoyFocus.focus();
       await act(async () => {
         gate.release();
         await settled.promise;
         await flushMicrotasks();
         flushRaf();
       });
-      if (isExecutableCell('review-focus', boundary)) shellCells.record('review-focus', boundary);
-      if (isExecutableCell('review-toast', boundary)) shellCells.record('review-toast', boundary);
-      if (isExecutableCell('frame-submission', boundary)) shellCells.record('frame-submission', boundary);
-      if (boundary !== 'control' && boundary !== 'hidden-then-revealed') {
-        const toastTexts = captureWorldSnapshot().toasts;
-        expect(toastTexts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko))).toBe(false);
+      const movedToMain = document.activeElement === document.getElementById('platform-main');
+      expect(movedToMain).toBe(false);
+      decoyFocus.remove();
+
+      if (isExecutableCell('review-focus', boundary)) {
+        shellCells.record('review-focus', boundary, { expect: movedToMain ? 'runs' : 'dropped', guard: 'M6-originLive', observable: 'focus-target' });
+      }
+      if (isExecutableCell('review-toast', boundary)) {
+        const toastsAfter = captureWorldSnapshot().toasts.filter(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko)).length;
+        const firedToast = toastsAfter > toastsBefore;
+        expect(firedToast).toBe(false);
+        shellCells.record('review-toast', boundary, { expect: firedToast ? 'runs' : 'dropped', guard: 'M6-handle-isOpen', observable: 'done-toast' });
+      }
+      if (isExecutableCell('frame-submission', boundary)) {
+        if (boundary === 'hidden') {
+          await act(async () => { ui.rerender(tree(nextAdapter, 'visible')); await flushMicrotasks(); });
+        }
+        const liveRegion = screen.queryByRole('region', { name: '승인 검토' });
+        const settledBtn = liveRegion ? within(liveRegion).getByRole('button', { name: '승인' }) : null;
+        expect(settledBtn).not.toBeNull();
+        await waitFor(() => {
+          expect(settledBtn).not.toBeDisabled();
+          expect(liveRegion ? within(liveRegion).queryByRole('alert') : null).not.toBeNull();
+        });
+        const alertShown = liveRegion ? within(liveRegion).queryByRole('alert') !== null : false;
+        shellCells.record('frame-submission', boundary, { expect: settledBtn && !settledBtn.hasAttribute('disabled') && alertShown ? 'settles' : 'refused', guard: 'M7-settles-always', observable: 'frame-busy' });
       }
     };
 
     // control
     await runActionAcross('control', () => {});
-    expect(document.activeElement).toBe(document.getElementById('platform-main'));
 
     // same-visit-edit
     await runActionAcross('same-visit-edit', () => { host.setPage({ page: '2' }); });
-    // precommit-acceptance
-    await runActionAcross('precommit-acceptance', () => { host.setPage({ page: '3' }); });
+    // precommit-acceptance (synchronous before commit)
+    await runActionAcross('precommit-acceptance', () => { host.setPage({ page: '3' }); }, { syncPrecommit: true });
     // departure-sync
     await runActionAcross('departure-sync', () => { host.navigate(liveUrl); });
     act(() => { host.navigate(startUrl); });
@@ -1383,13 +1529,206 @@ describe('visit table — shell approval review', () => {
     await act(async () => { await flushMicrotasks(); });
     await runActionAcross('hidden', async () => {
       await act(async () => { ui.rerender(tree(nextAdapter, 'hidden')); });
-    });
+    }, { returnError: true });
     await act(async () => { ui.rerender(tree(nextAdapter, 'visible')); await flushMicrotasks(); });
     await runActionAcross('hidden-then-revealed', async () => {
       await act(async () => { ui.rerender(tree(nextAdapter, 'hidden')); });
       await act(async () => { ui.rerender(tree(nextAdapter, 'visible')); await flushMicrotasks(); });
-    });
+    }, { returnError: true });
 
     shellCells.assertComplete();
+  });
+
+  it.skipIf(RECORDING)('R4-1: successful approval while hidden by Activity retires the review so reveal shows no zombie review', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'r4-1-req', menuId: 'open', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 R4-1', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([approved, waiting]);
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const openUrl = `/open?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', openUrl);
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+            <AppShell><Opener /></AppShell>
+            <ToastProbe />
+          </PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    const ui = render(tree('visible'));
+    await act(async () => { await flushMicrotasks(); });
+
+    const actionGate = deferred();
+    const actionSettled = deferred();
+    let handle: import('../approvalReview').ReviewHandle | null = null;
+    act(() => {
+      handle = openReviewFn!({
+        proposal: { view: waiting, href: openUrl },
+        requester: 'u9',
+        origin: { visit: host.visit, entry: host.appliedUrl },
+        frame: {
+          scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false,
+          onAction: async () => {
+            await actionGate.promise;
+            actionSettled.resolve();
+            return { ok: true as const, value: null };
+          },
+        },
+      });
+    });
+    const region = await screen.findByRole('region', { name: '승인 검토' });
+    await userEvent.setup().click(within(region).getByRole('button', { name: '승인' }));
+
+    await act(async () => { ui.rerender(tree('hidden')); });
+    await act(async () => {
+      actionGate.release();
+      await actionSettled.promise;
+      await flushMicrotasks();
+    });
+    expect(handle!.isOpen()).toBe(false);
+
+    await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
+    expect(frame()).toBeNull();
+    expect(handle!.isOpen()).toBe(false);
+  });
+
+  it.skipIf(RECORDING)('R4-2a: restoring page=1 after a render-removed review does not revive the old handle, toast, or withdraw', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'r4-2a-req', ownerId: 'u1', approval: 'approved' as const };
+    const waiting = { ...approved, name: '내 신청 R4-2a', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([approved, waiting]);
+    store.caps.set(waiting.id, { ...ALL, canWithdraw: true });
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    function Probe() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false');
+    window.history.replaceState(null, '', startUrl);
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell>
+            <Probe />
+            <GlobalContextBar />
+          </AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+    const mainEl = document.getElementById('platform-main');
+    if (mainEl) Object.defineProperty(mainEl, 'scrollTo', { configurable: true, value: () => {} });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/, hidden: true }));
+    await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '뷰 관리' }));
+    await user.click(dialog.getByRole('radio', { name: '승인 대기' }));
+    await user.click(await dialog.findByRole('button', { name: /^내 신청 R4-2a(?! 동작)/ }));
+    const origWithdraw = store.withdraw!.bind(store);
+    const withdrawSpy = vi.spyOn(store, 'withdraw').mockImplementation(origWithdraw);
+    const readGate = deferred();
+    let holdRead = false;
+    const origRead = store.get.bind(store);
+    vi.spyOn(store, 'get').mockImplementation(async id => {
+      if (holdRead) await readGate.promise;
+      return origRead(id);
+    });
+    await user.click(dialog.getByRole('button', { name: '검토 열기' }));
+    const region = await screen.findByRole('region', { name: '승인 검토' });
+    holdRead = true;
+    await user.click(within(region).getByRole('button', { name: SHELL_MESSAGES.savedViewWithdraw.ko }));
+
+    // Commit page=2 (review disappears), then restore page=1 without reopening.
+    act(() => { host.setPage({ page: '2' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(frame()).toBeNull();
+
+    act(() => { host.setPage({ page: '1' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(frame()).toBeNull();
+
+    await act(async () => {
+      readGate.release();
+      await flushMicrotasks();
+    });
+    expect(withdrawSpy).not.toHaveBeenCalled();
+    expect(captureWorldSnapshot().toasts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko))).toBe(false);
+  });
+
+  it.skipIf(RECORDING)('R4-2b: restoring required Scope validity after invalidation does not revive the old handle', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'r4-2b-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 R4-2b', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([approved, waiting]);
+    const owned = makeControlAdapter();
+    const validateGate = deferred();
+    let holdValidate = false;
+    const origValidate = owned.adapter.validateScope.bind(owned.adapter);
+    vi.spyOn(owned.adapter, 'validateScope').mockImplementation(async (scopeId, signal) => {
+      if (holdValidate) await validateGate.promise;
+      return origValidate(scopeId, signal);
+    });
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell><Opener /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    let handle: import('../approvalReview').ReviewHandle | null = null;
+    act(() => {
+      handle = openReviewFn!({
+        proposal: { view: waiting, href: startUrl },
+        requester: 'u9',
+        origin: { visit: host.visit, entry: host.appliedUrl },
+        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    expect(handle!.isOpen()).toBe(true);
+
+    holdValidate = true;
+    act(() => { host.retryScope(); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(host.scope.status).toBe('validating');
+    expect(frame()).toBeNull();
+
+    await act(async () => {
+      validateGate.release();
+      await flushMicrotasks();
+    });
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+    expect(frame()).toBeNull();
+    expect(handle!.isOpen()).toBe(false);
   });
 });
