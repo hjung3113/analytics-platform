@@ -19,6 +19,17 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Reproduce local-pass/CI-fail with CPU throttling (`Emulation.setCPUThrottlingRate` 8) and compare with main.
 - For temporary captures, see [Operations](../../docs/agents/operations.md).
 
+### Action-speed benchmark (`scripts/perf/`)
+
+- Every number in a benchmark record must come from the pure function `analyze(recording, action)` over one immutable Chromium trace, because mixing live page snapshots with separate collectors produces clock-skew and poll-moment drift.
+- Every metric passes through the single `clip(window, item)` rule (spans intersect, instants satisfy `start < ts <= end`, missing start/end lifetimes are clipped and counted as `unknownStart` / `pendingAtEnd`). Keep the tail, head, and additivity tests green so boundary bugs fail immediately.
+- Every wait (`awaitStop`, `Tracing.tracingComplete`) enforces a deadline covering the read itself; timeout fails the attempt (`StopTimeout`) with no stale-snapshot fallback.
+- `analyze` throws `IncompleteRecording` when any precondition fails (data loss, missing `ap:rec`/`ap:t0`/`ap:stop`/`ap:done`/`ap:closed`, short pre-input or quiet margin, missing or late `Commit`); never substitute a fallback value.
+- Unit-test fixtures under `scripts/perf/fixtures/` are recorded from real Chromium on synthetic pages and modified only by named transforms (`shift`, `drop`, `truncate`, `append`), never hand-shaped.
+- Compute the origin verdict once from the single `OriginLedger` after `browser.close()`, write it into both `results.json` and `results.md`, and set the exit code from that same object. Claimed foreign entries fail the attempt and block retry; retried attempts stay in `results.json` with `superseded: true`.
+- Label approximate diagnostics (`mock`, `net`, `kb / req`, `dl`) with `≈` in `results.md`; no decision rule may read them.
+- Guard Playwright/Chromium bumps with `node apps/platform-e2e/scripts/perf/trace-contract.mjs` at CPU 1× and 6×, and run an A/A comparison with trace overhead measured whenever changing collection or analysis.
+
 ### Wheel and drag checks (#700, #705)
 
 - A wheel goes to the nearest scroll container under the pointer. To observe outer scroll, first create a container with scroll room (inject height into `#platform-main`) and assert which element moved.
