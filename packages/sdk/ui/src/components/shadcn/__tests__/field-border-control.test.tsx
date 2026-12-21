@@ -44,7 +44,7 @@ describe('field default border (#1423)', () => {
 });
 
 // WCAG 1.4.11: an unchecked box or radio is identified by its border alone, so it is `border-control` (≥3:1 on every
-// surface, tokens.test.ts), never `border-strong` (#dce1e7, 1.32:1 on white). Checked and selected take the accent border (#3265).
+// surface, tokens.node.test.ts), never `border-strong` (#dce1e7, 1.32:1 on white). Checked and selected take the accent border (#3265).
 describe('checkbox and radio border (#3265)', () => {
   const expectBoxBorder = (el: HTMLElement) => {
     expectControlBorder(el);

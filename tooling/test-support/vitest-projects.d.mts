@@ -1,13 +1,11 @@
 import type { TestProjectConfiguration } from 'vitest/config';
 
 export interface SplitNodeAndJsdomProjectsOptions {
-  /** Package-relative test files that never touch the DOM or browser globals. */
-  nodeFiles: readonly string[];
   /** Whether the `node` project isolates each file (`false` shares a worker). Defaults to `true`. */
   nodeIsolate?: boolean;
   /** Setup files for the `node` project. Defaults to `[]` so jsdom setup is not loaded. */
   nodeSetupFiles?: string[];
-  /** Optional `include` globs applied to the `jsdom` project. */
+  /** Optional shared `include` globs applied to the `jsdom` project; the `node` project gets the same globs with `.test.` replaced by `.node.test.`. */
   include?: string[];
   /** Optional extra `exclude` globs applied to both projects. */
   exclude?: string[];

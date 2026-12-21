@@ -4,33 +4,42 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkNodeTests, checkNodeTestSource, extractNodeFilesFromConfig } from './check-node-tests.mjs';
+import { checkNodeTests, checkNodeTestSource } from './check-node-tests.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 test('repo node-project test files pass the guard', () => {
   const { violations, checkedFiles } = checkNodeTests({ rootDir: REPO_ROOT });
   assert.deepEqual(violations, []);
-  assert.ok(checkedFiles >= 0);
+  assert.ok(checkedFiles > 0);
 });
 
-test('extractNodeFilesFromConfig reads inline arrays and referenced constants', () => {
-  const cfg = `
-    import { defineConfig } from 'vitest/config';
-    import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';
-    const NODE_TESTS = ['src/a.test.ts', 'src/b.test.ts'];
-    export default defineConfig({
-      test: { projects: splitNodeAndJsdomProjects({ nodeFiles: NODE_TESTS, nodeIsolate: false }) },
-    });
-  `;
-  assert.deepEqual(extractNodeFilesFromConfig(cfg), ['src/a.test.ts', 'src/b.test.ts']);
-
-  const inline = `
-    export default defineConfig({
-      test: { projects: splitNodeAndJsdomProjects({ nodeFiles: ['src/only.test.ts'] }) },
-    });
-  `;
-  assert.deepEqual(extractNodeFilesFromConfig(inline), ['src/only.test.ts']);
+test('checkNodeTests finds every *.node.test.ts(x) file, and only those, without a config', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'node-test-guard-'));
+  try {
+    const write = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, rel), text);
+    };
+    write('pkg/src/__tests__/bad.node.test.ts', `import { render } from '@testing-library/react';\ndocument.body;\n`);
+    write('pkg/src/__tests__/bad.node.test.tsx', `const el = <div />;\nwindow.innerWidth;\n`);
+    write('pkg/src/__tests__/ok.node.test.ts', `export const x = 1;\n`);
+    write('pkg/src/__tests__/dom.test.ts', `import { render } from '@testing-library/react';\ndocument.body;\n`);
+    write('pkg/src/__tests__/ignored.test.tsx', `window.location;\n`);
+    write('node_modules/dep/x.node.test.ts', `document.body;\n`);
+    const res = checkNodeTests({ rootDir: tmp });
+    assert.equal(res.checkedFiles, 3);
+    assert.deepEqual(
+      res.violations.map((v) => `${v.file} (${v.kind}): ${v.detail}`).sort(),
+      [
+        'pkg/src/__tests__/bad.node.test.ts (browser-global): document',
+        'pkg/src/__tests__/bad.node.test.ts (dom-import): @testing-library/react',
+        'pkg/src/__tests__/bad.node.test.tsx (browser-global): window',
+      ],
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('rejects DOM testing library imports, document/window globals, jsdom directive and env skip', () => {
@@ -64,22 +73,4 @@ test('allows comments, strings, type imports, local bindings and react-dom/serve
     export const out = { label, helper, renderToStaticMarkup };
   `;
   assert.deepEqual(checkNodeTestSource(src, 'src/ok.test.ts'), []);
-});
-
-test('checkNodeTests fails on a fixture package with a bad file or missing entry', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'node-test-guard-'));
-  try {
-    fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmp, 'vitest.config.ts'),
-      `export default { test: { projects: splitNodeAndJsdomProjects({ nodeFiles: ['src/bad.test.ts', 'src/missing.test.ts'] }) } };`,
-    );
-    fs.writeFileSync(path.join(tmp, 'src/bad.test.ts'), `import { render } from '@testing-library/react';\ndocument.body;\n`);
-    const res = checkNodeTests({ rootDir: tmp });
-    assert.equal(res.violations.some((v) => v.kind === 'dom-import'), true);
-    assert.equal(res.violations.some((v) => v.kind === 'browser-global'), true);
-    assert.equal(res.violations.some((v) => v.kind === 'missing-file'), true);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
 });

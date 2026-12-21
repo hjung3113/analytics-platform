@@ -28,7 +28,7 @@ it('keeps the former queue names searchable (UX3-1)', () => {
 
 // #3722: the denied notice names the permission as the permission screen shows it, so the two cannot drift.
 it('quotes the decide permission by its display name in the denied notice (#3722)', () => {
-  // The permission screen shows this exact name (guarded in feature-screens VfReviewCopy.test.ts).
+  // The permission screen shows this exact name (guarded in feature-screens VfReviewCopy.node.test.ts).
   expect(messages.deniedBody.ko).toContain('‘로그 검증 항목 결정’ 권한을 요청해 주세요.');
 });
 

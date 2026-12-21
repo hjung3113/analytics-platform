@@ -237,7 +237,7 @@ function renderWithClient(ui: React.ReactElement) {
 }
 
 // The backend accepts RFC4122 v4 keys; the exact set is enforced by
-// src/lib/api/__tests__/idempotency.test.ts.
+// src/lib/api/__tests__/idempotency.node.test.ts.
 const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function chooseOption(label: string, optionName: string): Promise<void> {

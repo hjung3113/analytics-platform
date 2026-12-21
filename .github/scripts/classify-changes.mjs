@@ -397,7 +397,7 @@ function selfTest() {
     'platform/improvement-items/src/pages/ImprovementItems.tsx', 'docs/INDEX.md',
     // Feature screens CSS, frontend tests and non-TS files are not read by fe-call-endpoints-exist.test.ts.
     'packages/feature/screens/src/styles.css',
-    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/__tests__/ime-form-guard.node.test.ts',
     'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
     'packages/feature/screens/src/lib/api/api-unparsed-allowlist.txt',
   ]) {
@@ -418,7 +418,7 @@ function selfTest() {
     'menus/tools/topview/src/limits.ts',
     'platform/improvement-items/src/pages/ImprovementItems.tsx',
     'packages/feature/screens/src/styles.css',
-    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/__tests__/ime-form-guard.node.test.ts',
     'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
     'packages/feature/screens/src/lib/api/tasks.ts',
   ]) check(`repo file exists: ${f}`, existsSync(join(repoRoot, f)), true);

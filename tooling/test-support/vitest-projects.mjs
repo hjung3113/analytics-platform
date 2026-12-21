@@ -1,8 +1,9 @@
 // Shared Vitest project splitter for jsdom-default packages (#4451).
-// Moves strictly DOM-free test files into a separate `node` project (with optional `isolate: false`),
-// leaving DOM tests and any newly added test file in the `jsdom` project by default.
+// Moves DOM-free test files into a separate `node` project (with optional `isolate: false`), chosen by file name:
+// a test file that never touches the DOM or browser globals is named `*.node.test.ts(x)`. Everything else, and every
+// newly added test file, stays in the `jsdom` project by default.
 //
-// Files listed in `nodeFiles` are guarded in CI by `tooling/scripts/check-node-tests.mjs`.
+// `*.node.test.ts(x)` files are guarded in CI by `tooling/scripts/check-node-tests.mjs`.
 
 const DEFAULT_EXCLUDE = [
   '**/node_modules/**',
@@ -12,20 +13,22 @@ const DEFAULT_EXCLUDE = [
   '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*',
 ];
 
+export const NODE_TEST_PATTERN = '**/*.node.test.{ts,tsx}';
+
 /**
  * Split a package's Vitest suite into a `node` project for DOM-free tests and a `jsdom` project for everything else.
  *
  * @param {object} options
- * @param {readonly string[]} options.nodeFiles Package-relative test files that never touch the DOM or browser globals.
  * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
  * @param {string[]} [options.nodeSetupFiles=[]] Setup files for the `node` project (defaults to none so jsdom setup is skipped).
- * @param {string[]} [options.include] Optional shared `include` globs applied to the `jsdom` project.
+ * @param {string[]} [options.include] Optional shared `include` globs applied to the `jsdom` project. The `node` project
+ *   gets the same globs with `.test.` replaced by `.node.test.`, so a package whose include is narrower than the
+ *   runner default gains no file through the `node` project.
  * @param {string[]} [options.exclude] Optional extra `exclude` globs applied to both projects.
  * @param {Record<string, unknown>} [options.jsdom={}] Additional Vitest `test` options for the `jsdom` project.
  * @param {Record<string, unknown>} [options.node={}] Additional Vitest `test` options for the `node` project.
  */
 export function splitNodeAndJsdomProjects({
-  nodeFiles,
   nodeIsolate = true,
   nodeSetupFiles = [],
   include,
@@ -33,8 +36,10 @@ export function splitNodeAndJsdomProjects({
   jsdom = {},
   node = {},
 }) {
-  const uniqueNodeFiles = [...new Set(nodeFiles)];
   const baseExclude = [...DEFAULT_EXCLUDE, ...exclude];
+  const nodeInclude = include
+    ? include.filter((glob) => glob.includes('.test.')).map((glob) => glob.replace('.test.', '.node.test.'))
+    : [NODE_TEST_PATTERN];
   return [
     {
       extends: true,
@@ -44,7 +49,7 @@ export function splitNodeAndJsdomProjects({
         environment: 'node',
         isolate: nodeIsolate,
         setupFiles: nodeSetupFiles,
-        include: uniqueNodeFiles,
+        include: nodeInclude,
         exclude: baseExclude,
       },
     },
@@ -55,7 +60,7 @@ export function splitNodeAndJsdomProjects({
         name: 'jsdom',
         environment: 'jsdom',
         ...(include ? { include } : {}),
-        exclude: [...baseExclude, ...uniqueNodeFiles],
+        exclude: [...baseExclude, NODE_TEST_PATTERN],
       },
     },
   ];

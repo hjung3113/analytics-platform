@@ -1,10 +1,10 @@
 // Guard for Vitest `node` project files (#4451).
-// Ensures every file listed in `splitNodeAndJsdomProjects({ nodeFiles: [...] })`:
-//   1. Exists on disk.
-//   2. Does not declare `@vitest-environment jsdom` or `happy-dom`.
-//   3. Does not import DOM testing libraries or browser-only React DOM entrypoints.
-//   4. Does not reference `document` or `window` as free runtime globals (including `globalThis.*` / `self.*`).
-//   5. Does not skip/gate tests based on `window`/`document`/`navigator`/`localStorage`/`matchMedia`.
+// A test file named `*.node.test.ts(x)` runs in the `node` project (see tooling/test-support/vitest-projects.mjs).
+// Ensures every such file in the repository:
+//   1. Does not declare `@vitest-environment jsdom` or `happy-dom`.
+//   2. Does not import DOM testing libraries or browser-only React DOM entrypoints.
+//   3. Does not reference `document` or `window` as free runtime globals (including `globalThis.*` / `self.*`).
+//   4. Does not skip/gate tests based on `window`/`document`/`navigator`/`localStorage`/`matchMedia`.
 //
 // Run: node tooling/scripts/check-node-tests.mjs
 // Test: node --test tooling/scripts/check-node-tests.test.mjs
@@ -18,6 +18,8 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', '.review', '.turbo']);
+
+const NODE_TEST_FILE = /\.node\.test\.[jt]sx?$/;
 
 const DOM_PACKAGES = [
   '@testing-library/',
@@ -38,70 +40,14 @@ function isDomPackage(spec) {
   return DOM_PACKAGES.some((prefix) => spec === prefix || spec.startsWith(prefix));
 }
 
-function findVitestConfigs(dir, out = []) {
+function findNodeTestFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORED_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) findVitestConfigs(full, out);
-    else if (/^vitest\.config\.[cm]?[jt]s$/.test(entry.name)) out.push(full);
+    if (entry.isDirectory()) findNodeTestFiles(full, out);
+    else if (NODE_TEST_FILE.test(entry.name)) out.push(full);
   }
   return out.sort();
-}
-
-function staticStringArray(expr, constArrays) {
-  if (!expr) return null;
-  if (ts.isIdentifier(expr) && constArrays.has(expr.text)) return constArrays.get(expr.text);
-  if (ts.isArrayLiteralExpression(expr)) {
-    const out = [];
-    for (const el of expr.elements) {
-      if (ts.isStringLiteral(el) || ts.isNoSubstitutionTemplateLiteral(el)) out.push(el.text);
-    }
-    return out;
-  }
-  if (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
-    return staticStringArray(expr.expression, constArrays);
-  }
-  return null;
-}
-
-/** Extract `nodeFiles` entries from a `vitest.config.*` calling `splitNodeAndJsdomProjects`. */
-export function extractNodeFilesFromConfig(sourceText, filePath = 'vitest.config.ts') {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const constArrays = new Map();
-  const nodeFiles = [];
-
-  function collectConsts(n) {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
-      const arr = staticStringArray(n.initializer, constArrays);
-      if (arr) constArrays.set(n.name.text, arr);
-    }
-    ts.forEachChild(n, collectConsts);
-  }
-  collectConsts(sf);
-
-  function visit(n) {
-    if (
-      ts.isCallExpression(n) &&
-      ts.isIdentifier(n.expression) &&
-      n.expression.text === 'splitNodeAndJsdomProjects' &&
-      n.arguments.length > 0 &&
-      ts.isObjectLiteralExpression(n.arguments[0])
-    ) {
-      for (const prop of n.arguments[0].properties) {
-        if (
-          ts.isPropertyAssignment(prop) &&
-          ts.isIdentifier(prop.name) &&
-          prop.name.text === 'nodeFiles'
-        ) {
-          const arr = staticStringArray(prop.initializer, constArrays);
-          if (arr) nodeFiles.push(...arr);
-        }
-      }
-    }
-    ts.forEachChild(n, visit);
-  }
-  visit(sf);
-  return [...new Set(nodeFiles)];
 }
 
 function isTypePosition(node) {
@@ -141,7 +87,7 @@ function collectLocalBindings(sf) {
     if (ts.isVariableDeclaration(n)) addName(n.name);
     else if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name) bound.add(n.name.text);
     else if (ts.isParameter(n)) addName(n.name);
-    else if (ts.isCatchClause(n) && n.variableDeclaration) addName(n.variableDeclaration.name);
+    else if (ts.isCatchClause(n) && n.variableDeclaration) bound.add(n.variableDeclaration.name);
     else if (ts.isImportClause(n) && !n.isTypeOnly) {
       if (n.name) bound.add(n.name.text);
       if (n.namedBindings) {
@@ -282,43 +228,26 @@ export function checkNodeTestSource(sourceText, filePath) {
   return issues;
 }
 
-/** Check all Vitest configs under `rootDir`. */
+/** Check every `*.node.test.ts(x)` file under `rootDir`. */
 export function checkNodeTests({ rootDir = process.cwd() } = {}) {
-  const configs = findVitestConfigs(rootDir);
   const violations = [];
-  let checkedConfigs = 0;
-  let checkedFiles = 0;
-
-  for (const cfg of configs) {
-    const text = fs.readFileSync(cfg, 'utf8');
-    if (!text.includes('splitNodeAndJsdomProjects')) continue;
-    checkedConfigs++;
-    const pkgDir = path.dirname(cfg);
-    const nodeFiles = extractNodeFilesFromConfig(text, cfg);
-    for (const rel of nodeFiles) {
-      const full = path.join(pkgDir, rel);
-      const display = path.relative(rootDir, full);
-      if (!fs.existsSync(full)) {
-        violations.push({ file: display, kind: 'missing-file', detail: `listed in ${path.relative(rootDir, cfg)}` });
-        continue;
-      }
-      checkedFiles++;
-      const source = fs.readFileSync(full, 'utf8');
-      violations.push(...checkNodeTestSource(source, display));
-    }
+  const files = findNodeTestFiles(rootDir);
+  for (const full of files) {
+    const display = path.relative(rootDir, full);
+    violations.push(...checkNodeTestSource(fs.readFileSync(full, 'utf8'), display));
   }
-  return { checkedConfigs, checkedFiles, violations };
+  return { checkedFiles: files.length, violations };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { checkedConfigs, checkedFiles, violations } = checkNodeTests();
+  const { checkedFiles, violations } = checkNodeTests();
   if (violations.length > 0) {
     for (const v of violations) {
       const loc = v.line ? `${v.file}:${v.line}` : v.file;
       console.error(`[node-test-guard] ${loc} (${v.kind}): ${v.detail}`);
     }
-    console.error(`Found ${violations.length} violation(s) across ${checkedFiles} node-project file(s) (${checkedConfigs} config(s)).`);
+    console.error(`Found ${violations.length} violation(s) across ${checkedFiles} node-project file(s).`);
     process.exit(1);
   }
-  console.log(`check-node-tests: ok (${checkedFiles} files across ${checkedConfigs} configs).`);
+  console.log(`check-node-tests: ok (${checkedFiles} files).`);
 }
