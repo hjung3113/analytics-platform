@@ -186,9 +186,12 @@ test.describe('4493 baseline hosts', () => {
     await page.setViewportSize({ width: 1000, height: 900 });
     await expect.poll(async () => (await groupBox(page, 'hw-time-trend-comparison')).width).toBe(676);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
+    const g01MatrixNarrow = await groupBox(page, 'matrix');
     const g01TrendNarrow = await groupBox(page, 'trend');
     const g01LiveNarrow = await groupBox(page, 'hw-time-trend');
     const g01CopyNarrow = await groupBox(page, 'hw-time-trend-comparison');
+    expect(g01MatrixNarrow.y + g01MatrixNarrow.height).toBeLessThanOrEqual(g01TrendNarrow.y + 1);
+    expect(g01MatrixNarrow.y + g01MatrixNarrow.height).toBeLessThanOrEqual(g01LiveNarrow.y + 1);
     expect(Math.abs(g01TrendNarrow.y - g01LiveNarrow.y)).toBeLessThanOrEqual(1);
     expect(g01TrendNarrow.x + g01TrendNarrow.width).toBeLessThanOrEqual(g01LiveNarrow.x + 1);
     expect(g01TrendNarrow.width).toBe(334);

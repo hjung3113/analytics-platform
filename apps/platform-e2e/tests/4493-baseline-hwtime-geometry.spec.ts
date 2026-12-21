@@ -94,9 +94,11 @@ test('M10 keeps the equipment list header sticky at the scrollport top while bod
     const thead = tableEl?.querySelector('thead');
     const firstRow = tableEl?.querySelector('tbody tr');
     if (!tableEl || !thead || !firstRow) return { hasParts: false as const, scrollable: false as const };
-    let scroller = tableEl.parentElement as HTMLElement | null;
-    while (scroller && scroller !== root && !(scroller.scrollHeight > scroller.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) {
-      scroller = scroller.parentElement;
+    const isScrollable = (el: HTMLElement) =>
+      el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY);
+    let scroller: HTMLElement | null = tableEl.parentElement;
+    while (scroller && !isScrollable(scroller)) {
+      scroller = scroller === root ? null : scroller.parentElement;
     }
     if (!scroller) return { hasParts: true as const, scrollable: false as const, scrollHeight: tableEl.parentElement?.scrollHeight ?? 0, clientHeight: tableEl.parentElement?.clientHeight ?? 0 };
     const scrollerTop = scroller.getBoundingClientRect().top;
