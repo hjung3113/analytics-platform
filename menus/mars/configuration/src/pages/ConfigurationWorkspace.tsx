@@ -60,7 +60,7 @@ function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTa
   state: TargetState;
   retryTarget: (source: TargetSource) => void;
   follow?: () => void;
-  close: () => void;
+  close: (purge?: (onRemove: () => void) => void) => void;
 }) {
   const { tx } = useI18n();
   const m = useMessages(MESSAGES);
@@ -68,7 +68,7 @@ function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTa
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border-subtle px-4 py-2">
       {badge && <StatusBadge tone="neutral" className="mr-auto min-w-0 whitespace-normal break-keep">{tx(badge)}</StatusBadge>}
       {follow && <Button variant="secondary" size="sm" onClick={follow}>{m('hwTimeFollowAgain')}</Button>}
-      <ClosePanelButton label={m('closeHwTimeComparison')} onClose={close} />
+      <DeferredClosePanelButton label={m('closeHwTimeComparison')} onClose={close} />
     </div>
     <div className="min-h-0 flex-1">
       {reason ? <StateMessage compact tone="warning" icon={<TriangleAlert aria-hidden />} title={reason} />
@@ -286,7 +286,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
         placement: COMPARISON_ROW,
         height: TREND_HEIGHT,
         ...(badge ? { badge: { description: badge } } : {}),
-        onRemove: linked.closeComparison,
+        onRemoveRequest: linked.closeComparison,
         render: () => <HwTimeComparison
           values={values}
           time={time}

@@ -89,7 +89,7 @@ function validHistory(data: ConfigHistory, equipment: readonly string[], period:
 }
 
 export function TrendPanel({ itemId, params, state, retryTarget, close }: {
-  itemId: string; params: CompareParams; state: TargetState; retryTarget: (source: TargetSource) => void; close: () => void;
+  itemId: string; params: CompareParams; state: TargetState; retryTarget: (source: TargetSource) => void; close: (purge?: (onRemove: () => void) => void) => void;
 }) {
   const m = useMessages(MESSAGES);
   const { remove, blocked } = useWorkspacePanelRemove();
@@ -115,7 +115,7 @@ export function TrendPanel({ itemId, params, state, retryTarget, close }: {
         {period && <p className="t-caption tabular text-text-secondary">{formatWallClock(period.from, 'minute')} → {formatWallClock(period.to, 'minute')}</p>}
       </div>
       {blocked !== null && <span id={reasonId} className="text-xs text-text-muted">{tx(blocked)}</span>}
-      <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={() => remove(close)}><X aria-hidden /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label={m('closeTrend')} disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={() => close(remove)}><X aria-hidden /></Button>
     </div>
     {body}
   </div>;
