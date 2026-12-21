@@ -1,4 +1,6 @@
-import { applyWorkspaceCommands, isFitDrop, openScope, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
+import { openWorkspace } from './read';
+import { openingRowCaps, type RowCaps } from './rows';
+import { applyWorkspaceCommands, isFitDrop, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
 import {
   browserWorkspaceStorage,
   currentBase,
@@ -11,7 +13,6 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
-import type { RowCaps } from './rows';
 import type { Command, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type Scope = string | null;
@@ -192,12 +193,20 @@ function reopenReader(
   const prevView = reader.pane.view;
   const env = reader.env;
   if (!prevView || !env) return;
-  const opened = openScope({ spec: env.spec, viewport: env.viewport }, input);
+  const opened = openWorkspace(input, { spec: env.spec, viewport: env.viewport });
+  const caps = opened.settled && opened.hasStoredState && env.viewport
+    ? openingRowCaps(opened.state.layout, env.viewport.visible)
+    : null;
   const nextView: PaneView = {
     rev: ++nextRev,
-    opening: { scope, opened, at: stamp },
+    opening: {
+      scope,
+      opened,
+      ...(opened.settled ? { viewportSettled: true as const } : {}),
+      at: stamp,
+    },
     state: opened.state,
-    caps: null,
+    caps,
     edit: null,
     declaration: options?.declaration ?? prevView.declaration,
     removedSeq: prevView.removedSeq,

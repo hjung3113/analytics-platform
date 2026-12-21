@@ -29,11 +29,11 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
+import { standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
+import { openScopePane, reconcilePane, settlePane } from './state/pane';
 import { normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { projectFitDrop } from './fitDrop';
@@ -416,18 +416,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const removedSeq = validRemovedSeq(removedPanels);
   const [view, setView] = useState<PaneView>(() => {
     const record = read();
-    const opened = openScope(ctx, record.input);
-    return {
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    };
+    return openScopePane(record.input, ctx, { scope: scopeKey, at: record.at, declaration, removedSeq });
   });
-  const { opening, state: storedState, edit, caps } = view;
+  const { opening, state: storedState, caps } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
   // Below `compactBelow` the declared compact arrangement is shown in memory.
@@ -465,16 +456,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
     const record = read();
-    const opened = openScope(ctx, record.input);
-    setView({
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
+    setView(openScopePane(record.input, { spec, viewport: narrow ? null : viewport }, {
+      scope: scopeKey,
+      at: record.at,
       declaration,
       removedSeq,
-    });
+    }));
     setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
@@ -485,32 +472,15 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       : [];
     if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
     if (peek !== null && !spec.panelIds.includes(peek.panelId)) setPeek(null);
-    const [firstDeleted, ...remainingDeleted] = deleteIds;
-    const deleteCommand: Command | null = firstDeleted !== undefined
-      ? { type: 'delete', panelId: firstDeleted, panelIds: remainingDeleted }
-      : null;
-    const afterDeletes = deleteCommand
-      ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
-      : { state: storedState, caps };
-    const reconciled = declarationChanged
-      ? reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout)
-      : afterDeletes;
-    const deletedChange = afterDeletes.state !== storedState;
-    const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
-    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
-      && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
-    const shouldWrite = memoryDeleteWrite || storedDeleteWrite
-      || (edit !== null && reconciled.state !== storedState);
-    // Even a consumed token marks this opening as edited.
-    const nextEdit = shouldWrite ? { consumed: false } : edit;
-    setView({
-      ...view,
-      state: reconciled.state,
-      caps: reconciled.caps,
-      edit: nextEdit,
-      declaration: declarationChanged ? declaration : seenPanels,
+    const { view: nextView, deleteCommand } = reconcilePane(view, ctx, {
+      declaration,
+      declarationChanged,
+      deleteIds,
       removedSeq: removing ? removedSeq : seenRemovedSeq,
+      writable,
+      readInput: () => read().input,
     });
+    setView(nextView);
     if (compactKey !== null && compactState !== null) {
       const compactDeleted = deleteCommand
         ? applyCommand(compactState, deleteCommand, compactCtx)
@@ -519,13 +489,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
   } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport });
-    setView({
-      ...view,
-      opening: { ...opening, viewportSettled: true, opened },
-      state,
-      caps: nextCaps,
-    });
+    setView(settlePane(view, { spec, viewport }));
   }
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
@@ -569,7 +533,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     keys,
     storage,
     view,
-    env: { spec, viewport, keys, writable },
+    env: { spec, viewport: narrow ? null : viewport, keys, writable },
     onView,
   });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */

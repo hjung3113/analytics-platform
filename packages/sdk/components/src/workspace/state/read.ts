@@ -1,14 +1,22 @@
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
-import { defaultArrangement, defaultPresetId, followsDefault, markFollowing, openAs, presetOf, presetRoot, stripArranged } from './follow';
+import { asArranged, buildCold, buildDefault, defaultPresetId, defaultRowWeights, followStatus, markFollowing, presetOf, presetRoot } from './follow';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
 import { reconcileStage } from './stage';
-import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
+import type { Ctx, RowHeightOrigin, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export { presetOf, presetRoot };
+
+export type ScopeOpening = Readonly<{
+  state: WorkspaceState;
+  hasStoredState: boolean;
+  built: boolean;
+  legacy: boolean;
+  settled: boolean;
+}>;
 
 function repairedLayout(layout: Layout): Layout | null {
   if (layout.mode === 'fit') {
@@ -32,7 +40,7 @@ function repairedLayout(layout: Layout): Layout | null {
 export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 'stack', presetId }: { mode?: Layout['mode']; presetId?: string } = {}): WorkspaceState {
   const { spec } = ctx;
   if (presetId === undefined || presetId === defaultPresetId(spec, mode)) {
-    return defaultArrangement(null, ctx, mode);
+    return buildDefault(null, ctx, mode, { fronts: null });
   }
   const preset = presetOf(spec, presetId);
   const root = presetRoot(preset, spec.panelIds, spec.primaryId);
@@ -91,25 +99,65 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-export function restoreWorkspace(
-  input: unknown,
-  ctx: Ctx,
-): { state: WorkspaceState; hasStoredState: boolean } {
-  const saved = parseStoredWorkspace(input, ctx);
-  if (!saved) return { state: defaultArrangement(null, ctx, ctx.spec.initialMode ?? 'stack'), hasStoredState: false };
-  switch (openAs(saved, ctx.spec)) {
-    case 'rebuild':
-      return { state: defaultArrangement(saved, ctx, saved.layout.mode), hasStoredState: true };
-    case 'restore-following': {
-      const state = normalizeWorkspace(saved, ctx, 'stored');
-      return { state: followsDefault(saved) ? state : markFollowing(state, ctx.spec), hasStoredState: true };
-    }
-    case 'arranged':
-      return { state: normalizeWorkspace(stripArranged(saved), ctx, 'stored'), hasStoredState: true };
+/** Settle Stack row heights once; only an untouched freshly built opening gets declared preset weights. */
+export function settle(current: WorkspaceState, opening: ScopeOpening, ctx: Ctx & { viewport: Viewport }): WorkspaceState {
+  if (current.layout.mode !== 'stack') return current;
+  const asBuilt = opening.built && current === opening.state;
+  return allocateStackRows(current, ctx, asBuilt ? { entering: defaultRowWeights(current, ctx.spec) } : undefined);
+}
+
+function settleOpening(cold: ScopeOpening, ctx: Ctx & { viewport: Viewport }): ScopeOpening {
+  if (cold.state.layout.mode !== 'stack') return cold;
+  const state = settle(cold.state, cold, ctx);
+  return { ...cold, state, settled: true };
+}
+
+function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpening {
+  if (!saved) {
+    return {
+      state: buildCold(null, spec, spec.initialMode ?? 'stack', { fronts: null }),
+      hasStoredState: false,
+      built: true,
+      legacy: false,
+      settled: false,
+    };
   }
+  const legacy = saved.arranged !== false;
+  switch (followStatus(saved, spec)) {
+    case 'moved':
+      return {
+        state: buildCold(saved, spec, saved.layout.mode, { fronts: saved.layout }),
+        hasStoredState: true,
+        built: true,
+        legacy,
+        settled: false,
+      };
+    case 'current':
+      return {
+        state: markFollowing(normalizeWorkspace(saved, { spec, viewport: null }, 'stored'), spec),
+        hasStoredState: true,
+        built: false,
+        legacy,
+        settled: false,
+      };
+    case 'arranged':
+      return {
+        state: asArranged(normalizeWorkspace(saved, { spec, viewport: null }, 'stored')),
+        hasStoredState: true,
+        built: false,
+        legacy,
+        settled: false,
+      };
+  }
+}
+
+/** Single opening path: resolves cold first, then settles if a viewport is available. */
+export function openWorkspace(input: unknown, ctx: Ctx): ScopeOpening {
+  const cold = resolve(parseStoredWorkspace(input, ctx), ctx.spec);
+  return ctx.viewport ? settleOpening(cold, { spec: ctx.spec, viewport: ctx.viewport }) : cold;
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {
   const ctx = context.spec === spec ? context : { ...context, spec };
-  return restoreWorkspace(input, ctx).state;
+  return openWorkspace(input, ctx).state;
 }

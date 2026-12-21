@@ -210,25 +210,25 @@ export function captureAway(
 
 /**
  * Unwind and re-seat `memory.away` records (oldest departure first) for panel return,
- * permanent deletion, or arranged mode conversion. Every restore runs against the exact
- * layout shape its slot was captured from.
+ * permanent deletion, or arranged mode conversion. Every restore validates its own
+ * witness; stale witnesses are skipped instead of aborting deletion or conversion.
  */
-export function reseatAway(
+export function reseatAway<L extends Layout = Layout>(
   layout: Layout,
   away: readonly DepartureRecord[],
   options: {
     returning?: ReadonlySet<string>;
     dropped?: ReadonlySet<string>;
-    convert?: (layout: Layout) => Layout;
+    convert?: (layout: Layout) => L;
     creditFn?: CreditFn;
   },
-): { layout: Layout; away: DepartureRecord[]; restored: Set<string>; failed: Set<string> } {
+): { layout: L; away: DepartureRecord[]; restored: Set<string>; failed: Set<string> } {
   const returning = options.returning ?? new Set<string>();
   const dropped = options.dropped ?? new Set<string>();
   const restored = new Set<string>();
   const failed = new Set<string>();
   if (!away.length) {
-    return { layout: options.convert ? options.convert(layout) : layout, away: [], restored, failed };
+    return { layout: (options.convert ? options.convert(layout) : layout) as L, away: [], restored, failed };
   }
 
   let from = away.length;
@@ -243,43 +243,26 @@ export function reseatAway(
       }
     }
   }
-  if (from === away.length) return { layout, away: [...away], restored, failed };
+  if (from === away.length) return { layout: layout as L, away: [...away], restored, failed };
 
   const prefix = away.slice(0, from);
   const tail = away.slice(from);
   let current = layout;
   const unwound: DepartureRecord[] = [];
-  let broken = false;
+  const stale: DepartureRecord[] = [];
 
   for (let i = tail.length - 1; i >= 0; i--) {
     const record = tail[i];
     if (!record) continue;
     const applied = restorePlacement(current, record);
-    if (!applied) {
+    if (applied) {
+      current = applied.layout;
+      unwound.unshift(record);
+      if (returning.has(record.panelId)) restored.add(record.panelId);
+    } else {
+      stale.push(record);
       if (returning.has(record.panelId)) failed.add(record.panelId);
-      broken = true;
-      break;
     }
-    current = applied.layout;
-    unwound.push(record);
-    if (returning.has(record.panelId)) restored.add(record.panelId);
-  }
-  unwound.reverse();
-
-  if (broken) {
-    for (const record of tail) {
-      if (returning.has(record.panelId) && !restored.has(record.panelId)) failed.add(record.panelId);
-    }
-    const toReRemove = unwound.filter((record) => !returning.has(record.panelId) && !dropped.has(record.panelId));
-    const gone = new Set(toReRemove.map((record) => record.panelId));
-    const kept: DepartureRecord[] = [];
-    for (const record of toReRemove) {
-      const step = captureOne(current, record.panelId, gone, options.creditFn);
-      if (!step.layout) break;
-      current = step.layout;
-      if (step.record) kept.push(step.record);
-    }
-    return { layout: current, away: kept, restored, failed };
   }
 
   if (dropped.size) {
@@ -290,23 +273,31 @@ export function reseatAway(
     }
   }
 
-  if (options.convert) {
-    current = options.convert(current);
-  }
+  const converted: L = options.convert ? options.convert(current) : current as L;
+  current = converted;
 
-  const stillAway = unwound.filter((record) => !returning.has(record.panelId) && !dropped.has(record.panelId));
+  const keep = (record: DepartureRecord) => !returning.has(record.panelId) && !dropped.has(record.panelId);
+  const stillAway = unwound.filter(keep);
   const allGone = new Set(stillAway.map((record) => record.panelId));
-  const kept: DepartureRecord[] = [];
+  const keptMap = new Map<string, DepartureRecord>();
   for (const record of stillAway) {
     const step = captureOne(current, record.panelId, allGone, options.creditFn);
     if (!step.layout) break;
     current = step.layout;
-    if (step.record) kept.push(step.record);
+    if (step.record) keptMap.set(record.panelId, step.record);
   }
 
-  const nextAway = [...prefix, ...kept];
+  const staleKept = options.convert ? new Set<string>() : new Set(stale.filter(keep).map((record) => record.panelId));
+  const merged: DepartureRecord[] = [];
+  for (const record of tail) {
+    const recaptured = keptMap.get(record.panelId);
+    if (recaptured) merged.push(recaptured);
+    else if (staleKept.has(record.panelId)) merged.push(record);
+  }
+
+  const nextAway = [...prefix, ...merged];
   return {
-    layout: current,
+    layout: current as L,
     away: nextAway.length > departureLimit ? nextAway.slice(-departureLimit) : nextAway,
     restored,
     failed,

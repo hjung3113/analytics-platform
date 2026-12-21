@@ -4,43 +4,49 @@ import { CAP, sumWeights } from '../../dock/engine/shares';
 import { isStackRowNode, locatePanel, readingOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
-import { sameHiddenLayout } from './hiddenLayout';
 import { sameProportions } from './placement';
 import { allocateStackRows, enteringStackWeights, fitRows, MAX_STORED_ROW_PX, withDeclaredPreferencesSeen } from './rows';
 import { intentOf, layoutPanelOrder, reconcileStage, singleGroup } from './stage';
 import type { Command, Ctx, Viewport, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
 export type ArrangementClass = 'arrange' | 'reset' | 'mode' | 'keep';
+export type FollowStatus = 'arranged' | 'current' | 'moved';
+export type Carry = { fronts: Layout | null };
 
 const VIEWPORT_FREE: Viewport = { visible: MAX_STORED_ROW_PX, fitBaseline: 0, oneRow: MAX_STORED_ROW_PX };
 
-/** True while the workspace arrangement still follows the declared default (separately from height mode). */
-export function followsDefault(state: WorkspaceState): boolean {
-  return state.arranged === false;
-}
-
-/** Return a copy of `state` without the `arranged` marker or `defaultRevision` stamp (absence means arranged). */
-export function stripArranged(state: WorkspaceState): WorkspaceState {
+/** Mark a state as arranged by the user and drop any default revision stamp. */
+export function asArranged(state: WorkspaceState): WorkspaceState {
   if (!Object.hasOwn(state, 'arranged') && !Object.hasOwn(state, 'defaultRevision')) return state;
   const { arranged: _arranged, defaultRevision: _defaultRevision, ...rest } = state;
   return rest;
 }
 
-/** True when a following state was built from a different revision than the current declaration. */
-export function defaultMoved(state: WorkspaceState, spec: WorkspaceSpec): boolean {
-  return followsDefault(state)
-    && spec.defaultRevision !== undefined
-    && state.defaultRevision !== spec.defaultRevision;
-}
-
-/** Stamp a legacy following state in memory with `arranged: false` and the spec's revision (if any). */
+/** Stamp a following state with `arranged: false` and the spec's revision (if any). */
 export function markFollowing(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  if (state.arranged === false && state.defaultRevision === spec.defaultRevision) return state;
   const { defaultRevision: _old, ...rest } = state;
   return {
     ...rest,
     arranged: false,
     ...(spec.defaultRevision !== undefined ? { defaultRevision: spec.defaultRevision } : {}),
   };
+}
+
+/**
+ * Single classifier for whether a workspace state is arranged, following the current default,
+ * or following a moved default. Never consults geometry on a marked record.
+ */
+export function followStatus(state: WorkspaceState, spec: WorkspaceSpec): FollowStatus {
+  if (state.arranged === false) {
+    const sameDefault = state.preset === defaultPresetId(spec, state.layout.mode)
+      && state.defaultRevision === spec.defaultRevision;
+    return sameDefault ? 'current' : 'moved';
+  }
+  // Bytes older than this change (or hand-built fixtures without a marker).
+  if (!provablyDefault(state, spec)) return 'arranged';
+  const sameSet = samePanelIdSet(layoutPanelOrder(state.layout), freePanelIds(state, spec));
+  return sameSet || spec.defaultRevision === undefined ? 'current' : 'moved';
 }
 
 export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
@@ -187,9 +193,27 @@ export function freePanelIds(state: WorkspaceState | null, spec: WorkspaceSpec):
     panelId === spec.primaryId || !state || (intentOf(state, panelId)?.place.at ?? 'free') === 'free');
 }
 
-/** Single builder for every following state (fresh open, reopen, settle, reset, mode switch, revision, membership). */
-export function defaultArrangement(prev: WorkspaceState | null, ctx: Ctx, mode: Layout['mode'], seen?: Layout): WorkspaceState {
-  const { spec } = ctx;
+/** Declared column weights for a built Stack state when every preset track maps to a destination row. */
+export function defaultRowWeights(state: WorkspaceState, spec: WorkspaceSpec): number[] | undefined {
+  if (state.layout.mode !== 'stack') return undefined;
+  const preset = presetOf(spec, defaultPresetId(spec, 'stack'));
+  const root = presetRoot(preset, freePanelIds(state, spec), spec.primaryId);
+  return enteringStackWeights(state.layout, root);
+}
+
+/** Settle a freshly built Stack state using its declared preset row weights. */
+export function settleBuilt(state: WorkspaceState, ctx: Ctx): WorkspaceState {
+  if (!ctx.viewport || state.layout.mode !== 'stack') return state;
+  return allocateStackRows(state, ctx, { entering: defaultRowWeights(state, ctx.spec) });
+}
+
+/** Build a following state without measuring a viewport (rows have no `px`). */
+export function buildCold(
+  prev: WorkspaceState | null,
+  spec: WorkspaceSpec,
+  mode: Layout['mode'],
+  carry: Carry,
+): WorkspaceState {
   const presetId = defaultPresetId(spec, mode);
   const preset = presetOf(spec, presetId);
   const free = freePanelIds(prev, spec);
@@ -216,31 +240,34 @@ export function defaultArrangement(prev: WorkspaceState | null, ctx: Ctx, mode: 
     ...(preferredSeen ? { preferredSeen } : {}),
   };
 
-  const staged = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { ...ctx, viewport: null });
-  const allocated = allocateStackRows(staged, ctx, { entering: enteringStackWeights(staged.layout, root) });
-  const prevLayout = seen ?? prev?.layout;
-  let finalLayout = prevLayout ? carryFrontTabs(prevLayout, allocated.layout) : allocated.layout;
-  if (prevLayout) {
-    const prevPrimaryFront = locatePanel(prevLayout, spec.primaryId)?.group.active;
-    if (!prevPrimaryFront || !locatePanel(finalLayout, prevPrimaryFront)) {
-      finalLayout = activate(finalLayout, spec.primaryId);
-    }
-  }
+  const staged = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { spec, viewport: null });
+  const finalLayout = carry.fronts ? carryFrontTabs(carry.fronts, staged.layout) : staged.layout;
   const maximized = prev?.maximized && locatePanel(finalLayout, prev.maximized.panelId)
     ? prev.maximized
     : undefined;
 
   return {
     version: 2,
-    preset: allocated.preset,
+    preset: staged.preset,
     layout: finalLayout,
     arranged: false,
     ...(spec.defaultRevision !== undefined ? { defaultRevision: spec.defaultRevision } : {}),
-    ...(allocated.panels ? { panels: allocated.panels } : {}),
-    ...(allocated.shell ? { shell: allocated.shell } : {}),
+    ...(staged.panels ? { panels: staged.panels } : {}),
+    ...(staged.shell ? { shell: staged.shell } : {}),
     ...(maximized ? { maximized } : {}),
-    ...(allocated.preferredSeen ? { preferredSeen: allocated.preferredSeen } : {}),
+    ...(staged.preferredSeen ? { preferredSeen: staged.preferredSeen } : {}),
   };
+}
+
+/** Single builder for every following state; warm build is `settleBuilt(buildCold(...), ctx)`. */
+export function buildDefault(
+  prev: WorkspaceState | null,
+  ctx: Ctx,
+  mode: Layout['mode'],
+  carry: Carry,
+): WorkspaceState {
+  const cold = buildCold(prev, ctx.spec, mode, carry);
+  return ctx.viewport ? settleBuilt(cold, ctx) : cold;
 }
 
 function samePresetNode(node: FreeNode, refNode: FreeNode): boolean {
@@ -291,7 +318,7 @@ function restrictLayout(layout: Layout, allowed: ReadonlySet<string>): Layout | 
  * Decide whether an unmarked stored record is provably the default arrangement (D2).
  * Does not depend on the current viewport and never rewrites storage.
  */
-export function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boolean {
+function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boolean {
   const mode = saved.layout.mode;
   if (saved.preset !== defaultPresetId(spec, mode) || hasEvidence(saved)) return false;
   const savedOrder = layoutPanelOrder(saved.layout);
@@ -304,30 +331,10 @@ export function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boo
     panelIds: free,
     primaryId: free.includes(spec.primaryId) ? spec.primaryId : firstFree,
   };
-  const ref = defaultArrangement(null, { spec: refSpec, viewport: VIEWPORT_FREE }, mode);
+  const ref = buildDefault(null, { spec: refSpec, viewport: VIEWPORT_FREE }, mode, { fronts: null });
   const restricted = restrictLayout(saved.layout, new Set(free));
   if (!restricted) return false;
   return sameArrangement(restricted, ref.layout);
-}
-
-/** Decide how a freshly decoded stored record opens under the current declaration. */
-export function openAs(saved: WorkspaceState, spec: WorkspaceSpec): 'restore-following' | 'rebuild' | 'arranged' {
-  if (saved.preset !== defaultPresetId(spec, saved.layout.mode) || hasEvidence(saved)) return 'arranged';
-  if (followsDefault(saved)) return defaultMoved(saved, spec) ? 'rebuild' : 'restore-following';
-  if (!provablyDefault(saved, spec)) return 'arranged';
-  const sameSet = samePanelIdSet(layoutPanelOrder(saved.layout), freePanelIds(saved, spec));
-  return sameSet || spec.defaultRevision === undefined ? 'restore-following' : 'rebuild';
-}
-
-/** True when a following unmeasured Stack state still has the builder's structure (ignoring active tab and row px). */
-export function settlesAsBuilt(state: WorkspaceState, ctx: Ctx): boolean {
-  return followsDefault(state)
-    && state.layout.mode === 'stack'
-    && state.layout.rows.every((row) => row.px === undefined)
-    && !state.hiddenLayout
-    && !state.memory?.away?.length
-    && !state.memory?.departures?.length
-    && sameHiddenLayout(state.layout, defaultArrangement(state, { ...ctx, viewport: null }, 'stack').layout);
 }
 
 export function samePanelIdSet(left: readonly string[], right: readonly string[]): boolean {

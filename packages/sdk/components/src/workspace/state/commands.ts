@@ -1,7 +1,7 @@
 import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoundary, resizeLayout, type Share, type Target } from '../../dock/engine/edit';
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeNode, type Layout } from '../../dock/engine/tree';
-import { classify, defaultArrangement, defaultPresetId, followsDefault, isOwnGroupCenterDrop, presetOf, presetRoot, stripArranged } from './follow';
+import { asArranged, buildDefault, classify, defaultPresetId, followStatus, isOwnGroupCenterDrop, presetOf, presetRoot } from './follow';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
@@ -189,15 +189,15 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
-function convertMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
-  const convertLayout = (layout: Layout): Layout => {
-    if (layout.mode === mode) return layout;
+function convertMode<M extends Layout['mode']>(state: WorkspaceState, mode: M, ctx: Ctx): WorkspaceState {
+  const convertLayout = (layout: Layout): Extract<Layout, { mode: M }> => {
+    if (layout.mode === mode) return layout as Extract<Layout, { mode: M }>;
     const root = layout.mode === 'fit' ? layout.root : fitFromStack(layout.rows);
-    if (mode === 'fit') return { mode: 'fit', root };
+    if (mode === 'fit') return { mode: 'fit', root } as Extract<Layout, { mode: M }>;
     const stackLayout = { mode: 'stack', rows: fitRows(root) } as const;
     return allocateStackRows(withDeclaredPreferencesSeen({ ...state, layout: stackLayout }, ctx.spec), ctx, {
       entering: enteringStackWeights(stackLayout, root),
-    }).layout;
+    }).layout as Extract<Layout, { mode: M }>;
   };
   if (state.memory?.away?.length) {
     const creditFn = (node: FreeNode, parent: FreeBranch, gone: ReadonlySet<string>) =>
@@ -225,8 +225,19 @@ function convertMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Wor
 
 function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
   if (mode === state.layout.mode) return state;
-  if (followsDefault(state)) return defaultArrangement(state, ctx, mode);
-  return convertMode(state, mode, ctx);
+  if (followStatus(state, ctx.spec) === 'arranged') return asArranged(convertMode(state, mode, ctx));
+  return buildDefault(state, ctx, mode, { fronts: state.layout });
+}
+
+function resetBase(state: WorkspaceState): WorkspaceState {
+  const { panels, memory: _memory, sharedRows: _sharedRows, maximized: _maximized, ...base } = state;
+  const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
+    intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
+  return rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base;
+}
+
+function resetToDefault(state: WorkspaceState, ctx: Ctx): WorkspaceState {
+  return buildDefault(resetBase(state), ctx, state.layout.mode, { fronts: null });
 }
 
 function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
@@ -435,6 +446,9 @@ export function hasDeletedPanelEntries(state: WorkspaceState, ids: readonly stri
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
   const cls = classify(command, state);
+  if (cls === 'reset' && state.preset === defaultPresetId(ctx.spec, state.layout.mode)) {
+    return resetToDefault(state, ctx);
+  }
   let next: WorkspaceState;
   if (command.type === 'hide') {
     next = recordHide(state, command.panelId, ctx);
@@ -454,11 +468,9 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
   if (next === state) return state;
   switch (cls) {
     case 'arrange':
-      return stripArranged(next);
+      return asArranged(next);
     case 'reset':
-      return next.preset === defaultPresetId(ctx.spec, next.layout.mode)
-        ? defaultArrangement(next, ctx, next.layout.mode)
-        : stripArranged(next);
+      return asArranged(next);
     case 'mode':
     case 'keep':
       return next;
@@ -558,19 +570,14 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
     }
     case 'mode': {
       const converted = changeMode(state, command.mode, ctx);
-      return converted === state || followsDefault(state) ? converted : finishEdit(state, converted, ctx);
+      return converted === state || followStatus(state, ctx.spec) !== 'arranged' ? converted : finishEdit(state, converted, ctx);
     }
     case 'preset': {
       const { memory: _memory, ...base } = state;
       return arrangePreset(base, command.id, state.layout.mode, ctx);
     }
-    case 'reset': {
-      const { panels, memory: _memory, sharedRows: _sharedRows, ...base } = state;
-      const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
-        intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
-      return arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
-        state.preset, state.layout.mode, ctx);
-    }
+    case 'reset':
+      return arrangePreset(resetBase(state), state.preset, state.layout.mode, ctx);
     case 'peek': case 'dismiss': case 'dockEdge': {
       if (primary || !ctx.spec.panelIds.includes(command.panelId)) return state;
       const intent = intentOf(state, command.panelId);
