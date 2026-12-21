@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "packages": {
+    ".": {
+      "declarations": 289,
+      "cases": null
+    },
+    "apps/platform-api": {
+      "declarations": 7519,
+      "cases": null
+    },
+    "apps/platform-e2e": {
+      "declarations": 689,
+      "cases": null
+    },
+    "apps/platform-web": {
+      "declarations": 752,
+      "cases": null
+    },
+    "menus/bravo/metrics": {
+      "declarations": 77,
+      "cases": null
+    },
+    "menus/clas/clas": {
+      "declarations": 28,
+      "cases": null
+    },
+    "menus/log-dev/log-analysis": {
+      "declarations": 178,
+      "cases": null
+    },
+    "menus/log-dev/log-cross": {
+      "declarations": 40,
+      "cases": null
+    },
+    "menus/log-dev/log-knowledge": {
+      "declarations": 815,
+      "cases": null
+    },
+    "menus/log-dev/log-models": {
+      "declarations": 753,
+      "cases": null
+    },
+    "menus/log-dev/log-my-work": {
+      "declarations": 53,
+      "cases": null
+    },
+    "menus/log-dev/log-rules": {
+      "declarations": 95,
+      "cases": null
+    },
+    "menus/mars/analytics": {
+      "declarations": 225,
+      "cases": null
+    },
+    "menus/mars/configuration": {
+      "declarations": 206,
+      "cases": null
+    },
+    "menus/mars/equipment": {
+      "declarations": 71,
+      "cases": null
+    },
+    "menus/mars/hw-time": {
+      "declarations": 685,
+      "cases": null
+    },
+    "menus/mars/rcc": {
+      "declarations": 26,
+      "cases": null
+    },
+    "menus/mars/wafer-runs": {
+      "declarations": 22,
+      "cases": null
+    },
+    "menus/tools/topview": {
+      "declarations": 108,
+      "cases": null
+    },
+    "menus/tools/topview-studio": {
+      "declarations": 202,
+      "cases": null
+    },
+    "ops/platform-api": {
+      "declarations": 237,
+      "cases": null
+    },
+    "packages/eqv/core": {
+      "declarations": 224,
+      "cases": null
+    },
+    "packages/eqv/editor": {
+      "declarations": 202,
+      "cases": null
+    },
+    "packages/eqv/renderer": {
+      "declarations": 115,
+      "cases": null
+    },
+    "packages/eqv/replay": {
+      "declarations": 69,
+      "cases": null
+    },
+    "packages/eqv/ui": {
+      "declarations": 35,
+      "cases": null
+    },
+    "packages/eqv/views": {
+      "declarations": 32,
+      "cases": null
+    },
+    "packages/feature/bridge": {
+      "declarations": 373,
+      "cases": null
+    },
+    "packages/feature/screens": {
+      "declarations": 4208,
+      "cases": null
+    },
+    "packages/feature/shared": {
+      "declarations": 578,
+      "cases": null
+    },
+    "packages/host/app-host": {
+      "declarations": 69,
+      "cases": null
+    },
+    "packages/host/http-adapter": {
+      "declarations": 202,
+      "cases": null
+    },
+    "packages/host/mock-server": {
+      "declarations": 524,
+      "cases": null
+    },
+    "packages/host/server-conformance": {
+      "declarations": 145,
+      "cases": null
+    },
+    "packages/sdk/components": {
+      "declarations": 6063,
+      "cases": null
+    },
+    "packages/sdk/contract-schemas": {
+      "declarations": 241,
+      "cases": null
+    },
+    "packages/sdk/kernel": {
+      "declarations": 1905,
+      "cases": null
+    },
+    "packages/sdk/shell": {
+      "declarations": 1483,
+      "cases": null
+    },
+    "packages/sdk/ui": {
+      "declarations": 1144,
+      "cases": null
+    },
+    "platform/access": {
+      "declarations": 49,
+      "cases": null
+    },
+    "platform/admin": {
+      "declarations": 180,
+      "cases": null
+    },
+    "platform/dashboard": {
+      "declarations": 20,
+      "cases": null
+    },
+    "platform/feature-admin": {
+      "declarations": 17,
+      "cases": null
+    },
+    "platform/findings": {
+      "declarations": 17,
+      "cases": null
+    },
+    "platform/home": {
+      "declarations": 44,
+      "cases": null
+    },
+    "platform/improvement-items": {
+      "declarations": 145,
+      "cases": null
+    },
+    "platform/integration": {
+      "declarations": 11,
+      "cases": null
+    },
+    "platform/my-activity": {
+      "declarations": 135,
+      "cases": null
+    },
+    "platform/notice-voc": {
+      "declarations": 67,
+      "cases": null
+    },
+    "platform/surveys": {
+      "declarations": 37,
+      "cases": null
+    },
+    "platform/systems": {
+      "declarations": 21,
+      "cases": null
+    },
+    "platform/tasks": {
+      "declarations": 45,
+      "cases": null
+    },
+    "platform/voc": {
+      "declarations": 69,
+      "cases": null
+    },
+    "tooling/css-selectors": {
+      "declarations": 24,
+      "cases": null
+    },
+    "tooling/eslint": {
+      "declarations": 87,
+      "cases": null
+    },
+    "tooling/gen-menu": {
+      "declarations": 198,
+      "cases": null
+    },
+    "tooling/sdk/fixtures/out-of-repo-assembly/kit": {
+      "declarations": 19,
+      "cases": null
+    },
+    "tooling/storybook": {
+      "declarations": 67,
+      "cases": null
+    }
+  },
+  "total": {
+    "declarations": 31934,
+    "cases": null
+  }
+}
