@@ -108,6 +108,7 @@ export function workspace<const R extends Record<string, WorkspaceRoleEntry>>(va
     ...(role.placement !== undefined ? { placement: role.placement } : {}),
     ...(role.selectionSourceId !== undefined ? { analysisSelectionSourceId: role.selectionSourceId } : {}),
     ...(role.onRemove !== undefined ? { onRemove: role.onRemove } : {}),
+    ...(role.onRemoveRequest !== undefined ? { onRemoveRequest: role.onRemoveRequest } : {}),
   }));
 
   const menuItemsByRole = new Map<string, NonNullable<WorkspaceRole['menuItems']>>();

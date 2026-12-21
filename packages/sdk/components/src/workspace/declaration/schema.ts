@@ -26,6 +26,8 @@ export type WorkspaceRole = {
   selectionSourceId?: string;
   /** Removal handler for user-added or closable panels; compiles to `onRemove`. */
   onRemove?: () => void;
+  /** Deferred removal handler for guarded closes; compiles to `onRemoveRequest`. */
+  onRemoveRequest?: (remove: (onRemoved: () => void) => void) => void;
   /** Menu-declared panel menu items; roles without items produce an empty list when any role declares items. */
   menuItems?: () => readonly WorkspaceMenuItem[];
 };
