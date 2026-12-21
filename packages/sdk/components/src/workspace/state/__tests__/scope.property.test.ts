@@ -73,7 +73,7 @@ it('opens and flushes like the physically ordered transition across a full index
             pending = null;
           }
           const index: [string, string][] = JSON.parse(actual.getItem(indexKey)!);
-          if (!index.some(([id]) => id === scope)) expect(opened).toEqual(base);
+          if (!index.some(([id]) => id === scope)) expect(opened).toEqual({ ...base, arranged: false });
         } else if (s.kind === 'tick') {
           vi.advanceTimersByTime(300);
           if (pending) {

@@ -54,7 +54,7 @@ it('uses the next available group when a hidden preset tab has no surviving peer
 
 it('uses the live specification to reinstate a missing primary at the first tab, in front', () => {
   const ctx = context(a, ['a', 'b']);
-  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual(fit({ ...b, panels: ['a', 'b'], active: 'a' }));
+  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual({ ...fit({ ...b, panels: ['a', 'b'], active: 'a' }), arranged: false });
   expect(readWorkspace(fit(c), ctx.spec, ctx)).toEqual(fit({ ...a, panels: ['a', 'b'] }));
   const stack = { ...fit(a), layout: { mode: 'stack', rows: [{ node: c, px: 450 }] } };
   expect(readWorkspace(stack, ctx.spec, ctx).layout).toEqual({ mode: 'stack', rows: [{ node: { ...a, panels: ['a', 'b'] } }] });
@@ -286,6 +286,6 @@ it('restores the top edge and its saved order when a legacy popout has no rememb
   };
   const loaded = readWorkspace(state, base.spec, base);
   expect(applyCommand(loaded, { type: 'popin', panelId: 'b' }, base)).toEqual({
-    ...fit(a), panels: { b: { place: { at: 'edge', edge: 'top', order: 3, open: 'closed' }, edge: 'top' } },
+    ...fit(a), arranged: false, panels: { b: { place: { at: 'edge', edge: 'top', order: 3, open: 'closed' }, edge: 'top' } },
   });
 });

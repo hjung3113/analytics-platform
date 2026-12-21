@@ -5,7 +5,6 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
-import { defaultArrangement, followsDefault } from '../follow';
 import { automaticRows, layoutForDisplay, type RowCaps } from '../rows';
 import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -156,34 +155,22 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
     const rows = rowsOf(opening.state, d, splitArrives(opening.state));
     if (law('O2')) expect(rows.map(r => r.panels), `${label} membership`).toEqual(baselineRows.map(r => r.panels));
     if (!raise && storedRows.length && law('O2')) {
-      const following = followsDefault(opening.state);
-      // Shared-row memory must never be written on open; following states always have no memory (and records with memory open arranged).
-      expect(mem(opening.state), `${label} opening must not write memory`).toBe(following ? undefined : remembered);
-      if (following) {
-        const expected = defaultArrangement(opening.state, ctxOf(d, visible), opening.state.layout.mode);
-        expect(opening.state.layout, `${label}: following opening equals defaultArrangement`).toEqual(expected.layout);
-      } else {
-        rows.forEach((r, index) => {
-          const overlapping = validPx ? storedRows.filter(({ node, px }) => px !== undefined && panelsOf(node).some(id => r.panels.includes(id))) : [];
-          const exact = overlapping.find(({ node }) => {
-            const ids = panelsOf(node);
-            return ids.length === r.panels.length && ids.every(id => r.panels.includes(id));
-          });
-          const fromMemory = r.shared && remembered !== undefined;
-          const marked = fromMemory && ((removed && !ordinaryArrival) || memberArrival(r.panels));
-          if (fromMemory && (!overlapping.length || marked)) {
-            expect(r.px, `${label}: shared row ${r.panels.join('+')} recovers its memory`).toBe(keep(remembered, r.min));
-          } else if (exact) {
-            expect(r.px, `${label}: exact stored row keeps its px`).toBe(keep(exact.px!, r.min));
-          } else if (overlapping.length) {
-            expect(r.px, `${label}: row ${r.panels.join('+')} depends on the opening viewport`).toBe(baselineRows[index]!.px);
-          }
+      expect(mem(opening.state), `${label} opening must not write memory`).toBe(remembered);
+      rows.forEach((r, index) => {
+        const overlapping = validPx ? storedRows.filter(({ node, px }) => px !== undefined && panelsOf(node).some(id => r.panels.includes(id))) : [];
+        const exact = overlapping.find(({ node }) => {
+          const ids = panelsOf(node);
+          return ids.length === r.panels.length && ids.every(id => r.panels.includes(id));
         });
-      }
-      // New-row bound applies outside the split so neither arranged nor following states skip it.
-      rows.forEach((r) => {
-        const hasSource = validPx && storedRows.some(({ node, px }) => px !== undefined && panelsOf(node).some(id => r.panels.includes(id)));
-        if (!hasSource && !(r.shared && remembered !== undefined) && r.px !== undefined) {
+        const fromMemory = r.shared && remembered !== undefined;
+        const marked = fromMemory && ((removed && !ordinaryArrival) || memberArrival(r.panels));
+        if (fromMemory && (!overlapping.length || marked)) {
+          expect(r.px, `${label}: shared row ${r.panels.join('+')} recovers its memory`).toBe(keep(remembered, r.min));
+        } else if (exact) {
+          expect(r.px, `${label}: exact stored row keeps its px`).toBe(keep(exact.px!, r.min));
+        } else if (overlapping.length) {
+          expect(r.px, `${label}: row ${r.panels.join('+')} depends on the opening viewport`).toBe(baselineRows[index]!.px);
+        } else if (r.px !== undefined) {
           expect(r.px, `${label}: new row with no stored source`).toBeLessThanOrEqual(Math.max(r.min, visible));
         }
       });
@@ -367,9 +354,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
   // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
   const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
-  const membershipChanged = beforeIds.size !== afterIds.size || [...beforeIds].some(id => !afterIds.has(id));
-  const replacing = after.state !== before.state && (commands.some(cmd => REPLACING.has(cmd.type))
-    || (followsDefault(before.state) && followsDefault(after.state) && membershipChanged));
+  const replacing = after.state !== before.state && commands.some(cmd => REPLACING.has(cmd.type));
   const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), null);
   const projected = drawnBefore.mode === 'stack' ? drawnBefore.rows.map(({ px: value }) => value) : [];
   const hadRecord = (id: string) => before.state.panels?.[id]?.slot !== undefined || (before.state.memory?.departures ?? []).some(record => record.panelId === id);
@@ -493,11 +478,7 @@ function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, curre
   const B = rowsOf(before.state, d0);
   const A = rowsOf(after.state, run.d);
   const commands = current.k === 'cmd' ? current.commands : [];
-  const beforeIds = new Set(layoutIds(before.state));
-  const afterIds = new Set(layoutIds(after.state));
-  const membershipChanged = beforeIds.size !== afterIds.size || [...beforeIds].some(id => !afterIds.has(id));
-  const replacing = after.state !== before.state && (commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset')
-    || (current.k === 'declare' && followsDefault(before.state) && followsDefault(after.state) && membershipChanged));
+  const replacing = after.state !== before.state && commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset');
   const subjects = new Set(commands.flatMap(subjectsOf));
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   if (after.state.layout.mode !== 'stack') return [];

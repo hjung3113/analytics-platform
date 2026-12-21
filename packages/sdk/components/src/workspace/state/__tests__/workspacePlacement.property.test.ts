@@ -27,7 +27,7 @@ const context = (panelIds: string[], declarations: Partial<WorkspaceSpec> = {}):
   spec: { panelIds, primaryId: primary, presets: [{ id: 'base', layout: leaf(primary) }], initialPreset: 'base', ...declarations },
 });
 
-function stage(state: WorkspaceState, ids: string[], declarations?: Partial<WorkspaceSpec>) {
+function stage(state: WorkspaceState, ids: string[], declarations?: Partial<WorkspaceSpec>, options?: { resumedDefault?: true }) {
   const ctx = context(ids, declarations);
   const keys = standaloneWorkspaceKeys('placement-property');
   const wire = new Map<string, string>();
@@ -35,7 +35,7 @@ function stage(state: WorkspaceState, ids: string[], declarations?: Partial<Work
   writeRawBaseRecord(storage, keys, state);
   const live = applyCommand(state, { type: 'stage' }, ctx);
   const stored = readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
-  expect(stored).toEqual(live);
+  expect(stored).toEqual(options?.resumedDefault ? { ...live, arranged: false } : live);
   expect(applyCommand(live, { type: 'stage' }, ctx)).toEqual(live);
   return live;
 }
@@ -602,10 +602,10 @@ describe('integer placement oracle', () => {
     const floated = leaf('flt0');
     const original = column([35, 25, 11], row([40, 22], a, trend), b, c);
     let state = initial(original, {});
-    const check = (ids: string[], expected: FreeNode, pending: string[] = []) => {
+    const check = (ids: string[], expected: FreeNode, pending: string[] = [], options?: { resumedDefault?: true }) => {
       expect(root(state)).toEqual(expected);
       expect(records(state)).toEqual(pending);
-      expect(stage(state, ids)).toBe(state);
+      expect(stage(state, ids, undefined, options)).toBe(state);
       verifyStage(state, ids);
     };
 
@@ -628,12 +628,12 @@ describe('integer placement oracle', () => {
     state = stage(state, [primary, 'p1', 'p2', 'flt0']);
     check([primary, 'p1', 'p2', 'flt0'], row([822581, 177419], a, leaf(primary, 'p2', 'flt0')));
     expect(state.memory?.marked).toBeUndefined();
-    state = stage(state, [primary]);
-    check([primary], trend);
-    state = stage(state, [primary, 'p2', 'p3', 'flt0']);
-    check([primary, 'p2', 'p3', 'flt0'], leaf(primary, 'p2', 'p3', 'flt0'));
-    state = stage(state, [primary, 'p2', 'p3', 'flt0', 'p1']);
-    check([primary, 'p2', 'p3', 'flt0', 'p1'], leaf(primary, 'p2', 'p3', 'flt0', 'p1'));
+    state = stage(state, [primary], undefined, { resumedDefault: true });
+    check([primary], trend, [], { resumedDefault: true });
+    state = stage(state, [primary, 'p2', 'p3', 'flt0'], undefined, { resumedDefault: true });
+    check([primary, 'p2', 'p3', 'flt0'], leaf(primary, 'p2', 'p3', 'flt0'), [], { resumedDefault: true });
+    state = stage(state, [primary, 'p2', 'p3', 'flt0', 'p1'], undefined, { resumedDefault: true });
+    check([primary, 'p2', 'p3', 'flt0', 'p1'], leaf(primary, 'p2', 'p3', 'flt0', 'p1'), [], { resumedDefault: true });
   });
 
   if (process.env.WORKSPACE_PLACEMENT_SWEEP === '1') {
@@ -1031,5 +1031,5 @@ it.each(['return', 'delete', 'preset', 'reset'] as const)('consumes a superseded
     : action === 'preset' ? { type: action, id: 'base' } : { type: action };
   const cleared = applyCommand(away, command, context([primary]));
   expect(cleared.memory?.marked ?? []).not.toContain('a');
-  expect(groups(root(stage(cleared, [primary, 'a'], declarations)))).toEqual([[primary], ['a']]);
+  expect(groups(root(stage(cleared, [primary, 'a'], declarations, action === 'preset' ? { resumedDefault: true } : undefined)))).toEqual([[primary], ['a']]);
 });

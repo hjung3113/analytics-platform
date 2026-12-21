@@ -295,10 +295,13 @@ it('uses fallback tab placement when a restored branch replaces another returnâ€
     ] },
   };
   const restored = readWorkspace(state, spec, { ...ctx, spec });
-  expect(restored).toEqual(fit({
-    type: 'branch', dir: 'row', sizes: [2, 1],
-    children: [{ ...a, panels: ['a', 'c'] }, b],
-  }));
+  expect(restored).toEqual({
+    ...fit({
+      type: 'branch', dir: 'row', sizes: [2, 1],
+      children: [{ ...a, panels: ['a', 'c'] }, b],
+    }),
+    arranged: false,
+  });
 });
 
 it('keeps a measured companion height instead of redistributing the automatic viewport', () => {

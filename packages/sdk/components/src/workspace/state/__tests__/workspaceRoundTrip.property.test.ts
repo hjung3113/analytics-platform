@@ -48,7 +48,8 @@ it('normalizes live and persisted workspaces to the same state', () => {
       setItem: (key: string, value: string) => { values.set(key, value); },
     };
 
-    writeThroughStore(keys, state, null, storage, spec.panelIds);
-    expect(normalizeWorkspace(state, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
+    const opened = readWorkspace(state, spec, ctx);
+    writeThroughStore(keys, opened, null, storage, spec.panelIds);
+    expect(normalizeWorkspace(opened, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
   }), { seed: 3548, numRuns: 300 });
 });

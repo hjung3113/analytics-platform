@@ -32,7 +32,7 @@ it('initializes stack layout with the stack-specific preset when no preference i
     presets: [{ id: 'fit', layout: a }, { id: 'stack', layout: { ...column, children: [a, b], sizes: [1, 1] } }],
   };
   expect(readWorkspace(null, spec, { spec, viewport: null })).toEqual({
-    version: 2, preset: 'stack', layout: { mode: 'stack', rows: [{ node: a }, { node: b }] },
+    version: 2, preset: 'stack', arranged: false, layout: { mode: 'stack', rows: [{ node: a }, { node: b }] },
   });
 });
 
@@ -42,7 +42,7 @@ it('ignores an invalid free intent while retaining an exact fit layout', () => {
   };
   const root = { ...a, panels: ['a', 'b'] };
   const stored = { ...fit, layout: { mode: 'fit', root }, panels: { b: { place: { at: 'free' } } } };
-  expect(readWorkspace(stored, spec, { spec, viewport: null })).toEqual({ ...fit, layout: { mode: 'fit', root } });
+  expect(readWorkspace(stored, spec, { spec, viewport: null })).toEqual({ ...fit, arranged: false, layout: { mode: 'fit', root } });
 });
 }
 

@@ -1,9 +1,11 @@
+import fc from 'fast-check';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../commands';
-import { classify, type ArrangementClass } from '../follow';
+import { classify, defaultArrangement, stripArranged, type ArrangementClass } from '../follow';
 import { sameProportions } from '../placement';
+import { normalizeWorkspace, readWorkspace } from '../read';
 import { openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from '../scope';
 import type { DockEdit } from '../../../dock/dockTypes';
 import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from '../types';
@@ -145,7 +147,7 @@ describe('default-following owner & legacy classification (#4443)', () => {
     expect(openedResized.state.layout).toEqual(stackResized.layout);
   });
 
-  it('T6 (C3): unmarked unscoped Fit default opened under a declaration adding a third group follows the new preset', () => {
+  it('T6 (C3): unmarked unscoped Fit default opened under a declaration adding a third group follows the new preset when a revision is declared, and joins in place without one', () => {
     const oldRecord: WorkspaceState = {
       version: 2,
       preset: 'fit-p',
@@ -156,16 +158,32 @@ describe('default-following owner & legacy classification (#4443)', () => {
       primaryId: 'source',
       initialPreset: 'fit-p',
       initialMode: 'fit',
+      defaultRevision: 'v1',
       presets: [
         { id: 'fit-p', layout: row([30, 70], group('tree'), col([50, 50], group('source'), group('trend'))) },
       ],
     };
     const opened = openScope({ spec: incomingSpec, viewport: vp(900) }, oldRecord);
     expect(opened.state.arranged).toBe(false);
+    expect(opened.state.defaultRevision).toBe('v1');
     expect(opened.state.layout).toEqual({
       mode: 'fit',
       root: row([300_000, 700_000], group('tree'), col([500_000, 500_000], group('source'), group('trend'))),
     });
+
+    // Control without a revision: third group joins by arrival rules and equals the live result.
+    const noRevSpec: WorkspaceSpec = {
+      panelIds: ['tree', 'source', 'trend'],
+      primaryId: 'source',
+      initialPreset: 'fit-p',
+      initialMode: 'fit',
+      presets: incomingSpec.presets,
+    };
+    const openedNoRev = openScope({ spec: noRevSpec, viewport: vp(900) }, oldRecord);
+    expect(openedNoRev.state.arranged).toBe(false);
+    expect(openedNoRev.state.defaultRevision).toBeUndefined();
+    const liveNoRev = normalizeWorkspace(oldRecord, { spec: noRevSpec, viewport: vp(900) }, 'live');
+    expect(openedNoRev.state.layout).toEqual(liveNoRev.layout);
   });
 
   it('T7 (C4): cold reopen of a following 70:30 Stack preset produces the same row heights as warm open', () => {
@@ -216,10 +234,12 @@ describe('default-following owner & legacy classification (#4443)', () => {
     expect(opened.state.sharedRows?.['row-b']?.height).toBe(440);
   });
 
-  it('T8: following state stays invariant under fresh open, reset, mode switch, revision, hide, show, and settle', () => {
+  it('T8: builder idempotence at default events, I4 round trip, and I2 strip-commutation', () => {
     const baseSpec = twoRowSpec({
       panelIds: ['a', 'b', 'c'],
       initialMode: 'fit',
+      defaultRevision: 'v1',
+      features: { edges: ['left'] },
       presets: [
         { id: 'fit-p', layout: row([30, 70], group('a'), row([50, 50], group('b'), group('c'))) },
         { id: 'stack-p', layout: col([60, 40], group('a'), row([50, 50], group('b'), group('c'))) },
@@ -228,34 +248,57 @@ describe('default-following owner & legacy classification (#4443)', () => {
     const revisedSpec: WorkspaceSpec = {
       ...baseSpec,
       panelIds: ['a', 'b', 'c', 'd'],
+      defaultRevision: 'v2',
       presets: [
         { id: 'fit-p', layout: row([25, 75], group('a'), col([50, 50], group('b'), row([50, 50], group('c'), group('d')))) },
         { id: 'stack-p', layout: col([50, 50], group('a'), row([33, 33, 34], group('b'), group('c'), group('d'))) },
       ],
     };
     const ctx: Ctx = { spec: baseSpec, viewport: vp(900) };
-    const opened = openScope(ctx, null);
-    expect(opened.state.arranged).toBe(false);
-    const stacked = applyCommand(opened.state, { type: 'mode', mode: 'stack' }, ctx);
-    expect(stacked.arranged).toBe(false);
-    const hidden = applyCommand(stacked, { type: 'hide', panelId: 'c' }, ctx);
-    expect(hidden.arranged).toBe(false);
-    const shown = applyCommand(hidden, { type: 'show', panelId: 'c' }, ctx);
-    expect(shown.arranged).toBe(false);
-    const revised = reconcileWorkspaceDeclaration({ state: shown, caps: null }, { spec: revisedSpec, viewport: vp(900) }, shown.layout);
-    expect(revised.state.arranged).toBe(false);
-    expect(revised.state.layout.mode).toBe('stack');
-    expect(revised.state.layout).toMatchObject({
-      mode: 'stack',
-      rows: [
-        { node: group('a'), px: 450 },
-        { node: { type: 'branch', dir: 'row', children: [group('b'), group('c'), group('d')] }, px: 450 },
-      ],
-    });
-    // Reset keeps following
-    const reset = applyCommand(revised.state, { type: 'reset' }, { spec: revisedSpec, viewport: vp(900) });
-    expect(reset.arranged).toBe(false);
-    expect(reset.layout).toEqual(revised.state.layout);
+
+    // 1. Builder idempotence at default events (open, mode switch, revision, reset).
+    const opened = openScope(ctx, null).state;
+    expect(opened).toEqual(defaultArrangement(opened, ctx, 'fit'));
+    const stacked = applyCommand(opened, { type: 'mode', mode: 'stack' }, ctx);
+    expect(stacked).toEqual(defaultArrangement(stacked, ctx, 'stack'));
+    const revised = reconcileWorkspaceDeclaration({ state: stacked, caps: null }, { spec: revisedSpec, viewport: vp(900) }, stacked.layout).state;
+    expect(revised).toEqual(defaultArrangement(revised, { spec: revisedSpec, viewport: vp(900) }, 'stack'));
+    const reset = applyCommand(revised, { type: 'reset' }, { spec: revisedSpec, viewport: vp(900) });
+    expect(reset).toEqual(revised);
+
+    // 2. I4 round trip after hide/show/collapse/float/arrival/departure under the same declaration.
+    const box = { x: 10, y: 20, width: 300, height: 200 };
+    const afterHide = applyCommand(stacked, { type: 'hide', panelId: 'c' }, ctx);
+    const afterCollapse = applyCommand(afterHide, { type: 'collapse', panelId: 'b', edge: 'left' }, ctx);
+    const afterDock = applyCommand(afterCollapse, { type: 'dock', panelId: 'b' }, ctx);
+    const afterFloat = applyCommand(afterDock, { type: 'float', panelId: 'c', box }, ctx);
+    for (const reachable of [opened, stacked, afterHide, afterCollapse, afterDock, afterFloat]) {
+      const roundTripped = openScope(ctx, JSON.parse(JSON.stringify(reachable)) as unknown).state;
+      expect(roundTripped).toEqual(reachable);
+    }
+
+    // 3. I2 strip-commutation over hide, show, float, dock, collapse, declared arrival and departure.
+    const i2Commands: Command[] = [
+      { type: 'hide', panelId: 'c' },
+      { type: 'show', panelId: 'c' },
+      { type: 'float', panelId: 'b', box },
+      { type: 'dock', panelId: 'b' },
+      { type: 'collapse', panelId: 'c', edge: 'left' },
+      { type: 'pinOpen', panelId: 'c' },
+    ];
+    for (const command of i2Commands) {
+      const followingResult = applyCommand(stacked, command, ctx);
+      const arrangedResult = applyCommand(stripArranged(stacked), command, ctx);
+      expect(stripArranged(followingResult), command.type).toEqual(arrangedResult);
+    }
+    const arrivingSpec: WorkspaceSpec = { ...baseSpec, panelIds: ['a', 'b', 'c', 'd'] };
+    const departingSpec: WorkspaceSpec = { ...baseSpec, panelIds: ['a', 'b'] };
+    for (const nextSpec of [arrivingSpec, departingSpec]) {
+      const nextCtx: Ctx = { spec: nextSpec, viewport: vp(900) };
+      const followingRec = reconcileWorkspaceDeclaration({ state: stacked, caps: null }, nextCtx, stacked.layout).state;
+      const arrangedRec = reconcileWorkspaceDeclaration({ state: stripArranged(stacked), caps: null }, nextCtx, stacked.layout).state;
+      expect(stripArranged(followingRec)).toEqual(arrangedRec);
+    }
   });
 
   it('T9: exhaustive command and DockEdit classification table matches D1', () => {
@@ -275,28 +318,28 @@ describe('default-following owner & legacy classification (#4443)', () => {
       preset: { command: { type: 'preset', id: 'fit-p' }, expected: 'arrange' },
       reset: { command: { type: 'reset' }, expected: 'reset' },
       mode: { command: { type: 'mode', mode: 'stack' }, expected: 'mode' },
-      hide: { command: { type: 'hide', panelId: 'c' }, expected: 'membership' },
-      show: { command: { type: 'show', panelId: 'c' }, expected: 'membership' },
-      pinOpen: { command: { type: 'pinOpen', panelId: 'c' }, expected: 'membership' },
-      dock: { command: { type: 'dock', panelId: 'c' }, expected: 'membership' },
-      dockEdge: { command: { type: 'dockEdge', panelId: 'c' }, expected: 'membership' },
-      collapse: { command: { type: 'collapse', panelId: 'c', edge: 'left' }, expected: 'membership' },
-      peek: { command: { type: 'peek', panelId: 'c' }, expected: 'membership' },
-      dismiss: { command: { type: 'dismiss', panelId: 'c' }, expected: 'membership' },
-      float: { command: { type: 'float', panelId: 'c', box }, expected: 'membership' },
-      popout: { command: { type: 'popout', panelId: 'c' }, expected: 'membership' },
-      popin: { command: { type: 'popin', panelId: 'c' }, expected: 'membership' },
-      delete: { command: { type: 'delete', panelId: 'c' }, expected: 'membership' },
-      stage: { command: { type: 'stage' }, expected: 'membership' },
-      activate: { command: { type: 'activate', panelId: 'b' }, expected: 'neutral' },
-      moveFloat: { command: { type: 'moveFloat', panelId: 'c', box }, expected: 'neutral' },
-      maximize: { command: { type: 'maximize', panelId: 'a' }, expected: 'neutral' },
-      restore: { command: { type: 'restore' }, expected: 'neutral' },
-      resizeEdge: { command: { type: 'resizeEdge', edge: 'left', px: 240 }, expected: 'neutral' },
-      align: { command: { type: 'align', edge: 'top', value: 'full' }, expected: 'neutral' },
-      measure: { command: { type: 'measure' }, expected: 'neutral' },
-      constraints: { command: { type: 'constraints' }, expected: 'neutral' },
-      restoreRows: { command: { type: 'restoreRows' }, expected: 'neutral' },
+      hide: { command: { type: 'hide', panelId: 'c' }, expected: 'keep' },
+      show: { command: { type: 'show', panelId: 'c' }, expected: 'keep' },
+      pinOpen: { command: { type: 'pinOpen', panelId: 'c' }, expected: 'keep' },
+      dock: { command: { type: 'dock', panelId: 'c' }, expected: 'keep' },
+      dockEdge: { command: { type: 'dockEdge', panelId: 'c' }, expected: 'keep' },
+      collapse: { command: { type: 'collapse', panelId: 'c', edge: 'left' }, expected: 'keep' },
+      peek: { command: { type: 'peek', panelId: 'c' }, expected: 'keep' },
+      dismiss: { command: { type: 'dismiss', panelId: 'c' }, expected: 'keep' },
+      float: { command: { type: 'float', panelId: 'c', box }, expected: 'keep' },
+      popout: { command: { type: 'popout', panelId: 'c' }, expected: 'keep' },
+      popin: { command: { type: 'popin', panelId: 'c' }, expected: 'keep' },
+      delete: { command: { type: 'delete', panelId: 'c' }, expected: 'keep' },
+      stage: { command: { type: 'stage' }, expected: 'keep' },
+      activate: { command: { type: 'activate', panelId: 'b' }, expected: 'keep' },
+      moveFloat: { command: { type: 'moveFloat', panelId: 'c', box }, expected: 'keep' },
+      maximize: { command: { type: 'maximize', panelId: 'a' }, expected: 'keep' },
+      restore: { command: { type: 'restore' }, expected: 'keep' },
+      resizeEdge: { command: { type: 'resizeEdge', edge: 'left', px: 240 }, expected: 'keep' },
+      align: { command: { type: 'align', edge: 'top', value: 'full' }, expected: 'keep' },
+      measure: { command: { type: 'measure' }, expected: 'keep' },
+      constraints: { command: { type: 'constraints' }, expected: 'keep' },
+      restoreRows: { command: { type: 'restoreRows' }, expected: 'keep' },
     };
 
     for (const [key, { command, expected }] of Object.entries(byType)) {
@@ -309,34 +352,255 @@ describe('default-following owner & legacy classification (#4443)', () => {
       resizeRow: { edit: { kind: 'resizeRow', index: 0, heights: [400] }, expected: 'arrange' },
       structure: { edit: { kind: 'structure', root: row([400_000, 600_000], group('a', 'b'), group('c')) }, expected: 'arrange' },
       drop: { edit: { kind: 'drop', panels: ['c'], whole: false, target: { panelId: 'a', position: 'left' } }, expected: 'arrange' },
-      activate: { edit: { kind: 'activate', panelId: 'b' }, expected: 'neutral' },
-      float: { edit: { kind: 'float', panel: { panelId: 'c', ...box } }, expected: 'neutral' },
+      activate: { edit: { kind: 'activate', panelId: 'b' }, expected: 'keep' },
+      float: { edit: { kind: 'float', panel: { panelId: 'c', ...box } }, expected: 'keep' },
     };
 
     for (const [key, { edit, expected }] of Object.entries(byEdit)) {
       expect(classify({ type: 'engineEdit', edit }, state), `engineEdit.${key}`).toBe(expected);
     }
 
-    // Own-group centre drop without tabIndex degenerates to activation -> neutral.
-    expect(classify({ type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, state)).toBe('neutral');
-    expect(classify({ type: 'engineEdit', edit: { kind: 'drop', panels: ['b'], whole: false, target: { panelId: 'a', position: 'center' } } }, state)).toBe('neutral');
+    // Own-group centre drop without tabIndex degenerates to activation -> keep.
+    expect(classify({ type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, state)).toBe('keep');
+    expect(classify({ type: 'engineEdit', edit: { kind: 'drop', panels: ['b'], whole: false, target: { panelId: 'a', position: 'center' } } }, state)).toBe('keep');
     // Dropping onto own group WITH explicit tabIndex reorders tabs -> arrange.
     expect(classify({ type: 'engineEdit', edit: { kind: 'drop', panels: ['b'], whole: false, target: { panelId: 'a', position: 'center' }, tabIndex: 0 } }, state)).toBe('arrange');
   });
 
-  it('T12: .arranged appears only in follow.ts, migrate.ts, and types.ts; ScopeOpening has no arranged field', () => {
+  it('T12: .arranged and .defaultRevision appear only in follow.ts, migrate.ts, and types.ts; ScopeOpening has no arranged field', () => {
     const files = listSourceFiles(WORKSPACE_ROOT);
     const offenders: string[] = [];
     for (const file of files) {
       const rel = relative(WORKSPACE_ROOT, file).replace(/\\/g, '/');
       if (rel === 'state/follow.ts' || rel === 'state/migrate.ts' || rel === 'state/types.ts') continue;
       const content = readFileSync(file, 'utf8');
-      if (/\.arranged\b|\barranged\s*:/.test(content)) {
+      if (/\.arranged\b|\barranged\s*:/.test(content) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(content)) {
+        // PanelWorkspace.tsx passes `defaultRevision: defaultLayoutRevision` into WorkspaceSpec.
+        if (rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(content) && !/\.defaultRevision\b/.test(content)) {
+          continue;
+        }
         offenders.push(rel);
       }
     }
     expect(offenders).toEqual([]);
     const scopeSource = readFileSync(join(WORKSPACE_ROOT, 'state/scope.ts'), 'utf8');
     expect(scopeSource).not.toMatch(/ScopeOpening\s*=[^;]*arranged/);
+  });
+
+  it('T13: following Stack hide -> reload -> show keeps other row heights and returns the panel to its row', () => {
+    const spec = twoRowSpec({
+      panelIds: ['a', 'b', 'c'],
+      presets: [
+        { id: 'fit-p', layout: row([50, 50], group('a'), group('b', 'c')) },
+        { id: 'stack-p', layout: col([60, 40], group('a'), row([50, 50], group('b'), group('c'))) },
+      ],
+    });
+    const ctx: Ctx = { spec, viewport: vp(1000) };
+    const opened = openScope(ctx, null).state;
+    expect(opened.arranged).toBe(false);
+    expect(opened.layout).toEqual({
+      mode: 'stack',
+      rows: [
+        { node: group('a'), px: 600 },
+        { node: row([500_000, 500_000], group('b'), group('c')), px: 400 },
+      ],
+    });
+    const hidden = applyCommand(opened, { type: 'hide', panelId: 'c' }, ctx);
+    expect(hidden.arranged).toBe(false);
+    expect(hidden.hiddenLayout).toBeDefined();
+    const reloaded = openScope(ctx, JSON.parse(JSON.stringify(hidden)) as unknown).state;
+    expect(reloaded.arranged).toBe(false);
+    expect(reloaded.hiddenLayout).toEqual(hidden.hiddenLayout);
+    const shown = applyCommand(reloaded, { type: 'show', panelId: 'c' }, ctx);
+    expect(shown.arranged).toBe(false);
+    expect(shown.layout).toEqual({
+      mode: 'stack',
+      rows: [
+        { node: group('a'), px: 600 },
+        { node: row([500_000, 500_000], group('b'), { ...group('c'), active: 'c' }), px: 400 },
+      ],
+    });
+  });
+
+  it('T14: following pane without a revision receives a late panel, saves, and reloads with the same placement', () => {
+    const baseSpec = twoRowSpec({
+      panelIds: ['a', 'b'],
+      initialMode: 'fit',
+      presets: [
+        { id: 'fit-p', layout: row([40, 60], group('a'), group('b')) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), group('b')) },
+      ],
+    });
+    const withLateSpec: WorkspaceSpec = {
+      ...baseSpec,
+      panelIds: ['a', 'b', 'c'],
+      presets: [
+        { id: 'fit-p', layout: row([40, 60], col([50, 50], group('a'), group('c')), group('b')) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), group('b')) },
+      ],
+    };
+    const opened = openScope({ spec: baseSpec, viewport: vp(900) }, null).state;
+    const arrived = reconcileWorkspaceDeclaration({ state: opened, caps: null }, { spec: withLateSpec, viewport: vp(900) }, opened.layout).state;
+    expect(arrived.arranged).toBe(false);
+    const saved = JSON.parse(JSON.stringify(arrived)) as WorkspaceState;
+    const reloaded = openScope({ spec: withLateSpec, viewport: vp(900) }, saved).state;
+    expect(reloaded).toEqual(arrived);
+  });
+
+  it('T15 (I2 property): strip(apply(s, c)) equals apply(strip(s), c) for random non-mode non-reset command sequences', () => {
+    const spec = twoRowSpec({
+      panelIds: ['a', 'b', 'c', 'd'],
+      defaultRevision: 'v1',
+      features: { edges: ['left'] },
+      presets: [
+        { id: 'fit-p', layout: row([40, 60], group('a'), row([50, 50], group('b'), group('c', 'd'))) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), row([50, 50], group('b'), group('c', 'd'))) },
+      ],
+    });
+    const box = { x: 8, y: 8, width: 300, height: 220 };
+    const ctx: Ctx = { spec, viewport: vp(900) };
+    const panelArb = fc.constantFrom('a', 'b', 'c', 'd');
+    const posArb = fc.constantFrom('center' as const, 'left' as const, 'right' as const, 'top' as const, 'bottom' as const);
+    const cmdArb: fc.Arbitrary<Command> = fc.oneof(
+      panelArb.map((panelId): Command => ({ type: 'activate', panelId })),
+      panelArb.map((panelId): Command => ({ type: 'hide', panelId })),
+      panelArb.map((panelId): Command => ({ type: 'show', panelId })),
+      panelArb.map((panelId): Command => ({ type: 'collapse', panelId, edge: 'left' })),
+      panelArb.map((panelId): Command => ({ type: 'pinOpen', panelId })),
+      panelArb.map((panelId): Command => ({ type: 'float', panelId, box })),
+      panelArb.map((panelId): Command => ({ type: 'dock', panelId })),
+      panelArb.map((panelId): Command => ({ type: 'maximize', panelId })),
+      fc.constant<Command>({ type: 'restore' }),
+      fc.tuple(panelArb, panelArb, posArb).map(([panelId, target, position]): Command => ({ type: 'move', panelId, target: { panelId: target, position } })),
+      fc.integer({ min: 0, max: 2 }).map((index): Command => ({ type: 'resizeRow', index, px: 420 })),
+      fc.constant<Command>({ type: 'preset', id: 'fit-p' }),
+      fc.constant<Command>({ type: 'stage' }),
+    );
+    fc.assert(fc.property(fc.array(cmdArb, { maxLength: 12 }), (commands) => {
+      let following = openScope(ctx, null).state;
+      let arranged = stripArranged(following);
+      for (const command of commands) {
+        following = applyCommand(following, command, ctx);
+        arranged = applyCommand(arranged, command, ctx);
+        expect(stripArranged(following)).toEqual(arranged);
+      }
+    }), { seed: 4443, numRuns: 200 });
+  });
+
+  it('T16: following pane with a panel in memory.away reloads as following and takes a subsequent revision change', () => {
+    const baseSpec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c'],
+      primaryId: 'a',
+      initialPreset: 'base',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'base', layout: row([30, 70], group('a'), row([50, 50], group('b'), group('c'))) },
+      ],
+    };
+    const awaySpec: WorkspaceSpec = {
+      ...baseSpec,
+      panelIds: ['a', 'b'],
+      awayIds: new Set(['c']),
+    };
+    const revisedSpec: WorkspaceSpec = {
+      ...awaySpec,
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'base', layout: col([40, 60], group('a'), group('b')) },
+      ],
+    };
+    const initial = openScope({ spec: baseSpec, viewport: vp(900) }, null).state;
+    const withAway = reconcileWorkspaceDeclaration({ state: initial, caps: null }, { spec: awaySpec, viewport: vp(900) }, initial.layout).state;
+    expect(withAway.arranged).toBe(false);
+    expect(withAway.memory?.away?.map((r) => r.panelId)).toEqual(['c']);
+
+    const reloaded = openScope({ spec: awaySpec, viewport: vp(900) }, JSON.parse(JSON.stringify(withAway)) as unknown).state;
+    expect(reloaded.arranged).toBe(false);
+    expect(reloaded.defaultRevision).toBe('v1');
+    expect(reloaded.memory?.away?.map((r) => r.panelId)).toEqual(['c']);
+
+    const revised = reconcileWorkspaceDeclaration({ state: reloaded, caps: null }, { spec: revisedSpec, viewport: vp(900) }, reloaded.layout).state;
+    expect(revised.arranged).toBe(false);
+    expect(revised.defaultRevision).toBe('v2');
+    expect(revised.layout).toEqual({ mode: 'fit', root: col([400_000, 600_000], group('a'), group('b')) });
+  });
+
+  it('T17: legacy default under a menu with a revision keeps stored heights when panel set matches, and rebuilds when it differs', () => {
+    const sameSpec = twoRowSpec({
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'fit-p', layout: row([50, 50], group('a'), group('b')) },
+        { id: 'stack-p', layout: col([1, 1], group('a'), group('b')) },
+      ],
+    });
+    const legacySame: WorkspaceState = {
+      version: 2,
+      preset: 'stack-p',
+      layout: { mode: 'stack', rows: [{ node: group('a'), px: 360 }, { node: group('b'), px: 360 }] },
+    };
+    const openedSame = openScope({ spec: sameSpec, viewport: null }, legacySame).state;
+    expect(openedSame.arranged).toBe(false);
+    expect(openedSame.defaultRevision).toBe('v2');
+    expect(openedSame.layout).toEqual(legacySame.layout);
+
+    const diffSpec = twoRowSpec({
+      panelIds: ['a', 'b', 'c'],
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'fit-p', layout: row([50, 50], group('a'), group('b', 'c')) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), row([50, 50], group('b'), group('c'))) },
+      ],
+    });
+    const openedDiff = openScope({ spec: diffSpec, viewport: vp(1000) }, legacySame).state;
+    expect(openedDiff.arranged).toBe(false);
+    expect(openedDiff.defaultRevision).toBe('v2');
+    expect(openedDiff.layout).toEqual({
+      mode: 'stack',
+      rows: [
+        { node: group('a'), px: 500 },
+        { node: row([500_000, 500_000], group('b'), group('c')), px: 500 },
+      ],
+    });
+  });
+
+  it('T18: live revision change after a late arrival and a hide rebuilds a following pane and keeps an arranged pane', () => {
+    const baseSpec = twoRowSpec({
+      panelIds: ['a', 'b'],
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'fit-p', layout: row([50, 50], group('a'), group('b')) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), group('b')) },
+      ],
+    });
+    const lateSpec: WorkspaceSpec = { ...baseSpec, panelIds: ['a', 'b', 'c'] };
+    const revSpec: WorkspaceSpec = {
+      ...lateSpec,
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'fit-p', layout: col([40, 60], group('a'), row([50, 50], group('b'), group('c'))) },
+        { id: 'stack-p', layout: col([50, 50], group('a'), group('b')) },
+      ],
+    };
+
+    // Following: late arrival + hide c -> revision v2 rebuilds over free panels [a, b].
+    const fol0 = openScope({ spec: baseSpec, viewport: vp(900) }, null).state;
+    const folLate = reconcileWorkspaceDeclaration({ state: fol0, caps: null }, { spec: lateSpec, viewport: vp(900) }, fol0.layout).state;
+    const folHide = applyCommand(folLate, { type: 'hide', panelId: 'c' }, { spec: lateSpec, viewport: vp(900) });
+    expect(folHide.arranged).toBe(false);
+    const folRev = reconcileWorkspaceDeclaration({ state: folHide, caps: null }, { spec: revSpec, viewport: vp(900) }, folHide.layout).state;
+    expect(folRev.arranged).toBe(false);
+    expect(folRev.defaultRevision).toBe('v2');
+    expect(folRev.layout).toEqual({ mode: 'fit', root: col([400_000, 600_000], group('a'), group('b')) });
+
+    // Arranged: move + late arrival + hide c -> revision v2 keeps layout.
+    const arr0 = applyCommand(fol0, { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'top' } }, { spec: baseSpec, viewport: vp(900) });
+    const arrLate = reconcileWorkspaceDeclaration({ state: arr0, caps: null }, { spec: lateSpec, viewport: vp(900) }, arr0.layout).state;
+    const arrHide = applyCommand(arrLate, { type: 'hide', panelId: 'c' }, { spec: lateSpec, viewport: vp(900) });
+    expect(arrHide.arranged).toBeUndefined();
+    const arrRev = reconcileWorkspaceDeclaration({ state: arrHide, caps: null }, { spec: revSpec, viewport: vp(900) }, arrHide.layout).state;
+    expect(arrRev.arranged).toBeUndefined();
+    expect(arrRev.layout).toEqual(arrHide.layout);
   });
 });

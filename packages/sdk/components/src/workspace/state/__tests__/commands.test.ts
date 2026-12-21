@@ -306,7 +306,7 @@ it.each([
   const declared = { ...spec, features: { returnTo: 'slot' as const } };
   const context = { ...ctx, spec: declared };
   const root = { type: 'branch' as const, dir: 'column' as const, sizes: [13, 7], children: [group('b'), group('a')] };
-  const start: WorkspaceState = { version: 2, preset: 'base', layout: { mode: 'fit', root } };
+  const start: WorkspaceState = { version: 2, preset: 'base', arranged: false, layout: { mode: 'fit', root } };
   expect(readWorkspace(start, declared, context)).toBe(start);
   const absent = applyCommand(start, away, context);
   expect(absent.layout).toEqual({ mode: 'fit', root: group('a') });
