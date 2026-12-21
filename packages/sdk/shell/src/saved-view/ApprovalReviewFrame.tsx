@@ -23,7 +23,8 @@ export type ApprovalReviewFrameProps = {
 
 /**
  * Review header and approve/reject/withdraw controls.
- * Mount one instance per review (key it by review identity). `onClose` is called unconditionally after a successful action.
+ * Mount one instance per review (key it by review identity). `onClose` is called unconditionally after a successful action
+ * (outside the action's `try`/`catch`, so a throwing `onClose` escapes after submission state has cleared).
  */
 export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true, canWithdraw, reviewMode = 'comparison', activeCopy, onAction, onClose }: ApprovalReviewFrameProps) {
   const m = useMessages(SHELL_MESSAGES);

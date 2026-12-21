@@ -257,7 +257,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
             if (ownRequest || !request || (action === 'approve' && !canApprove)) return unavailable;
             result = await views.decide(id, action, reason, { expectedVersion: request.targetVersion });
           }
-          if (result.ok && isOpen()) toast(m('savedViewReviewDone'));
+          if (result.ok && isOpen()) host.toast(m('savedViewReviewDone'));
           return result;
         } },
       });

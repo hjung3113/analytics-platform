@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useToastList } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -61,42 +61,83 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
-  type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number } | null;
-  const [slot, setSlot] = useState<ReviewSlot>(null);
-  const slotRef = useRef<ReviewSlot>(slot);
-  const slotSeq = useRef(0);
-  const focusFrame = useRef<number | null>(null);
+  const readLiveScope = useReadLiveScreenScope();
+  type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number };
+  type ReviewSlotOwner = {
+    visible: boolean;
+    slot: ReviewSlot | null;
+    seq: number;
+    focusFrame: number | null;
+    main: HTMLElement | null;
+  };
+  const [slot, setSlot] = useState<ReviewSlot | null>(null);
+  const [reviewOwner] = useState<ReviewSlotOwner>(() => ({
+    visible: false, slot: null, seq: 0, focusFrame: null, main: null,
+  }));
   const cancelFocusFrame = useCallback(() => {
-    if (focusFrame.current !== null) {
-      cancelAnimationFrame(focusFrame.current);
-      focusFrame.current = null;
+    if (reviewOwner.focusFrame !== null) {
+      cancelAnimationFrame(reviewOwner.focusFrame);
+      reviewOwner.focusFrame = null;
     }
-  }, []);
-  const changeSlot = useCallback((next: ReviewSlot) => {
+  }, [reviewOwner]);
+  const changeSlot = useCallback((next: ReviewSlot | null) => {
     cancelFocusFrame();
-    slotRef.current = next;
+    reviewOwner.slot = next;
     setSlot(next);
-  }, [cancelFocusFrame]);
-  useLayoutEffect(() => { slotRef.current = slot; }, [slot]);
-  useLayoutEffect(() => cancelFocusFrame, [cancelFocusFrame]);
+  }, [reviewOwner, cancelFocusFrame]);
+  useLayoutEffect(() => {
+    reviewOwner.visible = true;
+    return () => {
+      reviewOwner.visible = false;
+      cancelFocusFrame();
+    };
+  }, [reviewOwner, cancelFocusFrame]);
+  const bindMain = useCallback((el: HTMLElement | null) => {
+    reviewOwner.main = el;
+    const cleanup = bindMainScrollReset(el);
+    return () => {
+      if (reviewOwner.main === el) reviewOwner.main = null;
+      cleanup?.();
+    };
+  }, [reviewOwner]);
   const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => {
-    if (!originLive(review.origin) || !reviewShowable(readPlatform())) return null;
-    changeSlot({ review, approved: false, id: ++slotSeq.current });
-    return { isOpen: () => slotRef.current?.review === review && originLive(review.origin) };
-  }, [readPlatform, changeSlot]);
+    if (!reviewOwner.visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
+    const installed: ReviewSlot = { review, approved: false, id: ++reviewOwner.seq };
+    changeSlot(installed);
+    return {
+      isOpen: () => reviewOwner.visible && reviewOwner.slot?.id === installed.id
+        && originLive(review.origin) && reviewShowable(readLiveScope()),
+    };
+  }, [reviewOwner, readLiveScope, changeSlot]);
   const review = useHostPlatformSelector(platform =>
     slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
-  if (slot && !review) setSlot(null);
+  const invalidatedSlotId = slot && !review ? slot.id : null;
+  if (invalidatedSlotId !== null) setSlot(null);
+  useLayoutEffect(() => {
+    if (invalidatedSlotId !== null && reviewOwner.slot?.id === invalidatedSlotId) {
+      cancelFocusFrame();
+      reviewOwner.slot = null;
+    }
+  }, [reviewOwner, invalidatedSlotId, cancelFocusFrame]);
   const reviewRequester = useReviewRequester(review?.requester);
   const copy = slot?.approved ? review?.approved : review?.proposal;
-  const closeReview = () => {
-    const owning = review;
-    if (!owning || slotRef.current?.review !== owning) return;
+  const closeReview = (expectedId?: number) => {
+    const current = reviewOwner.slot;
+    if (!current) return;
+    if (expectedId !== undefined && current.id !== expectedId) return;
+    const target = reviewOwner.main;
+    if (!target) {
+      cancelFocusFrame();
+      reviewOwner.slot = null;
+      return;
+    }
     changeSlot(null);
-    if (!originLive(owning.origin)) return;
-    focusFrame.current = requestAnimationFrame(() => {
-      focusFrame.current = null;
-      if (originLive(owning.origin)) document.getElementById('platform-main')?.focus({ preventScroll: true });
+    if (!reviewOwner.visible || !originLive(current.review.origin)) return;
+    reviewOwner.focusFrame = requestAnimationFrame(() => {
+      reviewOwner.focusFrame = null;
+      if (reviewOwner.visible && reviewOwner.main === target && target.isConnected && originLive(current.review.origin)) {
+        target.focus({ preventScroll: true });
+      }
     });
   };
   const approverSpaceId = review?.request?.approverSpace;
@@ -170,12 +211,12 @@ function ShellLayout({ children }: { children: ReactNode }) {
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
     {review && slot && <ApprovalReviewFrame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
-      activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
+      activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area className="relative min-h-0 min-w-0 flex-1 [contain:paint]">
-        <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        <main id="platform-main" ref={bindMain} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
               <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
@@ -202,7 +243,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
-        approved={review.approved && { shown: slot?.approved === true, toggle: () => { const current = slotRef.current; if (current) changeSlot({ ...current, approved: !current.approved }); } }} />
+        approved={review.approved && slot && { shown: slot.approved, toggle: () => { const current = reviewOwner.slot; if (reviewOwner.visible && current && current.id === slot.id) changeSlot({ ...current, approved: !current.approved }); } }} />
     </aside>}
     {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
     </div>
