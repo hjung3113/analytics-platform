@@ -60,9 +60,11 @@ For an ordinary visual change, link one final matched before/after set in **Deci
 
 **A. New:** adds a screen or route, a Page Archetype, a shell region, a new visual component exported from `@ap/ui` or `@ap/components`, a new token family, or a new `DESIGN.md` direction.
 
-**B. Critical or hard to undo:** changes every screen at once, judged by path: a token value in `packages/sdk/ui/src/styles/*.css` or `packages/sdk/ui/src/theme/theme-tokens.json`, the shell frame in `packages/sdk/shell/src/frame/`, or a Page Archetype default in `packages/sdk/components/src/archetypes/` (tests excluded); changes a public SDK prop or default that menus must adapt to; changes stored or linkable state (URL keys, persisted layout, saved views); moves or renames spaces or menus; or removes a user-visible function.
+**B. Critical or hard to undo:** changes every screen at once, judged by path: a token value in `packages/sdk/ui/src/styles/*.css` or `packages/sdk/ui/src/theme/theme-tokens.json`, the shell frame in `packages/sdk/shell/src/frame/`, or a Page Archetype default in `packages/sdk/components/src/archetypes/` (tests excluded); changes a public SDK prop or default that menus must adapt to; changes stored or linkable state (URL keys, persisted layout, saved views) so that reverting the PR cannot restore it: renames or removes a key or field, changes what an existing stored value means, or rewrites data the previous code then reads differently; moves or renames spaces or menus; or removes a user-visible function.
 
-**In doubt:** if reverting this one PR restores the previous behaviour for users and for menus, it is not B.
+Adding an optional stored field that the previous code ignores is not B, because reverting the PR restores the previous behaviour.
+
+**In doubt:** for a change the lists above do not name, it is not B if reverting this one PR restores the previous behaviour for users and for menus. A named case stays B even when a revert would restore it.
 
 Use [menu-dev](.agents/skills/menu-dev/SKILL.md) for new analysis menus and record decisions in the spec.
 
