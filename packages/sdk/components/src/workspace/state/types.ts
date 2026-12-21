@@ -29,9 +29,10 @@ export type WorkspaceState = {
   version: 2;
   preset: string;
   layout: Layout;
-  /** False while the arrangement still follows the declared default (separately from height mode). Absence means arranged. */
-  arranged?: false;
-  /** Revision of the default declaration this following state was built from. Present only alongside `arranged: false`. */
+  /** true: arranged by the user. false: follows the declared default.
+   *  Absent only in bytes written before #4443 (and hand-built fixtures); classified once per opening. */
+  arranged?: boolean;
+  /** Revision of the default this following state was built from. Only with `arranged: false`. */
   defaultRevision?: string;
   panels?: Record<string, PanelIntent>;
   shell?: ShellIntent;

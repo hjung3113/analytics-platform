@@ -122,7 +122,7 @@ function resolve(saved: WorkspaceState | null, spec: WorkspaceSpec): ScopeOpenin
       settled: false,
     };
   }
-  const legacy = saved.arranged !== false;
+  const legacy = typeof saved.arranged !== 'boolean';
   switch (followStatus(saved, spec)) {
     case 'moved':
       return {

@@ -17,9 +17,9 @@ const VIEWPORT_FREE: Viewport = { visible: MAX_STORED_ROW_PX, fitBaseline: 0, on
 
 /** Mark a state as arranged by the user and drop any default revision stamp. */
 export function asArranged(state: WorkspaceState): WorkspaceState {
-  if (!Object.hasOwn(state, 'arranged') && !Object.hasOwn(state, 'defaultRevision')) return state;
-  const { arranged: _arranged, defaultRevision: _defaultRevision, ...rest } = state;
-  return rest;
+  if (state.arranged === true && !Object.hasOwn(state, 'defaultRevision')) return state;
+  const { defaultRevision: _defaultRevision, ...rest } = state;
+  return { ...rest, arranged: true };
 }
 
 /** Stamp a following state with `arranged: false` and the spec's revision (if any). */
@@ -38,6 +38,7 @@ export function markFollowing(state: WorkspaceState, spec: WorkspaceSpec): Works
  * or following a moved default. Never consults geometry on a marked record.
  */
 export function followStatus(state: WorkspaceState, spec: WorkspaceSpec): FollowStatus {
+  if (state.arranged === true) return 'arranged';
   if (state.arranged === false) {
     const sameDefault = state.preset === defaultPresetId(spec, state.layout.mode)
       && state.defaultRevision === spec.defaultRevision;

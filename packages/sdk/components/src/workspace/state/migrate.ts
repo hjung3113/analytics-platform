@@ -3,6 +3,7 @@ import type { Slot } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { CAP, UNIT } from '../../dock/engine/shares';
 import { isBranchRecord, isStackRowNode, panelOrder, validSizes, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { hasEvidence } from './follow';
 import { MAX_STORED_ROW_PX } from './rows';
 import type { Box, DepartureRecord, CornerAlignment, Edge, Fraction, PanelIntent, PanelPlace, PlacementMemory, SharedRowMemory, ShellIntent, WorkspaceState } from './types';
 
@@ -304,8 +305,6 @@ function fromV2(
   if (!layout) return null;
   if (preset === raw.preset && layout === raw.layout && Object.keys(raw).length === 3 && enumerable(raw, 'version')
     && enumerable(raw, 'preset') && enumerable(raw, 'layout')) return raw as WorkspaceState;
-  const arranged = raw.arranged === false ? false : undefined;
-  const defaultRevision = arranged === false && typeof raw.defaultRevision === 'string' ? raw.defaultRevision : undefined;
   const panels = mapRecord(raw.panels, readIntent);
   const shell = readShell(raw.shell);
   const maximized = readMaximized(raw.maximized);
@@ -313,6 +312,15 @@ function fromV2(
   const sharedRows = mapRecord(raw.sharedRows, readSharedRow);
   const preferredSeen = mapRecord(raw.preferredSeen, (value) => positiveInteger(value) ? value : undefined);
   const hiddenLayout = readHiddenLayout(raw, layout, panels);
+  const rawArranged = typeof raw.arranged === 'boolean' ? raw.arranged : undefined;
+  const arranged = rawArranged === false && hasEvidence({
+    version: 2,
+    preset,
+    layout,
+    ...(memory ? { memory } : {}),
+    ...(sharedRows ? { sharedRows } : {}),
+  }) ? true : rawArranged;
+  const defaultRevision = arranged === false && typeof raw.defaultRevision === 'string' ? raw.defaultRevision : undefined;
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
     ...(arranged !== undefined ? { arranged } : {}),
