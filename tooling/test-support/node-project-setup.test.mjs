@@ -19,6 +19,7 @@ import {
   EXCLUDED_NODE_NAVIGATOR_MEMBERS,
 } from './browser-globals.mjs';
 import { BROWSER_GLOBALS, NAVIGATOR_MEMBERS } from './node-project-setup.mjs';
+import { splitNodeAndJsdomProjects } from './vitest-projects.mjs';
 
 const setupFile = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
 const setupUrl = pathToFileURL(setupFile).href;
@@ -507,6 +508,22 @@ it('is clean', () => {
   assert.ok(clean.assertionResults.every((assertion) => assertion.status === 'passed'));
 });
 
+test('vitest: splitNodeAndJsdomProjects base exclude matches pinned Vitest configDefaults.exclude', async () => {
+  const { configDefaults } = await import(pathToFileURL(kernelRequire.resolve('vitest/config')).href);
+  const expected = [...configDefaults.exclude];
+  const [nodeProj, jsdomProj] = splitNodeAndJsdomProjects({});
+  assert.deepEqual(
+    jsdomProj.test.exclude.slice(0, -1),
+    expected,
+    'jsdom project base exclude must match installed vitest/config configDefaults.exclude',
+  );
+  assert.deepEqual(
+    nodeProj.test.exclude.slice(0, expected.length),
+    expected,
+    'node project base exclude must start with installed vitest/config configDefaults.exclude',
+  );
+});
+
 test('vitest: splitNodeAndJsdomProjects assigns every matched file to exactly one project across include glob shapes', () => {
   const fixtureFiles = [
     'test/contract.test.ts',
@@ -522,6 +539,8 @@ test('vitest: splitNodeAndJsdomProjects assigns every matched file to exactly on
     'test/a.test.b.node.test.ts',
     'test/sub.js/nested.node.test.ts',
     'test/outside.test.mjs',
+    'src/__tests__/vite.config.test.ts',
+    'src/__tests__/vitest.config.node.test.ts',
   ];
   const includeShapes = [
     ['test/**/*.test.{ts,tsx}'],
@@ -598,6 +617,10 @@ export default {
       for (const file of expectedFiles) {
         const expectedProject = /\.node\.(test|spec)\.(c|m)?[jt]sx?$/.test(file) ? 'node' : 'jsdom';
         assert.deepEqual(seen.get(file), [expectedProject], `wrong project for ${file} under ${label}`);
+      }
+      if (!include) {
+        assert.deepEqual(seen.get('src/__tests__/vite.config.test.ts'), ['jsdom']);
+        assert.deepEqual(seen.get('src/__tests__/vitest.config.node.test.ts'), ['node']);
       }
     }
   } finally {

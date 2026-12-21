@@ -4,6 +4,7 @@ import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +41,26 @@ const pairCli = join(scriptDir, 'test-faults-pair.mjs');
 const matrixCli = join(scriptDir, 'test-faults-matrix.mjs');
 const kernelNodeModules = join(repoRoot, 'packages/sdk/kernel/node_modules');
 const rootPnpmDir = realpathSync(join(repoRoot, 'node_modules/.pnpm'));
+
+function firstNodeTestFile(pkg) {
+  const pkgDir = join(repoRoot, pkg);
+  const req = createRequire(join(pkgDir, 'package.json'));
+  const vitestEntry = join(dirname(req.resolve('vitest/package.json')), 'vitest.mjs');
+  const res = spawnSync(
+    process.execPath,
+    [vitestEntry, 'list', '--no-cache', '--filesOnly', '--project', 'node'],
+    { cwd: pkgDir, encoding: 'utf8' },
+  );
+  assert.equal(res.status, 0, `vitest list failed for ${pkg}: ${res.stderr}`);
+  const files = res.stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.match(/^\[node\]\s+(.+)$/)?.[1])
+    .filter(Boolean)
+    .sort();
+  assert.ok(files.length > 0, `expected at least one node test file in ${pkg}`);
+  return files[0];
+}
 
 function makeTempDir(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -629,23 +650,23 @@ test('Stryker discovery includes static mutants, keeps killed + hit-limit edits 
   const { manifest, added } = await discoverStrykerFaults({
     root: repoRoot,
     pkg: 'packages/sdk/kernel',
-    group: 'size',
-    testFiles: ['src/notation/__tests__/size.node.test.ts'],
-    mutate: ['src/notation/size.ts'],
+    group: 'probe',
+    testFiles: [firstNodeTestFile('packages/sdk/kernel')],
+    mutate: ['src/**/*.ts'],
     executeRunner: async ({ config, reportFile, sandboxDir }) => {
       seenConfig = config;
       seenSandbox = sandboxDir;
-      const sizeSrc = readFileSync(join(repoRoot, 'packages/sdk/kernel/src/notation/size.ts'), 'utf8');
+      const targetFile = config.mutate[0];
       writeFileSync(reportFile, JSON.stringify({
         files: {
-          'src/notation/size.ts': {
-            source: sizeSrc,
+          [targetFile]: {
+            source,
             mutants: [{
               mutatorName: 'EqualityOperator',
               replacement: '<=',
               status: 'Killed',
               statusReason: 'AssertionError',
-              location: { start: { line: 11, column: 40 }, end: { line: 11, column: 41 } },
+              location: { start: { line: 1, column: 36 }, end: { line: 1, column: 37 } },
             }],
           },
         },
@@ -665,14 +686,14 @@ test('C9: Stryker sandbox sits at the target package depth so depth-2 and depth-
   const cases = [
     {
       pkg: 'platform/admin',
-      testFiles: ['src/audit-filters.node.test.ts'],
-      mutate: ['src/audit-filters.ts'],
+      testFiles: [firstNodeTestFile('platform/admin')],
+      mutate: ['src/**/*.ts'],
       expectedDepth: 2,
     },
     {
       pkg: 'packages/sdk/kernel',
-      testFiles: ['src/notation/__tests__/size.node.test.ts'],
-      mutate: ['src/notation/size.ts'],
+      testFiles: [firstNodeTestFile('packages/sdk/kernel')],
+      mutate: ['src/**/*.ts'],
       expectedDepth: 3,
     },
   ];

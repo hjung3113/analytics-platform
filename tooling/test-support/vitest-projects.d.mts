@@ -17,9 +17,9 @@ export interface SplitNodeAndJsdomProjectsOptions {
   nodeIsolate?: boolean;
   /** Setup files for the `node` project, run after `tooling/test-support/node-project-setup.mjs`. Defaults to `[]` so jsdom setup is not loaded. */
   nodeSetupFiles?: string[];
-  /** Optional shared `include` globs applied unchanged to both projects. Both projects partition matched `*.{test,spec}.?(c|m)[jt]s?(x)` files by complementary `exclude` globs. */
+  /** Optional shared `include` globs applied unchanged to both projects; files are assigned by the `.node.` suffix (a directory named like a test file is not partitioned). */
   include?: string[];
-  /** Optional extra `exclude` globs applied to both projects. */
+  /** Optional extra `exclude` globs appended after the pinned Vitest `configDefaults.exclude` for both projects. */
   exclude?: string[];
   /** Additional Vitest `test` options for the `jsdom` project. */
   jsdom?: Record<string, unknown>;
