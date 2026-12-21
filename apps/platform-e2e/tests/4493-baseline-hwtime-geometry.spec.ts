@@ -81,25 +81,30 @@ test('M02 (legacy control) shows two 49/51 tab columns with the trend below whil
 
 // On `main`, EquipmentList (MotionRangePanels.tsx:173) wraps Table in `overflow-auto` without `h-full`, so the outer
 // dock panel body scrolls while the inner wrapper traps `position: sticky` and the header scrolls off by `scrollTop`.
-test.fail('M10 keeps the equipment list header sticky at the scrollport top while body rows scroll', async ({ page }) => {
+test('M10 keeps the equipment list header sticky at the scrollport top while body rows scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto('/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1');
   const list = pane(page, 'motion-equipment');
-  await expect(list.getByRole('table')).toBeVisible();
+  const table = list.getByRole('table');
+  await expect(table).toBeVisible();
+  await expect(table.locator('thead')).toBeVisible();
+  await expect(table.locator('tbody tr').first()).toBeVisible();
   const measured = await list.evaluate(root => {
-    const table = root.querySelector('table')!;
-    const thead = table.querySelector('thead')!;
-    const firstRow = table.querySelector('tbody tr')!;
-    let scroller = table.parentElement as HTMLElement | null;
+    const tableEl = root.querySelector('table');
+    const thead = tableEl?.querySelector('thead');
+    const firstRow = tableEl?.querySelector('tbody tr');
+    if (!tableEl || !thead || !firstRow) return { hasParts: false as const, scrollable: false as const };
+    let scroller = tableEl.parentElement as HTMLElement | null;
     while (scroller && scroller !== root && !(scroller.scrollHeight > scroller.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) {
       scroller = scroller.parentElement;
     }
-    if (!scroller) return { scrollable: false as const, scrollHeight: table.parentElement?.scrollHeight ?? 0, clientHeight: table.parentElement?.clientHeight ?? 0 };
+    if (!scroller) return { hasParts: true as const, scrollable: false as const, scrollHeight: tableEl.parentElement?.scrollHeight ?? 0, clientHeight: tableEl.parentElement?.clientHeight ?? 0 };
     const scrollerTop = scroller.getBoundingClientRect().top;
     const headerBefore = thead.getBoundingClientRect().top;
     const rowBefore = firstRow.getBoundingClientRect().top;
     scroller.scrollTop = Math.min(120, scroller.scrollHeight - scroller.clientHeight);
     return {
+      hasParts: true as const,
       scrollable: true as const,
       scrollTop: scroller.scrollTop,
       scrollerTop,
@@ -109,9 +114,11 @@ test.fail('M10 keeps the equipment list header sticky at the scrollport top whil
       rowAfter: firstRow.getBoundingClientRect().top,
     };
   });
+  expect(measured.hasParts).toBe(true);
   expect(measured.scrollable).toBe(true);
   if (!measured.scrollable) return;
   expect(measured.scrollTop).toBeGreaterThan(0);
   expect(measured.rowAfter).toBeLessThan(measured.rowBefore - 20);
+  test.fail();
   expect(Math.abs(measured.headerAfter - measured.scrollerTop)).toBeLessThanOrEqual(1);
 });

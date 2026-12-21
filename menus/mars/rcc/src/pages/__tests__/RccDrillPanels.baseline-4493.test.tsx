@@ -158,9 +158,20 @@ describe('R02 RCC ordered stages', () => {
     await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent === '화면 맞춤')!.click(); });
     await vi.waitFor(() => expect(host.querySelector('[data-panel-workspace]')!.getAttribute('data-workspace-mode')).toBe('fit'));
     expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]);
+    const treeSep = () => {
+      const matches = [...host.querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')].filter(sep =>
+        (sep.getAttribute('aria-controls') ?? '').split(/\s+/).some(id => id.endsWith('-panel-tree')));
+      expect(matches).toHaveLength(1);
+      return matches[0]!;
+    };
+    const originalTreeWidth = treeSep().getAttribute('aria-valuenow');
+    expect(originalTreeWidth).not.toBeNull();
+    await act(async () => { treeSep().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+    await vi.waitFor(() => expect(treeSep().getAttribute('aria-valuenow')).not.toBe(originalTreeWidth));
     const reset = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === '기본 배치')!;
     await act(async () => reset.click());
-    await vi.waitFor(() => expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]));
+    await vi.waitFor(() => expect(treeSep().getAttribute('aria-valuenow')).toBe(originalTreeWidth));
+    expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['layers']);
   });
 

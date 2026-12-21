@@ -166,7 +166,7 @@ it('T05 keeps an edited dock arrangement, active tabs, splitter and mounted answ
   const dock = () => document.querySelector('[data-panel-workspace]')!;
   const dockPane = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
   const tabs = () => [...dock().querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
-  const groupTabs = () => [...dock().querySelectorAll('.dv-groupview')].map(group =>
+  const groupTabs = () => [...dock().querySelectorAll('[role="tablist"]')].map(group =>
     [...group.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id')));
   const activeTabs = () => [...dock().querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
   const separators = () => [...dock().querySelectorAll('[role="separator"]')].map(sep => [sep.getAttribute('aria-label'), sep.getAttribute('aria-valuenow')]);
@@ -193,11 +193,16 @@ it('T05 keeps an edited dock arrangement, active tabs, splitter and mounted answ
   fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="previous"]')!, { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
   await waitFor(() => expect(dockPane('previous')).toBeNull());
-  const firstVerticalSep = [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')][0]!;
-  const sepBefore = firstVerticalSep.getAttribute('aria-valuenow');
+  const treeSep = () => {
+    const matches = [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')].filter(sep =>
+      (sep.getAttribute('aria-controls') ?? '').split(/\s+/).some(id => id.endsWith('-panel-tree')));
+    expect(matches).toHaveLength(1);
+    return matches[0]!;
+  };
+  const sepBefore = treeSep().getAttribute('aria-valuenow');
   // ArrowLeft shrinks `tree` (minWidth 200) rather than `current` (already at minWidth 320 at 1280px).
-  fireEvent.keyDown(firstVerticalSep, { key: 'ArrowLeft' });
-  await waitFor(() => expect(firstVerticalSep.getAttribute('aria-valuenow')).not.toBe(sepBefore));
+  fireEvent.keyDown(treeSep(), { key: 'ArrowLeft' });
+  await waitFor(() => expect(treeSep().getAttribute('aria-valuenow')).not.toBe(sepBefore));
   const editedTabs = tabs();
   const editedGroups = groupTabs();
   const editedSeparators = separators();
@@ -258,10 +263,20 @@ it('T08 preserves the trend-radio round trip and surviving dock edits across a l
   const dock = () => document.querySelector('[data-panel-workspace]')!;
   const dockPane = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
   const tabs = () => [...dock().querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
-  const groupOf = (id: string) => [...dock().querySelectorAll('.dv-groupview')].find(group =>
-    group.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`))!;
+  const groupOf = (id: string) => {
+    const tab = dock().querySelector(`[role="tab"][data-tab-panel-id="${id}"]`);
+    expect(tab).not.toBeNull();
+    const list = tab!.closest('[role="tablist"]');
+    expect(list).not.toBeNull();
+    return list!;
+  };
   const groupTabs = (id: string) => [...groupOf(id).querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
-  const treeSep = () => [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')][0]!;
+  const treeSep = () => {
+    const matches = [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')].filter(sep =>
+      (sep.getAttribute('aria-controls') ?? '').split(/\s+/).some(id => id.endsWith('-panel-tree')));
+    expect(matches).toHaveLength(1);
+    return matches[0]!;
+  };
   const linked = ['tree', 'previous', 'motion-breakdown', 'current', 'motion-distribution', 'motion-equipment', 'default-trend'];
   expect([dock().getAttribute('data-workspace-mode'), dock().hasAttribute('data-workspace-compact'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
     .toEqual(['fit', false, 'true', 'PM1', linked]);
@@ -344,7 +359,7 @@ it('T21 and T39 relink a detached distribution with 24 saved instances without a
   await waitFor(() => expect(search().get('trendRange')).toBe('09-20/09-20'));
   const dock = () => document.querySelector('[data-panel-workspace]')!;
   const distTab = () => dock().querySelector('[role="tab"][data-tab-panel-id="motion-distribution"]')!;
-  const distGroupTabs = () => [...distTab().closest('.dv-groupview')!.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  const distGroupTabs = () => [...distTab().closest('[role="tablist"]')!.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
   const bins = () => JSON.parse(screen.getByTestId('hw-motion-distribution').textContent!).bins.map((bin: { count: number }) => bin.count);
   await waitFor(() => expect(document.querySelector('[data-dock-panel="motion-equipment"] table')).not.toBeNull(), { timeout: 5000 });
   expect(search().get('trendRange')).toBe('09-20/09-20');

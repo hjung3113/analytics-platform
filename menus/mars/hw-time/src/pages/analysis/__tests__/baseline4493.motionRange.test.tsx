@@ -81,6 +81,8 @@ it.each([
     </>;
   }
   await renderOverview(crossYear ? moduleStep : `${moduleStep}&trendRange=${rangeParam}`, request => {
+    const matchesPeriod = !crossYear || (request.context.from === '2025-12-30T00:00:00' && request.context.to === '2026-01-03T00:00:00');
+    if (!matchesPeriod) return respond(request);
     const response = answer(request);
     if (request.endpoint === 'hwTime.motionDays') return { ...answer({ ...request, endpoint: 'hwTime.runs' }), data: rangeData };
     if (request.endpoint === 'hwTime.runs') {
@@ -98,7 +100,7 @@ it.each([
     await waitFor(() => expect(new URLSearchParams(location.search).get('trendRange')).toBe(rangeParam));
   }
   await panel('motion-equipment').findByRole('table');
-  expect(trend().getByText(label, { selector: '[data-motion-range]' })).toBeTruthy();
+  expect(await trend().findByText(label, { selector: '[data-motion-range]' })).toBeTruthy();
   const clear = trend().getByRole('button', { name: '구간 지우기' });
   expect(clear.hasAttribute('disabled')).toBe(false);
   fireEvent.click(clear);

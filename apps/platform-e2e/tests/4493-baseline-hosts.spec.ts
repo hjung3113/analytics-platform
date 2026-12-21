@@ -170,16 +170,30 @@ test.describe('4493 baseline hosts', () => {
     await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height, (await groupBox(page, 'hw-time-trend-comparison')).height]).toEqual([360, 460, 460, 460]);
+    const g01MatrixAfter = await groupBox(page, 'matrix');
+    const g01TrendAfter = await groupBox(page, 'trend');
+    const g01LiveAfter = await groupBox(page, 'hw-time-trend');
     const g01Copy = await groupBox(page, 'hw-time-trend-comparison');
-    expect(g01Copy.y).toBeGreaterThanOrEqual((await groupBox(page, 'hw-time-trend')).y + (await groupBox(page, 'hw-time-trend')).height - 1);
+    expect(g01MatrixAfter.y + g01MatrixAfter.height).toBeLessThanOrEqual(g01TrendAfter.y + 1);
+    expect(g01MatrixAfter.y + g01MatrixAfter.height).toBeLessThanOrEqual(g01LiveAfter.y + 1);
+    expect(Math.abs(g01TrendAfter.y - g01LiveAfter.y)).toBeLessThanOrEqual(1);
+    expect(g01TrendAfter.x + g01TrendAfter.width).toBeLessThanOrEqual(g01LiveAfter.x + 1);
+    expect(g01Copy.y).toBeGreaterThanOrEqual(g01TrendAfter.y + g01TrendAfter.height - 1);
+    expect(g01Copy.y).toBeGreaterThanOrEqual(g01LiveAfter.y + g01LiveAfter.height - 1);
     expect(g01Copy.width).toBe(1116);
     await evidence(page, testInfo, 'g01-wide');
 
     await page.setViewportSize({ width: 1000, height: 900 });
     await expect.poll(async () => (await groupBox(page, 'hw-time-trend-comparison')).width).toBe(676);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
-    expect((await groupBox(page, 'trend')).y).toBe((await groupBox(page, 'hw-time-trend')).y);
-    expect((await groupBox(page, 'trend')).width).toBe(334);
+    const g01TrendNarrow = await groupBox(page, 'trend');
+    const g01LiveNarrow = await groupBox(page, 'hw-time-trend');
+    const g01CopyNarrow = await groupBox(page, 'hw-time-trend-comparison');
+    expect(Math.abs(g01TrendNarrow.y - g01LiveNarrow.y)).toBeLessThanOrEqual(1);
+    expect(g01TrendNarrow.x + g01TrendNarrow.width).toBeLessThanOrEqual(g01LiveNarrow.x + 1);
+    expect(g01TrendNarrow.width).toBe(334);
+    expect(g01CopyNarrow.y).toBeGreaterThanOrEqual(g01TrendNarrow.y + g01TrendNarrow.height - 1);
+    expect(g01CopyNarrow.y).toBeGreaterThanOrEqual(g01LiveNarrow.y + g01LiveNarrow.height - 1);
     await evidence(page, testInfo, 'g01-narrow');
 
     // Closing the Configuration trend keeps the original HW Time slot in its own row above the held copy.
@@ -291,9 +305,16 @@ test.describe('4493 baseline hosts', () => {
     const fitLayers = await groupBox(page, 'layers');
     const fitTotals = await groupBox(page, 'totals');
     expect([fitLayers.height, fitTotals.height]).toEqual([156, 156]);
+    const treeWidth = async () => (await groupBox(page, 'tree')).width;
+    const fitTreeWidth = await treeWidth();
+    // On `main`, the collapsed Fit container lets a sibling wrapper intercept pointer drags over the separator, so resize via keyboard.
+    const treeLayerSep = page.getByRole('separator', { name: 'Layer · 설비별 Layer 시간 사이 너비', exact: true });
+    for (let step = 0; step < 3; step++) await treeLayerSep.press('ArrowRight');
+    await expect.poll(treeWidth).toBeGreaterThan(fitTreeWidth + 20);
     await openLayoutMenu(page);
     await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
     await layoutMenuClosed(page);
+    await expect.poll(treeWidth).toBe(fitTreeWidth);
     await expect.poll(async () => [(await groupBox(page, 'layers')).height, (await groupBox(page, 'totals')).height]).toEqual([156, 156]);
 
     // Depth 2 at 1680×900: 18% of the ~1356px workspace exceeds tree's 240px floor, so steps/matrix render their exact 38:62 split.
