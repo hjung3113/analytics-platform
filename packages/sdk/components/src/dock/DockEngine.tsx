@@ -19,7 +19,7 @@ import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
 import { useDockMove, type DockMovePress } from './useDockMove';
 import { RESIZE_END } from './panelGeometry';
-import type { GestureKind, SeparatorDescriptor } from './dockSashGesture';
+import type { SeparatorDescriptor } from './dockSashGesture';
 import { useDockSash } from './useDockSash';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
@@ -49,7 +49,6 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   rows?: DockRows;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
-  readLayoutRevision?: (kind: GestureKind) => number;
 };
 
 const directions = {
@@ -110,7 +109,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { pressSash, pressRow } = useDockSash({
     root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
-    enabled: movable, visible, readLayoutRevision: props.readLayoutRevision, onEdit: edit,
+    enabled: movable, visible, onEdit: edit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope }),

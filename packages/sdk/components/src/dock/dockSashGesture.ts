@@ -64,7 +64,6 @@ export type GestureRecord = {
   generation: string;
   ownerRev: number;
   revision: number;
-  baselineLayoutRev: number | undefined;
   adapter: BoundGestureAdapter | null;
   proposal: unknown;
   terminalEvent: Event | undefined;
@@ -215,7 +214,6 @@ export function createGestureRecord(init: {
   const record: GestureRecord = {
     ...init,
     phase: 'Starting',
-    baselineLayoutRev: undefined,
     adapter: null,
     proposal: undefined,
     terminalEvent: undefined,

@@ -40,7 +40,6 @@ type Settings = {
   addressLayout: Layout;
   rows?: DockRows;
   readPx?: (value: number) => number;
-  readLayoutRevision?: (kind: GestureKind) => number;
   scope?: string;
   gestureScope?: object;
   visible?: ReadonlySet<string>;
@@ -110,9 +109,6 @@ export function useDockSash(settings: Settings) {
     const current = live.current;
     const generation = record.kind === 'split' ? current.generation : current.rowGeneration;
     if (generation !== record.generation || getRevision(record.kind) !== record.revision) return false;
-    if (record.baselineLayoutRev !== undefined && current.readLayoutRevision && current.readLayoutRevision(record.kind) !== record.baselineLayoutRev) {
-      return false;
-    }
     return hasMatchingFrames(record) && hasMatchingFrozenBodies(record);
   }, [getRevision]);
 
@@ -313,7 +309,6 @@ export function useDockSash(settings: Settings) {
     record.adapter = adapter;
     record.generation = adapter.generation;
     record.revision = adapter.revision;
-    record.baselineLayoutRev = postFocus.readLayoutRevision?.(resolved.kind);
 
     const paintLength: PaintLength = (element, property, value, previous) => {
       paintRecordLength(record, element, property, value, previous);
