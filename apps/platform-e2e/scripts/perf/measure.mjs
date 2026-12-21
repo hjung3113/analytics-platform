@@ -93,7 +93,7 @@ class Session {
 }
 
 /** One built app: its origin and a reusable warm browser context per role. */
-class Site {
+export class Site {
   constructor({ name, target }, browser, options) {
     this.name = name; this.target = target; this.browser = browser; this.options = options;
     this.contexts = new Map();
@@ -130,9 +130,12 @@ class Site {
     if (!fresh) this.contexts.set(key, entry);
     return entry;
   }
+  /** Closes the warm contexts; resolves to the requests of them that left the origin after an action's last check. */
   async close() {
+    const foreign = [...this.contexts.values()].flatMap(({ requests }) => foreignRequests(requests, this.url));
     for (const { context } of this.contexts.values()) await context.close().catch(() => {});
     await this.server?.close();
+    return { name: this.name, foreign };
   }
 }
 
@@ -162,8 +165,20 @@ const gapStats = (frames, baseline) => {
 /** A synchronous predicate: `until` reads its Boolean, so a Promise here would end the poll on the first snapshot. */
 export const windowReached = windowMs => state => state.t0 !== null && state.frames.at(-1) - state.t0 >= windowMs;
 
-/** The snapshot that ended a fixed window, with `done` at the first frame on or after the window's end: the window's end frame. */
-export const endOfWindow = (snapshot, windowMs) => ({ ...snapshot, done: snapshot.frames.find(frame => frame - snapshot.t0 >= windowMs) ?? snapshot.frames.at(-1) });
+/**
+ * The snapshot that ended a fixed window, cut at its end frame: the first frame on or after the window's end (the last frame
+ * when the snapshot stops short). That frame is `done`, and it bounds everything the record reports: later frames, a DOM change
+ * after it and timers started after it are dropped.
+ */
+export const endOfWindow = (snapshot, windowMs) => {
+  const at = snapshot.frames.findIndex(frame => frame - snapshot.t0 >= windowMs);
+  const last = at < 0 ? snapshot.frames.length - 1 : at;
+  const done = snapshot.frames[last];
+  return { ...snapshot, done,
+    frames: snapshot.frames.slice(0, last + 1), paints: snapshot.paints.slice(0, last + 1),
+    lastChange: snapshot.lastChange !== null && snapshot.lastChange <= done ? snapshot.lastChange : null,
+    timers: (snapshot.timers ?? []).filter(timer => timer.start <= done) };
+};
 
 /** Self-time of the sampled JS in `[from, to]` (page clock, ms), split by what the running code is. */
 function splitScript(profile, session, from, to, reactRegion) {
@@ -283,9 +298,14 @@ function mockWait(timers, from, to, busy) {
  * Runs one action once and returns its record. `action.start` is loaded and settled outside the window; the window opens at `arm`,
  * closes when the page-side probe reports `done`, and the record is cut when the screen has been quiet for `QUIET_MS`.
  */
-async function runAction(site, action, { round, repeat, trace }) {
+export async function runAction(site, action, { round, repeat, trace }) {
   const { context, page, session, requests } = await site.context({ role: action.role ?? 'admin', fresh: action.fresh === true });
   const requestsFrom = requests.length;
+  // Same-origin rule as the E2E specs (#2897): the assembled app makes no request beyond its own server.
+  const unchecked = () => {
+    const foreign = foreignRequests(requests.slice(requestsFrom), site.url);
+    return foreign.length ? `requests to another origin (#2897): ${foreign.slice(0, 3).join(' ')}` : null;
+  };
   const record = { site: site.name, id: action.id, area: action.area, role: action.role ?? 'admin', kind: action.kind ?? 'discrete', round, repeat, loadavg: loadavg().map(round1) };
   const failures = `${site.options.out}/failures`;
   let armed = false;
@@ -296,6 +316,7 @@ async function runAction(site, action, { round, repeat, trace }) {
   page.on('pageerror', onError);
   page.on('console', onConsole);
   try {
+    let reason;
     let spec;
     if (action.nav) {
       // A document load is the input: the probe arms itself at the start of the new document and measures from navigation start.
@@ -347,9 +368,8 @@ async function runAction(site, action, { round, repeat, trace }) {
     if (action.kind !== 'continuous' && action.kind !== 'window') {
       quiet = await until(page, state => state.lastChange !== null && state.frames.at(-1) - state.lastChange >= QUIET_MS, { timeout: 30_000, label: `${action.id} quiet` }).catch(() => snapshot);
     }
-    // Same-origin rule as the E2E specs (#2897): the assembled app makes no request beyond its own server.
-    const foreign = foreignRequests(requests.slice(requestsFrom), site.url);
-    if (foreign.length) throw new Error(`requests to another origin (#2897): ${foreign.slice(0, 3).join(' ')}`);
+    reason = unchecked();
+    if (reason) throw new Error(reason);
     const profile = await session.stopProfile();
     // The page is idle here: the clock offset between CDP and the page is read when nothing delays either side.
     await session.calibrate();
@@ -379,6 +399,9 @@ async function runAction(site, action, { round, repeat, trace }) {
       const events = await session.stopTrace();
       Object.assign(record, splitTrace(events, session, snapshot.t0, end));
     }
+    // The reads after the window (profiler stop, clock calibration, resource timings, the trace) are the page running too.
+    reason = unchecked();
+    if (reason) throw new Error(reason);
   } catch (error) {
     record.status = 'failed';
     record.reason = String(error?.message ?? error).split('\n')[0].slice(0, 400);
@@ -391,7 +414,12 @@ async function runAction(site, action, { round, repeat, trace }) {
     record.screenshot = file;
     if (armed) await session.stopProfile().catch(() => {});
   } finally {
-    if (action.fresh) await context.close().catch(() => {});
+    if (action.fresh) {
+      // The context goes away with the action: what it requested after the last check is judged with the action.
+      await context.close().catch(() => {});
+      const left = unchecked();
+      if (left && record.status === 'ok') Object.assign(record, { status: 'failed', reason: left, pageErrors: errors.slice(0, 5) });
+    }
     page.off('pageerror', onError);
     page.off('console', onConsole);
   }
@@ -551,8 +579,10 @@ async function main() {
         'Columns overlap: script time runs inside the window while the mock wait and a download are idle time for the main thread. `dataWait` is the mock adapter\'s own timer. Trace events exist only when `--profile` was given.', '',
         '| action | window | download | script start | data wait (mock) | React | chart engine | other script | layout + paint | idle |', '|---|---|---|---|---|---|---|---|---|---|', ...lines, ''].join('\n'));
     }
-    for (const site of opened) await site.close();
+    const left = [];
+    for (const site of opened) left.push(...(await site.close()).foreign);
     await browser.close();
+    if (left.length) throw new Error(`requests to another origin after the last action (#2897): ${[...new Set(left)].slice(0, 3).join(' ')}`);
     console.log(report.split('\n').slice(0, 6).join('\n'));
     console.log(`\n${records.filter(record => record.status === 'ok').length}/${records.length} runs ok → ${options.out}/results.md`);
   }
