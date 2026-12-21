@@ -185,6 +185,8 @@ it('K15 persists a declared maximize snapshot and exits it on a structural comma
   // Reload inputs come from the backing storage: the persisted codec round trip is the subject.
   const unflagged = readBackedRecord(storage, keys);
   expect(unflagged.raw).toBe(serializePreference(maximized, false));
+  // The unflagged snapshot must decode to a record; a malformed one would reopen as the declared layout.
+  expect(unflagged.input).toEqual(expect.objectContaining({ layout: expect.anything() }));
   expect(readWorkspace(unflagged.input, maxCtx.spec, maxCtx)).toEqual(shown);
 
   storage.setItem(keys.current, serializePreference(maximized, true));

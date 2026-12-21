@@ -32,7 +32,7 @@ it('projects the same preference as writing to a copy, with zero writes during t
       const physical = copy(base, idx);
       writeThroughStore(keys, value, from, physical);
       // Physical oracle: a successful write to the copy, read from the adapter and never through the store.
-      const expected = readBackedRecord(physical, keys, to).input;
+      const expected = readBackedRecord(physical, keys, to, { unreadableAsAbsent: true }).input;
 
       const holder = holdWorkspace(keys, projecting, () => {});
       try {

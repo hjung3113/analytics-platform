@@ -11,6 +11,7 @@ export function readBackedRecord(
   storage: PanelWorkspaceStorage | undefined,
   keys: WorkspaceKeys,
   scope: string | null = null,
+  options: Readonly<{ unreadableAsAbsent?: boolean }> = {},
 ): BackedRecord {
   let raw: string | null = null;
   if (storage !== undefined) {
@@ -19,13 +20,14 @@ export function readBackedRecord(
     }
     raw ??= storage.getItem(keys.current);
   }
-  // Unreadable bytes read as absent, as they do for a reload through the store reader.
+  // Durable checks parse strictly: present bytes that do not parse throw, so they cannot pass as absent.
+  // Only an oracle that compares with the store reader's reload opts into reading them as absent.
   let input: unknown = null;
   if (raw !== null) {
     try {
       input = JSON.parse(raw) as unknown;
-    } catch {
-      input = null;
+    } catch (error) {
+      if (options.unreadableAsAbsent !== true) throw error;
     }
   }
   return { raw, input };

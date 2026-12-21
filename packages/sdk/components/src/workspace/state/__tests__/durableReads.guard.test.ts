@@ -54,8 +54,10 @@ function unannotatedOverlayReads(sourceText: string, label = 'control.ts'): stri
   const offenders: string[] = [];
   const visit = (node: ts.Node): void => {
     if (node.parent !== undefined && ts.isImportSpecifier(node.parent)) {
-      // Only the plain specifier passes; `readWorkspaceRecord as x` fails at the specifier's line.
-      if (ts.isIdentifier(node) && node.text === OVERLAY_READ && node.parent.propertyName) offenders.push(`${label}:${lineOf(source, node.parent.getStart(source))}`);
+      // Only the plain specifier passes; `readWorkspaceRecord as x` and the quoted `'readWorkspaceRecord' as x`
+      // fail at the specifier's line.
+      const named = (ts.isIdentifier(node) || ts.isStringLiteral(node)) && node.text === OVERLAY_READ;
+      if (named && (node.parent.propertyName !== undefined || ts.isStringLiteral(node))) offenders.push(`${label}:${lineOf(source, node.parent.getStart(source))}`);
     } else if (ts.isIdentifier(node) && node.text === OVERLAY_READ) {
       const shadow = ts.isParameter(node.parent) && node.parent.name === node;
       const callee = ts.isCallExpression(node.parent) && node.parent.expression === node
@@ -139,6 +141,9 @@ describe('durable reads in workspace tests (C22)', () => {
       "const store = await import('../store');\n// overlay-read: annotated\nconst r = store.readWorkspaceRecord(keys, s, null);",
     )).toEqual(['control.ts:3']);
     expect(unannotatedOverlayReads("export { readWorkspaceRecord } from '../store';")).toEqual(['control.ts:1']);
+    expect(unannotatedOverlayReads(
+      "import { 'readWorkspaceRecord' as loadRecord } from '../store';\n// overlay-read: reason\nconst r = loadRecord(k, s, null);",
+    )).toEqual(['control.ts:1']);
   });
 
   it('control: a legitimate commented direct call passes, the same call without its comment fails', () => {
