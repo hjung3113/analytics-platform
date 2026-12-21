@@ -9,9 +9,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   compareCounts,
+  countRef,
   countRepo,
   findDeclarationSites,
   formatSummaryMarkdown,
+  hasFrameworkImport,
   parseBudgetRaises,
 } from './test-count.mjs';
 
@@ -61,90 +63,93 @@ function runCliAsync(args, env = {}) {
   });
 }
 
-test('findDeclarationSites resolves aliases, default node:test, extend, saved tables, const tables, and t.test subtests', () => {
+test('findDeclarationSites counts runner-named declarations, tables, modifiers, and t.test subtests', () => {
   const vitestSource = [
-    'import { describe, it as check, test as spec, beforeEach } from "vitest";',
+    'import { describe, it, test, beforeEach } from "vitest";',
     'const CASES = [1, 2, 3] as const;',
     'const EXTRA = Object.freeze(["a", "b"]);',
     'const COMBINED = [...CASES, ...EXTRA];',
-    'const runSaved = check.each(CASES);',
-    'const runDynamic = spec.for(loadRows());',
+    'const itSaved = it.each(CASES);',
+    'const testDynamic = test.for(loadRows());',
     'describe("group", () => {',
     '  beforeEach(() => {});',
-    '  check("aliased it", () => {});',
-    '  spec.skip("aliased test skipped", () => {});',
-    '  runSaved("saved %i", () => {});',
-    '  runDynamic("dynamic %s", () => {});',
-    '  check.each(COMBINED)("combined %s", () => {});',
-    '  check.each`a | b\n  ${1} | ${2}\n  ${3} | ${4}`("tagged", () => {});',
-    '  check.each([10, 20])("inline %i", () => {});',
+    '  it("plain it", () => {});',
+    '  test.skip("test skipped", () => {});',
+    '  itSaved("saved %i", () => {});',
+    '  testDynamic("dynamic %s", () => {});',
+    '  it.each(COMBINED)("combined %s", () => {});',
+    '  it.each`a | b\n  ${1} | ${2}\n  ${3} | ${4}`("tagged", () => {});',
+    '  it.each([10, 20])("inline %i", () => {});',
     '});',
   ].join('\n');
 
   const vitest = findDeclarationSites('sample.test.ts', vitestSource);
   assert.equal(vitest.sites.length, 7);
+  assert.deepEqual(vitest.namingViolations, []);
 
   const nodeSource = [
-    'import nodeTest from "node:test";',
-    'nodeTest("parent", async (t) => {',
+    'import test from "node:test";',
+    'test("parent", async (t) => {',
     '  await t.test("child one", () => {});',
     '  await t.test("child two", async (sub) => {',
     '    await sub.test("grandchild", () => {});',
     '  });',
     '});',
-    'nodeTest.skip("skipped", () => {});',
+    'test.skip("skipped", () => {});',
   ].join('\n');
 
   const nodeResult = findDeclarationSites('sample.test.mjs', nodeSource);
   assert.equal(nodeResult.sites.length, 5);
+  assert.deepEqual(nodeResult.namingViolations, []);
 
   const playwrightSource = [
     'import { test as base } from "@playwright/test";',
-    'const extended = base.extend({ flag: async ({}, use) => use(true) });',
-    'const chained = extended.extend({ other: async ({}, use) => use(false) });',
-    'base.use({ locale: "ko" });',
-    'base.describe("pw group", () => {',
-    '  extended("from extended", async () => {',
-    '    await base.step("step ignored", async () => {});',
+    'export const test = base.extend({ flag: async ({}, use) => use(true) });',
+    'test.use({ locale: "ko" });',
+    'test.describe("pw group", () => {',
+    '  test("from extended", async () => {',
+    '    await test.step("step ignored", async () => {});',
     '  });',
-    '  chained("from chained", async () => {});',
+    '  test.fixme("fixme decl", async () => {});',
     '});',
   ].join('\n');
 
   const pw = findDeclarationSites('sample.spec.ts', playwrightSource);
   assert.equal(pw.sites.length, 2);
+  assert.deepEqual(pw.namingViolations, []);
 });
 
-test('findDeclarationSites ignores describe, hooks, comments, strings, shadowed names, and unrelated imports', () => {
+test('findDeclarationSites ignores describe, hooks, comments, strings, and regex.test without resolving imports', () => {
   const source = [
     'import { it, test } from "./not-a-runner";',
-    'import { it as check } from "vitest";',
-    '// check("commented out", () => {});',
-    'const str = "check(\\"in string\\", () => {})";',
-    'it("unrelated imported it", () => {});',
-    'test("unrelated imported test", () => {});',
+    '// it("commented out", () => {});',
+    'const str = "it(\\"in string\\", () => {})";',
+    'it("syntactic it", () => {});',
+    'test("syntactic test", () => {});',
     'const re = /abc/;',
     're.test("abc");',
     'describe("group", () => {});',
     'test.describe("ignored", () => {});',
     'test.use({});',
     'test.step("ignored", () => {});',
-    'check.beforeEach(() => {});',
-    'check.afterEach(() => {});',
-    'check.beforeAll(() => {});',
-    'check.afterAll(() => {});',
-    'check.setTimeout(1000);',
-    'check("real test", () => {});',
-    'check("outer", () => { const fn = (x) => x; fn(1); });',
+    'it.beforeEach(() => {});',
+    'it.afterEach(() => {});',
+    'it.beforeAll(() => {});',
+    'it.afterAll(() => {});',
+    'it.setTimeout(1000);',
+    'it("outer", () => { const fn = (x) => x; fn(1); });',
   ].join('\n');
 
   const result = findDeclarationSites('ignore.test.ts', source);
-  assert.equal(result.sites.length, 2);
-  assert.equal(result.sites[0].title, 'real test');
-  assert.equal(result.sites[1].title, 'outer');
+  assert.deepEqual(result.sites.map((s) => s.title), [
+    'syntactic it',
+    'syntactic test',
+    'outer',
+  ]);
+  assert.deepEqual(result.namingViolations, []);
 });
 
-test('discovery matches .(test|spec).[cm]?[jt]sx? and files CI names in node --test lines', (t) => {
+test('discovery matches .(test|spec).[cm]?[jt]sx?, CI-named files, and runtime framework importers', (t) => {
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
     'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
@@ -155,20 +160,36 @@ test('discovery matches .(test|spec).[cm]?[jt]sx? and files CI names in node --t
     'packages/alpha/e.spec.jsx': 'import { it } from "vitest"; it("jsx", () => {});\n',
     'packages/alpha/tests/origin-guard.ts': 'import { test as base } from "@playwright/test"; export const test = base.extend({});\n',
     'packages/alpha/tests/pw.spec.ts': 'import { test } from "./origin-guard"; test("guarded", () => {});\n',
+    'packages/alpha/suite-helper.ts': 'import { it } from "vitest"; export function run() { it("helper decl", () => {}); }\n',
+    'packages/alpha/type-only.ts': 'import type { Page } from "@playwright/test"; export const x = 1;\n',
+    'packages/alpha/no-framework.ts': 'export function run(it) { it("not imported", () => {}); }\n',
     'packages/alpha/custom-check.mjs': 'import test from "node:test"; test("ci named", () => {});\n',
     '.github/workflows/ci.yml': 'jobs:\n  t:\n    steps:\n      - run: node --test packages/alpha/custom-check.mjs\n',
   });
   const baseSha = commitAll(root, 'base');
 
   const working = countRepo(root);
-  assert.equal(working.packages['packages/alpha'].files, 7);
-  assert.equal(working.packages['packages/alpha'].declarations, 7);
+  // 7 test/spec/CI files + origin-guard.ts (imports @playwright/test, 0 decl) + suite-helper.ts (imports vitest, 1 decl) = 9 files, 8 decl.
+  assert.equal(working.packages['packages/alpha'].files, 9);
+  assert.equal(working.packages['packages/alpha'].declarations, 8);
+  assert.deepEqual(working.namingViolations, []);
 
-  const fromRef = runCli(['--root', root, '--ref', baseSha, '--json']);
-  assert.equal(fromRef.status, 0, fromRef.stderr);
-  const parsed = JSON.parse(fromRef.stdout);
-  assert.equal(parsed.packages['packages/alpha'].files, 7);
-  assert.equal(parsed.packages['packages/alpha'].declarations, 7);
+  const fromRef = countRef(root, baseSha);
+  assert.equal(fromRef.packages['packages/alpha'].files, 9);
+  assert.equal(fromRef.packages['packages/alpha'].declarations, 8);
+
+  const cliRef = runCli(['--root', root, '--ref', baseSha, '--json']);
+  assert.equal(cliRef.status, 0, cliRef.stderr);
+  const parsed = JSON.parse(cliRef.stdout);
+  assert.equal(parsed.packages['packages/alpha'].files, 9);
+  assert.equal(parsed.packages['packages/alpha'].declarations, 8);
+
+  assert.equal(hasFrameworkImport('a.ts', 'import { it } from "vitest";'), true);
+  assert.equal(hasFrameworkImport('a.ts', 'export { test } from "node:test";'), true);
+  assert.equal(hasFrameworkImport('a.mjs', 'const pw = require("@playwright/test");'), true);
+  assert.equal(hasFrameworkImport('a.ts', 'import type { Page } from "@playwright/test";'), false);
+  assert.equal(hasFrameworkImport('a.ts', 'export type { TestInfo } from "@playwright/test";'), false);
+  assert.equal(hasFrameworkImport('a.ts', 'import { it } from "./local";'), false);
 });
 
 test('growth fails without raise line and passes with same-line reason', (t) => {
@@ -301,9 +322,7 @@ test('Playwright modifier declarations count while annotations do not, using the
   assert.equal('tableRows' in counts.packages['apps/platform-e2e'], false);
   assert.equal('tableRows' in counts.total, false);
   const specSource = readFileSync(join(root, 'apps/platform-e2e/tests/origin-guard.spec.ts'), 'utf8');
-  const parsed = findDeclarationSites('apps/platform-e2e/tests/origin-guard.spec.ts', specSource, {
-    resolveRunnerImport: (spec, orig) => (spec === './origin-guard' && orig === 'test' ? '@playwright/test' : null),
-  });
+  const parsed = findDeclarationSites('apps/platform-e2e/tests/origin-guard.spec.ts', specSource);
   assert.deepEqual(parsed.sites.map((s) => s.title), [
     'plain',
     'expected fail',
@@ -439,6 +458,13 @@ test('live PR body is fetched from GitHub API only when a raise is needed; API f
       req.socket.destroy();
       return;
     }
+    if (next.destroyAfterHeaders) {
+      res.writeHead(next.status, { 'content-type': 'application/json', 'content-length': '128' });
+      res.write('{"body":"');
+      res.flushHeaders();
+      setTimeout(() => req.socket.destroy(), 10);
+      return;
+    }
     res.writeHead(next.status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(next.body));
   });
@@ -506,6 +532,51 @@ test('live PR body is fetched from GitHub API only when a raise is needed; API f
   assert.equal(authFail.status, 1);
   assert.equal(requests, 1);
   assert.match(authFail.stderr, /HTTP 403/i);
+
+  // 200 interrupted after headers recovers on retry.
+  requests = 0;
+  responses = [
+    { status: 200, destroyAfterHeaders: true },
+    { status: 200, body: { body: 'Updated body\nTest-Budget-Raise: packages/alpha: body 200 retry\n' } },
+  ];
+  const body200Pass = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(body200Pass.status, 0, body200Pass.stderr);
+  assert.equal(requests, 2);
+  assert.match(body200Pass.stdout, /raised \(body 200 retry\)/);
+
+  // 503 interrupted after headers recovers on retry.
+  requests = 0;
+  responses = [
+    { status: 503, destroyAfterHeaders: true },
+    { status: 200, body: { body: 'Updated body\nTest-Budget-Raise: packages/alpha: body 503 retry\n' } },
+  ];
+  const body503Pass = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(body503Pass.status, 0, body503Pass.stderr);
+  assert.equal(requests, 2);
+  assert.match(body503Pass.stdout, /raised \(body 503 retry\)/);
+
+  // Persistent body abort after 200 headers fails closed after bounded retries.
+  requests = 0;
+  responses = [
+    { status: 200, destroyAfterHeaders: true },
+    { status: 200, destroyAfterHeaders: true },
+    { status: 200, destroyAfterHeaders: true },
+  ];
+  const bodyPersistFail = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(bodyPersistFail.status, 1);
+  assert.equal(requests, 3);
+  assert.match(bodyPersistFail.stderr, /GitHub API/i);
+
+  // 403 interrupted after headers is still permanent and stops after 1 attempt.
+  requests = 0;
+  responses = [
+    { status: 403, destroyAfterHeaders: true },
+    { status: 200, body: { body: 'Test-Budget-Raise: packages/alpha: should not reach\n' } },
+  ];
+  const authBodyFail = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(authBodyFail.status, 1);
+  assert.equal(requests, 1);
+  assert.match(authBodyFail.stderr, /HTTP 403/i);
 });
 
 test('pull_request pairs base with HEAD^1 on a two-parent merge commit and ignores stale BASE_SHA', (t) => {
@@ -605,4 +676,271 @@ test('countRepo attaches collected cases from runner JSON and wall seconds', (t)
 
   const compared = compareCounts(counts, counts);
   assert.equal(compared.ok, true);
+});
+
+test('declaration site rules match runner pattern, modifiers, subtests, and title+body syntactically', () => {
+  const source = [
+    'import { describe, it, test } from "vitest";',
+    'it("plain", () => {});',
+    'test("plain test", () => {});',
+    'itVerified("custom suffix", () => {});',
+    'testSmoke("custom test suffix", () => {});',
+    'it_bad("underscore after it", () => {});',
+    'testfoo("lowercase after test", () => {});',
+    'it.only("only", () => {});',
+    'it.fails("fails", () => {});',
+    'it.concurrent("concurrent", () => {});',
+    'it.sequential("sequential", () => {});',
+    'it.shuffle("shuffle", () => {});',
+    'it.skipIf(cond)("skipIf", () => {});',
+    'it.runIf(cond)("runIf", () => {});',
+    'it.each([1, 2])("each %i", () => {});',
+    'it.for([1, 2])("for %i", () => {});',
+    'it.each`a\n${1}`("tagged each", () => {});',
+    'it.for`a\n${1}`("tagged for", () => {});',
+    'it.todo("todo with title");',
+    'it.todo();',
+    'it.skip("skipped with body", () => {});',
+    'it.fixme("fixme with body", () => {});',
+    'it.fail("fail with body", () => {});',
+    'it.skip(cond, "runtime skip");',
+    'it.skip(({ browserName }) => browserName === "webkit", "callback skip");',
+    'it(dynamicTitle, () => {});',
+    'test("prefix " + suffix, () => {});',
+    'it(flag ? "a" : "b", () => {});',
+    'it.unknownMod("ignored", () => {});',
+    'it.describe("ignored", () => {});',
+    'it.beforeEach(() => {});',
+    'it.step("ignored", () => {});',
+    'it.extend({});',
+    't.test("outside body ignored", () => {});',
+    'test("parent", async (t) => {',
+    '  await t.test("subtest", () => {});',
+    '  await t.test.skip("skipped subtest", () => {});',
+    '  await t.test("no body", "ignored");',
+    '});',
+  ].join('\n');
+
+  const parsed = findDeclarationSites('rules.test.ts', source);
+  assert.deepEqual(parsed.namingViolations, []);
+  assert.deepEqual(parsed.sites.map((s) => s.title), [
+    'plain',
+    'plain test',
+    'custom suffix',
+    'custom test suffix',
+    'only',
+    'fails',
+    'concurrent',
+    'sequential',
+    'shuffle',
+    'skipIf',
+    'runIf',
+    'each %i',
+    'for %i',
+    'tagged each',
+    'tagged for',
+    'todo with title',
+    'skipped with body',
+    'fixme with body',
+    'fail with body',
+    'dynamicTitle',
+    '"prefix " + suffix',
+    'flag ? "a" : "b"',
+    'parent',
+    'subtest',
+    'skipped subtest',
+  ]);
+});
+
+test('saved conditional runners with valid names count identically to inline forms and growth requires a raise', (t) => {
+  const inlineSource = [
+    'import { describe, it } from "vitest";',
+    'describe("directory", () => {',
+    '  it.runIf(process.platform === "linux")("a", () => {});',
+    '  it.skipIf(process.platform === "win32")("b", () => {});',
+    '  (process.platform === "linux" ? it.skip : it)("c", () => {});',
+    '  it.runIf(process.platform === "linux").each([1, 2])("d %i", () => {});',
+    '  it("e", () => {});',
+    '});',
+  ].join('\n');
+  const savedSource = [
+    'import { describe, it } from "vitest";',
+    'const itVerified = it.runIf(process.platform === "linux");',
+    'const itNotWin = it.skipIf(process.platform === "win32");',
+    'const itCond = process.platform === "linux" ? it.skip : it;',
+    'const itVerifiedEach = itVerified.each([1, 2]);',
+    'describe("directory", () => {',
+    '  itVerified("a", () => {});',
+    '  itNotWin("b", () => {});',
+    '  itCond("c", () => {});',
+    '  itVerifiedEach("d %i", () => {});',
+    '  it("e", () => {});',
+    '});',
+  ].join('\n');
+
+  const inlineParsed = findDeclarationSites('inline.test.ts', inlineSource);
+  const savedParsed = findDeclarationSites('saved.test.ts', savedSource);
+  assert.equal(inlineParsed.sites.length, 5);
+  assert.equal(savedParsed.sites.length, 5);
+  assert.deepEqual(inlineParsed.namingViolations, []);
+  assert.deepEqual(savedParsed.namingViolations, []);
+
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/dir.test.ts': savedSource + '\n',
+  });
+  const baseSha = commitAll(root, 'base with saved runner');
+
+  writeFileSync(
+    join(root, 'packages/alpha/src/dir.test.ts'),
+    savedSource.replace('it("e", () => {});', 'it("e", () => {});\n  itVerified("f", () => {});') + '\n',
+  );
+  const fail = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
+  assert.equal(fail.status, 1);
+  assert.match(fail.stderr, /packages\/alpha/);
+
+  const prBodyFile = join(root, 'pr.md');
+  writeFileSync(prBodyFile, 'Test-Budget-Raise: packages/alpha: added verified test\n');
+  const pass = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile]);
+  assert.equal(pass.status, 0, pass.stderr);
+});
+
+test('naming rule fails closed with file:line on every event while allowing non-declaring uses', (t) => {
+  const cases = [
+    {
+      kind: 'import rename called',
+      source: 'import { it as check } from "vitest";\ncheck("x", () => {});\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'default node:test import called',
+      source: 'import nodeTest from "node:test";\nnodeTest("x", () => {});\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'const initialized from it member',
+      source: 'import { it } from "vitest";\nconst alias = it.skip;\nalias("x", () => {});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'const initialized from it.each',
+      source: 'import { it } from "vitest";\nconst tbl = it.each([1]);\ntbl("x", () => {});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'const initialized from derived runner member',
+      source: 'import { it } from "vitest";\nconst itVerified = it.runIf(true);\nconst eachVerified = itVerified.each([1]);\neachVerified("x", () => {});\n',
+      expectedLine: 3,
+    },
+    {
+      kind: 'const conditional with non-runner',
+      source: 'import { it } from "vitest";\nconst maybeRun = Math.random() > 0 ? it : (() => {});\nmaybeRun("x", () => {});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'const from extend called',
+      source: 'import { test as base } from "@playwright/test";\nconst extended = base.extend({});\nextended("x", () => {});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'const from mergeTests called',
+      source: 'import { mergeTests } from "@playwright/test";\nconst merged = mergeTests(a, b);\nmerged("x", () => {});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'destructuring rename called',
+      source: 'const { it: check } = api;\ncheck("x", () => {});\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'parameter destructuring rename called',
+      source: 'export function run({ it: check }) {\n  check("x", () => {});\n}\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'require default renamed',
+      source: 'const nodeTest = require("node:test");\nnodeTest("x", () => {});\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'object property renames it',
+      source: 'import { it } from "vitest";\nconst runners = { run: it };\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'object property renames namespace member',
+      source: 'import * as vitest from "vitest";\nconst map = { run: vitest.it };\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'exported renamed binding',
+      source: 'import { it as check } from "vitest";\nexport { check };\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'exported const extend outside pattern',
+      source: 'import { test as base } from "@playwright/test";\nexport const derived = base.extend({});\n',
+      expectedLine: 2,
+    },
+    {
+      kind: 'default export of renamed binding',
+      source: 'import { test as foo } from "@playwright/test";\nexport default foo;\n',
+      expectedLine: 1,
+    },
+    {
+      kind: 'default export of runner member',
+      source: 'import { it } from "vitest";\nexport default it.skip;\n',
+      expectedLine: 2,
+    },
+  ];
+
+  for (const { kind, source, expectedLine } of cases) {
+    const parsed = findDeclarationSites('bad.test.ts', source);
+    assert.ok(parsed.namingViolations.length >= 1, `${kind}: expected namingViolation`);
+    assert.ok(
+      parsed.namingViolations.some((item) => item.line === expectedLine),
+      `${kind}: expected line ${expectedLine}, got ${JSON.stringify(parsed.namingViolations)}`,
+    );
+  }
+
+  // Uses that never declare, or keep a valid runner name, stay valid.
+  const allowed = [
+    'import { test as base, mergeTests } from "@playwright/test";',
+    'import { test as originGuard } from "./origin-guard";',
+    'import { test as realTest } from "./support";',
+    'import { it as unusedAlias, describe, it, expect } from "vitest";',
+    'export const test = base.extend({});',
+    'const testMerged = mergeTests(originGuard, realTest);',
+    'testMerged("ok", () => {});',
+    'const linuxOnly = { describe: describe.runIf(true), it, expect };',
+    'base.describe("g", () => {});',
+    'base.beforeEach(() => {});',
+    'const desc = base.describe;',
+    'const hook = base.beforeEach;',
+    'type Runner = typeof it;',
+    'const skipFlag = true;',
+    'test.skip(skipFlag, "reason");',
+  ].join('\n');
+  const allowedParsed = findDeclarationSites('ok.test.ts', allowed);
+  assert.deepEqual(allowedParsed.namingViolations, []);
+
+  // CLI must exit non-zero on every event (including push, workflow_dispatch, and without --check).
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/bad.test.ts': 'import { it as check } from "vitest";\ncheck("bad", () => {});\n',
+  });
+  const baseSha = commitAll(root, 'base');
+
+  for (const args of [
+    ['--root', root, '--check', '--event', 'pull_request', '--base', baseSha],
+    ['--root', root, '--event', 'push', '--base', baseSha],
+    ['--root', root, '--event', 'workflow_dispatch', '--base', baseSha],
+    ['--root', root],
+  ]) {
+    const run = runCli(args);
+    assert.equal(run.status, 1, `expected non-zero exit for ${args.join(' ')}`);
+    assert.match(run.stderr, /packages\/alpha\/src\/bad\.test\.ts:1/, args.join(' '));
+  }
 });

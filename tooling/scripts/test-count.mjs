@@ -2,6 +2,16 @@
 // Counts test declaration sites (TypeScript AST), optional collected cases
 // (runner JSON reports) and optional wall seconds per package, and emits a Markdown CI summary.
 //
+// Files counted: test/spec files, CI-named `node --test` files, and any other tracked JS/TS file
+// with a runtime import/re-export/require of `vitest`, `node:test`, or `@playwright/test`.
+//
+// Declaration sites are recognized syntactically by runner name `^(it|test)([A-Z]\w*)?$` (or
+// `<ctx>.test(...)` inside a test body for `node:test` subtests) through runner modifiers only,
+// with a title argument and a function argument (`todo` needs the title only). No import or scope
+// resolution is performed. A naming rule fails the CLI with `file:line` on every event when a
+// binding or object property renamed from `it`/`test` does not match the pattern (and, for a
+// binding, is called or exported). Uses that never declare (`base.extend`, `mergeTests`) stay valid.
+//
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
 // and head with this same counter, failing any package whose declarations grew unless
 // the live PR body carries a same-line reason outside HTML comments:
@@ -19,22 +29,24 @@ import { git, read, requireThat } from './test-proof-tree.mjs';
 
 export const TEST_FILE_PATTERN = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
+const JS_TS_PATTERN = /\.[cm]?[jt]sx?$/;
 const FRAMEWORK_MODULES = new Set(['vitest', 'node:test', '@playwright/test']);
+const FRAMEWORK_GREP = 'vitest|node:test|@playwright/test';
+const FRAMEWORK_HINT_PATTERN = /vitest|node:test|@playwright\/test/;
+const RUNNER_NAME_PATTERN = /^(it|test)([A-Z]\w*)?$/;
 const RUN_GLOBALS = new Set(['it', 'test']);
-const NON_TEST_TAIL = new Set([
-  'beforeEach', 'afterEach', 'beforeAll', 'afterAll',
-  'setTimeout', 'slow', 'info', 'configure',
+const PLAIN_MODIFIERS = new Set([
+  'skip', 'only', 'fail', 'fails', 'fixme', 'todo', 'concurrent', 'sequential', 'shuffle',
 ]);
-const MODIFIER_DECL_TAIL = new Set(['skip', 'only', 'fail', 'fixme']);
-const ALLOWED_TAIL = new Set(['todo', 'fails', 'concurrent', 'sequential', 'skipIf', 'runIf']);
-const EXCLUDED_CHAIN = new Set(['describe', 'step', 'use', 'extend']);
+const ARG_MODIFIERS = new Set(['skipIf', 'runIf', 'each', 'for']);
+const TEMPLATE_MODIFIERS = new Set(['each', 'for']);
+const ALL_MODIFIERS = new Set([...PLAIN_MODIFIERS, ...ARG_MODIFIERS]);
 const CI_CONFIG_FILES = [
   '.github/workflows/ci.yml',
   'ops/platform-api/scripts/ci/gate.sh',
   'ops/platform-api/paths.sh',
   'package.json',
 ];
-const RELATIVE_EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.mjs'];
 
 function scriptKindFor(filePath) {
   if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
@@ -63,17 +75,15 @@ function unwrapExpr(node) {
   return cur;
 }
 
-function rootChain(expr) {
-  const chain = [];
-  let node = expr;
-  for (;;) {
-    if (ts.isIdentifier(node)) { chain.unshift(node.text); break; }
-    if (ts.isPropertyAccessExpression(node)) { chain.unshift(node.name.text); node = node.expression; continue; }
-    if (ts.isCallExpression(node)) { chain.unshift('()'); node = node.expression; continue; }
-    if (ts.isTaggedTemplateExpression(node)) { chain.unshift('``'); node = node.tag; continue; }
-    return null;
-  }
-  return chain;
+function isFunctionBody(arg) {
+  if (!arg) return false;
+  const node = unwrapExpr(arg);
+  return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
+function isTitleArg(arg) {
+  if (!arg) return false;
+  return !isFunctionBody(arg);
 }
 
 function titleOf(arg, sf) {
@@ -82,300 +92,339 @@ function titleOf(arg, sf) {
   return arg.getText(sf).slice(0, 200);
 }
 
-function isTitleString(arg) {
-  if (!arg) return false;
-  const node = unwrapExpr(arg);
-  return ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
-}
-
-function isFunctionBody(arg) {
-  if (!arg) return false;
-  const node = unwrapExpr(arg);
-  return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-}
-
-function bindPatternNames(nameNode, target) {
-  if (ts.isIdentifier(nameNode)) {
-    target.push(nameNode.text);
-  } else if (ts.isObjectBindingPattern(nameNode) || ts.isArrayBindingPattern(nameNode)) {
-    for (const el of nameNode.elements) {
-      if (ts.isBindingElement(el)) bindPatternNames(el.name, target);
-    }
-  }
-}
-
-function lookupBinding(name, bindings) {
-  if (bindings.has(name)) return bindings.get(name);
-  if (RUN_GLOBALS.has(name)) return { kind: 'runner', source: 'global' };
-  return null;
-}
-
-function resolveRunnerChain(chain, bindings, { subtestOnly = false } = {}) {
-  if (!chain || chain.length === 0) return null;
-  const first = lookupBinding(chain[0], bindings);
-  if (!first || first.kind === 'shadowed') return null;
-
-  if (first.kind === 'context') {
-    if (chain.length >= 2 && chain[1] === 'test') {
-      return { kind: 'context-test', source: first.source, rest: chain.slice(2), root: chain[0] };
-    }
-    return null;
-  }
-  if (subtestOnly) return null;
-
-  if (first.kind === 'namespace') {
-    if (chain.length >= 2 && RUN_GLOBALS.has(chain[1])) {
-      return { kind: 'runner', source: first.source, rest: chain.slice(2), root: `${chain[0]}.${chain[1]}` };
-    }
-    return null;
-  }
-  if (first.kind === 'table') {
-    return { kind: 'table', source: first.source, mod: first.mod, rest: chain.slice(1), root: chain[0] };
-  }
-  if (first.kind === 'runner') {
-    return { kind: 'runner', source: first.source, rest: chain.slice(1), root: chain[0] };
+function requireSpecifier(expr) {
+  const node = unwrapExpr(expr);
+  if (ts.isCallExpression(node)
+    && ts.isIdentifier(node.expression)
+    && node.expression.text === 'require'
+    && node.arguments.length === 1
+    && ts.isStringLiteralLike(node.arguments[0])) {
+    return node.arguments[0].text;
   }
   return null;
 }
 
-function isCallToRequire(expr) {
-  return ts.isCallExpression(expr)
-    && ts.isIdentifier(expr.expression)
-    && expr.expression.text === 'require'
-    && expr.arguments.length === 1
-    && ts.isStringLiteralLike(expr.arguments[0]);
-}
-
-function isExtendCall(expr, bindings) {
-  if (!ts.isCallExpression(expr) || !ts.isPropertyAccessExpression(expr.expression)) return null;
-  if (expr.expression.name.text !== 'extend') return null;
-  const baseChain = rootChain(expr.expression.expression);
-  const resolved = resolveRunnerChain(baseChain, bindings);
-  if (!resolved || resolved.kind !== 'runner' || resolved.rest.length !== 0) return null;
-  return resolved.source;
-}
-
-function isMergeTestsCall(expr, bindings) {
-  if (!ts.isCallExpression(expr) || !ts.isIdentifier(expr.expression)) return null;
-  const fnBinding = bindings.get(expr.expression.text);
-  if (!fnBinding || fnBinding.kind !== 'mergeTests') return null;
-  for (const arg of expr.arguments) {
-    if (ts.isIdentifier(arg)) {
-      const b = lookupBinding(arg.text, bindings);
-      if (b && b.kind === 'runner') return '@playwright/test';
-    }
-  }
-  return null;
-}
-
-function extractTableInit(expr, bindings) {
-  let calleeExpr = null;
-  if (ts.isCallExpression(expr)) {
-    calleeExpr = expr.expression;
-  } else if (ts.isTaggedTemplateExpression(expr)) {
-    calleeExpr = expr.tag;
-  } else {
-    return null;
-  }
-  const chain = rootChain(calleeExpr);
-  const resolved = resolveRunnerChain(chain, bindings);
-  if (!resolved || resolved.kind !== 'runner') return null;
-  const rest = resolved.rest;
-  const last = rest[rest.length - 1];
-  if (last !== 'each' && last !== 'for') return null;
-  if (rest.some((part) => EXCLUDED_CHAIN.has(part))) return null;
-  return { kind: 'table', source: resolved.source, mod: rest.filter((p) => p !== '()' && p !== '``') };
-}
-
-function resolveImportSource(specifier, origName, localName, resolveRunnerImport) {
-  if (FRAMEWORK_MODULES.has(specifier)) {
-    if (origName === 'it' || origName === 'test') return { kind: 'runner', source: specifier };
-    if (origName === 'default' && specifier === 'node:test') return { kind: 'runner', source: 'node:test' };
-    if (origName === 'mergeTests' && specifier === '@playwright/test') return { kind: 'mergeTests' };
-    return { kind: 'shadowed' };
-  }
-  if (resolveRunnerImport
-    && (specifier.startsWith('./') || specifier.startsWith('../'))
-    && (RUN_GLOBALS.has(origName) || RUN_GLOBALS.has(localName))) {
-    const fw = resolveRunnerImport(specifier, origName);
-    if (fw) return { kind: 'runner', source: fw };
-  }
-  return { kind: 'shadowed' };
-}
-
-function registerImport(node, bindings, resolveRunnerImport) {
-  if (!ts.isStringLiteral(node.moduleSpecifier) || !node.importClause) return;
-  if (node.importClause.isTypeOnly) return;
-  const spec = node.moduleSpecifier.text;
-  if (node.importClause.name) {
-    const local = node.importClause.name.text;
-    bindings.set(local, resolveImportSource(spec, 'default', local, resolveRunnerImport));
-  }
-  const named = node.importClause.namedBindings;
-  if (!named) return;
-  if (ts.isNamespaceImport(named)) {
-    bindings.set(
-      named.name.text,
-      FRAMEWORK_MODULES.has(spec) ? { kind: 'namespace', source: spec } : { kind: 'shadowed' },
-    );
-  } else if (ts.isNamedImports(named)) {
-    for (const el of named.elements) {
-      if (el.isTypeOnly) continue;
-      const orig = el.propertyName ? el.propertyName.text : el.name.text;
-      const local = el.name.text;
-      bindings.set(local, resolveImportSource(spec, orig, local, resolveRunnerImport));
-    }
-  }
-}
-
-/** Extracts test declaration sites from a single file using the TypeScript AST. */
-export function findDeclarationSites(filePath, source, options = {}) {
-  const { resolveRunnerImport } = options;
+/** Returns true when a JS/TS file has a runtime import, re-export, or require of a test framework. */
+export function hasFrameworkImport(filePath, source) {
+  if (!FRAMEWORK_HINT_PATTERN.test(source)) return false;
   const sf = parseSource(filePath, source);
-  const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const sites = [];
-
-  function registerVarDecl(decl, isConst, bindings) {
-    const init = decl.initializer;
-    if (init && isCallToRequire(init)) {
-      const spec = init.arguments[0].text;
-      if (ts.isIdentifier(decl.name)) {
-        bindings.set(decl.name.text, resolveImportSource(spec, 'default', decl.name.text, resolveRunnerImport));
-        return;
-      }
-      if (ts.isObjectBindingPattern(decl.name)) {
-        for (const el of decl.name.elements) {
-          if (ts.isIdentifier(el.name)) {
-            const orig = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text;
-            bindings.set(el.name.text, resolveImportSource(spec, orig, el.name.text, resolveRunnerImport));
-          }
-        }
-        return;
-      }
+  let found = false;
+  function walk(node) {
+    if (found) return;
+    if (ts.isImportDeclaration(node)
+      && ts.isStringLiteral(node.moduleSpecifier)
+      && FRAMEWORK_MODULES.has(node.moduleSpecifier.text)
+      && node.importClause
+      && !node.importClause.isTypeOnly) {
+      found = true;
+      return;
     }
-    if (ts.isIdentifier(decl.name) && init && isConst) {
-      const unwrapped = unwrapExpr(init);
-      const extended = isExtendCall(unwrapped, bindings);
-      if (extended) {
-        bindings.set(decl.name.text, { kind: 'runner', source: extended });
-        return;
-      }
-      const merged = isMergeTestsCall(unwrapped, bindings);
-      if (merged) {
-        bindings.set(decl.name.text, { kind: 'runner', source: merged });
-        return;
-      }
-      const table = extractTableInit(unwrapped, bindings);
-      if (table) {
-        bindings.set(decl.name.text, table);
-        return;
-      }
+    if (ts.isExportDeclaration(node)
+      && node.moduleSpecifier
+      && ts.isStringLiteral(node.moduleSpecifier)
+      && FRAMEWORK_MODULES.has(node.moduleSpecifier.text)
+      && !node.isTypeOnly) {
+      found = true;
+      return;
     }
-    const names = [];
-    bindPatternNames(decl.name, names);
-    for (const name of names) {
-      bindings.set(name, { kind: 'shadowed' });
+    const reqSpec = requireSpecifier(node);
+    if (reqSpec && FRAMEWORK_MODULES.has(reqSpec)) {
+      found = true;
+      return;
     }
+    ts.forEachChild(node, walk);
   }
+  walk(sf);
+  return found;
+}
 
-  function withFunctionParams(node, bindings, contextParamName = null, contextSource = null) {
-    const nextBindings = new Map(bindings);
-    node.parameters.forEach((param, idx) => {
-      if (idx === 0 && contextParamName && ts.isIdentifier(param.name) && param.name.text === contextParamName) {
-        nextBindings.set(contextParamName, { kind: 'context', source: contextSource });
-        return;
-      }
-      const names = [];
-      bindPatternNames(param.name, names);
-      for (const name of names) {
-        nextBindings.set(name, { kind: 'shadowed' });
-      }
-    });
-    return nextBindings;
-  }
-
-  function visitStatements(statements, bindings, subtestOnly) {
-    const nextBindings = new Map(bindings);
-    for (const stmt of statements) {
-      if (ts.isImportDeclaration(stmt)) registerImport(stmt, nextBindings, resolveRunnerImport);
-      else if (ts.isFunctionDeclaration(stmt) && stmt.name) nextBindings.set(stmt.name.text, { kind: 'shadowed' });
-      else if (ts.isClassDeclaration(stmt) && stmt.name) nextBindings.set(stmt.name.text, { kind: 'shadowed' });
+/**
+ * Walks a callee or binding expression backward through allowed runner modifiers.
+ * Returns `{ root, mods, kind }` (`'runner' | 'subtest' | 'extend' | 'mergeTests'`), or `null`.
+ */
+function parseCallee(expr, namespaceImports, { allowExtendMerge = false, ctxNames = null } = {}) {
+  const mods = [];
+  let cur = unwrapExpr(expr);
+  while (cur) {
+    if (ts.isIdentifier(cur)) {
+      return { root: cur.text, mods: mods.reverse(), kind: 'runner' };
     }
-    for (const stmt of statements) {
-      if (ts.isVariableStatement(stmt)) {
-        const isConst = Boolean(stmt.declarationList.flags & ts.NodeFlags.Const);
-        for (const decl of stmt.declarationList.declarations) {
-          registerVarDecl(decl, isConst, nextBindings);
-          if (decl.initializer) visit(decl.initializer, nextBindings, subtestOnly);
+    if (ts.isPropertyAccessExpression(cur)) {
+      const prop = cur.name.text;
+      const base = unwrapExpr(cur.expression);
+      if (ctxNames && prop === 'test' && ts.isIdentifier(base) && ctxNames.has(base.text)) {
+        return { root: `${base.text}.test`, mods: mods.reverse(), kind: 'subtest' };
+      }
+      if (RUN_GLOBALS.has(prop) && ts.isIdentifier(base) && namespaceImports.has(base.text)) {
+        return { root: prop, mods: mods.reverse(), kind: 'runner' };
+      }
+      if (!ALL_MODIFIERS.has(prop)) return null;
+      mods.push(prop);
+      cur = base;
+      continue;
+    }
+    if (ts.isCallExpression(cur)) {
+      const inner = unwrapExpr(cur.expression);
+      if (allowExtendMerge && mods.length === 0) {
+        if (ts.isIdentifier(inner) && inner.text === 'mergeTests') {
+          return { root: 'mergeTests', mods: [], kind: 'mergeTests' };
         }
+        if (ts.isPropertyAccessExpression(inner)
+          && inner.name.text === 'mergeTests'
+          && ts.isIdentifier(unwrapExpr(inner.expression))
+          && namespaceImports.has(unwrapExpr(inner.expression).text)) {
+          return { root: 'mergeTests', mods: [], kind: 'mergeTests' };
+        }
+        if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'extend') {
+          const base = parseCallee(inner.expression, namespaceImports, { allowExtendMerge: true });
+          return base ? { root: base.root, mods: [], kind: 'extend' } : null;
+        }
+      }
+      if (ts.isPropertyAccessExpression(inner) && ARG_MODIFIERS.has(inner.name.text)) {
+        mods.push(inner.name.text);
+        cur = unwrapExpr(inner.expression);
         continue;
       }
-      visit(stmt, nextBindings, subtestOnly);
+      return null;
+    }
+    if (ts.isTaggedTemplateExpression(cur)) {
+      const inner = unwrapExpr(cur.tag);
+      if (ts.isPropertyAccessExpression(inner) && TEMPLATE_MODIFIERS.has(inner.name.text)) {
+        mods.push(inner.name.text);
+        cur = unwrapExpr(inner.expression);
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+  return null;
+}
+
+function isRunnerOrigin(desc, knownRunners, badNames) {
+  if (!desc) return false;
+  if (desc.kind === 'mergeTests') return true;
+  return RUN_GLOBALS.has(desc.root) || knownRunners.has(desc.root) || badNames.has(desc.root);
+}
+
+/** Classifies a binding initializer or object property value derived from `it`/`test`. */
+function classifyRunnerValue(expr, namespaceImports, knownRunners, badNames) {
+  const node = unwrapExpr(expr);
+  if (!node) return null;
+  if (ts.isConditionalExpression(node)) {
+    const t = classifyRunnerValue(node.whenTrue, namespaceImports, knownRunners, badNames);
+    if (t) return t;
+    return classifyRunnerValue(node.whenFalse, namespaceImports, knownRunners, badNames);
+  }
+  const desc = parseCallee(node, namespaceImports, { allowExtendMerge: true });
+  return isRunnerOrigin(desc, knownRunners, badNames) ? desc : null;
+}
+
+function isValidDeclArgs(args, mods) {
+  if (args.length === 0 || !isTitleArg(args[0])) return false;
+  if (mods[mods.length - 1] === 'todo') return true;
+  return args.slice(1).some(isFunctionBody);
+}
+
+function collectNamespaceImports(sf) {
+  const namespaces = new Set();
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    if (!FRAMEWORK_MODULES.has(stmt.moduleSpecifier.text) || stmt.importClause?.isTypeOnly) continue;
+    const named = stmt.importClause?.namedBindings;
+    if (named && ts.isNamespaceImport(named)) namespaces.add(named.name.text);
+  }
+  return namespaces;
+}
+
+/**
+ * Extracts test declaration sites and reports naming-rule violations syntactically.
+ * No import or scope resolution is performed.
+ */
+export function findDeclarationSites(filePath, source) {
+  const sf = parseSource(filePath, source);
+  const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+  const snippetOf = (node) => node.getText(sf).replace(/\s+/g, ' ').slice(0, 80);
+  const namespaceImports = collectNamespaceImports(sf);
+  const knownRunners = new Set();
+  const badNames = new Map();
+  const calledNames = new Set();
+  const exportedNames = new Set();
+  const sites = [];
+  const namingViolations = [];
+
+  function recordBadName(name, node, reason) {
+    if (!RUNNER_NAME_PATTERN.test(name) && !badNames.has(name)) {
+      badNames.set(name, { line: lineOf(node.getStart(sf)), reason, text: snippetOf(node) });
     }
   }
 
-  function visit(node, bindings, subtestOnly) {
-    if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)) {
-      visitStatements(node.statements, bindings, subtestOnly);
+  function recordViolation(node, reason) {
+    namingViolations.push({
+      line: lineOf(node.getStart(sf)),
+      reason,
+      text: snippetOf(node),
+    });
+  }
+
+  function checkBindingElement(el) {
+    if (!ts.isBindingElement(el) || !el.propertyName || !ts.isIdentifier(el.propertyName)) return;
+    if (RUN_GLOBALS.has(el.propertyName.text) && ts.isIdentifier(el.name)) {
+      const local = el.name.text;
+      if (!RUNNER_NAME_PATTERN.test(local)) {
+        recordBadName(local, el, `destructuring rename "${el.propertyName.text}: ${local}" does not match ${RUNNER_NAME_PATTERN}`);
+      } else {
+        knownRunners.add(local);
+      }
+    }
+  }
+
+  function visit(node, ctxNames) {
+    if (!node) return;
+    if (ts.isTypeNode(node)
+      || ts.isTypeAliasDeclaration(node)
+      || ts.isInterfaceDeclaration(node)
+      || ts.isTypeParameterDeclaration(node)
+      || ts.isTypeQueryNode(node)) {
       return;
     }
-    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) {
-      const nextBindings = withFunctionParams(node, bindings);
-      if (node.body) visit(node.body, nextBindings, subtestOnly);
-      return;
-    }
-    if (ts.isCallExpression(node)) {
-      const chain = rootChain(node.expression);
-      const resolved = resolveRunnerChain(chain, bindings, { subtestOnly });
-      if (resolved) {
-        const rest = resolved.rest;
-        if (rest.length > 0 && rest[0] === 'describe') {
-          ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
-          return;
+
+    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
+      const spec = node.moduleSpecifier.text;
+      if (node.importClause.name && spec === 'node:test') {
+        const local = node.importClause.name.text;
+        if (!RUNNER_NAME_PATTERN.test(local)) {
+          recordBadName(local, node.importClause.name, `default import "${local}" from node:test does not match ${RUNNER_NAME_PATTERN}`);
         }
-        const last = rest[rest.length - 1];
-        const excluded = rest.some((part) => EXCLUDED_CHAIN.has(part)) || (last && NON_TEST_TAIL.has(last));
-        const isSavedTable = resolved.kind === 'table' && rest.length === 0;
-        const isEachOuter = isSavedTable || rest.includes('each') || rest.includes('for');
-        const isInnerEach = !isSavedTable && isEachOuter && (last === 'each' || last === 'for');
-        const isModifierDecl = !isSavedTable && last && MODIFIER_DECL_TAIL.has(last);
-        const fn = node.arguments.find((arg) => isFunctionBody(arg));
-        const bodyFn = node.arguments.slice(1).find((arg) => isFunctionBody(arg));
-        const isValidCall = isModifierDecl
-          ? isTitleString(node.arguments[0]) && Boolean(bodyFn)
-          : (isSavedTable || rest.length === 0 || last === '()' || last === '``' || ALLOWED_TAIL.has(last))
-            && (Boolean(fn) || node.arguments.length >= 1);
-        if (!excluded && !isInnerEach && isValidCall) {
-          const line = lineOf(node.getStart(sf));
-          const title = titleOf(node.arguments[0], sf);
-          sites.push({
-            line,
-            end: lineOf(node.getEnd()),
-            title,
-            each: isEachOuter,
-            mod: isSavedTable ? resolved.mod : rest.filter((part) => part !== '()' && part !== '``'),
-          });
-          if (fn && (resolved.source === 'node:test' || resolved.kind === 'context-test')) {
-            const firstParam = fn.parameters[0];
-            const ctxName = firstParam && ts.isIdentifier(firstParam.name) ? firstParam.name.text : null;
-            const nextBindings = withFunctionParams(fn, bindings, ctxName, 'node:test');
-            visit(fn.body, nextBindings, true);
+      }
+      const named = node.importClause.namedBindings;
+      if (named && ts.isNamedImports(named)) {
+        for (const el of named.elements) {
+          if (el.isTypeOnly) continue;
+          const orig = el.propertyName ? el.propertyName.text : el.name.text;
+          const local = el.name.text;
+          if (RUN_GLOBALS.has(orig) && !RUNNER_NAME_PATTERN.test(local)) {
+            recordBadName(local, el, `import rename "${orig} as ${local}" does not match ${RUNNER_NAME_PATTERN}`);
           }
+        }
+      }
+      return;
+    }
+
+    if (ts.isExportDeclaration(node)) {
+      if (!node.isTypeOnly && !node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
+        for (const el of node.exportClause.elements) {
+          if (el.isTypeOnly) continue;
+          exportedNames.add((el.propertyName ?? el.name).text);
+        }
+      }
+      return;
+    }
+
+    if (ts.isExportAssignment(node)) {
+      const expr = unwrapExpr(node.expression);
+      if (ts.isIdentifier(expr)) {
+        exportedNames.add(expr.text);
+      } else if (classifyRunnerValue(expr, namespaceImports, knownRunners, badNames)) {
+        recordViolation(node.expression, `default export of runner does not match ${RUNNER_NAME_PATTERN}`);
+      }
+      return;
+    }
+
+    if (ts.isVariableStatement(node) && node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      for (const decl of node.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) exportedNames.add(decl.name.text);
+      }
+    }
+
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const reqSpec = requireSpecifier(node.initializer);
+      if (ts.isIdentifier(node.name)) {
+        const local = node.name.text;
+        if (reqSpec === 'node:test') {
+          if (!RUNNER_NAME_PATTERN.test(local)) {
+            recordBadName(local, node.name, `require("node:test") binding "${local}" does not match ${RUNNER_NAME_PATTERN}`);
+          }
+        } else if (classifyRunnerValue(node.initializer, namespaceImports, knownRunners, badNames)) {
+          if (!RUNNER_NAME_PATTERN.test(local)) {
+            recordBadName(local, node.name, `runner binding "${local}" does not match ${RUNNER_NAME_PATTERN}`);
+          } else {
+            knownRunners.add(local);
+          }
+        }
+      } else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) checkBindingElement(el);
+      }
+    } else if (ts.isBindingElement(node)) {
+      checkBindingElement(node);
+    }
+
+    if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) {
+      const key = ts.isIdentifier(node.name) ? node.name.text
+        : ts.isStringLiteral(node.name) ? node.name.text : null;
+      if (key && !RUNNER_NAME_PATTERN.test(key)
+        && classifyRunnerValue(node.initializer, namespaceImports, knownRunners, badNames)) {
+        recordViolation(node, `object property "${key}" renames runner outside ${RUNNER_NAME_PATTERN}`);
+      }
+    }
+
+    if (ts.isCallExpression(node)) {
+      const exprNode = unwrapExpr(node.expression);
+      const callee = ts.isConditionalExpression(exprNode)
+        ? (() => {
+          const t = parseCallee(exprNode.whenTrue, namespaceImports, { allowExtendMerge: true, ctxNames });
+          const f = parseCallee(exprNode.whenFalse, namespaceImports, { allowExtendMerge: true, ctxNames });
+          if (t?.kind === 'runner' && !RUNNER_NAME_PATTERN.test(t.root)) calledNames.add(t.root);
+          if (f?.kind === 'runner' && !RUNNER_NAME_PATTERN.test(f.root)) calledNames.add(f.root);
+          if (t && f && t.kind === f.kind && (t.kind === 'runner' || t.kind === 'subtest')
+            && (t.kind === 'subtest' || (RUNNER_NAME_PATTERN.test(t.root) && RUNNER_NAME_PATTERN.test(f.root)))) {
+            return { kind: t.kind, root: t.root, mods: [...new Set([...t.mods, ...f.mods])] };
+          }
+          return null;
+        })()
+        : parseCallee(node.expression, namespaceImports, { allowExtendMerge: true, ctxNames });
+      const isDecl = callee
+        && (callee.kind === 'subtest' || (callee.kind === 'runner' && RUNNER_NAME_PATTERN.test(callee.root)));
+      if (callee && callee.kind === 'runner' && !RUNNER_NAME_PATTERN.test(callee.root)) {
+        calledNames.add(callee.root);
+      } else if (isDecl && isValidDeclArgs(node.arguments, callee.mods)) {
+        sites.push({
+          line: lineOf(node.getStart(sf)),
+          end: lineOf(node.getEnd()),
+          title: titleOf(node.arguments[0], sf),
+          each: callee.mods.includes('each') || callee.mods.includes('for'),
+          mod: callee.mods,
+        });
+        const fnArg = node.arguments.slice(1).find(isFunctionBody);
+        if (fnArg) {
+          const p0 = unwrapExpr(fnArg).parameters[0];
+          const nextCtx = new Set(ctxNames);
+          if (p0 && ts.isIdentifier(p0.name)) nextCtx.add(p0.name.text);
+          visit(node.expression, ctxNames);
+          for (const arg of node.arguments) visit(arg, arg === fnArg ? nextCtx : ctxNames);
           return;
         }
       }
-      if (chain && (chain[0] === 'describe' && !bindings.has('describe'))) {
-        ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
-        return;
-      }
     }
-    ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
+
+    ts.forEachChild(node, (child) => visit(child, ctxNames));
   }
 
-  visit(sf, new Map(), false);
+  visit(sf, new Set());
+
+  for (const [name, info] of badNames) {
+    if (calledNames.has(name)) {
+      namingViolations.push({ line: info.line, reason: info.reason, text: info.text });
+    } else if (exportedNames.has(name)) {
+      namingViolations.push({ line: info.line, reason: `${info.reason} (exported)`, text: info.text });
+    }
+  }
+  namingViolations.sort((a, b) => a.line - b.line);
+
   return {
     sites,
-    lines: source.split('\n').length,
+    lines: sf.text.split('\n').length,
+    namingViolations,
   };
 }
 
@@ -416,15 +465,39 @@ function extractCiNamedTests(readOptional) {
   return [...patterns];
 }
 
-function selectTestFiles(allFiles, readOptional) {
+function grepFrameworkCandidates(root, ref = null) {
+  const args = ['--no-optional-locks', 'grep', '-l', '-z', '-E', FRAMEWORK_GREP];
+  const prefix = ref ? `${ref}:` : '';
+  if (ref) args.push(ref);
+  try {
+    return execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+      .split('\0')
+      .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f))
+      .filter((f) => f && JS_TS_PATTERN.test(f));
+  } catch (error) {
+    if (error.status === 1) return [];
+    throw error;
+  }
+}
+
+function selectTestFiles(allFiles, readOptional, candidateFiles) {
   const ciPatterns = extractCiNamedTests(readOptional);
   const selected = new Set();
   for (const file of allFiles) {
-    if (TEST_FILE_PATTERN.test(file)) {
+    if (TEST_FILE_PATTERN.test(file)
+      || ciPatterns.some((pattern) => file === pattern || matchesGlob(file, pattern))) {
       selected.add(file);
-      continue;
     }
-    if (ciPatterns.some((pattern) => file === pattern || matchesGlob(file, pattern))) {
+  }
+  for (const file of candidateFiles) {
+    if (selected.has(file) || !JS_TS_PATTERN.test(file)) continue;
+    const text = readOptional(file);
+    if (text !== null && hasFrameworkImport(file, text)) {
       selected.add(file);
     }
   }
@@ -439,125 +512,6 @@ function packageDirFromSet(packageJsonDirs, file) {
     dir = parent;
   }
   return dir;
-}
-
-function resolveRelativePath(fileSet, importer, specifier) {
-  const base = posix.normalize(posix.join(posix.dirname(importer), specifier));
-  if (fileSet.has(base)) return base;
-  const stem = base.replace(/\.[cm]?[jt]sx?$/, '');
-  for (const ext of RELATIVE_EXTS) {
-    const candidate = stem + ext;
-    if (fileSet.has(candidate)) return candidate;
-  }
-  for (const ext of RELATIVE_EXTS) {
-    const candidate = base + ext;
-    if (fileSet.has(candidate)) return candidate;
-  }
-  return null;
-}
-
-function createRunnerExportResolver(fileSet, readText) {
-  const cache = new Map();
-
-  function resolvesExport(file, exportedName, seen) {
-    const key = `${file}#${exportedName}`;
-    if (cache.has(key)) return cache.get(key);
-    if (seen.has(key)) return null;
-    seen.add(key);
-
-    const text = readText(file);
-    if (text === null) {
-      cache.set(key, null);
-      return null;
-    }
-    const sf = parseSource(file, text);
-    const localImports = new Map();
-    const localMergeTests = new Set();
-    let result = null;
-
-    for (const stmt of sf.statements) {
-      if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.importClause && !stmt.importClause.isTypeOnly) {
-        const spec = stmt.moduleSpecifier.text;
-        const clause = stmt.importClause;
-        if (clause.name) localImports.set(clause.name.text, { spec, orig: 'default' });
-        if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-          for (const el of clause.namedBindings.elements) {
-            if (el.isTypeOnly) continue;
-            const orig = el.propertyName ? el.propertyName.text : el.name.text;
-            localImports.set(el.name.text, { spec, orig });
-            if (spec === '@playwright/test' && orig === 'mergeTests') localMergeTests.add(el.name.text);
-          }
-        }
-      }
-    }
-
-    function resolveLocal(name) {
-      const imp = localImports.get(name);
-      if (!imp) return null;
-      if (FRAMEWORK_MODULES.has(imp.spec)) {
-        if (imp.orig === 'it' || imp.orig === 'test' || (imp.orig === 'default' && imp.spec === 'node:test')) {
-          return imp.spec;
-        }
-        return null;
-      }
-      if (imp.spec.startsWith('./') || imp.spec.startsWith('../')) {
-        const target = resolveRelativePath(fileSet, file, imp.spec);
-        if (target) return resolvesExport(target, imp.orig, seen);
-      }
-      return null;
-    }
-
-    for (const stmt of sf.statements) {
-      if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        const spec = stmt.moduleSpecifier.text;
-        if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-          for (const el of stmt.exportClause.elements) {
-            if (el.name.text !== exportedName) continue;
-            const orig = el.propertyName ? el.propertyName.text : el.name.text;
-            if (FRAMEWORK_MODULES.has(spec) && (orig === 'it' || orig === 'test')) {
-              result = spec;
-            } else if (spec.startsWith('./') || spec.startsWith('../')) {
-              const target = resolveRelativePath(fileSet, file, spec);
-              if (target) result = resolvesExport(target, orig, seen);
-            }
-          }
-        }
-      } else if (ts.isExportDeclaration(stmt) && !stmt.moduleSpecifier && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-        for (const el of stmt.exportClause.elements) {
-          if (el.name.text !== exportedName) continue;
-          const local = el.propertyName ? el.propertyName.text : el.name.text;
-          result = resolveLocal(local);
-        }
-      } else if (ts.isVariableStatement(stmt) && stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
-        for (const decl of stmt.declarationList.declarations) {
-          if (!ts.isIdentifier(decl.name) || decl.name.text !== exportedName || !decl.initializer) continue;
-          const init = unwrapExpr(decl.initializer);
-          if (ts.isIdentifier(init)) {
-            result = resolveLocal(init.text);
-          } else if (ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'extend') {
-            if (ts.isIdentifier(init.expression.expression)) result = resolveLocal(init.expression.expression.text);
-          } else if (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && localMergeTests.has(init.expression.text)) {
-            for (const arg of init.arguments) {
-              if (ts.isIdentifier(arg) && resolveLocal(arg.text)) {
-                result = '@playwright/test';
-                break;
-              }
-            }
-          }
-        }
-      }
-      if (result) break;
-    }
-
-    cache.set(key, result);
-    return result;
-  }
-
-  return (importer) => (specifier, origName) => {
-    const target = resolveRelativePath(fileSet, importer, specifier);
-    if (!target) return null;
-    return resolvesExport(target, origName, new Set());
-  };
 }
 
 function readTreeBlobs(root, ref) {
@@ -612,6 +566,7 @@ function readTreeBlobs(root, ref) {
   }
 
   return {
+    ref: trimmed,
     allFiles: [...pathToSha.keys()],
     fileSet: new Set(pathToSha.keys()),
     prefetch: fetchBatch,
@@ -671,12 +626,16 @@ function loadTimings(timingsPath, timingEntries) {
   return wallByPkg;
 }
 
-function aggregateCounts(testFiles, readOptional, packageJsonDirs, resolveRunner, casesByPkg, wallByPkg) {
+function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, wallByPkg) {
   const map = new Map();
+  const namingViolations = [];
   for (const file of testFiles) {
     const text = readOptional(file);
     if (text === null) continue;
-    const info = findDeclarationSites(file, text, { resolveRunnerImport: resolveRunner(file) });
+    const info = findDeclarationSites(file, text);
+    for (const item of info.namingViolations) {
+      namingViolations.push({ file, ...item });
+    }
     const pkg = packageDirFromSet(packageJsonDirs, file);
     const row = map.get(pkg) ?? {
       files: 0,
@@ -718,24 +677,24 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, resolveRunner
       cases: anyCases ? totalCases : null,
       wallSeconds: anyWall ? Number(totalWall.toFixed(2)) : null,
     },
+    namingViolations,
   };
 }
 
 /** Counts declaration sites from git objects at `ref` (single ls-tree + cat-file --batch). */
 export function countRef(root, ref, { reports, timingsPath, timingEntries } = {}) {
   const tree = readTreeBlobs(root, ref);
-  tree.prefetch(CI_CONFIG_FILES.filter((f) => tree.fileSet.has(f)));
-  const testFiles = selectTestFiles(tree.allFiles, tree.readOptional);
+  const candidates = grepFrameworkCandidates(root, tree.ref).filter((f) => tree.fileSet.has(f));
+  tree.prefetch([...CI_CONFIG_FILES.filter((f) => tree.fileSet.has(f)), ...candidates]);
+  const testFiles = selectTestFiles(tree.allFiles, tree.readOptional, candidates);
   tree.prefetch(testFiles);
   const packageJsonDirs = new Set(
     tree.allFiles.filter((f) => f === 'package.json' || f.endsWith('/package.json')).map((f) => posix.dirname(f)),
   );
-  const resolveRunner = createRunnerExportResolver(tree.fileSet, tree.readOptional);
   return aggregateCounts(
     testFiles,
     tree.readOptional,
     packageJsonDirs,
-    resolveRunner,
     loadReports(root, reports),
     loadTimings(timingsPath, timingEntries),
   );
@@ -744,21 +703,18 @@ export function countRef(root, ref, { reports, timingsPath, timingEntries } = {}
 /** Counts declaration sites from tracked working-tree files grouped by nearest package.json dir. */
 export function countRepo(root, { files, reports, timingsPath, timingEntries } = {}) {
   const allFiles = git(root, 'ls-files', '-z').split('\0').filter(Boolean);
-  const fileSet = new Set(allFiles);
   const readOptional = (rel) => {
     const full = join(root, rel);
     return existsSync(full) ? readFileSync(full, 'utf8') : null;
   };
-  const testFiles = files ?? selectTestFiles(allFiles, readOptional);
+  const testFiles = files ?? selectTestFiles(allFiles, readOptional, grepFrameworkCandidates(root));
   const packageJsonDirs = new Set(
     allFiles.filter((f) => f === 'package.json' || f.endsWith('/package.json')).map((f) => posix.dirname(f)),
   );
-  const resolveRunner = createRunnerExportResolver(fileSet, readOptional);
   return aggregateCounts(
     testFiles,
     readOptional,
     packageJsonDirs,
-    resolveRunner,
     loadReports(root, reports),
     loadTimings(timingsPath, timingEntries),
   );
@@ -889,9 +845,9 @@ async function fetchLivePrBody({ apiUrl, repo, prNumber, token, retries = 2, ret
   const url = `${base}/repos/${repo}/pulls/${prNumber}`;
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    let res;
+    let retryable = true;
     try {
-      res = await fetch(url, {
+      const res = await fetch(url, {
         signal: AbortSignal.timeout(10000),
         headers: {
           Authorization: `Bearer ${token}`,
@@ -899,25 +855,25 @@ async function fetchLivePrBody({ apiUrl, repo, prNumber, token, retries = 2, ret
           'X-GitHub-Api-Version': '2022-11-28',
         },
       });
-    } catch (error) {
-      lastError = new Error(`GitHub API request failed while reading PR #${prNumber} body: ${error.message}`);
-      if (attempt < retries) {
-        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
-        continue;
+      if (res.ok) {
+        const data = await res.json();
+        return typeof data?.body === 'string' ? data.body : '';
       }
-      throw lastError;
+      retryable = res.status >= 500 && res.status < 600;
+      let detail = '';
+      try {
+        detail = (await res.text()).slice(0, 200);
+      } catch (bodyError) {
+        if (retryable) throw bodyError;
+      }
+      throw new Error(`GitHub API returned HTTP ${res.status} while reading PR #${prNumber} body${detail ? `: ${detail}` : ''}`);
+    } catch (error) {
+      lastError = retryable && !error.message.startsWith('GitHub API ')
+        ? new Error(`GitHub API request failed while reading PR #${prNumber} body: ${error.message}`)
+        : error;
+      if (!retryable || attempt >= retries) throw lastError;
     }
-    if (res.ok) {
-      const data = await res.json();
-      return typeof data?.body === 'string' ? data.body : '';
-    }
-    const detail = (await res.text()).slice(0, 200);
-    lastError = new Error(`GitHub API returned HTTP ${res.status} while reading PR #${prNumber} body${detail ? `: ${detail}` : ''}`);
-    if (res.status >= 500 && res.status < 600 && attempt < retries) {
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
-      continue;
-    }
-    throw lastError;
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
   }
   throw lastError;
 }
@@ -970,6 +926,12 @@ export function formatSummaryMarkdown(counts, comparison = null, { gating = true
 
   if (apiError) {
     lines.push('', `> PR body check failed: ${apiError}`);
+  }
+  if (counts.namingViolations?.length > 0) {
+    lines.push('', `> Runner naming violations (${counts.namingViolations.length}):`);
+    for (const item of counts.namingViolations.slice(0, 20)) {
+      lines.push(`> - \`${item.file}:${item.line}\` — ${item.reason}: \`${item.text.replace(/`/g, "'")}\``);
+    }
   }
 
   return lines.join('\n') + '\n';
@@ -1074,6 +1036,12 @@ async function main() {
     process.stdout.write(markdown);
   }
 
+  if (counts.namingViolations?.length > 0) {
+    for (const item of counts.namingViolations) {
+      console.error(`${item.file}:${item.line}: ${item.reason}: ${item.text}`);
+    }
+    process.exitCode = 1;
+  }
   if (shouldCheck && comparison && !comparison.ok) {
     if (apiError) console.error(`Could not read live PR body from GitHub API: ${apiError}`);
     for (const item of comparison.unjustified) {
