@@ -297,6 +297,7 @@ function fromV2(
   if (!layout) return null;
   if (preset === raw.preset && layout === raw.layout && Object.keys(raw).length === 3 && enumerable(raw, 'version')
     && enumerable(raw, 'preset') && enumerable(raw, 'layout')) return raw as WorkspaceState;
+  const arranged = typeof raw.arranged === 'boolean' ? raw.arranged : undefined;
   const panels = mapRecord(raw.panels, readIntent);
   const shell = readShell(raw.shell);
   const maximized = readMaximized(raw.maximized);
@@ -306,6 +307,7 @@ function fromV2(
   const hiddenLayout = readHiddenLayout(raw, layout, panels);
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
+    ...(arranged !== undefined ? { arranged } : {}),
     ...(panels ? { panels } : {}), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}),
     ...(memory ? { memory } : {}), ...(sharedRows ? { sharedRows } : {}), ...(preferredSeen ? { preferredSeen } : {}),
     ...(hiddenLayout ? { hiddenLayout } : {}),

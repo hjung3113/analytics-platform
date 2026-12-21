@@ -1,7 +1,7 @@
 import { flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
-import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
+import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, reanchorSiblingDepartures, restorePlacement, siblingAdjustedRecord } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
 import type { Ctx, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
@@ -190,15 +190,17 @@ export function reconcileStage(
   const marked = state.memory?.marked;
   const oldRecords = state.memory?.departures;
   const captureMarks = spec.awayIds ? [...marked ?? [], ...spec.awayIds] : marked ?? [];
-  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout) : oldRecords;
+  let departures = removal.slots.length
+    ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout, { keepMultiple: spec.awayIds })
+    : oldRecords;
   const present = new Set(layout === state.layout ? removal.before : layoutPanelOrder(layout));
   const arrivals = spec.panelIds.filter((id) => !present.has(id) && (id === spec.primaryId || (intentOf(state, id)?.place.at ?? 'free') === 'free'));
   const restored = new Set<string>();
   const fallback = new Set<string>();
   // Resolve the historical plan before any restored panel changes a witness.
-  const availableSlots = departures;
-  const returning = availableSlots?.length && arrivals.length ? arrivals.flatMap((id) => {
-    const record = availableSlots.find(({ panelId }) => panelId === id);
+  let availableSlots = departures;
+  const planned = availableSlots?.length && arrivals.length ? arrivals.flatMap((id) => {
+    const record = availableSlots?.find(({ panelId }) => panelId === id);
     if (!record) return [];
     // O-8 keeps the B2 slot for declared returns. The current return path uses the fallback tab.
     const flattened = flattenOf(record.slot);
@@ -209,14 +211,30 @@ export function reconcileStage(
   }).sort((left, right) => comparePlacementTargets(left.target, right.target)) : [];
   // A nested return can change the number of physical tracks without changing
   // the original recipient band's share. Repay on that original structure.
-  const deferFlatten = layout.mode === 'fit' && returning.length > 1;
-  for (const { record, target } of returning) {
-    const applied = restorePlacement(layout, record, target, { deferFlatten });
+  const deferFlatten = layout.mode === 'fit' && planned.length > 1;
+  for (const { record: originalRecord, target: originalTarget } of planned) {
+    const { panelId } = originalRecord;
+    const current = availableSlots?.find(record => record.panelId === panelId) ?? originalRecord;
+    const reanchored = current !== originalRecord;
+    const target = reanchored ? placementTarget(layout, current) : originalTarget;
+    if (!target) { fallback.add(panelId); continue; }
+    const liveIds = new Set(layoutPanelOrder(layout));
+    const stillAway = (availableSlots ?? []).filter(record => record.panelId !== panelId && !liveIds.has(record.panelId));
+    const adjusted = siblingAdjustedRecord(current, stillAway);
+    const adjustedTarget = adjusted === current ? target : { ...target, slot: adjusted.slot };
+    const applied = restorePlacement(layout, adjusted, adjustedTarget, { deferFlatten });
     if (applied) {
       layout = applied.layout;
-      restored.add(record.panelId);
+      restored.add(panelId);
+      if (availableSlots && availableSlots.some(record => record.panelId !== panelId)) {
+        const nextSlots = reanchorSiblingDepartures(availableSlots, current, target, layout);
+        if (nextSlots !== availableSlots) {
+          availableSlots = nextSlots;
+          departures = availableSlots;
+        }
+      }
     } else {
-      fallback.add(record.panelId);
+      fallback.add(panelId);
     }
   }
   if (deferFlatten && restored.size && layout.mode === 'fit') {

@@ -29,6 +29,8 @@ export type WorkspaceState = {
   version: 2;
   preset: string;
   layout: Layout;
+  /** False while the arrangement still follows the declared default (separately from height mode); true once the user edits geometry or arrangement. */
+  arranged?: boolean;
   panels?: Record<string, PanelIntent>;
   shell?: ShellIntent;
   maximized?: { panelId: string; restore: { openEdges: Edge[] } };

@@ -32,7 +32,7 @@ it('switches between matching declared presets while retaining hidden panels unt
   const fitted = applyCommand(stacked, { type: 'mode', mode: 'fit' }, context);
   expect(fitted.preset).toBe('fit');
   expect(fitted.layout).toEqual({ mode: 'fit', root: row([200_000, 500_000], 'a', 'c') });
-  expect(applyCommand(fitted, { type: 'reset' }, context)).toEqual(initial());
+  expect(applyCommand(fitted, { type: 'reset' }, context)).toEqual({ ...initial(), arranged: false });
 });
 
 it('protects the primary and keeps unsupported or ineffective gestures as no-ops', () => {

@@ -154,7 +154,7 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
   ] as const) {
     const rows = rowsOf(opening.state, d, splitArrives(opening.state));
     if (law('O2')) expect(rows.map(r => r.panels), `${label} membership`).toEqual(baselineRows.map(r => r.panels));
-    if (!raise && storedRows.length && law('O2')) {
+    if (!raise && (input as { arranged?: unknown } | undefined)?.arranged !== false && storedRows.length && law('O2')) {
       expect(mem(opening.state), `${label} opening must not write memory`).toBe(remembered);
       rows.forEach((r, index) => {
         const overlapping = validPx ? storedRows.filter(({ node, px }) => px !== undefined && panelsOf(node).some(id => r.panels.includes(id))) : [];

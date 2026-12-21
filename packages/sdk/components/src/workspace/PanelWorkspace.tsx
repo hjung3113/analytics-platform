@@ -191,7 +191,7 @@ export type PanelWorkspaceProps = {
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   presets: readonly PanelWorkspacePreset[];
   initialPreset: string;
-  /** Reapply the declared default in place when this revision changes and the layout has no stored preference or local edit. */
+  /** Reapply the declared default in place when this revision changes and the arrangement has not been edited by the user (preserving the chosen height mode). */
   defaultLayoutRevision?: string;
   /** Preset shown below `compactBelow` (in memory only). Choose either this or `compactLayout`. */
   compactPreset?: string;
@@ -492,12 +492,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const afterDeletes = deleteCommand
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
       : { state: storedState, caps };
+    const followsDefault = storedState.arranged === false
+      || (storedState.arranged === undefined && opening.opened.arranged !== true && edit === null);
     const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
-      && !opening.opened.hasStoredState && edit === null;
+      && followsDefault;
     let reconciled = afterDeletes;
     let nextOpening = opening;
     if (followDefault) {
-      const state = readWorkspace(null, spec, ctx);
+      const keepMode = storedState.arranged === false || opening.opened.hasStoredState || edit !== null;
+      const defaultSpec = keepMode ? { ...spec, initialMode: storedState.layout.mode } : spec;
+      const next = readWorkspace(null, defaultSpec, { ...ctx, spec: defaultSpec });
+      const state = storedState.arranged === false ? { ...next, arranged: false } : next;
       reconciled = { state, caps: null };
       nextOpening = { ...opening, opened: { ...opening.opened, state } };
     }

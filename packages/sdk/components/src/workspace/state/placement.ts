@@ -1,8 +1,36 @@
 import { flattenOf, insert, type Slot } from '../../dock/engine/edit';
+import { sumWeights } from '../../dock/engine/shares';
 import { locate, locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import type { DepartureRecord, WorkspaceState } from './types';
 
 export const departureLimit = 16;
+
+export function sameProportions(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) return false;
+  const leftSum = BigInt(sumWeights(left));
+  const rightSum = BigInt(sumWeights(right));
+  return left.every((value, index) => {
+    const peer = right[index];
+    return peer !== undefined && BigInt(value) * rightSum === BigInt(peer) * leftSum;
+  });
+}
+
+/** Strict geometry equality: same structure, tab order, and normalized branch split proportions (ignoring active tab). */
+export function sameGeometry(left: FreeNode, right: FreeNode): boolean {
+  if (left === right) return true;
+  if (left.type === 'group') {
+    return right.type === 'group'
+      && left.panels.length === right.panels.length
+      && left.panels.every((id, index) => id === right.panels[index]);
+  }
+  return right.type === 'branch'
+    && left.dir === right.dir
+    && sameProportions(left.sizes, right.sizes)
+    && left.children.every((child, index) => {
+      const peer = right.children[index];
+      return peer !== undefined && sameGeometry(child, peer);
+    });
+}
 
 export function sameStructure(left: FreeNode, right: FreeNode, { ignoreTabOrder = false } = {}): boolean {
   if (left === right) return true;
@@ -121,14 +149,89 @@ export function comparePlacementTargets(left: PlacementTarget, right: PlacementT
   return right.path.length - left.path.length;
 }
 
-/** Keep the newest recoverable departure per changed branch, in departure order. */
+function sameOriginBranch(left: Slot, right: Slot): boolean {
+  if (Boolean(flattenOf(left)) !== Boolean(flattenOf(right))) return false;
+  if (left.row !== right.row) return false;
+  if (left.rowsAfter && right.rowsAfter) return true;
+  if (!left.remaining || !right.remaining || !sameStructure(left.remaining, right.remaining)) return false;
+  if ('tab' in left && 'tab' in right) {
+    return left.tab.group.length === right.tab.group.length
+      && left.tab.group.every((id, index) => id === right.tab.group[index]);
+  }
+  if ('branch' in left && 'branch' in right) {
+    return sameStructure(left.branch, right.branch)
+      && left.branch.dir === right.branch.dir
+      && left.branch.sizes.length === right.branch.sizes.length
+      && left.branch.sizes.every((size, index) => size === right.branch.sizes[index]);
+  }
+  return false;
+}
+
+/** Adjust an uncredited branch departure's denominator while sibling departures from the same branch remain away. */
+export function siblingAdjustedRecord(record: DepartureRecord, stillAway: readonly DepartureRecord[]): DepartureRecord {
+  const { slot } = record;
+  if (!('branch' in slot) || slot.recipient !== undefined || flattenOf(slot) || slot.collapsed) return record;
+  const stillAwayWeight = stillAway.reduce((sum, other) => {
+    if (other.panelId === record.panelId || !sameOriginBranch(slot, other.slot)) return sum;
+    return 'branch' in other.slot && other.slot.recipient === undefined ? sum + other.slot.share.w : sum;
+  }, 0);
+  if (stillAwayWeight === 0) return record;
+  const of = slot.share.of - stillAwayWeight;
+  return of > slot.share.w ? { ...record, slot: { ...slot, share: { w: slot.share.w, of } } } : record;
+}
+
+/** After restoring one departure, move surviving sibling records from the same origin branch onto the updated node. */
+export function reanchorSiblingDepartures(
+  records: readonly DepartureRecord[],
+  restored: DepartureRecord,
+  target: PlacementTarget,
+  nextLayout: Layout,
+): DepartureRecord[] {
+  let changed = false;
+  if ('below' in target) {
+    if (nextLayout.mode !== 'stack') return records as DepartureRecord[];
+    const rowsAfter = nextLayout.rows.map(({ node }) => node);
+    const next = records.map((other) => {
+      if (other.panelId === restored.panelId || !sameOriginBranch(restored.slot, other.slot)) return other;
+      changed = true;
+      const index = target.below <= other.slot.index ? other.slot.index + 1 : other.slot.index;
+      return { ...other, slot: { ...other.slot, index, rowsAfter } };
+    });
+    return changed ? next : records as DepartureRecord[];
+  }
+  const root = nextLayout.mode === 'fit' ? nextLayout.root : nextLayout.rows[target.row]?.node;
+  const updated = root && nodeAt(root, target.path);
+  if (!updated) return records as DepartureRecord[];
+  const next = records.map((other) => {
+    if (other.panelId === restored.panelId || !sameOriginBranch(restored.slot, other.slot)) return other;
+    if ('tab' in other.slot && updated.type === 'group') {
+      changed = true;
+      return { ...other, slot: { ...other.slot, remaining: updated } };
+    }
+    if ('branch' in other.slot && updated.type === 'branch') {
+      changed = true;
+      if (other.slot.collapsed) {
+        const { collapsed: _collapsed, survivorWeight: _weight, ...uncollapsed } = other.slot;
+        return { ...other, slot: { ...uncollapsed, remaining: updated } };
+      }
+      return { ...other, slot: { ...other.slot, remaining: updated } };
+    }
+    return other;
+  });
+  return changed ? next : records as DepartureRecord[];
+}
+
+/** Keep the newest recoverable departure per changed branch, in departure order.
+ * Panels in `keepMultiple` (e.g. `awayPanels`) retain one record per panel even when departing the same surviving branch. */
 export function captureDepartures(
   { layout, slots }: { layout: Layout | null; slots: Slot[] },
   previous: readonly DepartureRecord[],
   marked: readonly string[],
   before?: Layout,
+  options?: { keepMultiple?: ReadonlySet<string> },
 ): DepartureRecord[] {
   if (!layout) return [];
+  const keepMultiple = options?.keepMultiple;
   const result = previous.filter(record => matchesPlacement(layout, record));
   const markedIds = new Set(marked);
   const present = layout.mode === 'fit' ? panelOrder(layout.root) : layout.rows.flatMap(({ node }) => panelOrder(node));
@@ -160,7 +263,8 @@ export function captureDepartures(
       if (prior.rowsAfter && slot.rowsAfter) return true;
       return prior.remaining && slot.remaining && sameStructure(prior.remaining, slot.remaining);
     };
-    const previousIndex = result.findIndex((record) => sameBranch(record.slot) || record.panelId === panelId);
+    const previousIndex = result.findIndex((prior) => prior.panelId === panelId
+      || (sameBranch(prior.slot) && !(keepMultiple?.has(panelId) && keepMultiple.has(prior.panelId))));
     if (previousIndex >= 0) result.splice(previousIndex, 1);
     result.push(record);
   }

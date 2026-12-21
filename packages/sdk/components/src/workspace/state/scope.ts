@@ -4,7 +4,7 @@ import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './re
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
-export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
+export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean; arranged?: boolean }>;
 
 /** Settles row heights once, preserving any edit made before the first measurement. */
 export function settleViewport(state: WorkspaceState, opened: ScopeOpening, ctx: Ctx): WorkspaceState {

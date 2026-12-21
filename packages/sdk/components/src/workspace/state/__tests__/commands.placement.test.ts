@@ -159,7 +159,7 @@ it('restores the fit preset from an unchanged one-row stack preset', () => {
   const state: WorkspaceState = {
     version: 2, preset: 'stacked', layout: { mode: 'stack', rows: [{ node: root, px: 720 }] },
   };
-  expect(applyCommand(state, { type: 'mode', mode: 'fit' }, ctx)).toEqual(fit(fitRoot));
+  expect(applyCommand(state, { type: 'mode', mode: 'fit' }, ctx)).toEqual({ ...fit(fitRoot), arranged: false });
 });
 
 it('forgets a removed preference so the same panel height can be applied when it is declared again', () => {

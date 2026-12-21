@@ -2,11 +2,28 @@ import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoun
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
-import { normalizeWorkspace, presetOf, presetRoot } from './read';
+import { normalizeWorkspace, presetOf, presetRoot, samePresetGeometry } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { intentOf, layoutPanelOrder, singleGroup } from './stage';
-import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
+import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameGeometry, sameStructure } from './placement';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceState } from './types';
+
+function markArranged(state: WorkspaceState): WorkspaceState {
+  if (state.arranged === undefined) return state;
+  const { arranged: _arranged, ...rest } = state;
+  return rest;
+}
+
+function isActivationOnly(before: Layout, after: Layout): boolean {
+  if (before === after) return true;
+  if (before.mode === 'fit') return after.mode === 'fit' && sameGeometry(before.root, after.root);
+  return after.mode === 'stack'
+    && before.rows.length === after.rows.length
+    && before.rows.every((row, index) => {
+      const peer = after.rows[index];
+      return peer !== undefined && row.px === peer.px && sameGeometry(row.node, peer.node);
+    });
+}
 
 const half: Share = { ofTarget: FULL / 2 };
 
@@ -188,25 +205,53 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
+function hasNonFreeIntent(state: WorkspaceState): boolean {
+  return state.panels !== undefined && Object.values(state.panels).some(intent => intent.place.at !== 'free');
+}
+
 function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
   if (mode === state.layout.mode) return state;
   const { spec } = ctx;
   const stack = spec.stackPreset && spec.presets.find(({ id }) => id === spec.stackPreset);
   const root = state.layout.mode === 'fit' ? state.layout.root : fitFromStack(state.layout.rows);
-  if (stack) {
+  const keepDefault = !hasNonFreeIntent(state);
+  if (stack && state.arranged !== true) {
     const fit = presetOf(spec, spec.initialPreset);
     const from = mode === 'stack' ? fit : stack;
     const to = mode === 'stack' ? stack : fit;
+    if (to && state.arranged === false && keepDefault) {
+      return { ...arrangePreset(state, to.id, mode, ctx), arranged: false };
+    }
     const shown = layoutPanelOrder(state.layout);
-    if (to && sameStructure(root, presetRoot(from, shown, spec.primaryId), { ignoreTabOrder: true })) {
-      return arrangePreset(state, to.id, mode, ctx);
+    const expected = from && presetRoot(from, shown, spec.primaryId);
+    const matches = expected !== undefined && (state.layout.mode === 'fit'
+      ? samePresetGeometry(state.layout.root, expected)
+      : (() => {
+        const expectedRows = fitRows(expected);
+        return state.layout.rows.length === expectedRows.length
+          && state.layout.rows.every((row, index) => {
+            const expectedRow = expectedRows[index];
+            return expectedRow !== undefined && samePresetGeometry(row.node, expectedRow.node);
+          });
+      })());
+    if (to && matches) {
+      const arranged = arrangePreset(state, to.id, mode, ctx);
+      return keepDefault ? { ...arranged, arranged: false } : arranged;
     }
   }
-  if (mode === 'fit') return { ...state, layout: { mode, root } };
+  if (mode === 'fit') {
+    const next: WorkspaceState = { ...state, layout: { mode, root } };
+    if (state.arranged === false && keepDefault) return next;
+    const { arranged: _arranged, ...rest } = next;
+    return rest;
+  }
   const layout = { mode, rows: fitRows(root) } as const;
-  return allocateStackRows(withDeclaredPreferencesSeen(projectDeparturesToStack(state, layout), spec), ctx, {
+  const converted = allocateStackRows(withDeclaredPreferencesSeen(projectDeparturesToStack(state, layout), spec), ctx, {
     entering: enteringStackWeights(layout, root),
   });
+  if (state.arranged === false && keepDefault) return { ...converted, arranged: false };
+  const { arranged: _arranged, ...rest } = converted;
+  return rest;
 }
 
 function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
@@ -392,12 +437,15 @@ export function hasDeletedPanelEntries(state: WorkspaceState, ids: readonly stri
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
-  if (command.type === 'hide') return recordHide(state, command.panelId, ctx);
+  if (command.type === 'hide') {
+    const next = recordHide(state, command.panelId, ctx);
+    return next === state ? state : markArranged(next);
+  }
   let before = state;
   if (state.hiddenLayout) {
     if (command.type === 'show' && state.hiddenLayout.hidden.includes(command.panelId)) {
       const reopened = reopen(state, command.panelId, ctx);
-      if (reopened) return reopened;
+      if (reopened) return markArranged(reopened);
       before = discardHiddenLayout(state);
     } else if (endsHiddenUndo(state, command)) {
       before = discardHiddenLayout(state);
@@ -498,17 +546,20 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
       if (edit.kind === 'structure' || edit.kind === 'resize' || edit.kind === 'resizeBoundary') next = rememberSharedDimensions(state, next, ctx);
       break;
     }
-    case 'mode': next = changeMode(state, command.mode, ctx); break;
+    case 'mode': return finishEdit(state, changeMode(state, command.mode, ctx), ctx);
     case 'preset': {
       const { memory: _memory, ...base } = state;
-      return arrangePreset(base, command.id, state.layout.mode, ctx);
+      return markArranged(arrangePreset(base, command.id, state.layout.mode, ctx));
     }
     case 'reset': {
-      const { panels, memory: _memory, sharedRows: _sharedRows, ...base } = state;
+      const { panels, memory: _memory, sharedRows: _sharedRows, arranged: _arranged, ...base } = state;
       const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
         intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
-      return arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
+      const arranged = arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
         state.preset, state.layout.mode, ctx);
+      const modeDefault = presetOf(ctx.spec, state.layout.mode === 'stack' ? ctx.spec.stackPreset ?? ctx.spec.initialPreset : ctx.spec.initialPreset)?.id
+        ?? ctx.spec.initialPreset;
+      return state.preset === modeDefault ? { ...arranged, arranged: false } : arranged;
     }
     case 'peek': case 'dismiss': case 'dockEdge': {
       if (primary || !ctx.spec.panelIds.includes(command.panelId)) return state;
@@ -523,11 +574,11 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
     case 'resizeEdge': {
       const px = Math.max(1, command.px);
       if (state.shell?.edges?.[command.edge]?.px === px) return state;
-      return { ...state, shell: { ...state.shell, edges: { ...state.shell?.edges, [command.edge]: { px } } } };
+      return markArranged({ ...state, shell: { ...state.shell, edges: { ...state.shell?.edges, [command.edge]: { px } } } });
     }
     case 'align':
       if (state.shell?.align?.[command.edge] === command.value) return state;
-      return { ...state, shell: { ...state.shell, align: { ...state.shell?.align, [command.edge]: command.value } } };
+      return markArranged({ ...state, shell: { ...state.shell, align: { ...state.shell?.align, [command.edge]: command.value } } });
     case 'popout': {
       if (primary || !ctx.spec.panelIds.includes(command.panelId) || !ctx.spec.features?.panels?.[command.panelId]?.popout) return state;
       const old = intentOf(state, command.panelId);
@@ -551,5 +602,11 @@ function reduceCommand(state: WorkspaceState, command: Exclude<Command, { type: 
       break;
     }
   }
-  return finishEdit(state, next, ctx);
+  const finished = finishEdit(state, next, ctx);
+  if (finished === state) return state;
+  if (command.type === 'move' || command.type === 'split' || command.type === 'moveBelow'
+    || (command.type === 'engineEdit' && (command.edit.kind === 'drop' || command.edit.kind === 'structure'))) {
+    return isActivationOnly(state.layout, finished.layout) ? finished : markArranged(finished);
+  }
+  return markArranged(finished);
 }
