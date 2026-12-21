@@ -404,7 +404,7 @@ function selfTest() {
   assert(lined.length === 1 && lined[0].target === 'packages/sdk/a.ts', 'guideRules drops a line suffix from the rule path');
   // Guide links: every tracked `AGENTS.md` needs a sibling `CLAUDE.md` symlink whose target is exactly `AGENTS.md`.
   // Index records as Git writes them: raw path bytes, so a name that is not UTF-8 keeps its identity.
-  const entry = (mode, oid, file, stage = '0') => Buffer.concat([Buffer.from(`${mode} ${oid} ${stage}\t`, 'latin1'), Buffer.from(file, 'latin1'), Buffer.from([0])]);
+  const entry = (mode, oid, file, stage = '0') => Buffer.concat([Buffer.from(`${mode} ${oid} ${stage}\t`, 'latin1'), Buffer.isBuffer(file) ? file : Buffer.from(file, 'latin1'), Buffer.from([0])]);
   const linkProblems = (entries, targets = {}) =>
     guideLinkProblems(Buffer.concat(entries), (oid) => targets[oid]).map(({ file, problem }) => `${file} ${problem}`);
   const good = [entry('100644', 'g1', 'AGENTS.md'), entry('100644', 'g2', 'packages/sdk/AGENTS.md'), entry('120000', 'l1', 'CLAUDE.md'), entry('120000', 'l2', 'packages/sdk/CLAUDE.md')];
@@ -435,8 +435,12 @@ function selfTest() {
   const distinct = linkProblems([entry('100644', 'g2', feGuide), entry('120000', 'l2', feLink), entry('100644', 'p', 'fixture-\xff/CLAUDE.md')], { l2: 'AGENTS.md' });
   assert(distinct.length === 0, `a plain file under an undecodable folder name is nobody's sibling, got ${JSON.stringify(distinct)}`);
   assert(linkProblems([entry('100644', 'g2', feGuide), entry('120000', 'l2', feLink)], { l2: 'AGENTS.md' }).length === 0, 'a correct pair under an undecodable folder name passes');
-  const korean = linkProblems([entry('100644', 'g2', '패키지/sdk/AGENTS.md'), entry('120000', 'l2', '패키지/sdk/CLAUDE.md')], { l2: 'AGENTS.md' });
-  assert(korean.length === 0, 'a correct pair with a multi-byte folder name passes');
+  const utf8 = (text) => Buffer.from(text, 'utf8');
+  const korean = linkProblems([entry('100644', 'g2', utf8('패키지/sdk/AGENTS.md')), entry('120000', 'l2', utf8('패키지/sdk/CLAUDE.md'))], { l2: 'AGENTS.md' });
+  assert(korean.length === 0, 'a correct pair with a multi-byte UTF-8 folder name passes');
+  const koreanMissing = linkProblems([entry('100644', 'g2', utf8('패키지/AGENTS.md'))]);
+  assert(koreanMissing[0] === '패키지/AGENTS.md missing link: no tracked 패키지/CLAUDE.md',
+    `a UTF-8 path prints its own characters, got ${JSON.stringify(koreanMissing)}`);
   assert(linkProblems([entry('100644', 'g2', 'a b/AGENTS.md')])[0] === 'a b/AGENTS.md missing link: no tracked a b/CLAUDE.md', 'a decodable path keeps its characters');
   console.log('check-doc-code-paths self-test passed');
 }
