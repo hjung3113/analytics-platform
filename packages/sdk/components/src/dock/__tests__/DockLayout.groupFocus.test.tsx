@@ -129,9 +129,19 @@ describe('DockLayout group focus', () => {
       fireEvent.click(button);
       act(() => { button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null })); });
       expect(outerGroup).toHaveClass('dv-active-group');
+
+      // The disabled button is no longer focused, so the dock gets no blur: only the document focusin can release the outer group.
+      act(() => { innerTab.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    } else {
+      // Before any focusin reaches the inner tab, only the outer dock's blur can release the outer group.
+      act(() => { button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: innerTab })); });
+      expect(outerGroup).not.toHaveClass('dv-active-group');
+      expect(screen.getByText('outer:blur')).toBeInTheDocument();
     }
 
-    act(() => { innerTab.closest<HTMLElement>('[data-tab-panel-id]')?.focus(); });
+    if (outer === 'enabled') {
+      act(() => { innerTab.closest<HTMLElement>('[data-tab-panel-id]')?.focus(); });
+    }
 
     expect(innerGroup).toHaveClass('dv-active-group');
     expect(screen.getByText('inner:focus')).toBeInTheDocument();
