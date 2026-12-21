@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FreeBranch, FreeGroup, FreeNode, Layout } from '../../../dock/engine/tree';
 import { captureAway } from '../placement';
-import { readWorkspace } from '../read';
+import { openWorkspace, readWorkspace } from '../read';
 import { reconcileStage } from '../stage';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
@@ -44,15 +44,15 @@ describe('multiple departures on one branch (C2 part A, #4443)', () => {
     expect(upgraded.layout).toEqual(fit(row([150_000, 350_000], group('tree'), group('source'))));
     expect(upgraded.memory?.away?.map(record => record.panelId)).toEqual(['distribution', 'equipment']);
 
-    // Persist and reload before returning the first panel.
+    // Persist and reload before returning the first panel (through decoder and openWorkspace).
     const afterReload1 = JSON.parse(JSON.stringify(upgraded)) as WorkspaceState;
-    const withFirst = reconcileStage(afterReload1, makeCtx(['tree', 'source', first], [second]));
+    const withFirst = openWorkspace(afterReload1, makeCtx(['tree', 'source', first], [second])).state;
     expect(withFirst.layout).toEqual(fit(row([150_000, 350_000, 250_000], group('tree'), group('source'), group(first))));
     expect(withFirst.memory?.away?.map(record => record.panelId)).toEqual([second]);
 
-    // Persist and reload again before returning the second panel.
+    // Persist and reload again before returning the second panel (through decoder and openWorkspace).
     const afterReload2 = JSON.parse(JSON.stringify(withFirst)) as WorkspaceState;
-    const withBoth = reconcileStage(afterReload2, makeCtx(['tree', 'source', 'distribution', 'equipment']));
+    const withBoth = openWorkspace(afterReload2, makeCtx(['tree', 'source', 'distribution', 'equipment'])).state;
     expect(withBoth.layout).toEqual(original);
     expect(withBoth.memory?.away).toBeUndefined();
   });

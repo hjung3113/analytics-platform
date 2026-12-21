@@ -55,7 +55,7 @@ it('uses the next available group when a hidden preset tab has no surviving peer
 it('uses the live specification to reinstate a missing primary at the first tab, in front', () => {
   const ctx = context(a, ['a', 'b']);
   expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual({ ...fit({ ...b, panels: ['a', 'b'], active: 'a' }), arranged: false });
-  expect(readWorkspace(fit(c), ctx.spec, ctx)).toEqual(fit({ ...a, panels: ['a', 'b'] }));
+  expect(readWorkspace(fit(c), ctx.spec, ctx)).toEqual({ ...fit({ ...a, panels: ['a', 'b'] }), arranged: true });
   const stack = { ...fit(a), layout: { mode: 'stack', rows: [{ node: c, px: 450 }] } };
   expect(readWorkspace(stack, ctx.spec, ctx).layout).toEqual({ mode: 'stack', rows: [{ node: { ...a, panels: ['a', 'b'] } }] });
 });
@@ -122,7 +122,7 @@ it('preserves the edge when renderer read-back docks a floating panel', () => {
   const collapsed = applyCommand(original, { type: 'collapse', panelId: 'b', edge: 'left' }, ctx);
   const floating = applyCommand(collapsed, { type: 'moveFloat', panelId: 'b', box: { x: 5, y: 6, width: 220, height: 300 } }, ctx);
   const readback = applyCommand(floating, { type: 'engineEdit', edit: { kind: 'structure', root } }, ctx);
-  expect(readback).toEqual({ ...original, panels: { b: { place: { at: 'free' }, edge: 'left' } } });
+  expect(readback).toEqual({ ...original, arranged: true, panels: { b: { place: { at: 'free' }, edge: 'left' } } });
   const tabbed = applyCommand(readback, { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, ctx);
   const activated = applyCommand(tabbed, { type: 'engineEdit', edit: { kind: 'activate', panelId: 'a' } }, ctx);
   expect(activated.layout).toEqual({ mode: 'fit', root: { ...a, panels: ['a', 'b'] } });
@@ -162,7 +162,7 @@ it('retains the preferred companion height when automatic rows cannot both fit',
 it('bounds weights when converting tall stack rows to fit and keeps their proportions', () => {
   const ctx = context(branch('column', [1, 3], a, b), ['a', 'b']);
   const stack: WorkspaceState = { ...fit(a), layout: { mode: 'stack', rows: [{ node: a, px: 500_000 }, { node: b, px: 1_500_000 }] } };
-  expect(applyCommand(stack, { type: 'mode', mode: 'fit' }, ctx)).toEqual(fit(branch('column', [250_000, 750_000], a, b)));
+  expect(applyCommand(stack, { type: 'mode', mode: 'fit' }, ctx)).toEqual({ ...fit(branch('column', [250_000, 750_000], a, b)), arranged: true });
 });
 
 it('apportions independently saved fit-row fractions to a bounded, positive integer vector', () => {
@@ -173,7 +173,7 @@ it('apportions independently saved fit-row fractions to a bounded, positive inte
     two: { share: { w: 234_569, of: 1_000_033 } },
   };
   const result = readWorkspace({ ...fit(a), sharedRows }, spec, { ...base, spec });
-  expect(result).toEqual({ ...fit(branch('column', [641_981, 123_457, 234_562], a, b, c)), sharedRows });
+  expect(result).toEqual({ ...fit(branch('column', [641_981, 123_457, 234_562], a, b, c)), arranged: true, sharedRows });
 });
 
 it('returns multiple saved stack slots from the end toward the start', () => {

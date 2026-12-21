@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { sameGeometry } from '../placement';
-import { readWorkspace } from '../read';
+import { openWorkspace, readWorkspace } from '../read';
 import { reconcileStage } from '../stage';
 import type { Ctx, PlacementMemory, WorkspaceSpec, WorkspaceState } from '../types';
 
@@ -56,8 +56,8 @@ describe('away panels: exact replay in any return order (#4443 C5, C6)', () => {
     const afterLeave = roundTrip(readWorkspace(saved, awayCtx.spec, awayCtx));
     expect(afterLeave.layout).toEqual(fit(row([400_000, 300_000], group('a'), group('d'))));
 
-    const afterFirst = roundTrip(reconcileStage(afterLeave, makeCtx(['a', 'd', first], [second])));
-    const afterBoth = reconcileStage(afterFirst, makeCtx(['a', 'b', 'c', 'd']));
+    const afterFirst = roundTrip(openWorkspace(afterLeave, makeCtx(['a', 'd', first], [second])).state);
+    const afterBoth = openWorkspace(afterFirst, makeCtx(['a', 'b', 'c', 'd'])).state;
     expect(afterBoth.layout).toEqual(original);
   });
 
@@ -73,8 +73,8 @@ describe('away panels: exact replay in any return order (#4443 C5, C6)', () => {
     const afterLeave = roundTrip(readWorkspace(saved, awayCtx.spec, awayCtx));
     expect(afterLeave.layout).toEqual(fit(row([250_000, 250_000], group('a'), group('d'))));
 
-    const afterFirst = roundTrip(reconcileStage(afterLeave, makeCtx(['a', 'd', first], [second])));
-    const afterBoth = reconcileStage(afterFirst, makeCtx(['a', 'b', 'c', 'd']));
+    const afterFirst = roundTrip(openWorkspace(afterLeave, makeCtx(['a', 'd', first], [second])).state);
+    const afterBoth = openWorkspace(afterFirst, makeCtx(['a', 'b', 'c', 'd'])).state;
     expect(sameLayoutGeometry(afterBoth.layout, original)).toBe(true);
     // When `b` returns first it becomes the active tab of the restored split; when `c` returns first `insertAtSlot` preserves `c` as active (Slot v2 stores no prior active tab).
     expect(afterBoth.layout).toEqual(fit(row(

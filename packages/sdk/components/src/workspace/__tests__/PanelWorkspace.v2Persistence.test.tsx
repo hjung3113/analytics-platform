@@ -95,7 +95,7 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   const keys = workspaceStorageKeys('u1', 'home', 'v2-only');
   const storage = memory([[`${oldPlatformKey}:scopes`, JSON.stringify([['old', oldRecord]])]]);
   const base: WorkspaceState = { version: 2, preset: 'default', layout: { mode: 'fit', root: group(['a'], 'a') } };
-  const saved = { ...base, preset: 'saved' };
+  const saved = { ...base, preset: 'saved', arranged: true };
   const ctx = {
     viewport: null,
     spec: {
@@ -110,7 +110,7 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   try {
     const initial: PaneView = {
       rev: 0,
-      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true }, at: 0 },
+      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true, built: false, legacy: true, settled: false }, at: 0 },
       state: base,
       caps: null,
       edit: null,

@@ -215,7 +215,7 @@ describe('Cycle Time after editing a hidden split', () => {
     const hidden = run(moved, ctx, { type: 'hide', panelId: 'distribution' });
     const fit = run(hidden, ctx, { type: 'mode', mode: 'fit' });
     expect(fit.preset).toBe('column');
-    expect(fit.arranged).toBeUndefined();
+    expect(fit.arranged).toBe(true);
     expect(fit.panels?.distribution?.slot?.row).toBe(1);
     expect(fit.layout.mode).toBe('fit');
 
@@ -302,7 +302,7 @@ describe('saved hide undo', () => {
     const layout = { mode: 'fit' as const, root: split('row', [6, 4], group('primary'), group('b')) };
     const stored = { ...legacy, layout };
     const loaded = readWorkspace({ ...stored, hiddenLayout }, spec, ctx);
-    expect(applyCommand(loaded, show, ctx)).toEqual(applyCommand(stored, show, ctx));
+    expect(applyCommand(loaded, show, ctx)).toEqual({ ...applyCommand(stored, show, ctx), arranged: true });
   });
 
   it('starts a new undo after an edit and preserves the original intent of an older hidden panel', () => {

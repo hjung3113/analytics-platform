@@ -30,9 +30,9 @@ export function ScopedPane({ scope, name }: { scope: string; name: string }) {
 }
 
 export function editedFit(hidden?: string) {
-  const spec = { panelIds: ['a', 'b'], primaryId: 'a', presets, initialPreset: 'edited' };
+  const spec = { panelIds: ['a', 'b'], primaryId: 'a', presets, initialPreset: 'base' };
   const ctx = { spec, viewport: null };
-  const state = initializedWorkspace(ctx, { mode: 'fit' });
+  const state = applyCommand(initializedWorkspace(ctx, { mode: 'fit' }), { type: 'preset', id: 'edited' }, ctx);
   return hidden === undefined ? state : applyCommand(state, { type: 'hide', panelId: hidden }, ctx);
 }
 

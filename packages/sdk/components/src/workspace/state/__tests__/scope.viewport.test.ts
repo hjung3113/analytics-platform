@@ -33,11 +33,11 @@ it('uses the declared split to settle an untouched fresh stack', () => {
 it('preserves an edit to a fresh stack before the first viewport measurement', () => {
   const initial = initializedWorkspace(unmeasured);
   const edited = applyCommand(initial, { type: 'activate', panelId: 'b' }, unmeasured);
-  expect(settleViewport(edited, { state: initial, hasStoredState: false }, measured).layout).toEqual({
+  expect(settleViewport(edited, { state: initial, hasStoredState: false, built: true, legacy: false, settled: false }, measured).layout).toEqual({
     mode: 'stack',
     rows: [
-      { node: { type: 'group', panels: ['a', 'b'], active: 'b' }, px: 250 },
-      { node: { type: 'group', panels: ['c'], active: 'c' }, px: 750 },
+      { node: { type: 'group', panels: ['a', 'b'], active: 'b' }, px: 360 },
+      { node: { type: 'group', panels: ['c'], active: 'c' }, px: 360 },
     ],
   });
 });
@@ -45,7 +45,7 @@ it('preserves an edit to a fresh stack before the first viewport measurement', (
 it('keeps main settle when a panel is hidden before the first viewport measurement', () => {
   const initial = initializedWorkspace(unmeasured);
   const hidden = applyCommand(initial, { type: 'hide', panelId: 'b' }, unmeasured);
-  expect(settleViewport(hidden, { state: initial, hasStoredState: false }, measured).layout).toEqual({
+  expect(settleViewport(hidden, { state: initial, hasStoredState: false, built: true, legacy: false, settled: false }, measured).layout).toEqual({
     mode: 'stack',
     rows: [
       { node: { type: 'group', panels: ['a'], active: 'a' }, px: 360 },

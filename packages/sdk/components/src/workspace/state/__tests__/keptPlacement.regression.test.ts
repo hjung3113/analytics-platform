@@ -49,7 +49,10 @@ function stored(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   const wire = new Map<string, string>();
   const storage = { getItem: (key: string) => wire.get(key) ?? null, setItem: (key: string, value: string) => { wire.set(key, value); } };
   writeRawBaseRecord(storage, keys, state);
-  return readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
+  const opened = readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
+  if (typeof state.arranged === 'boolean') return opened;
+  const { arranged: _arranged, ...rest } = opened;
+  return rest;
 }
 
 describe.each([

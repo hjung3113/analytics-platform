@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
-import { restoreWorkspace } from '../read';
+import { openWorkspace } from '../read';
 import { owedPreference } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
@@ -46,7 +46,7 @@ it('opens and flushes like the physically ordered transition across a full index
     const actual = memory();
     let scope = 'I';
     let r = readWorkspaceRecord(keys, actual, scope);
-    let view: PaneView = testView(restoreWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
+    let view: PaneView = testView(openWorkspace(r.input, ctx).state, scope, null, ctx.spec.panelIds, r.at, 0);
     const handle = holdWorkspace(keys, actual, nextView => { view = nextView; });
     handle.present(view, testEnv(keys, ctx.spec.panelIds));
     const lastWritten = new Map<string, WorkspaceState>(ids.slice(0, 8).map(id => [id, saved]));
@@ -64,7 +64,7 @@ it('opens and flushes like the physically ordered transition across a full index
           const prevScope = scope;
           const prevPending = pending;
           const nextRec = readWorkspaceRecord(keys, actual, s.scope);
-          const opened = restoreWorkspace(nextRec.input, ctx).state;
+          const opened = openWorkspace(nextRec.input, ctx).state;
           scope = s.scope;
           view = testView(opened, s.scope, null, ctx.spec.panelIds, nextRec.at, 0);
           handle.present(view, testEnv(keys, ctx.spec.panelIds));

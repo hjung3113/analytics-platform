@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
+import { followStatus } from '../follow';
 import { normalizeWorkspace, readWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readWorkspaceRecord } from '../store';
@@ -48,8 +49,11 @@ it('normalizes live and persisted workspaces to the same state', () => {
       setItem: (key: string, value: string) => { values.set(key, value); },
     };
 
-    const opened = readWorkspace(state, spec, ctx);
-    writeThroughStore(keys, opened, null, storage, spec.panelIds);
-    expect(normalizeWorkspace(opened, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
+    writeThroughStore(keys, state, null, storage, spec.panelIds);
+    const live = normalizeWorkspace(state, ctx);
+    const expected = typeof live.arranged === 'boolean'
+      ? live
+      : { ...live, arranged: followStatus(live, spec) === 'arranged' };
+    expect(expected).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
   }), { seed: 3548, numRuns: 300 });
 });

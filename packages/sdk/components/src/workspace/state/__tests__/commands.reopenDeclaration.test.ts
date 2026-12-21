@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { panelOrder, type FreeGroup } from '../../../dock/engine/tree';
 import { rowPreferredOf } from '../../../dock/workspaceGeometry';
 import { applyCommand } from '../commands';
-import { initializedWorkspace, restoreWorkspace } from '../read';
+import { initializedWorkspace, openWorkspace } from '../read';
 import { layoutRows, STACK_GAP } from '../rows';
 import { settleViewport } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
@@ -41,7 +41,7 @@ function reloadHidden(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   };
   const keys = standaloneWorkspaceKeys('reopen-declaration');
   writeRawBaseRecord(storage, keys, state);
-  const opened = restoreWorkspace(readRawRecord(storage, keys), { ...ctx, viewport: null });
+  const opened = openWorkspace(readRawRecord(storage, keys), { ...ctx, viewport: null });
   expect(opened.hasStoredState).toBe(true);
   expect(opened.state.hiddenLayout).toEqual(state.hiddenLayout);
   return settleViewport(opened.state, opened, ctx);

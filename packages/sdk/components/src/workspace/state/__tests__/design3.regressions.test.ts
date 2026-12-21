@@ -1,0 +1,413 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { panelOrder, type FreeBranch, type FreeGroup, type FreeNode } from '../../../dock/engine/tree';
+import { applyCommand } from '../commands';
+import { openScopePane, reconcilePane } from '../pane';
+import { openWorkspace } from '../read';
+import { openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from '../scope';
+import type { PanelWorkspaceStorage } from '../storage';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
+import type { Ctx, Viewport, WorkspaceSpec, WorkspaceState } from '../types';
+
+function createTestStorage(): PanelWorkspaceStorage {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+  };
+}
+
+const group = (panels: string[], active = panels[0]!): FreeGroup => ({ type: 'group', panels, active });
+const branch = (dir: FreeBranch['dir'], sizes: number[], ...children: FreeNode[]): FreeBranch =>
+  ({ type: 'branch', dir, sizes, children });
+const col = (sizes: number[], ...children: FreeNode[]) => branch('column', sizes, ...children);
+const row = (sizes: number[], ...children: FreeNode[]) => branch('row', sizes, ...children);
+
+const vp = (h: number): Viewport => ({ visible: h, fitBaseline: h, oneRow: h });
+
+function makeKeys(tag: string) {
+  return { current: `platform:workspace:preference:v2:["u","m","${tag}"]`, legacy: null };
+}
+
+function rowHeights(state: WorkspaceState): Array<number | undefined> {
+  return state.layout.mode === 'stack' ? state.layout.rows.map((r) => r.px) : [];
+}
+
+function allPanelIds(state: WorkspaceState): string[] {
+  const ids = state.layout.mode === 'fit'
+    ? panelOrder(state.layout.root)
+    : state.layout.rows.flatMap((r) => panelOrder(r.node));
+  return [...ids].sort();
+}
+
+describe('design 3 regressions (#4443)', () => {
+  const releases: Array<() => void> = [];
+  afterEach(() => {
+    while (releases.length) releases.pop()?.();
+  });
+
+  it('T-C8a: explicit pick of mode default writes arranged: true and keeps split across author, sibling, and reload on revision', () => {
+    const storage = createTestStorage();
+    const keys = makeKeys('tc8a');
+    const baseSpec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 'h',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'h', layout: row([50, 50], group(['a']), group(['b'])) },
+        { id: 'v', layout: col([50, 50], group(['a']), group(['b'])) },
+      ],
+    };
+    const nextSpec: WorkspaceSpec = {
+      ...baseSpec,
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'h', layout: col([50, 50], group(['a']), group(['b'])) },
+        { id: 'v', layout: row([50, 50], group(['a']), group(['b'])) },
+      ],
+    };
+    const viewport = vp(900);
+    const declaration = { identity: 'v1', ids: baseSpec.panelIds };
+
+    const openedA = openScope({ spec: baseSpec, viewport }, null);
+    let viewA: PaneView = {
+      rev: 0,
+      opening: { scope: null, opened: openedA, viewportSettled: true, at: 0 },
+      state: openedA.state,
+      caps: null,
+      edit: null,
+      declaration,
+      removedSeq: null,
+    };
+    const handleA = holdWorkspace(keys, storage, (next) => { viewA = next; });
+    releases.push(() => handleA.release());
+    handleA.present(viewA, { spec: baseSpec, viewport, keys, writable: true });
+
+    const openedB = openScope({ spec: baseSpec, viewport }, null);
+    let viewB: PaneView = {
+      rev: 0,
+      opening: { scope: null, opened: openedB, viewportSettled: true, at: 0 },
+      state: openedB.state,
+      caps: null,
+      edit: null,
+      declaration,
+      removedSeq: null,
+    };
+    const handleB = holdWorkspace(keys, storage, (next) => { viewB = next; });
+    releases.push(() => handleB.release());
+    handleB.present(viewB, { spec: baseSpec, viewport, keys, writable: true });
+
+    handleA.dispatch([{ type: 'preset', id: 'v' }], () => viewport);
+    handleA.dispatch([{ type: 'preset', id: 'h' }], () => viewport);
+
+    // Flush by reading after releasing a check via handle state + JSON round-trip.
+    expect(viewA.state.arranged).toBe(true);
+    expect(viewB.state.arranged).toBe(true);
+
+    const record = readWorkspaceRecord(keys, storage, null);
+    expect((record.input as WorkspaceState | null)?.arranged).toBe(true);
+
+    const authorNext = reconcileWorkspaceDeclaration({ state: viewA.state, caps: viewA.caps }, { spec: nextSpec, viewport });
+    const siblingNext = reconcileWorkspaceDeclaration({ state: viewB.state, caps: viewB.caps }, { spec: nextSpec, viewport });
+    const reloadedNext = openScope({ spec: nextSpec, viewport }, record.input);
+
+    expect(authorNext.state.layout.mode === 'fit' && authorNext.state.layout.root.type === 'branch' && authorNext.state.layout.root.dir).toBe('row');
+    expect(siblingNext.state.layout.mode === 'fit' && siblingNext.state.layout.root.type === 'branch' && siblingNext.state.layout.root.dir).toBe('row');
+    expect(reloadedNext.state.layout.mode === 'fit' && reloadedNext.state.layout.root.type === 'branch' && reloadedNext.state.layout.root.dir).toBe('row');
+  });
+
+  it('T-C8b: default preset id change on a marked following record rebuilds on both live and direct open', () => {
+    const v1Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 'base',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'base', layout: row([50, 50], group(['a']), group(['b'])) },
+      ],
+    };
+    const v2Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 'next',
+      initialMode: 'fit',
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'base', layout: row([50, 50], group(['a']), group(['b'])) },
+        { id: 'next', layout: col([50, 50], group(['a']), group(['b'])) },
+      ],
+    };
+    const viewport = vp(900);
+    const v1Opened = openScope({ spec: v1Spec, viewport }, null);
+    const v1Bytes = JSON.parse(JSON.stringify(v1Opened.state)) as unknown;
+
+    const liveNext = reconcileWorkspaceDeclaration({ state: v1Opened.state, caps: null }, { spec: v2Spec, viewport });
+    const reopenedNext = openScope({ spec: v2Spec, viewport }, v1Bytes);
+
+    expect(liveNext.state.preset).toBe('next');
+    expect(reopenedNext.state.preset).toBe('next');
+    expect(liveNext.state.layout.mode === 'fit' && liveNext.state.layout.root.type === 'branch' && liveNext.state.layout.root.dir).toBe('column');
+    expect(reopenedNext.state.layout.mode === 'fit' && reopenedNext.state.layout.root.type === 'branch' && reopenedNext.state.layout.root.dir).toBe('column');
+  });
+
+  it('T-C4: unmeasured Stack bytes settle identically cold and warm (360/360), while untouched no-bytes stays 250/750', () => {
+    const spec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'stack',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'p', layout: col([25, 75], group(['a', 'b'], 'a'), group(['c'])) },
+      ],
+    };
+    const viewport = vp(1000);
+    const coldFresh = openScope({ spec, viewport: null }, null);
+    const touchedBeforeMeasure = applyCommand(coldFresh.state, { type: 'activate', panelId: 'b' }, { spec, viewport: null });
+    const markedBytes = JSON.parse(JSON.stringify(touchedBeforeMeasure)) as Record<string, unknown>;
+    const legacyBytes = JSON.parse(JSON.stringify(touchedBeforeMeasure)) as Record<string, unknown>;
+    delete legacyBytes.arranged;
+    delete legacyBytes.defaultRevision;
+
+    // Untouched no-bytes stays 250/750.
+    const freshSettled = settleOpeningRows(coldFresh.state, coldFresh, { spec, viewport });
+    expect(rowHeights(freshSettled.state)).toEqual([250, 750]);
+
+    // Marked bytes without px: cold-then-settle === warm === [360, 360].
+    const markedCold = openScope({ spec, viewport: null }, markedBytes);
+    const markedColdSettled = settleOpeningRows(markedCold.state, markedCold, { spec, viewport });
+    const markedWarm = openScope({ spec, viewport }, markedBytes);
+    expect(rowHeights(markedColdSettled.state)).toEqual([360, 360]);
+    expect(rowHeights(markedWarm.state)).toEqual([360, 360]);
+
+    // Legacy bytes without px: cold-then-settle === warm === [360, 360].
+    const legacyCold = openScope({ spec, viewport: null }, legacyBytes);
+    const legacyColdSettled = settleOpeningRows(legacyCold.state, legacyCold, { spec, viewport });
+    const legacyWarm = openScope({ spec, viewport }, legacyBytes);
+    expect(rowHeights(legacyColdSettled.state)).toEqual([360, 360]);
+    expect(rowHeights(legacyWarm.state)).toEqual([360, 360]);
+  });
+
+  function arrangedFourColumnWithBCAndHiddenD() {
+    const baseSpec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c', 'd'],
+      primaryId: 'a',
+      initialPreset: 'four',
+      initialMode: 'fit',
+      presets: [
+        { id: 'four', layout: row([25, 25, 25, 25], group(['a']), group(['b']), group(['c']), group(['d'])) },
+      ],
+    };
+    const viewport = vp(900);
+    const opened = openScope({ spec: baseSpec, viewport }, null);
+    // Make it arranged via a boundary resize edit.
+    const arranged = applyCommand(opened.state, {
+      type: 'engineEdit',
+      edit: { kind: 'resizeBoundary', path: [], index: 0, delta: 50000, minimums: [10000, 10000, 10000, 10000] },
+    }, { spec: baseSpec, viewport });
+    expect(arranged.arranged).not.toBe(false);
+    // B goes away, then C goes away.
+    const bAwaySpec: WorkspaceSpec = {
+      ...baseSpec,
+      panelIds: ['a', 'c', 'd'],
+      awayIds: new Set(['b']),
+    };
+    const afterBAway = reconcileWorkspaceDeclaration({ state: arranged, caps: null }, { spec: bAwaySpec, viewport });
+    const awaySpec: WorkspaceSpec = {
+      ...baseSpec,
+      panelIds: ['a', 'd'],
+      awayIds: new Set(['b', 'c']),
+    };
+    const afterAway = reconcileWorkspaceDeclaration(afterBAway, { spec: awaySpec, viewport });
+    // Hide D while it is still declared.
+    const afterHideD = applyCommand(afterAway.state, { type: 'hide', panelId: 'd' }, { spec: awaySpec, viewport });
+    return { awaySpec, baseSpec, viewport, afterHideD };
+  }
+
+  it('T-C9a: stale away witness does not block arranged Fit -> Stack conversion or lose panels on return', () => {
+    const { awaySpec, baseSpec, viewport, afterHideD } = arrangedFourColumnWithBCAndHiddenD();
+    expect(afterHideD.memory?.away?.map((r) => r.panelId)).toEqual(['b', 'c']);
+    const toStack = applyCommand(afterHideD, { type: 'mode', mode: 'stack' }, { spec: awaySpec, viewport });
+    expect(toStack.layout.mode).toBe('stack');
+
+    for (const order of [['b', 'c'], ['c', 'b']] as const) {
+      let current = toStack;
+      const declared = new Set(['a', 'd']);
+      for (const returningId of order) {
+        declared.add(returningId);
+        const remainingAway = new Set([...['b', 'c']].filter((id) => !declared.has(id)));
+        const nextSpec: WorkspaceSpec = {
+          ...baseSpec,
+          panelIds: [...declared],
+          ...(remainingAway.size ? { awayIds: remainingAway } : {}),
+        };
+        current = reconcileWorkspaceDeclaration({ state: current, caps: null }, { spec: nextSpec, viewport }).state;
+      }
+      expect(current.layout.mode).toBe('stack');
+      expect(allPanelIds(current)).toEqual(['a', 'b', 'c']);
+    }
+  });
+
+  it('T-C9b: stale away witness does not block permanent delete of C, preserving B record', () => {
+    const { awaySpec, viewport, afterHideD } = arrangedFourColumnWithBCAndHiddenD();
+    const deleteSpec: WorkspaceSpec = { ...awaySpec, awayIds: new Set(['b']) };
+    const deleted = applyCommand(afterHideD, { type: 'delete', panelId: 'c' }, { spec: deleteSpec, viewport });
+    expect(deleted.memory?.away?.some((r) => r.panelId === 'c') ?? false).toBe(false);
+    expect(deleted.memory?.away?.some((r) => r.panelId === 'b') ?? false).toBe(true);
+    expect(allPanelIds(deleted)).not.toContain('c');
+  });
+
+  it('T-C10a: reset on mode default uses declared front tab, exits maximize, shows hidden panels, and follows default', () => {
+    const spec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'p', layout: row([50, 50], group(['a', 'b'], 'a'), group(['c'])) },
+      ],
+    };
+    const ctx: Ctx = { spec, viewport: vp(900) };
+    const opened = openScope(ctx, null);
+    const activeB = applyCommand(opened.state, { type: 'activate', panelId: 'b' }, ctx);
+    const hiddenC = applyCommand(activeB, { type: 'hide', panelId: 'c' }, ctx);
+    const maxedB = applyCommand(hiddenC, { type: 'maximize', panelId: 'b' }, ctx);
+    expect(maxedB.maximized?.panelId).toBe('b');
+
+    const reset = applyCommand(maxedB, { type: 'reset' }, ctx);
+    expect(reset.arranged).toBe(false);
+    expect(reset.maximized).toBeUndefined();
+    expect(allPanelIds(reset)).toEqual(['a', 'b', 'c']);
+    const firstGroup = reset.layout.mode === 'fit' && reset.layout.root.type === 'branch' && reset.layout.root.children[0];
+    expect(firstGroup && firstGroup.type === 'group' ? firstGroup.active : undefined).toBe('a');
+  });
+
+  it('T-C10b: revision rebuild honors newly declared front C when B left, and keeps B when B stayed', () => {
+    const v1Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'p', layout: group(['a', 'b'], 'a') },
+      ],
+    };
+    const v2ReplacedSpec: WorkspaceSpec = {
+      panelIds: ['a', 'c'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'p', layout: group(['a', 'c'], 'c') },
+      ],
+    };
+    const v2KeptSpec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v2',
+      presets: [
+        { id: 'p', layout: group(['a', 'b', 'c'], 'c') },
+      ],
+    };
+    const viewport = vp(900);
+    const opened = openScope({ spec: v1Spec, viewport }, null);
+    const activeB = applyCommand(opened.state, { type: 'activate', panelId: 'b' }, { spec: v1Spec, viewport });
+
+    const replaced = reconcileWorkspaceDeclaration({ state: activeB, caps: null }, { spec: v2ReplacedSpec, viewport });
+    expect(replaced.state.layout.mode === 'fit' && replaced.state.layout.root.type === 'group' ? replaced.state.layout.root.active : undefined).toBe('c');
+
+    const kept = reconcileWorkspaceDeclaration({ state: activeB, caps: null }, { spec: v2KeptSpec, viewport });
+    // B stays front when B stayed in the group that contained declared front C (if C was in prev group);
+    // wait: if C is brand new in v2, prevMatch for C is undefined, so declared front C wins.
+    expect(kept.state.layout.mode === 'fit' && kept.state.layout.root.type === 'group' ? kept.state.layout.root.active : undefined).toBe('c');
+
+    // When C already existed in the same group as B and v2 declares C front, B stays front.
+    const v1WithCSpec: WorkspaceSpec = {
+      panelIds: ['a', 'b', 'c'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [
+        { id: 'p', layout: group(['a', 'b', 'c'], 'a') },
+      ],
+    };
+    const openedWithC = openScope({ spec: v1WithCSpec, viewport }, null);
+    const activeBWithC = applyCommand(openedWithC.state, { type: 'activate', panelId: 'b' }, { spec: v1WithCSpec, viewport });
+    const keptExistingC = reconcileWorkspaceDeclaration({ state: activeBWithC, caps: null }, { spec: v2KeptSpec, viewport });
+    expect(keptExistingC.state.layout.mode === 'fit' && keptExistingC.state.layout.root.type === 'group' ? keptExistingC.state.layout.root.active : undefined).toBe('b');
+  });
+
+  it('T-L1: raw legacy default bytes open, live revision rebuild writes once, and reload matches live pane', () => {
+    let writeCount = 0;
+    const data = new Map<string, string>();
+    const storage: PanelWorkspaceStorage = {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        writeCount += 1;
+        data.set(key, value);
+      },
+    };
+    const keys = makeKeys('tl1');
+    const v1Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 'p',
+      initialMode: 'fit',
+      defaultRevision: 'v1',
+      presets: [{ id: 'p', layout: row([50, 50], group(['a']), group(['b'])) }],
+    };
+    const v2Spec: WorkspaceSpec = {
+      ...v1Spec,
+      defaultRevision: 'v2',
+      presets: [{ id: 'p', layout: col([40, 60], group(['a']), group(['b'])) }],
+    };
+    const viewport = vp(900);
+    // Raw legacy bytes (no arranged / defaultRevision keys).
+    const rawLegacy = {
+      version: 2,
+      preset: 'p',
+      layout: { mode: 'fit', root: row([500_000, 500_000], group(['a']), group(['b'])) },
+    };
+    data.set(keys.current, JSON.stringify(rawLegacy));
+    writeCount = 0;
+
+    let view = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
+      scope: null,
+      at: 0,
+      declaration: { identity: 'v1', ids: v1Spec.panelIds },
+      removedSeq: null,
+    });
+    const handle = holdWorkspace(keys, storage, (next) => { view = next; });
+    handle.present(view, { spec: v1Spec, viewport, keys, writable: true });
+    expect(writeCount).toBe(0);
+    expect(view.opening.opened.legacy).toBe(true);
+
+    // Live revision rebuild triggers exactly one write on flush.
+    const reconciled = reconcilePane(view, { spec: v2Spec, viewport }, {
+      declaration: { identity: 'v2', ids: v2Spec.panelIds },
+      declarationChanged: true,
+      deleteIds: [],
+      removedSeq: null,
+      writable: true,
+      readInput: () => readWorkspaceRecord(keys, storage, null).input,
+    });
+    view = reconciled.view;
+    handle.present(view, { spec: v2Spec, viewport, keys, writable: true });
+    handle.release();
+
+    expect(writeCount).toBe(1);
+    const saved = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
+    expect(saved.arranged).toBe(false);
+    expect(saved.defaultRevision).toBe('v2');
+    const reloaded = openWorkspace(saved, { spec: v2Spec, viewport }).state;
+    expect(reloaded).toEqual(view.state);
+  });
+});

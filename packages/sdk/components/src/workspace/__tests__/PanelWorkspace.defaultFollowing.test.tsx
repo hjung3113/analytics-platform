@@ -136,7 +136,20 @@ describe('PanelWorkspace: default-following vs arranged (#4443)', () => {
     await screen.findByRole('tab', { name: 'Raw' });
     expect(fitMode()).toBe('fit');
     expect(groupsOnScreen()).toEqual([['tree'], ['source'], ['average'], ['trend'], ['raw']]);
-    // Switching back to Fit without raw via a second stale reload restores Q2 A directly.
+    const walkDom = (node: Element): unknown => {
+      if (node.hasAttribute('data-dock-group')) {
+        return [...node.querySelectorAll<HTMLElement>('[data-tab-panel-id]')].map(t => t.dataset.tabPanelId);
+      }
+      return [...node.children]
+        .filter(c => c.hasAttribute('data-dock-split') || c.hasAttribute('data-dock-group'))
+        .map(walkDom);
+    };
+    const renderer = staleReloaded.container.querySelector('[data-panel-workspace-renderer]');
+    const rootNode = renderer && [...renderer.children].find(c => c.hasAttribute('data-dock-split') || c.hasAttribute('data-dock-group'));
+    expect(rootNode ? walkDom(rootNode) : null).toEqual([
+      [['tree'], [['source'], ['average']]],
+      [['trend'], ['raw']],
+    ]);
     staleReloaded.unmount();
   });
 

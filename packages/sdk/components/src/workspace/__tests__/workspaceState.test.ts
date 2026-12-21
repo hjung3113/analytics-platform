@@ -242,7 +242,7 @@ describe('normalizeWorkspaceState', () => {
   });
 
   it('falls back to the initial preset for an unknown one and keeps the layout', () => {
-    const state = readFixture(workspacePreferenceRecord({ ...spec, presets: [{ ...focus, id: 'gone' }] }, { preset: 'gone', mode: 'fit' }), spec);
+    const state = readFixture(workspacePreferenceRecord({ ...spec, presets: [{ ...focus, id: 'gone' }] }, { preset: 'gone', mode: 'fit', commands: [{ type: 'preset', id: 'gone' }] }), spec);
     expect(state.preset).toBe('balanced');
     expect(groupsOf(state.layout)).toEqual([['trend'], ['selector', 'detail', 'kpi']]);
   });
@@ -509,7 +509,7 @@ describe('height mode and rows (#686)', () => {
     const state = stackFixture(base, 'stack', [300, 300, 600]);
     expect(state.layout).toMatchObject({ sizes: [25, 25, 50] });
     expect(Object.keys(state.engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
-    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
+    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout', 'arranged']); // O-1 owner decision + #4443 written arranged marker
   });
 
   describe('row lineage after commands', () => {

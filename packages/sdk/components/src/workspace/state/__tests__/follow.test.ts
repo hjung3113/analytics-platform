@@ -3,9 +3,9 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../commands';
-import { classify, defaultArrangement, stripArranged, type ArrangementClass } from '../follow';
+import { asArranged, buildDefault, classify, type ArrangementClass } from '../follow';
 import { sameProportions } from '../placement';
-import { normalizeWorkspace, readWorkspace } from '../read';
+import { normalizeWorkspace, openWorkspace, readWorkspace } from '../read';
 import { openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from '../scope';
 import type { DockEdit } from '../../../dock/dockTypes';
 import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from '../types';
@@ -258,11 +258,11 @@ describe('default-following owner & legacy classification (#4443)', () => {
 
     // 1. Builder idempotence at default events (open, mode switch, revision, reset).
     const opened = openScope(ctx, null).state;
-    expect(opened).toEqual(defaultArrangement(opened, ctx, 'fit'));
+    expect(opened).toEqual(buildDefault(opened, ctx, 'fit', { fronts: opened.layout }));
     const stacked = applyCommand(opened, { type: 'mode', mode: 'stack' }, ctx);
-    expect(stacked).toEqual(defaultArrangement(stacked, ctx, 'stack'));
+    expect(stacked).toEqual(buildDefault(stacked, ctx, 'stack', { fronts: stacked.layout }));
     const revised = reconcileWorkspaceDeclaration({ state: stacked, caps: null }, { spec: revisedSpec, viewport: vp(900) }, stacked.layout).state;
-    expect(revised).toEqual(defaultArrangement(revised, { spec: revisedSpec, viewport: vp(900) }, 'stack'));
+    expect(revised).toEqual(buildDefault(revised, { spec: revisedSpec, viewport: vp(900) }, 'stack', { fronts: revised.layout }));
     const reset = applyCommand(revised, { type: 'reset' }, { spec: revisedSpec, viewport: vp(900) });
     expect(reset).toEqual(revised);
 
@@ -273,7 +273,7 @@ describe('default-following owner & legacy classification (#4443)', () => {
     const afterDock = applyCommand(afterCollapse, { type: 'dock', panelId: 'b' }, ctx);
     const afterFloat = applyCommand(afterDock, { type: 'float', panelId: 'c', box }, ctx);
     for (const reachable of [opened, stacked, afterHide, afterCollapse, afterDock, afterFloat]) {
-      const roundTripped = openScope(ctx, JSON.parse(JSON.stringify(reachable)) as unknown).state;
+      const roundTripped = openWorkspace(JSON.parse(JSON.stringify(reachable)) as unknown, ctx).state;
       expect(roundTripped).toEqual(reachable);
     }
 
@@ -288,16 +288,16 @@ describe('default-following owner & legacy classification (#4443)', () => {
     ];
     for (const command of i2Commands) {
       const followingResult = applyCommand(stacked, command, ctx);
-      const arrangedResult = applyCommand(stripArranged(stacked), command, ctx);
-      expect(stripArranged(followingResult), command.type).toEqual(arrangedResult);
+      const arrangedResult = applyCommand(asArranged(stacked), command, ctx);
+      expect(asArranged(followingResult), command.type).toEqual(arrangedResult);
     }
     const arrivingSpec: WorkspaceSpec = { ...baseSpec, panelIds: ['a', 'b', 'c', 'd'] };
     const departingSpec: WorkspaceSpec = { ...baseSpec, panelIds: ['a', 'b'] };
     for (const nextSpec of [arrivingSpec, departingSpec]) {
       const nextCtx: Ctx = { spec: nextSpec, viewport: vp(900) };
       const followingRec = reconcileWorkspaceDeclaration({ state: stacked, caps: null }, nextCtx, stacked.layout).state;
-      const arrangedRec = reconcileWorkspaceDeclaration({ state: stripArranged(stacked), caps: null }, nextCtx, stacked.layout).state;
-      expect(stripArranged(followingRec)).toEqual(arrangedRec);
+      const arrangedRec = reconcileWorkspaceDeclaration({ state: asArranged(stacked), caps: null }, nextCtx, stacked.layout).state;
+      expect(asArranged(followingRec)).toEqual(arrangedRec);
     }
   });
 
@@ -367,24 +367,38 @@ describe('default-following owner & legacy classification (#4443)', () => {
     expect(classify({ type: 'engineEdit', edit: { kind: 'drop', panels: ['b'], whole: false, target: { panelId: 'a', position: 'center' }, tabIndex: 0 } }, state)).toBe('arrange');
   });
 
-  it('T12: .arranged and .defaultRevision appear only in follow.ts, migrate.ts, and types.ts; ScopeOpening has no arranged field', () => {
+  it('T12: source-scan guards for arranged/defaultRevision, parseStoredWorkspace, and stored normalizeWorkspace', () => {
     const files = listSourceFiles(WORKSPACE_ROOT);
-    const offenders: string[] = [];
+    const markerOffenders: string[] = [];
+    const parseOffenders: string[] = [];
+    const storedNormalizeOffenders: string[] = [];
     for (const file of files) {
       const rel = relative(WORKSPACE_ROOT, file).replace(/\\/g, '/');
-      if (rel === 'state/follow.ts' || rel === 'state/migrate.ts' || rel === 'state/types.ts') continue;
       const content = readFileSync(file, 'utf8');
-      if (/\.arranged\b|\barranged\s*:/.test(content) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(content)) {
-        // PanelWorkspace.tsx passes `defaultRevision: defaultLayoutRevision` into WorkspaceSpec.
-        if (rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(content) && !/\.defaultRevision\b/.test(content)) {
-          continue;
+      if (rel !== 'state/follow.ts' && rel !== 'state/migrate.ts' && rel !== 'state/types.ts') {
+        if (/\.arranged\b|\barranged\s*:/.test(content) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(content)) {
+          // PanelWorkspace.tsx passes `defaultRevision: defaultLayoutRevision` into WorkspaceSpec.
+          if (!(rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(content) && !/\.defaultRevision\b/.test(content))) {
+            markerOffenders.push(rel);
+          }
         }
-        offenders.push(rel);
+      }
+      if (/\bparseStoredWorkspace\s*\(/.test(content) && rel !== 'state/read.ts' && rel !== 'state/storage.ts') {
+        parseOffenders.push(rel);
+      }
+      if (/\bnormalizeWorkspace\([^)]*'stored'/.test(content) && rel !== 'state/read.ts') {
+        storedNormalizeOffenders.push(rel);
       }
     }
-    expect(offenders).toEqual([]);
+    expect(markerOffenders).toEqual([]);
+    expect(parseOffenders).toEqual([]);
+    expect(storedNormalizeOffenders).toEqual([]);
     const scopeSource = readFileSync(join(WORKSPACE_ROOT, 'state/scope.ts'), 'utf8');
     expect(scopeSource).not.toMatch(/ScopeOpening\s*=[^;]*arranged/);
+    const readSource = readFileSync(join(WORKSPACE_ROOT, 'state/read.ts'), 'utf8');
+    expect(readSource).not.toMatch(/\brestoreWorkspace\b/);
+    const followSource = readFileSync(join(WORKSPACE_ROOT, 'state/follow.ts'), 'utf8');
+    expect(followSource).not.toMatch(/\b(openAs|defaultMoved|settlesAsBuilt|stripArranged|followsDefault)\b/);
   });
 
   it('T13: following Stack hide -> reload -> show keeps other row heights and returns the panel to its row', () => {
@@ -442,8 +456,13 @@ describe('default-following owner & legacy classification (#4443)', () => {
     const opened = openScope({ spec: baseSpec, viewport: vp(900) }, null).state;
     const arrived = reconcileWorkspaceDeclaration({ state: opened, caps: null }, { spec: withLateSpec, viewport: vp(900) }, opened.layout).state;
     expect(arrived.arranged).toBe(false);
+    // Pin the exact live placement ([A, C | B], C tabbed with A) before comparing decoded bytes.
+    expect(arrived.layout).toEqual({
+      mode: 'fit',
+      root: row([400_000, 600_000], { type: 'group', panels: ['a', 'c'], active: 'a' }, group('b')),
+    });
     const saved = JSON.parse(JSON.stringify(arrived)) as WorkspaceState;
-    const reloaded = openScope({ spec: withLateSpec, viewport: vp(900) }, saved).state;
+    const reloaded = openWorkspace(saved, { spec: withLateSpec, viewport: vp(900) }).state;
     expect(reloaded).toEqual(arrived);
   });
 
@@ -478,11 +497,11 @@ describe('default-following owner & legacy classification (#4443)', () => {
     );
     fc.assert(fc.property(fc.array(cmdArb, { maxLength: 12 }), (commands) => {
       let following = openScope(ctx, null).state;
-      let arranged = stripArranged(following);
+      let arranged = asArranged(following);
       for (const command of commands) {
         following = applyCommand(following, command, ctx);
         arranged = applyCommand(arranged, command, ctx);
-        expect(stripArranged(following)).toEqual(arranged);
+        expect(asArranged(following)).toEqual(arranged);
       }
     }), { seed: 4443, numRuns: 200 });
   });
@@ -598,9 +617,9 @@ describe('default-following owner & legacy classification (#4443)', () => {
     const arr0 = applyCommand(fol0, { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'top' } }, { spec: baseSpec, viewport: vp(900) });
     const arrLate = reconcileWorkspaceDeclaration({ state: arr0, caps: null }, { spec: lateSpec, viewport: vp(900) }, arr0.layout).state;
     const arrHide = applyCommand(arrLate, { type: 'hide', panelId: 'c' }, { spec: lateSpec, viewport: vp(900) });
-    expect(arrHide.arranged).toBeUndefined();
+    expect(arrHide.arranged).toBe(true);
     const arrRev = reconcileWorkspaceDeclaration({ state: arrHide, caps: null }, { spec: revSpec, viewport: vp(900) }, arrHide.layout).state;
-    expect(arrRev.arranged).toBeUndefined();
+    expect(arrRev.arranged).toBe(true);
     expect(arrRev.layout).toEqual(arrHide.layout);
   });
 });

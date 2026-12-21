@@ -52,7 +52,7 @@ it('uses the declared default when the stored v2 preference cannot be decoded', 
   expect(migrate(unreadable)).toBeNull();
   expect(readWorkspace(unreadable, spec, ctx)).toEqual({ ...base, arranged: false });
   expect(readWorkspace({ version: 2, preset: 'other', layout: null }, spec, ctx)).toEqual({ ...base, arranged: false });
-  expect(readWorkspace({ ...base, preset: 'missing' }, spec, ctx)).toEqual(base);
+  expect(readWorkspace({ ...base, preset: 'missing' }, spec, ctx)).toEqual({ ...base, arranged: true });
 });
 
 it('repairs duplicate stack panels, projects a surviving column and clears stale maximize', () => {
@@ -74,6 +74,7 @@ it('repairs duplicate stack panels, projects a surviving column and clears stale
   };
   expect(readWorkspace(raw, spec, ctx)).toEqual({
     ...base,
+    arranged: true,
     layout: { mode: 'stack', rows: [{ node: a, px: 400 }, { node: b }, { node: c }] },
   });
 });
@@ -96,5 +97,5 @@ it('repairs invalid active tabs and uses the primary when a malformed preset can
   const ctx: Ctx = { spec, viewport: null };
   expect(readWorkspace(null, spec, ctx)).toEqual({ version: 2, preset: 'broken', arranged: false, layout: { mode: 'fit', root: a } });
   expect(readWorkspace({ ...base, layout: { mode: 'fit', root: { ...a, active: 'missing' } } }, spec, ctx))
-    .toEqual({ version: 2, preset: 'broken', layout: { mode: 'fit', root: a } });
+    .toEqual({ version: 2, preset: 'broken', arranged: true, layout: { mode: 'fit', root: a } });
 });

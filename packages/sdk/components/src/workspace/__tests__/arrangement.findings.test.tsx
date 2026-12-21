@@ -293,7 +293,7 @@ it('finding 6: reverting an edit before the debounce writes nothing and does not
   const persistKey = 'finding-6-reverted-edit';
   const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
   const indexKey = `${keys.current}:scopes`;
-  const { arranged: _arranged, ...initialBase } = fit();
+  const initialBase: WorkspaceState = { ...fit(), arranged: true };
   const initialIndex: [string, string][] = [
     ['T', JSON.stringify(editedFit())],
     ['S', JSON.stringify(initialBase)],
@@ -312,6 +312,36 @@ it('finding 6: reverting an edit before the debounce writes nothing and does not
     act(() => vi.advanceTimersByTime(300));
     expect(setItem.mock.calls.filter(([k]) => k === indexKey)).toHaveLength(0);
     expect(localStorage.getItem(indexKey)).toBe(initialBytes);
+  } finally {
+    view.unmount();
+    restoreSize();
+  }
+});
+
+it('finding 6 (legacy companion): picking Edited then Base on an unmarked legacy record writes arranged: true once', async () => {
+  const restoreSize = sizeScopedPanes();
+  const persistKey = 'finding-6-legacy-pick';
+  const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
+  const indexKey = `${keys.current}:scopes`;
+  const { arranged: _arranged, ...initialBase } = fit();
+  const initialIndex: [string, string][] = [
+    ['T', JSON.stringify(editedFit())],
+    ['S', JSON.stringify(initialBase)],
+    ['U', JSON.stringify(editedFit())],
+  ];
+  localStorage.setItem(indexKey, JSON.stringify(initialIndex));
+  const setItem = vi.spyOn(Storage.prototype, 'setItem');
+  const view = render(<Providers><ScopedWorkspace persistKey={persistKey} scope="S" /></Providers>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setItem.mockClear();
+    choosePreset('Edited');
+    choosePreset('Base');
+    act(() => vi.advanceTimersByTime(300));
+    expect(setItem.mock.calls.filter(([k]) => k === indexKey)).toHaveLength(1);
+    const saved = new Map(JSON.parse(localStorage.getItem(indexKey) ?? '[]') as [string, string][]);
+    expect((JSON.parse(saved.get('S') ?? '{}') as WorkspaceState).arranged).toBe(true);
   } finally {
     view.unmount();
     restoreSize();

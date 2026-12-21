@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
-import { restoreWorkspace } from '../read';
+import { openWorkspace } from '../read';
 import { standaloneWorkspaceKeys, WORKSPACE_WRITE_DELAY_MS, type PanelWorkspaceStorage, type WorkspaceKeys } from '../storage';
 import { holdWorkspace, readWorkspaceRecord, type PaneView, type Scope, type WorkspaceHandle } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
@@ -31,7 +31,7 @@ const CTX: Ctx = {
     presets: PRESETS,
   },
 };
-const BASE_STATE: WorkspaceState = restoreWorkspace(null, CTX).state;
+const BASE_STATE: WorkspaceState = openWorkspace(null, CTX).state;
 const EDITED_STATE: WorkspaceState = applyCommand(BASE_STATE, { type: 'preset', id: 'edited' }, CTX);
 
 type Disk = {
@@ -215,7 +215,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
         const after = !first || first.done
           ? null
           : { scope: first.value[0] === null ? undefined : first.value[0], state: first.value[1].state };
-        return restoreWorkspace(readWorkspacePreference(keys, toOracleTarget(disk, scope), after), CTX).state;
+        return openWorkspace(readWorkspacePreference(keys, toOracleTarget(disk, scope), after), CTX).state;
       };
 
       const assertEqual = () => {
@@ -256,7 +256,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             const subDisk = subDisks[step.diskIdx]!;
 
             const rec = readWorkspaceRecord(keys, subDisk.storage, scope);
-            const subOpened = restoreWorkspace(rec.input, CTX).state;
+            const subOpened = openWorkspace(rec.input, CTX).state;
             const initialView = testView(subOpened, scope, null, ['a', 'b'], rec.at, 0);
             const body: SubBody = {
               keyIdx: step.keyIdx, diskIdx: step.diskIdx, scope,
@@ -339,7 +339,7 @@ it('matches one-owner-per-key oracle bytes, setItem counts, and shown states acr
             const keys = KEYS[sb.keyIdx]!;
             const subDisk = subDisks[sb.diskIdx]!;
             const rec = readWorkspaceRecord(keys, subDisk.storage, nextScope);
-            const nextView = testView(restoreWorkspace(rec.input, CTX).state, nextScope, null, ['a', 'b'], rec.at, 0);
+            const nextView = testView(openWorkspace(rec.input, CTX).state, nextScope, null, ['a', 'b'], rec.at, 0);
             sb.view = nextView;
             sb.scope = nextScope;
             sb.handle.present(nextView, { spec: CTX.spec, viewport: null, keys, writable: true });

@@ -161,9 +161,13 @@ it('restores the fit preset from an unchanged one-row stack preset and keeps a r
   expect(applyCommand(initial, { type: 'mode', mode: 'fit' }, ctx)).toEqual({ ...fit(fitRoot), arranged: false });
 
   const resized = applyCommand(initial, { type: 'resizeRow', index: 0, px: 500 }, ctx);
-  expect(resized.arranged).toBeUndefined();
+  expect(resized.arranged).toBe(true);
+  expect(resized.layout).toEqual({
+    mode: 'stack',
+    rows: [{ node: { type: 'branch', dir: 'row', sizes: [388889, 611111], children: [a, b] }, px: 500 }],
+  });
   const toFit = applyCommand(resized, { type: 'mode', mode: 'fit' }, ctx);
-  expect(toFit.arranged).toBeUndefined();
+  expect(toFit.arranged).toBe(true);
   expect(toFit.layout).toEqual({ mode: 'fit', root: resized.layout.mode === 'stack' ? resized.layout.rows[0]!.node : root });
 });
 
@@ -269,7 +273,7 @@ it('keeps the live workspace geometry when a mode preset no longer matches its t
     { id: 'stack', layout: branch('column', [30, 30, 40], p, a, b) },
   ] };
   expect(applyCommand(input, { type: 'mode', mode: 'stack' }, { ...ctx, spec })).toEqual({
-    ...input, layout: { mode: 'stack', rows: [{ node: edited }] },
+    ...input, arranged: true, layout: { mode: 'stack', rows: [{ node: edited }] },
   });
 });
 
