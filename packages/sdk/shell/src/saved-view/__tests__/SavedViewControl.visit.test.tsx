@@ -935,3 +935,50 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
     expect(insertionErrors).toEqual([]);
   });
 });
+
+describe('D7: parity positives and P9 close-time check', () => {
+  it('D7: pending read held across committed page 1 -> 2 -> 1 still opens the review', async () => {
+    const ctx = setupApproval();
+    const button = await ctx.openManageAndGetReviewButton();
+    const gate = deferred();
+    const settled = deferred();
+    const origGet = ctx.store.get.bind(ctx.store);
+    vi.spyOn(ctx.store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      try { return await origGet(id); } finally { settled.resolve(); }
+    });
+    await ctx.user.click(button);
+    await act(async () => { await flushMicrotasks(); });
+
+    act(() => { ctx.getHost().setPage({ page: '2' }); });
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { ctx.getHost().setPage({ page: '1' }); });
+    await act(async () => { await flushMicrotasks(); });
+
+    await act(async () => { gate.release(); await settled.promise; await flushMicrotasks(); });
+    expect(frame()).not.toBeNull();
+    expect(manageDialog()).toBeNull();
+  });
+
+  it('D7 (P9): close() does not schedule deferred focus when origin is no longer live at close time', async () => {
+    const ctx = setupOpener('open');
+    await act(async () => { await flushMicrotasks(); });
+    const origin = { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl };
+    act(() => {
+      ctx.open({
+        proposal: { view: ctx.waiting, href: ctx.startUrl },
+        requester: 'u1',
+        origin,
+        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    const region = await screen.findByRole('region', { name: '승인 검토' });
+    // Simulate origin losing liveness right as close() runs while the Shell slot is still open and visible.
+    const liveSpy = vi.spyOn(origin.visit, 'isCurrentAt').mockReturnValue(false);
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    await userEvent.setup().click(within(region).getByRole('button', { name: '검토 닫기' }));
+    expect(frame()).toBeNull();
+    expect(liveSpy).toHaveBeenCalledWith(origin.entry);
+    expect(rafSpy).not.toHaveBeenCalled();
+  });
+});

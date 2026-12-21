@@ -1,7 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { Activity, useContext, useLayoutEffect, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuView, type PlatformAdapter, type Session } from '@ap/contracts';
 import { useDrill } from '../../context/drill';
 import { I18nProvider } from '../../i18n';
@@ -619,6 +619,71 @@ describe('P12 & P15: session generation gate and lent binding alive()', () => {
     await runScenario('onDiscard');
     await runScenario('retainedConfirm');
     await runScenario('run');
+  });
+
+  it('D7 (P12c): admitWrite entry authority check blocks held replay before options.run executes', async () => {
+    const kernelIndex = await import('../../index');
+    for (const kind of ['onDiscard', 'retainedConfirm'] as const) {
+      window.sessionStorage.clear();
+      const owned = makeAdapter(sessionA);
+      let host!: HostPlatform;
+      let leave!: ReturnType<typeof useLeaveRequest>;
+      function GuardHost({ dirty }: { dirty: boolean }) {
+        host = useHostPlatform();
+        leave = useLeaveRequest();
+        kernelIndex.useUnsavedGuard(dirty, kind === 'onDiscard' ? { onDiscard: () => { owned.bump(sessionA); } } : undefined);
+        return null;
+      }
+      window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+      render(
+        <I18nProvider>
+          <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost dirty /></PlatformProvider>
+        </I18nProvider>,
+      );
+      await act(async () => { await flushMicrotasks(); });
+      const detailUrl = host.linkTo('detail', { returnTo: true });
+      const runSpy = vi.fn(() => true);
+      act(() => { expect(host.navigate(detailUrl, { run: runSpy })).toBe(false); });
+      expect(runSpy).not.toHaveBeenCalled();
+
+      if (kind === 'retainedConfirm') {
+        const confirm = leave!.confirm;
+        act(() => { owned.bump(sessionA); confirm(); });
+      } else {
+        act(() => { leave!.confirm(); });
+      }
+      expect(runSpy).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('D7: retained live draft setter writes after Activity hide-then-reveal and after same-batch Scope change', async () => {
+    let host!: HostPlatform;
+    function Probe() { host = useHostPlatform(); return null; }
+    const owned = makeAdapter(sessionA);
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <I18nProvider><PlatformProvider adapter={owned.adapter} registry={registry}><Probe /></PlatformProvider></I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree('visible'));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSetDraftPage = host.queryDraft.setDraftPage;
+
+    await act(async () => { ui.rerender(tree('hidden')); });
+    await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
+    act(() => { retainedSetDraftPage({ page: '7' }); });
+    expect(currentUrl()).toContain('page=7');
+
+    // Same-batch Scope change followed by retained live draft setter writes page=7.
+    act(() => {
+      host.setPage({ page: '1' });
+      host.setGlobal({ scopeId: 'scope-b' });
+      retainedSetDraftPage({ page: '7' });
+    });
+    expect(currentUrl()).toContain('scopeId=scope-b');
+    expect(currentUrl()).toContain('page=7');
   });
 
   it('F3a/F3b/F3c: lent visit token tracks synthetic URL, lent-only mount/Activity visibility, and fixed binding stability', async () => {
