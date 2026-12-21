@@ -39,16 +39,16 @@ export function checkBaselineGrowth(
     extractPairs = (parsed) => parsed.pairs,
     error = (message) => console.error(message),
     log = (message) => console.log(message),
+    git = (...args) =>
+      execFileSync('git', args, {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
   } = {},
 ) {
   if (GROWTH_SKIPPED_EVENTS.has(process.env.GITHUB_EVENT_NAME)) return 0;
   const base = process.env[baseEnv] || 'origin/main';
-  const git = (...args) =>
-    execFileSync('git', args, {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
   let mergeBase;
   try {
     mergeBase = git('merge-base', base, 'HEAD').trim();
