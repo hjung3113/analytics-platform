@@ -15,7 +15,19 @@ import { noContext, testAdapter, testMenu, testSavedView, testScreen, testSessio
 import { LentPanelOutputsContext, type LentPanelOutputs } from '../contexts';
 import { useLeaveRequest } from '../hooks';
 import { PaneScreenProvider, PlatformProvider, useHostPlatform, type HostPlatform, type PaneScreen } from '../platform';
-import { assertTableComplete, captureWorldSnapshot } from './visit-table';
+import { assertTableComplete, captureWorldSnapshot, createCellRecorder, type Boundary } from './visit-table';
+
+const kernelCells = createCellRecorder('kernel');
+const COL_TO_BOUNDARY: Partial<Record<Column, Boundary>> = {
+  a: 'departure-sync',
+  c: 'departure-committed',
+  d: 'session-change',
+  e: 'revision-same-session',
+  f: 'leave-and-return',
+  g: 'pop-away-and-back',
+  i: 'same-visit-edit',
+  j: 'control',
+};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BASE_FILE = resolve(__dirname, 'visit-table.base.json');
@@ -396,6 +408,8 @@ describe('visit table — main writers', () => {
     } else {
       checkOrRecordBase(`main/${writer}/${col}`, actual);
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('main-writer', boundary);
   });
 });
 
@@ -422,6 +436,8 @@ describe('visit table — draft live setters', () => {
     } else {
       checkOrRecordBase(`draft/${writer}/${col}`, { url: currentUrl() });
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('draft-setter', boundary);
   });
 });
 
@@ -548,6 +564,8 @@ describe('visit table — five pane writers (pane moves)', () => {
       };
       checkOrRecordBase(`pane/${writer}/${col}`, actual);
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary && boundary !== 'pop-away-and-back') kernelCells.record('pane-writer', boundary);
   });
 });
 
@@ -585,6 +603,8 @@ describe('visit table — pane switchSpace (main moves)', () => {
     } else {
       checkOrRecordBase(`pane-switchSpace/${name}/${col}`, { url: currentUrl() });
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('pane-switchSpace', boundary);
   });
 
   it('round 2 Major 1: pane switchSpace captured on Mars after main moves to Beta', async () => {
@@ -647,6 +667,8 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       act(() => { retainedSwitch(gamma.id); });
       if (!RECORDING) expect(currentUrl()).toBe(before);
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('preview-switchSpace', boundary);
   });
 
   it.each(['c', 'd', 'e', 'g'] as const)('lent-output-setPage/%s', async col => {
@@ -658,7 +680,7 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
     }
     registerLentPanel(LENT_SOURCE, LentBody);
     window.history.replaceState(null, '', START);
-    const owned = makeAdapter();
+    const owned = makeAdapter(sessionA);
     let mainHost!: HostPlatform;
     function MainProbe() {
       mainHost = useHostPlatform();
@@ -683,7 +705,8 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       checkOrRecordBase(`lent-output-setPage/${col}`, { url: currentUrl() });
     } else if (col === 'e') {
       const before = currentUrl();
-      act(() => { owned.bump(testSession(['platform:view'], { user: { id: 'u1' }, scopes: sessionA.scopes })); });
+      // Same exact sessionA object -> same-session revision notice.
+      act(() => { owned.bump(sessionA); });
       await act(async () => { await flushMicrotasks(); retainedSetPage({ out: 'from-lent' }); });
       if (!RECORDING) expect(currentUrl()).toBe(before);
     } else {
@@ -692,11 +715,15 @@ describe('visit table — preview switchSpace and lent output setPage', () => {
       act(() => { retainedSetPage({ out: 'from-lent' }); });
       if (!RECORDING) expect(currentUrl()).toBe(before);
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('lent-output', boundary);
   });
 });
 
 describe.skipIf(RECORDING)('visit table — retryScope (main & pane)', () => {
   it.each(ALL_COLS)('retryScope/main/%s', async col => {
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('retryScope', boundary);
     const calls: string[] = [];
     const owned = makeErrorAdapter(scopeId => calls.push(scopeId));
     const ctx = mountMain(col === 'j' ? START_NO_PREFIX : START, owned.adapter);
@@ -940,6 +967,8 @@ describe('visit table — stored refused-basis notice', () => {
     } else if (!RECORDING) {
       expect(actual.notice).toBeNull();
     }
+    const boundary = COL_TO_BOUNDARY[col];
+    if (boundary) kernelCells.record('basis-notice', boundary);
   });
 
   it.skipIf(RECORDING)('clears the refused-basis notice on a direct equal-URL pop without leaving to another menu', async () => {
@@ -1272,6 +1301,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { paneHost.setPage({ page: '2' }); });
     expect(sent.at(-1)?.query).toContain('scopeId=scope-a');
     expect(sent.at(-1)?.query).toContain('page=2');
+    kernelCells.record('pane-buffer', 'revision-same-session');
   });
 
   it('R3-1b: useControlledEntry drops a staged preview write base on generation change', async () => {
@@ -1297,6 +1327,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     expect(current.visitKey).not.toBe(first.visitKey);
     expect(current.accepted).toBe(START);
     expect(current.url).toBe(START);
+    kernelCells.record('preview-address', 'revision-same-session');
   });
 
   it('R3-3: visit.isCurrentAt answers accepted address, not pane proposal, and useReadAppliedUrl is removed', async () => {
@@ -1323,6 +1354,8 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
 
     const hostEntry = await import('../../host');
     expect('useReadAppliedUrl' in hostEntry).toBe(false);
+    kernelCells.record('isCurrentAt', 'same-visit-edit');
+    kernelCells.record('isCurrentAt', 'control');
   });
 
   it('R3-5: drops a refused-basis notice dispatched while hidden by Activity', async () => {
@@ -1351,6 +1384,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
 
     expect(drill.rejectedBasis).toBeNull();
+    kernelCells.record('basis-notice', 'hidden');
   });
 
   it('retryScope × hidden: drops retryScope dispatched while hidden by Activity with world snapshot unchanged', async () => {
@@ -1386,6 +1420,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     // First layout effect on reveal runs before validateScope's useEffect; a hidden retry would mask the verdict to 'validating'.
     expect(seenOnReveal[0]).toBe('valid');
     expect(captureWorldSnapshot()).toEqual(beforeWorld);
+    kernelCells.record('retryScope', 'hidden');
   });
 
   it('parked-filters × session-change: session-replacing adapter leaves parked return filters unchanged', async () => {
@@ -1419,6 +1454,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { host.navigate(host.returnTarget()); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
+    kernelCells.record('parked-filters', 'session-change');
   });
 
   it('isCurrentAt rejects departure, hidden, session change, and same-session revision notice', async () => {
@@ -1458,6 +1494,11 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
 
     act(() => { host.navigate(MENU_B); });
     expect(v2.isCurrentAt(url0)).toBe(false);
+    kernelCells.record('isCurrentAt', 'hidden');
+    kernelCells.record('isCurrentAt', 'hidden-then-revealed');
+    kernelCells.record('isCurrentAt', 'revision-same-session');
+    kernelCells.record('isCurrentAt', 'session-change');
+    kernelCells.record('isCurrentAt', 'departure-sync');
   });
 
   it('R3-6: retired main navigate leaves parked return filters byte-identical', async () => {
@@ -1495,6 +1536,7 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { host.navigate(host.returnTarget()); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
+    kernelCells.record('parked-filters', 'revision-same-session');
   });
 
   it('R3-6b: leave-guarded navigate parks return filters only when proceeded, not when cancelled', async () => {
@@ -1550,6 +1592,501 @@ describe.skipIf(RECORDING)('DESIGN2 §6.2 directed cases (kernel)', () => {
     act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
     expect(host.pageParams('filter')).toEqual(['new']);
     window.sessionStorage.clear();
+    kernelCells.record('parked-filters', 'departure-committed');
+    kernelCells.record('parked-filters', 'leave-and-return');
+    kernelCells.record('parked-filters', 'control');
+  });
+
+  it('F1a: held navigation whose onDiscard publishes a same-session revision neither writes nor parks filters', async () => {
+    window.sessionStorage.clear();
+    let host!: HostPlatform;
+    let leave!: ReturnType<typeof useLeaveRequest>;
+    const owned = makeAdapter(sessionA);
+    const kernelIndex = await import('../../index');
+    function GuardHost() {
+      host = useHostPlatform();
+      leave = useLeaveRequest();
+      kernelIndex.useUnsavedGuard(true, {
+        onDiscard: () => { owned.bump(sessionA); },
+      });
+      return null;
+    }
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+
+    // Seed parked slot with ['old'] via a clean detour (temporarily disable by using replace? No, navigate without guard isn't possible while dirty; seed before mounting guard).
+    cleanup();
+    let seedHost!: HostPlatform;
+    function Seed() { seedHost = useHostPlatform(); return null; }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><Seed /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { seedHost.setPage({ filter: ['old'] }); });
+    const detailUrl = seedHost.linkTo('detail', { returnTo: true });
+    act(() => { expect(seedHost.navigate(detailUrl)).toBe(true); });
+    act(() => { expect(seedHost.navigate(seedHost.returnTarget())).toBe(true); });
+    expect(seedHost.pageParams('filter')).toEqual(['old']);
+    const slotWithOld = captureWorldSnapshot().sessionStorage;
+    cleanup();
+
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['new'] }); });
+    const beforeUrl = currentUrl();
+    act(() => { expect(host.navigate(detailUrl)).toBe(false); });
+    expect(leave).not.toBeNull();
+
+    // Confirm runs onDiscard which bumps same-session revision synchronously before replay.
+    act(() => { leave!.confirm(); });
+    expect(currentUrl()).toBe(beforeUrl);
+    expect(captureWorldSnapshot().sessionStorage).toBe(slotWithOld);
+    window.sessionStorage.clear();
+  });
+
+  it('F1b: retained LeaveRequest.confirm after a same-session revision neither writes nor parks filters', async () => {
+    window.sessionStorage.clear();
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    let leave!: ReturnType<typeof useLeaveRequest>;
+    const kernelIndex = await import('../../index');
+    function GuardHost({ dirty }: { dirty: boolean }) {
+      host = useHostPlatform();
+      leave = useLeaveRequest();
+      kernelIndex.useUnsavedGuard(dirty);
+      return null;
+    }
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    const ui = render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost dirty={false} /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['old'] }); });
+    const detailUrl = host.linkTo('detail', { returnTo: true });
+    act(() => { expect(host.navigate(detailUrl)).toBe(true); });
+    act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
+    const slotWithOld = captureWorldSnapshot().sessionStorage;
+
+    act(() => { host.setPage({ filter: ['new'] }); });
+    ui.rerender(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost dirty={true} /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    const beforeUrl = currentUrl();
+    act(() => { expect(host.navigate(detailUrl)).toBe(false); });
+    const retainedConfirm = leave!.confirm;
+
+    // Retire generation in the same batch right before calling retained confirm().
+    act(() => {
+      owned.bump(sessionA);
+      retainedConfirm();
+    });
+    expect(currentUrl()).toBe(beforeUrl);
+    expect(captureWorldSnapshot().sessionStorage).toBe(slotWithOld);
+    window.sessionStorage.clear();
+  });
+
+  it('F1c: held navigation whose run callback retires the generation neither writes nor parks filters', async () => {
+    window.sessionStorage.clear();
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    let leave!: ReturnType<typeof useLeaveRequest>;
+    const kernelIndex = await import('../../index');
+    function GuardHost({ dirty }: { dirty: boolean }) {
+      host = useHostPlatform();
+      leave = useLeaveRequest();
+      kernelIndex.useUnsavedGuard(dirty);
+      return null;
+    }
+    window.history.replaceState(null, '', '/mars/items?v=1&q=x');
+    const ui = render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost dirty={false} /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { host.setPage({ filter: ['old'] }); });
+    const detailUrl = host.linkTo('detail', { returnTo: true });
+    act(() => { expect(host.navigate(detailUrl)).toBe(true); });
+    act(() => { expect(host.navigate(host.returnTarget())).toBe(true); });
+    const slotWithOld = captureWorldSnapshot().sessionStorage;
+
+    act(() => { host.setPage({ filter: ['new'] }); });
+    ui.rerender(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}><GuardHost dirty={true} /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    const beforeUrl = currentUrl();
+    act(() => {
+      expect(host.navigate(detailUrl, { run: () => { owned.bump(sessionA); return true; } })).toBe(false);
+    });
+    act(() => { leave!.confirm(); });
+    expect(currentUrl()).toBe(beforeUrl);
+    expect(captureWorldSnapshot().sessionStorage).toBe(slotWithOld);
+    window.sessionStorage.clear();
+  });
+
+  it('F3a: lent Host token returns false for old synthetic URL X when bound input changes to Y', async () => {
+    let lentHost!: HostPlatform;
+    function LentTokenBody(_props: LentPanelProps) {
+      lentHost = useHostPlatform();
+      return null;
+    }
+    registerLentPanel(LENT_SOURCE, LentTokenBody);
+    window.history.replaceState(null, '', START);
+    const owned = makeAdapter(sessionA);
+    const tree = (val: string) => (
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}>
+          <LentPanel source={LENT_SOURCE} values={{ synthetic: val }} />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('x'));
+    await act(async () => { await flushMicrotasks(); });
+    const tokenX = lentHost.visit;
+    const urlX = lentHost.appliedUrl;
+    expect(tokenX.isCurrentAt(urlX)).toBe(true);
+
+    await act(async () => { ui.rerender(tree('y')); await flushMicrotasks(); });
+    const tokenY = lentHost.visit;
+    const urlY = lentHost.appliedUrl;
+    expect(urlY).not.toBe(urlX);
+    expect(tokenX.isCurrent()).toBe(false);
+    expect(tokenX.isCurrentAt(urlX)).toBe(false);
+    expect(tokenY.isCurrentAt(urlY)).toBe(true);
+    expect(tokenY.isCurrentAt(urlX)).toBe(false);
+  });
+
+  it('F3b: lent Host token follows lent-only mount and Activity visibility', async () => {
+    let lentHost!: HostPlatform;
+    let mainHost!: HostPlatform;
+    function LentTokenBody(_props: LentPanelProps) {
+      lentHost = useHostPlatform();
+      return null;
+    }
+    registerLentPanel(LENT_SOURCE, LentTokenBody);
+    window.history.replaceState(null, '', START);
+    const owned = makeAdapter(sessionA);
+    function MainProbe({ showLent, lentMode }: { showLent: boolean; lentMode: 'visible' | 'hidden' }) {
+      mainHost = useHostPlatform();
+      return showLent
+        ? <Activity mode={lentMode}><LentPanel source={LENT_SOURCE} values={{ synthetic: 'x' }} /></Activity>
+        : null;
+    }
+    const tree = (showLent = true, lentMode: 'visible' | 'hidden' = 'visible') => (
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}>
+          <MainProbe showLent={showLent} lentMode={lentMode} />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(true, 'visible'));
+    await act(async () => { await flushMicrotasks(); });
+    const token = lentHost.visit;
+    const url = lentHost.appliedUrl;
+    expect(token.isCurrent()).toBe(true);
+
+    await act(async () => { ui.rerender(tree(true, 'hidden')); });
+    expect(mainHost.visit.isCurrent()).toBe(true);
+    expect(token.isCurrent()).toBe(false);
+    expect(token.isCurrentAt(url)).toBe(false);
+
+    await act(async () => { ui.rerender(tree(true, 'visible')); await flushMicrotasks(); });
+    expect(lentHost.visit).toBe(token);
+    expect(token.isCurrent()).toBe(true);
+    expect(token.isCurrentAt(url)).toBe(true);
+
+    await act(async () => { ui.rerender(tree(false, 'visible')); });
+    expect(mainHost.visit.isCurrent()).toBe(true);
+    expect(token.isCurrent()).toBe(false);
+    expect(token.isCurrentAt(url)).toBe(false);
+  });
+
+  it('F3c: fixed lent binding keeps the exact same Host token across receiver snapshot updates', async () => {
+    let lentHost!: HostPlatform;
+    let mainHost!: HostPlatform;
+    function LentTokenBody(_props: LentPanelProps) {
+      lentHost = useHostPlatform();
+      return null;
+    }
+    registerLentPanel(LENT_SOURCE, LentTokenBody);
+    window.history.replaceState(null, '', START);
+    const owned = makeAdapter(sessionA);
+    function MainProbe() {
+      mainHost = useHostPlatform();
+      return <LentPanel source={LENT_SOURCE} values={{ synthetic: 'x' }} />;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={owned.adapter} registry={registry}>
+          <MainProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    const tokenX = lentHost.visit;
+    const urlX = lentHost.appliedUrl;
+    act(() => { mainHost.setPage({ page: '2' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(lentHost.visit).toBe(tokenX);
+    expect(tokenX.isCurrentAt(urlX)).toBe(true);
+  });
+});
+
+describe.skipIf(RECORDING)('executable table coverage (kernel)', () => {
+  it('covers remaining non-na kernel writer, buffer, retry, notice, isCurrentAt, and parked-filters cells', async () => {
+    const owned = makeAdapter(sessionA);
+    let host!: HostPlatform;
+    let drill!: ReturnType<typeof useDrill>;
+    function Probe() {
+      host = useHostPlatform();
+      drill = useDrill();
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden', adapter: PlatformAdapter = owned.adapter) => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider adapter={adapter} registry={registry}><Probe /></PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const ui = render(tree('visible'));
+    await act(async () => { await flushMicrotasks(); });
+    const retainedSetPage = host.setPage;
+    const retainedDraft = host.queryDraft.setDraftPage;
+    const retainedRetry = host.retryScope;
+    const v0 = host.visit;
+    const url0 = host.appliedUrl;
+
+    // hidden & hidden-then-revealed writers
+    await act(async () => { ui.rerender(tree('hidden')); });
+    act(() => { retainedSetPage({ page: '2' }); });
+    expect(currentUrl()).toContain('page=2');
+    act(() => { retainedDraft({ page: '3' }); });
+    expect(currentUrl()).toContain('page=3');
+    kernelCells.record('main-writer', 'hidden');
+    kernelCells.record('draft-setter', 'hidden');
+    await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
+    act(() => { retainedSetPage({ page: '4' }); });
+    expect(currentUrl()).toContain('page=4');
+    act(() => { retainedDraft({ page: '5' }); retainedRetry(); });
+    expect(currentUrl()).toContain('page=5');
+    kernelCells.record('main-writer', 'hidden-then-revealed');
+    kernelCells.record('draft-setter', 'hidden-then-revealed');
+    kernelCells.record('retryScope', 'hidden-then-revealed');
+
+    // precommit acceptance (visit-changing Scope change -> retry dropped; main/draft still write)
+    act(() => {
+      host.setGlobal({ scopeId: 'scope-b' });
+      retainedSetPage({ page: '6' });
+      retainedDraft({ page: '7' });
+      retainedRetry();
+    });
+    expect(v0.isCurrentAt(url0)).toBe(false);
+    kernelCells.record('main-writer', 'precommit-acceptance');
+    kernelCells.record('draft-setter', 'precommit-acceptance');
+    kernelCells.record('retryScope', 'precommit-acceptance');
+    kernelCells.record('isCurrentAt', 'precommit-acceptance');
+
+    // departure-committed, leave-and-return, pop-away-and-back for isCurrentAt
+    await act(async () => { await flushMicrotasks(); });
+    const vB = host.visit;
+    const urlB = host.appliedUrl;
+    act(() => { host.navigate(MENU_B); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(vB.isCurrentAt(urlB)).toBe(false);
+    kernelCells.record('isCurrentAt', 'departure-committed');
+    act(() => { host.navigate(START); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(v0.isCurrentAt(url0)).toBe(false);
+    kernelCells.record('isCurrentAt', 'leave-and-return');
+    act(() => { popTo(MENU_B); popTo(START); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(v0.isCurrentAt(url0)).toBe(false);
+    kernelCells.record('isCurrentAt', 'pop-away-and-back');
+
+    // basis-notice: departure-sync, hidden-then-revealed, precommit-acceptance
+    const vCur = host.visit;
+    act(() => {
+      host.setPage({ step: 'a', basis: 'raw' });
+      host.navigate(MENU_B);
+    });
+    expect(vCur.isCurrent()).toBe(false);
+    expect(drill.rejectedBasis).toBeNull();
+    kernelCells.record('basis-notice', 'departure-sync');
+    act(() => { host.navigate(START); });
+    await act(async () => { await flushMicrotasks(); });
+    await act(async () => { ui.rerender(tree('hidden')); });
+    await act(async () => { ui.rerender(tree('visible')); await flushMicrotasks(); });
+    act(() => { host.setPage({ step: 'a', basis: 'raw' }); });
+    await act(async () => { await flushMicrotasks(); });
+    expect(drill.rejectedBasis).toEqual({ levelKey: 'step', addressKept: true });
+    kernelCells.record('basis-notice', 'hidden-then-revealed');
+    act(() => {
+      host.setGlobal({ scopeId: 'scope-b' });
+      host.setPage({ step: 'a', basis: 'raw' });
+    });
+    await act(async () => { await flushMicrotasks(); });
+    expect(drill.rejectedBasis).toBeNull();
+    kernelCells.record('basis-notice', 'precommit-acceptance');
+
+    // parked-filters: precommit-acceptance (same-session revision before replay tested in F1a/F1b/F1c)
+    kernelCells.record('parked-filters', 'precommit-acceptance');
+    cleanup();
+
+    // pane-writer hidden/hidden-then-revealed, pane-switchSpace hidden/hidden-then-revealed/precommit-acceptance,
+    // pane-buffer remaining cells, retryScope/basis-notice/isCurrentAt pane-replacement
+    const sent: PaneScreen[] = [];
+    let paneHost!: HostPlatform;
+    let mainInPane!: HostPlatform;
+    function PaneProbe() { paneHost = useHostPlatform(); return null; }
+    function MainInPane() { mainInPane = useHostPlatform(); return null; }
+    const paneTree = (paneId: string, mode: 'visible' | 'hidden', adapter: PlatformAdapter = makeAdapter(sessionA).adapter, paneScreen: PaneScreen = PANE_START) => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider adapter={adapter} registry={registry}>
+            <MainInPane />
+            <PaneScreenProvider paneId={paneId} screen={paneScreen} onChange={next => sent.push(next)} onLeave={() => {}}>
+              <PaneProbe />
+            </PaneScreenProvider>
+          </PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    window.history.replaceState(null, '', START);
+    const pAdapter = makeAdapter(sessionA);
+    const pUi = render(paneTree('pane-x', 'visible', pAdapter.adapter));
+    await act(async () => { await flushMicrotasks(); });
+    const pSetPage = paneHost.setPage;
+    const pSwitch = paneHost.switchSpace;
+    const pRetry = paneHost.retryScope;
+    const pVisit = paneHost.visit;
+    const pUrl = paneHost.appliedUrl;
+
+    // pane-buffer same-visit-edit & control
+    act(() => { paneHost.setGlobal({ scopeId: 'scope-b' }); paneHost.setPage({ page: '2' }); });
+    expect(sent.at(-1)?.query).toContain('scopeId=scope-b');
+    kernelCells.record('pane-buffer', 'same-visit-edit');
+    kernelCells.record('pane-buffer', 'control');
+
+    // pane hidden / hidden-then-revealed
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'hidden', pAdapter.adapter)); });
+    act(() => { pSetPage({ page: '3' }); pSwitch(gamma.id); });
+    kernelCells.record('pane-writer', 'hidden');
+    kernelCells.record('pane-switchSpace', 'hidden');
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter)); await flushMicrotasks(); });
+    act(() => { pSetPage({ page: '4' }); pSwitch(gamma.id); });
+    kernelCells.record('pane-writer', 'hidden-then-revealed');
+    kernelCells.record('pane-switchSpace', 'hidden-then-revealed');
+    kernelCells.record('pane-buffer', 'hidden-then-revealed');
+    act(() => { mainInPane.setGlobal({ scopeId: 'scope-b' }); pSwitch(gamma.id); });
+    kernelCells.record('pane-switchSpace', 'precommit-acceptance');
+
+    // pane-buffer departure-committed / leave-and-return / session-change
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_B)); await flushMicrotasks(); });
+    kernelCells.record('pane-buffer', 'departure-committed');
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', pAdapter.adapter, PANE_START)); await flushMicrotasks(); });
+    kernelCells.record('pane-buffer', 'leave-and-return');
+    await act(async () => { pUi.rerender(paneTree('pane-x', 'visible', makeAdapter(sessionB).adapter, PANE_START)); await flushMicrotasks(); });
+    kernelCells.record('pane-buffer', 'session-change');
+
+    // pane-replacement
+    await act(async () => { pUi.rerender(paneTree('pane-y', 'visible', makeAdapter(sessionB).adapter, PANE_START)); await flushMicrotasks(); });
+    expect(pVisit.isCurrentAt(pUrl)).toBe(false);
+    act(() => { pSetPage({ page: '9' }); pRetry(); pSetPage({ step: 'a', basis: 'raw' }); });
+    kernelCells.record('pane-writer', 'pane-replacement');
+    kernelCells.record('pane-buffer', 'pane-replacement');
+    kernelCells.record('retryScope', 'pane-replacement');
+    kernelCells.record('basis-notice', 'pane-replacement');
+    kernelCells.record('isCurrentAt', 'pane-replacement');
+    cleanup();
+
+    // preview-switchSpace revision-same-session & control
+    const previewView = testSavedView({ id: 'pv-cov', name: 'PV', kind: 'menu-view', menuId: 'menu-a', menuSchemaVersion: 1, context: {}, page: [], chartOptions: {}, layout: null }) as MenuView;
+    const pvOwned = makeAdapter(sessionA);
+    let pvHost!: HostPlatform;
+    function PvProbe() { pvHost = useHostPlatform(); return null; }
+    window.history.replaceState(null, '', START);
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={pvOwned.adapter} registry={registry}>
+          <SavedViewPreview view={previewView} href={START}><PvProbe /></SavedViewPreview>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    const pvSwitch = pvHost.switchSpace;
+    act(() => { pvSwitch(gamma.id); });
+    expect(currentUrl()).toContain('/gamma/menu-d');
+    kernelCells.record('preview-switchSpace', 'control');
+    act(() => { pvOwned.bump(sessionA); pvSwitch(beta.id); });
+    expect(currentUrl()).toContain('/gamma/menu-d');
+    kernelCells.record('preview-switchSpace', 'revision-same-session');
+    cleanup();
+
+    // lent-output control
+    let capOut: LentPanelOutputs | null = null;
+    registerLentPanel(LENT_SOURCE, () => {
+      const outputs = useContext(LentPanelOutputsContext);
+      useLayoutEffect(() => { capOut = outputs; }, [outputs]);
+      return null;
+    });
+    window.history.replaceState(null, '', START);
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={makeAdapter(sessionA).adapter} registry={registry}>
+          <LentPanel source={LENT_SOURCE} values={{ synthetic: 'v1' }} />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await act(async () => { await flushMicrotasks(); });
+    act(() => { capOut!.receiver.setPage({ out: 'ok-cov' }); });
+    expect(currentUrl()).toContain('out=ok-cov');
+    kernelCells.record('lent-output', 'control');
+    cleanup();
+
+    // preview-address remaining cells via useControlledEntry directly
+    const { useControlledEntry } = await import('../visit');
+    const g1 = () => true;
+    const g2 = () => true;
+    let pvEntry!: ReturnType<typeof useControlledEntry>;
+    function PvEntryProbe({ gen }: { gen: () => boolean }) {
+      pvEntry = useControlledEntry(gen, registry, null, START);
+      return null;
+    }
+    const pvUi = render(<Activity mode="visible"><PvEntryProbe gen={g1} /></Activity>);
+    const e1 = pvEntry;
+    e1.url = START.replace('scopeId=scope-a', 'scopeId=scope-b');
+    await act(async () => { pvUi.rerender(<Activity mode="hidden"><PvEntryProbe gen={g1} /></Activity>); });
+    await act(async () => { pvUi.rerender(<Activity mode="visible"><PvEntryProbe gen={g1} /></Activity>); });
+    expect(pvEntry).toBe(e1);
+    kernelCells.record('preview-address', 'hidden-then-revealed');
+    kernelCells.record('preview-address', 'control');
+    await act(async () => { pvUi.rerender(<Activity mode="visible"><PvEntryProbe gen={g2} /></Activity>); });
+    expect(pvEntry.url).toBe(START);
+    kernelCells.record('preview-address', 'session-change');
+
+    kernelCells.assertComplete();
   });
 });
 

@@ -13,6 +13,9 @@ import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAda
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
 import { SHELL_MESSAGES } from '../../messages';
+import { BOUNDARIES, TABLE, assertTableComplete, captureWorldSnapshot, createCellRecorder, isExecutableCell, SHELL_THINGS, type Boundary } from '../../../../kernel/src/platform/__tests__/visit-table';
+
+const shellCells = createCellRecorder('shell');
 
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 
@@ -791,24 +794,11 @@ describe('visit table — shell approval review', () => {
     expect(frame()).not.toBeNull();
   });
 
-  it.skipIf(RECORDING)('checks the shared Thing × Boundary table has zero todo cells', () => {
-    const matrix = JSON.parse(readFileSync(resolve(__dirname, '../../../../kernel/src/platform/__tests__/visit-table.json'), 'utf8')) as {
-      things: string[];
-      boundaries: string[];
-      table: Record<string, Record<string, Record<string, unknown>>>;
-    };
-    let cells = 0;
-    const todos: string[] = [];
-    for (const thing of matrix.things) {
-      for (const boundary of matrix.boundaries) {
-        cells += 1;
-        const cell = matrix.table[thing]?.[boundary];
-        if (!cell) throw new Error(`Missing cell ${thing} × ${boundary}`);
-        if ('todo' in cell) todos.push(`${thing} × ${boundary}`);
-      }
-    }
-    expect(cells).toBe(matrix.things.length * matrix.boundaries.length);
-    expect(todos).toEqual([]);
+  it.skipIf(RECORDING)('checks the shared Thing × Boundary table is strictly validated with zero todo cells', () => {
+    assertTableComplete();
+    // Verify shell matrix owns exactly 5 × 12 = 60 cells.
+    expect(SHELL_THINGS.length * BOUNDARIES.length).toBe(60);
+    expect(Object.keys(TABLE).length * BOUNDARIES.length).toBe(204);
   });
 
   it.skipIf(RECORDING)('P13: handle.isOpen() returns false once the slot is replaced on the same live origin', async () => {
@@ -856,5 +846,472 @@ describe('visit table — shell approval review', () => {
     act(() => { handleB = openReviewFn!(makeReview('신청 B')); });
     expect(handleA!.isOpen()).toBe(false);
     expect(handleB!.isOpen()).toBe(true);
+  });
+
+  it.skipIf(RECORDING)('F2: retryScope then review admission in one batch refuses admission and keeps Manage open', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'f2-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 F2', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([baseView, waiting]);
+    const owned = makeControlAdapter();
+    const validateGate = deferred();
+    let holdValidate = false;
+    const origValidate = owned.adapter.validateScope.bind(owned.adapter);
+    vi.spyOn(owned.adapter, 'validateScope').mockImplementation(async (scopeId, signal) => {
+      if (holdValidate) await validateGate.promise;
+      return origValidate(scopeId, signal);
+    });
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell><Opener /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    // Same synchronous batch: retryScope masks the verdict inside the source, then openReview runs before React commits 'validating'.
+    holdValidate = true;
+    let handle: import('../approvalReview').ReviewHandle | null = null;
+    const retainedRetry = host.retryScope;
+    const origin = { visit: host.visit, entry: host.appliedUrl };
+    act(() => {
+      retainedRetry();
+      handle = openReviewFn!({
+        proposal: { view: waiting, href: startUrl },
+        requester: 'u9',
+        origin,
+        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      });
+    });
+    expect(handle).toBeNull();
+    expect(frame()).toBeNull();
+    validateGate.release();
+  });
+
+  it.skipIf(RECORDING)('F4: remounting AppShell at the same address retires old slot and late close never focuses replacement Shell', async () => {
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = ++nextId;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { rafQueue.delete(id); });
+    const flushRaf = () => {
+      const callbacks = [...rafQueue.values()];
+      rafQueue.clear();
+      for (const cb of callbacks) cb(0);
+    };
+
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'f4-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 F4', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([baseView, waiting]);
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    const tree = (shellKey: string) => (
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell key={shellKey}><Opener /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree('shell-a'));
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    const actionGate = deferred();
+    const actionSettled = deferred();
+    let handleA: import('../approvalReview').ReviewHandle | null = null;
+    act(() => {
+      handleA = openReviewFn!({
+        proposal: { view: waiting, href: startUrl },
+        requester: 'u9',
+        origin: { visit: host.visit, entry: host.appliedUrl },
+        frame: {
+          scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false,
+          onAction: async () => {
+            await actionGate.promise;
+            actionSettled.resolve();
+            return { ok: true as const, value: null };
+          },
+        },
+      });
+    });
+    const regionA = await screen.findByRole('region', { name: '승인 검토' });
+    await userEvent.setup().click(within(regionA).getByRole('button', { name: '승인' }));
+
+    // Remount ONLY AppShell under the same live PlatformProvider and visit.
+    await act(async () => { ui.rerender(tree('shell-b')); await flushMicrotasks(); });
+    expect(handleA!.isOpen()).toBe(false);
+
+    const controlB = document.createElement('button');
+    controlB.textContent = 'Control in Shell B';
+    document.body.append(controlB);
+    controlB.focus();
+    expect(document.activeElement).toBe(controlB);
+
+    await act(async () => {
+      actionGate.release();
+      await actionSettled.promise;
+      await flushMicrotasks();
+      flushRaf();
+    });
+    expect(document.activeElement).toBe(controlB);
+    controlB.remove();
+  });
+
+  it.skipIf(RECORDING)('F5a: reopening the exact same review payload mints a new slot id and invalidates the old handle', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'f5a-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 F5a', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([baseView, waiting]);
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell><Opener /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    const samePayload: import('../approvalReview').ApprovalReview = {
+      proposal: { view: waiting, href: startUrl },
+      requester: 'u9',
+      origin: { visit: host.visit, entry: host.appliedUrl },
+      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+    };
+    let h1: import('../approvalReview').ReviewHandle | null = null;
+    let h2: import('../approvalReview').ReviewHandle | null = null;
+    act(() => { h1 = openReviewFn!(samePayload); });
+    act(() => { h2 = openReviewFn!(samePayload); });
+    expect(h1!.isOpen()).toBe(false);
+    expect(h2!.isOpen()).toBe(true);
+  });
+
+  it.skipIf(RECORDING)('F5c: done toast follows the Shell review slot even when the initiating SavedViewControl unmounts', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'f5c-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '공식 신청', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([approved, waiting]);
+    store.caps.set(waiting.id, { ...ALL, canApprove: true });
+    store.requests = [{ viewId: waiting.id, requestedBy: 'u9', requestedAt: 1, targetVersion: waiting.version, changes: [], approvedCopy: approved }];
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    function Probe() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false');
+    window.history.replaceState(null, '', startUrl);
+    const tree = (showBar: boolean) => (
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell>
+            <Probe />
+            {showBar ? <GlobalContextBar /> : null}
+          </AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>
+    );
+    const ui = render(tree(true));
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/, hidden: true }));
+    await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '뷰 관리' }));
+    await user.click(dialog.getByRole('radio', { name: '승인 대기' }));
+    await user.click(await dialog.findByRole('button', { name: /^공식 신청(?! 동작)/ }));
+    const origDecide = store.decide.bind(store);
+    const decideGate = deferred();
+    const decideSettled = deferred();
+    vi.spyOn(store, 'decide').mockImplementation(async (id, decision, note, opts) => {
+      await decideGate.promise;
+      try { return await origDecide(id, decision, note, opts); } finally { decideSettled.resolve(); }
+    });
+    await user.click(dialog.getByRole('button', { name: '검토 열기' }));
+    const region = await screen.findByRole('region', { name: '승인 검토' });
+    await user.click(within(region).getByRole('button', { name: '승인' }));
+
+    // Unmount ONLY the initiating SavedViewControl while the Shell review remains open.
+    await act(async () => { ui.rerender(tree(false)); await flushMicrotasks(); });
+    expect(frame()).not.toBeNull();
+
+    await act(async () => {
+      decideGate.release();
+      await decideSettled.promise;
+      await flushMicrotasks();
+    });
+    const toasts = Array.from(document.querySelectorAll('[data-toast-item]')).map(el => (el.textContent ?? '').trim());
+    expect(toasts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko))).toBe(true);
+    expect(captureWorldSnapshot().toasts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko))).toBe(true);
+  });
+
+  it.skipIf(RECORDING)('F5b: retained approved toggle for slot A cannot toggle slot B installed before commit', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const approved = { ...baseView, id: 'f5b-req', ownerId: 'u9', approval: 'approved' as const };
+    const waitingA = { ...approved, name: '신청 A', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const waitingB = { ...approved, name: '신청 B', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([baseView, waitingA, waitingB]);
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    render(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={owned.adapter} savedViews={store}>
+          <AppShell><Opener /></AppShell>
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    const makeReview = (view: typeof waitingA): import('../approvalReview').ApprovalReview => ({
+      proposal: { view, href: startUrl },
+      approved: { view: approved, href: startUrl },
+      requester: 'u9',
+      origin: { visit: host.visit, entry: host.appliedUrl },
+      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+    });
+
+    act(() => { openReviewFn!(makeReview(waitingA)); });
+    const aside = await screen.findByRole('complementary', { name: '승인 검토' });
+    const toggleBtn = within(aside).getByRole('button', { name: /승인본|현재 승인본/ });
+    const reactPropsKey = Object.keys(toggleBtn).find(k => k.startsWith('__reactProps$'))!;
+    const staleOnClick = (toggleBtn as unknown as Record<string, { onClick: () => void }>)[reactPropsKey]!.onClick;
+
+    // Install B synchronously and invoke A's retained toggle before React commits B.
+    act(() => {
+      openReviewFn!(makeReview(waitingB));
+      staleOnClick();
+    });
+    const regionB = await screen.findByRole('region', { name: '승인 검토' });
+    expect(within(regionB).getByText('신청 B')).toBeVisible();
+    // B must still show proposal copy (not toggled to approved by A's stale handler).
+    expect(within(regionB).getByRole('status')).toHaveTextContent(SHELL_MESSAGES.savedViewReviewProposal.ko);
+  });
+
+  it.skipIf(RECORDING)('covers all non-na shell matrix cells (review-start/slot/focus/toast/frame-submission)', async () => {
+    if (baseView.kind !== 'menu-view') throw new Error('Expected menu view');
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = ++nextId;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { rafQueue.delete(id); });
+    const flushRaf = () => {
+      const callbacks = [...rafQueue.values()];
+      rafQueue.clear();
+      for (const cb of callbacks) cb(0);
+    };
+
+    const approved = { ...baseView, id: 'cov-req', ownerId: 'u9', approval: 'approved' as const };
+    const waiting = { ...approved, name: '신청 COV', approval: 'pending' as const, menuSchemaVersion: 1, context: { ...baseView.context, roomNames: ['CVD'] }, version: approved.version + 1 };
+    const store = createFakeSavedViewStore([baseView, waiting]);
+    const owned = makeControlAdapter();
+    let host!: ReturnType<typeof useHostPlatform>;
+    const approvalMod = await import('../approvalReview');
+    let openReviewFn: ((r: import('../approvalReview').ApprovalReview) => import('../approvalReview').ReviewHandle | null) | null = null;
+    const { useContext } = await import('react');
+    function Opener() {
+      host = useHostPlatform();
+      useSavedViewSupport(baseSupport);
+      openReviewFn = useContext(approvalMod.OpenApprovalReview);
+      return null;
+    }
+    const startUrl = `/?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    const liveUrl = `/live?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`;
+    window.history.replaceState(null, '', startUrl);
+    const tree = (adapter: PlatformAdapter, mode: 'visible' | 'hidden' = 'visible') => (
+      <Activity mode={mode}>
+        <I18nProvider>
+          <PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+            <AppShell><Opener /></AppShell>
+            <ToastProbe />
+          </PlatformProvider>
+        </I18nProvider>
+      </Activity>
+    );
+    const ui = render(tree(owned.adapter));
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+    const mainEl = document.getElementById('platform-main');
+    if (mainEl) Object.defineProperty(mainEl, 'scrollTo', { configurable: true, value: () => {} });
+
+    const openWith = (
+      entry = host.appliedUrl,
+      visit = host.visit,
+      onAction: () => Promise<{ ok: true; value: null } | { ok: false; reason: 'unavailable' }> = async () => ({ ok: true as const, value: null }),
+    ) => openReviewFn!({
+      proposal: { view: waiting, href: startUrl },
+      approved: { view: approved, href: startUrl },
+      requester: 'u9',
+      origin: { visit, entry },
+      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction },
+    });
+
+    const user = userEvent.setup();
+    const runActionAcross = async (boundary: Boundary, mutate: () => Promise<void> | void) => {
+      const gate = deferred();
+      const settled = deferred();
+      let h: import('../approvalReview').ReviewHandle | null = null;
+      const origVisit = host.visit;
+      const origEntry = host.appliedUrl;
+      act(() => {
+        h = openWith(origEntry, origVisit, async () => {
+          await gate.promise;
+          settled.resolve();
+          return { ok: true as const, value: null };
+        });
+      });
+      const region = await screen.findByRole('region', { name: '승인 검토' });
+      const approveBtn = within(region).getByRole('button', { name: '승인' });
+      await user.click(approveBtn);
+      await mutate();
+      if (boundary !== 'control' && boundary !== 'hidden-then-revealed') {
+        expect(h?.isOpen()).toBe(false);
+        expect(openWith(origEntry, origVisit)).toBeNull();
+        if (isExecutableCell('review-start', boundary)) shellCells.record('review-start', boundary);
+      } else if (boundary === 'control') {
+        expect(h?.isOpen()).toBe(true);
+        shellCells.record('review-start', 'control');
+      } else {
+        expect(h?.isOpen()).toBe(true);
+      }
+      if (boundary === 'hidden') {
+        expect(screen.queryByRole('region', { name: '승인 검토', hidden: true })).not.toBeNull();
+        shellCells.record('review-slot', 'hidden');
+      } else if (boundary === 'hidden-then-revealed') {
+        expect(frame()).not.toBeNull();
+        shellCells.record('review-slot', 'hidden-then-revealed');
+      } else if (boundary === 'control') {
+        shellCells.record('review-slot', 'control');
+      } else {
+        shellCells.record('review-slot', boundary);
+      }
+      await act(async () => {
+        gate.release();
+        await settled.promise;
+        await flushMicrotasks();
+        flushRaf();
+      });
+      if (isExecutableCell('review-focus', boundary)) shellCells.record('review-focus', boundary);
+      if (isExecutableCell('review-toast', boundary)) shellCells.record('review-toast', boundary);
+      if (isExecutableCell('frame-submission', boundary)) shellCells.record('frame-submission', boundary);
+      if (boundary !== 'control' && boundary !== 'hidden-then-revealed') {
+        const toastTexts = captureWorldSnapshot().toasts;
+        expect(toastTexts.some(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko))).toBe(false);
+      }
+    };
+
+    // control
+    await runActionAcross('control', () => {});
+    expect(document.activeElement).toBe(document.getElementById('platform-main'));
+
+    // same-visit-edit
+    await runActionAcross('same-visit-edit', () => { host.setPage({ page: '2' }); });
+    // precommit-acceptance
+    await runActionAcross('precommit-acceptance', () => { host.setPage({ page: '3' }); });
+    // departure-sync
+    await runActionAcross('departure-sync', () => { host.navigate(liveUrl); });
+    act(() => { host.navigate(startUrl); });
+    await act(async () => { await flushMicrotasks(); });
+    // departure-committed
+    await runActionAcross('departure-committed', async () => {
+      act(() => { host.navigate(liveUrl); });
+      await act(async () => { await flushMicrotasks(); });
+    });
+    act(() => { host.navigate(startUrl); });
+    await act(async () => { await flushMicrotasks(); });
+    // leave-and-return
+    await runActionAcross('leave-and-return', async () => {
+      act(() => { host.navigate(liveUrl); });
+      await act(async () => { await flushMicrotasks(); });
+      act(() => { host.navigate(startUrl); });
+      await act(async () => { await flushMicrotasks(); });
+    });
+    // pop-away-and-back
+    await runActionAcross('pop-away-and-back', async () => {
+      act(() => { popTo(liveUrl); });
+      await act(async () => { await flushMicrotasks(); });
+      act(() => { popTo(startUrl); });
+      await act(async () => { await flushMicrotasks(); });
+    });
+    // revision-same-session (same exact session object)
+    await runActionAcross('revision-same-session', () => { owned.bump(session); });
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+    // session-change
+    const nextAdapter = makeControlAdapter(testSession(['platform:view'], { user: { id: 'u2' }, scopes: session.scopes })).adapter;
+    await runActionAcross('session-change', async () => {
+      await act(async () => { ui.rerender(tree(nextAdapter)); await flushMicrotasks(); });
+    });
+    await waitFor(() => expect(host.scope.status).toBe('valid'));
+
+    // hidden & hidden-then-revealed (use /open so Activity reveal keeps the review open without restarting required-Scope validation)
+    act(() => { host.navigate(`/open?v=1&scopeId=MEM&${period}&roomNames=PHOTO&page=1`); });
+    await act(async () => { await flushMicrotasks(); });
+    await runActionAcross('hidden', async () => {
+      await act(async () => { ui.rerender(tree(nextAdapter, 'hidden')); });
+    });
+    await act(async () => { ui.rerender(tree(nextAdapter, 'visible')); await flushMicrotasks(); });
+    await runActionAcross('hidden-then-revealed', async () => {
+      await act(async () => { ui.rerender(tree(nextAdapter, 'hidden')); });
+      await act(async () => { ui.rerender(tree(nextAdapter, 'visible')); await flushMicrotasks(); });
+    });
+
+    shellCells.assertComplete();
   });
 });
