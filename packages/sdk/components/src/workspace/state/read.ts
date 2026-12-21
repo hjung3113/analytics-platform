@@ -7,7 +7,7 @@ import { validPreferred } from '../../dock/workspaceGeometry';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
-import { layoutPanelOrder, reconcileStage, singleGroup } from './stage';
+import { reconcileStage, singleGroup } from './stage';
 import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
 function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
@@ -81,7 +81,6 @@ export function normalizeWorkspace(
   ctx: Ctx,
   origin: RowHeightOrigin = 'live',
   seen?: Layout,
-  keepUndeclared?: { except: ReadonlySet<string> },
 ): WorkspaceState {
   const { spec } = ctx;
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
@@ -89,7 +88,7 @@ export function normalizeWorkspace(
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
   const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
-    (known.has(id) || spec.awayIds?.has(id) || (keepUndeclared !== undefined && !keepUndeclared.except.has(id)))
+    (known.has(id) || spec.awayIds?.has(id))
       && id !== spec.primaryId
       && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
   const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
@@ -101,10 +100,7 @@ export function normalizeWorkspace(
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const stageKnown = keepUndeclared
-    ? new Set([...known, ...layoutPanelOrder(layout).filter(id => !keepUndeclared.except.has(id))])
-    : known;
-  const staged = reconcileStage(repaired, ctx, stageKnown, origin);
+  const staged = reconcileStage(repaired, ctx, known, origin);
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;

@@ -1,6 +1,6 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { initializedWorkspace, normalizeWorkspace, parseStoredWorkspace, restoreWorkspace } from './read';
+import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
@@ -69,11 +69,15 @@ export function owedPreference(state: WorkspaceState, scope: string | null, decl
   return scope === null ? state : filterScopedPreferredSeen(state, declaredIds);
 }
 
+export function isFitDrop(state: WorkspaceState, commands: readonly Command[]): boolean {
+  return state.layout.mode === 'fit'
+    && commands.length === 1
+    && commands[0]?.type === 'engineEdit'
+    && commands[0].edit.kind === 'drop'
+    && !('below' in commands[0].edit.target);
+}
+
 /** Opens the incoming scope over the provided stored input. */
-export function openScope(ctx: Ctx, input: unknown, options?: { keepUndeclared?: boolean }): ScopeOpening {
-  if (options?.keepUndeclared) {
-    const saved = parseStoredWorkspace(input, ctx);
-    return saved ? { state: saved, hasStoredState: true } : { state: initializedWorkspace(ctx), hasStoredState: false };
-  }
+export function openScope(ctx: Ctx, input: unknown): ScopeOpening {
   return restoreWorkspace(input, ctx);
 }
