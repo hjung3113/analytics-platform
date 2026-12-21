@@ -10,7 +10,7 @@
 //
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
 // and head with this same counter, failing any package whose declarations grew unless
-// the live PR body carries a same-line reason outside HTML comments:
+// the live PR body carries a raise line (no leading whitespace; optional "- " or "* " bullet):
 //   Test-Budget-Raise: <package-dir>: <reason>
 // On pull_request without an explicit --base, a two-parent merge commit uses HEAD^1 as its base.
 // Lowering is automatic because the next base commit is lower. No stored budget file is used.
@@ -443,73 +443,10 @@ export function countRepo(root, { files, reports, timingsPath, timingEntries } =
   );
 }
 
-function stripHtmlComments(text) {
-  const lines = (text ?? '').split(/\r?\n/);
-  const out = [];
-  let fence = null;
-  let inComment = false;
-
-  for (const line of lines) {
-    if (!inComment) {
-      if (fence) {
-        const closeRe = new RegExp(`^[ ]{0,3}${fence.char}{${fence.len},}[ \\t]*$`);
-        if (closeRe.test(line)) fence = null;
-        out.push('');
-        continue;
-      }
-      const fenceMatch = /^[ ]{0,3}(`{3,}|~{3,})/.exec(line);
-      if (fenceMatch && (fenceMatch[1][0] === '~' || !line.slice(fenceMatch[0].length).includes('`'))) {
-        fence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
-        out.push('');
-        continue;
-      }
-    }
-
-    let cleaned = '';
-    let idx = 0;
-    while (idx < line.length) {
-      if (inComment) {
-        const end = line.indexOf('-->', idx);
-        if (end < 0) break;
-        idx = end + 3;
-        inComment = false;
-      } else {
-        const start = line.indexOf('<!--', idx);
-        const tick = line.indexOf('`', idx);
-        if (tick >= 0 && (start < 0 || tick < start)) {
-          let tickEnd = tick;
-          while (tickEnd < line.length && line[tickEnd] === '`') tickEnd += 1;
-          const runLen = tickEnd - tick;
-          const closeRe = new RegExp(`(?<!\`)\`{${runLen}}(?!\`)`);
-          const closeMatch = closeRe.exec(line.slice(tickEnd));
-          if (closeMatch) {
-            const spanEnd = tickEnd + closeMatch.index + runLen;
-            cleaned += line.slice(idx, spanEnd);
-            idx = spanEnd;
-          } else {
-            cleaned += line.slice(idx, tickEnd);
-            idx = tickEnd;
-          }
-          continue;
-        }
-        if (start < 0) {
-          cleaned += line.slice(idx);
-          break;
-        }
-        cleaned += line.slice(idx, start);
-        idx = start + 4;
-        inComment = true;
-      }
-    }
-    out.push(cleaned);
-  }
-  return out.join('\n');
-}
-
 export function parseBudgetRaises(prBody = '') {
   const raises = new Map();
-  const pattern = /^[ \t]*(?:[-*][ \t]*)?Test-Budget-Raise:[ \t]*`?([^\s`:]+)`?[ \t]*[:—-][ \t]*(\S[^\r\n]*?)[ \t]*$/gim;
-  for (const match of stripHtmlComments(prBody).matchAll(pattern)) {
+  const pattern = /^(?:[-*] )?Test-Budget-Raise:[ \t]*`?([^\s`:]+)`?[ \t]*[:—-][ \t]*(\S[^\r\n]*?)[ \t]*$/gim;
+  for (const match of (prBody ?? '').matchAll(pattern)) {
     raises.set(match[1], match[2].trim());
   }
   return raises;

@@ -209,44 +209,39 @@ test('growth fails without raise line and passes with same-line reason', (t) => 
   assert.match(pass.stdout, /raised \(new retry contract\)/);
 });
 
-test('blank or HTML-commented reasons (including unclosed comments) fail', (t) => {
-  const cases = [
+test('raise line matches template comment, blank reasons, leading whitespace, bullets, and nested fenced example', (t) => {
+  const failingCases = [
+    ['template placeholder comment', '<!-- Test-Budget-Raise: <package>: <이유> -->\n'],
     ['blank then heading', 'Test-Budget-Raise: packages/alpha:\n## Next heading\n'],
     ['whitespace only', 'Test-Budget-Raise: packages/alpha:   \nnext line\n'],
-    ['commented out', '<!-- Test-Budget-Raise: packages/alpha: 템플릿 예시 -->\n'],
-    ['multiline comment', '<!--\nTest-Budget-Raise: packages/alpha: hidden\n-->\n'],
-    ['reason is only a comment', 'Test-Budget-Raise: packages/alpha: <!-- placeholder -->\n'],
-    ['unclosed comment', '<!--\nTest-Budget-Raise: packages/alpha: unclosed\n'],
-    ['unclosed comment hides later line', 'note <!-- oops\nTest-Budget-Raise: packages/alpha: real reason\n'],
-    ['comment spanning into heading', 'Test-Budget-Raise: packages/alpha: <!--\n-->## Later heading\n'],
-    ['comment spanning into text', 'Test-Budget-Raise: packages/alpha: <!--\n-->next line reason\n'],
-    ['fenced code example raise', '```md\nTest-Budget-Raise: packages/alpha: example only\n```\n'],
+    ['leading space', ' Test-Budget-Raise: packages/alpha: indented\n'],
+    ['leading tab', '\tTest-Budget-Raise: packages/alpha: indented\n'],
+    ['bullet without space', '-Test-Budget-Raise: packages/alpha: missing space\n'],
   ];
 
-  for (const [label, body] of cases) {
+  for (const [label, body] of failingCases) {
     assert.equal(parseBudgetRaises(body).size, 0, label);
   }
 
+  const plainRaise = 'Test-Budget-Raise: packages/alpha: real reason\n';
+  const nestedFenceWithComment = [
+    '- A note with a nested HTML example',
+    '  - Example',
+    '',
+    '    ```html',
+    '    <!-- an opening comment delimiter',
+    '    ```',
+    '',
+    plainRaise,
+  ].join('\n');
+  assert.equal(parseBudgetRaises(plainRaise).get('packages/alpha'), 'real reason');
   assert.equal(
-    parseBudgetRaises('```html\n<!-- unclosed\n```\nTest-Budget-Raise: packages/alpha: real reason\n').get('packages/alpha'),
+    parseBudgetRaises(nestedFenceWithComment).get('packages/alpha'),
     'real reason',
-    'unclosed comment inside fenced HTML block must not consume a later visible reason',
+    'nested fenced example containing <!-- must not consume a later raise line',
   );
-  assert.equal(
-    parseBudgetRaises('~~~html\n<!-- unclosed\n~~~\nTest-Budget-Raise: packages/alpha: tilde reason\n').get('packages/alpha'),
-    'tilde reason',
-    'unclosed comment inside tilde fence must not consume a later visible reason',
-  );
-  assert.equal(
-    parseBudgetRaises('```<!--```\nTest-Budget-Raise: packages/alpha: after inline code\n').get('packages/alpha'),
-    'after inline code',
-    'inline backtick span must not open a fence',
-  );
-  assert.equal(
-    parseBudgetRaises('<!-- note -->Test-Budget-Raise: packages/alpha: after inline comment\n').get('packages/alpha'),
-    'after inline comment',
-    'same-line closed comment before reason keeps the reason visible',
-  );
+  assert.equal(parseBudgetRaises('- Test-Budget-Raise: packages/alpha: dash bullet\n').get('packages/alpha'), 'dash bullet');
+  assert.equal(parseBudgetRaises('* Test-Budget-Raise: packages/alpha: star bullet\n').get('packages/alpha'), 'star bullet');
 
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
@@ -259,12 +254,23 @@ test('blank or HTML-commented reasons (including unclosed comments) fail', (t) =
     'import { it } from "vitest";\nit("one", () => {});\nit("two", () => {});\n',
   );
 
-  for (const [label, body] of cases) {
+  for (const [label, body] of failingCases) {
     const prBodyFile = join(root, 'pr.md');
     writeFileSync(prBodyFile, body);
     const run = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile]);
     assert.equal(run.status, 1, `expected failure for ${label}`);
     assert.match(run.stderr, /packages\/alpha/, label);
+  }
+
+  for (const [label, body] of [
+    ['plain raise', plainRaise],
+    ['raise after nested fenced example with <!--', nestedFenceWithComment],
+  ]) {
+    const prBodyFile = join(root, 'pr.md');
+    writeFileSync(prBodyFile, body);
+    const run = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile]);
+    assert.equal(run.status, 0, `expected pass for ${label}: ${run.stderr}`);
+    assert.match(run.stdout, /raised \(real reason\)/, label);
   }
 });
 

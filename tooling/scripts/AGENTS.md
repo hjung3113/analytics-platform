@@ -4,7 +4,7 @@ Shared tooling rules are in [`tooling/AGENTS.md`](../AGENTS.md). Each script's o
 
 ## `test-count.mjs` (CI step `Check test count ratchet`)
 
-Counts test declaration sites in every tracked JS/TS file and fails a PR whose package grew without a `Test-Budget-Raise:` line. The grammar below is the contract: the counter counts exactly these forms.
+Counts test declaration sites in every tracked JS/TS file and fails a PR whose package grew without a `Test-Budget-Raise:` line. A raise is a line with no leading whitespace (an optional `- ` or `* ` bullet allowed) starting with `Test-Budget-Raise: <package>: <reason>` and a non-empty reason; Markdown is not interpreted, so a single-line `<!-- … -->` template comment does not count while lines inside multi-line comments or fenced examples do. The grammar below is the contract: the counter counts exactly these forms.
 
 Runner names: `it`, `test`, and names matching `^(it|test)[A-Z]\w*$` (`itVerified`). Modifier chains are read as written (`.only`, `.concurrent`, `.each`, `.skipIf`, tagged tables).
 
@@ -14,4 +14,4 @@ Runner names: `it`, `test`, and names matching `^(it|test)[A-Z]\w*$` (`itVerifie
 4. A `node:test` subtest is `<identifier>.test(…)` with at least two arguments, a first argument that is not a function, and either a later argument that is an inline function or a first argument that is a string or template literal and a later argument that is not a literal: one site. `await t.test(name, () => {})` counts; `regex.test(value)` does not. A `.skip`/`.fixme`/`.fail` on a subtest follows rule 3.
 5. A helper's declarations count once, where they are written; a table (`it.each(rows)("title", fn)`) counts once. Hooks, `describe`, `step`, `extend` and `mergeTests` count zero.
 
-No scope or import resolution is performed. The gate does not see `it`/`test` renamed to a name outside the pattern, a runner reached through a name the grammar does not accept, a `.skip`/`.fixme`/`.fail` registration whose body is not inline, reflection, or generated code, and it does not count executed cases (a table is one site). Check: `tooling/scripts/test-count.test.mjs`.
+No scope or import resolution is performed. The gate does not see `it`/`test` renamed to a name outside the pattern, a runner reached through a name the grammar does not accept, a modifier chain whose receiver is a conditional expression, a `.skip`/`.fixme`/`.fail` registration whose body is not inline, reflection, or generated code, and it does not count executed cases (a table is one site). Check: `tooling/scripts/test-count.test.mjs`.
