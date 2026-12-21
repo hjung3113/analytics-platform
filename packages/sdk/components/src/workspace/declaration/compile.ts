@@ -58,7 +58,8 @@ function compileTree(
 
 /**
  * Compiles a declarative fixed panel workspace directly into `PanelWorkspaceProps`.
- * Preserves role declaration order, JavaScript own-key preset order, primary identity, and storage key semantics.
+ * Preserves JavaScript own-key role and preset order (integer-like IDs ascending first, then insertion order),
+ * primary identity, and storage key semantics.
  * Validates every reference at runtime (primary, tree roles, duplicate/omitted roles per tree,
  * and named layout defaults); types catch common mistakes earlier.
  */
