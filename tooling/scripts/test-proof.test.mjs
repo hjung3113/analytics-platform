@@ -301,10 +301,12 @@ for (const [target, source] of [
   ['bootstrap.js', 'export const ready = true;'],
 ]) {
   test(`refuses a fault on ${target} before setup`, async (t) => {
-    const { put, run, spec } = fixture(t);
+    const { root, put, run, spec } = fixture(t);
     put(file, "import './test-support.js';");
     put('vitest.config.js', "export default { test: { setupFiles: ['./bootstrap.js'] } };");
+    put('bootstrap.js', 'export const ready = true;');
     put(target, source);
+    symlinkSync(join(repo, 'packages/sdk/components/node_modules/vitest'), join(root, 'node_modules/vitest'));
     const result = await run({ tests: spec.tests, faults: [{ file: target, find: source, replace: '', breaks: 'oracle' }] });
     assert.equal(result.status, 2, result.stdout || result.stderr);
     assert.deepEqual(result.output.steps, []);
@@ -331,7 +333,16 @@ function reportFrom(passing, put, { artifact } = {}) {
   put('node_modules/vitest/node.js', `
     import { existsSync, readFileSync, writeFileSync } from 'node:fs';
     import { resolve } from 'node:path';
+    import { pathToFileURL } from 'node:url';
     ${fakeVitestConfig}
+    export async function resolveConfig({ root = process.cwd(), config } = {}) {
+      const configFile = config ? resolve(root, config) : (existsSync(resolve(root, 'vitest.config.js')) ? resolve(root, 'vitest.config.js') : false);
+      if (!configFile) return { configFile: false, configFileDependencies: [], test: { setupFiles: [], globalSetup: [], resolvedProjects: [] } };
+      const mod = await import(pathToFileURL(configFile).href);
+      const test = mod.default?.test ?? {};
+      const toAbs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((f) => resolve(root, f));
+      return { configFile, configFileDependencies: [configFile], test: { setupFiles: toAbs(test.setupFiles), globalSetup: toAbs(test.globalSetup), resolvedProjects: [] } };
+    }
     export async function startVitest(_, __, options) {
       init(options);
       const artifact = ${JSON.stringify(artifact)};

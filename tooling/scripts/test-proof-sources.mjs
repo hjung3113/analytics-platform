@@ -1,4 +1,6 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { git, inside, read, requireThat } from './test-proof-tree.mjs';
 
@@ -110,16 +112,112 @@ export function testScript(root, directory, before) {
   return { preSteps, prefix, flags: last.slice(vitest.index).replace(/^vitest\s+run/, ''), script };
 }
 
-function setupPaths(source) {
-  const tokens = tokenize(source);
-  return tokens.flatMap((part, index) => {
-    if (!['setupFiles', 'globalSetup'].includes(part.replace(/^['"]|['"]$/g, '')) || tokens[index + 1] !== ':') return [];
-    const start = index + 2;
-    if (literal(tokens[start])) return [tokens[start].slice(1, -1)];
-    if (tokens[start] !== '[') return [];
-    const end = tokens.indexOf(']', start + 1);
-    return tokens.slice(start + 1, end).filter(literal).map((path) => path.slice(1, -1));
-  });
+const VITEST_CONFIG_LOADER = `
+import { writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [configArgJson, outPath] = process.argv.slice(1);
+const configArg = JSON.parse(configArgJson);
+const pkgDir = process.cwd();
+const require = createRequire(pathToFileURL(join(pkgDir, 'package.json')));
+const { resolveConfig } = await import(pathToFileURL(require.resolve('vitest/node')));
+const options = { root: pkgDir };
+if (configArg !== null) options.config = configArg;
+const viteConfig = await resolveConfig(options);
+
+const configFiles = new Set();
+const setupFiles = new Set();
+const collect = (vc, tc) => {
+  if (typeof vc?.configFile === 'string') configFiles.add(vc.configFile);
+  for (const dep of vc?.configFileDependencies ?? []) {
+    if (typeof dep === 'string') configFiles.add(dep);
+  }
+  for (const file of tc?._containerConfigFiles ?? []) {
+    if (typeof file === 'string') configFiles.add(file);
+  }
+  for (const file of tc?.setupFiles ?? []) {
+    if (typeof file === 'string') setupFiles.add(file);
+  }
+  for (const file of tc?.globalSetup ?? []) {
+    if (typeof file === 'string') setupFiles.add(file);
+  }
+};
+collect(viteConfig, viteConfig.test);
+for (const entry of viteConfig.test?.resolvedProjects ?? []) {
+  collect(entry?.viteConfig, entry?.projectConfig);
+}
+writeFileSync(outPath, JSON.stringify({
+  configFile: typeof viteConfig.configFile === 'string' ? viteConfig.configFile : null,
+  configFiles: [...configFiles],
+  setupFiles: [...setupFiles],
+}));
+`;
+
+const hasNodeModulesSegment = (path) => path.split(/[\\/]/).includes('node_modules');
+
+function loadVitestConfig(canonicalRoot, directory, configRel) {
+  const pkgDir = join(canonicalRoot, directory);
+  const configAbs = join(canonicalRoot, configRel);
+  const scratch = mkdtempSync(join(tmpdir(), 'vitest-config-'));
+  const outPath = join(scratch, 'resolved.json');
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(?:GIT_|NODE_PATH$|NODE_OPTIONS$)/.test(key) || databaseVariable(key)) delete env[key];
+  }
+  let raw;
+  try {
+    try {
+      execFileSync(process.execPath, ['--input-type=module', '-e', VITEST_CONFIG_LOADER, '--', JSON.stringify(configAbs), outPath], {
+        cwd: pkgDir,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+    } catch (error) {
+      const detail = String(error?.stderr || error?.message || error).trim();
+      throw new Error(`${configRel}: Vitest cannot load config: ${detail}`);
+    }
+    requireThat(existsSync(outPath), `${configRel}: Vitest config loader produced no output`);
+    raw = JSON.parse(read(outPath));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+
+  const normalizeEntry = (file, kind) => {
+    const candidate = resolve(pkgDir, file);
+    if (!existsSync(candidate)) {
+      requireThat(false, `${configRel}: ${kind} entry cannot be resolved: ${file}`);
+    }
+    const real = realpathSync(candidate);
+    if (inside(canonicalRoot, real)) {
+      const rel = relative(canonicalRoot, real);
+      return hasNodeModulesSegment(rel) ? null : rel;
+    }
+    requireThat(hasNodeModulesSegment(candidate), `${configRel}: ${kind} entry escapes repository: ${file}`);
+    return null;
+  };
+
+  const configFiles = (raw.configFiles ?? []).map((f) => normalizeEntry(f, 'config')).filter(Boolean);
+  const setupFiles = (raw.setupFiles ?? []).map((f) => normalizeEntry(f, 'setup')).filter(Boolean);
+  return { configFiles, setupFiles };
+}
+
+const DEFAULT_CONFIG_NAMES = ['vitest.config', 'vite.config'].flatMap((stem) =>
+  ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'].map((ext) => stem + ext));
+
+export function resolveVitestConfig(root, directory, configFile) {
+  if (configFile !== undefined && configFile !== null) {
+    requireThat(typeof configFile === 'string' && configFile.trim().length > 0,
+      `Invalid Vitest config path for ${directory}: ${String(configFile)}`);
+    const candidate = resolve(root, directory, configFile);
+    requireThat(existsSync(candidate) && lstatSync(realpathSync(candidate)).isFile() && inside(root, realpathSync(candidate)),
+      `Vitest config file not found in repository for ${directory}: ${configFile}`);
+    return relative(root, realpathSync(candidate));
+  }
+  const path = DEFAULT_CONFIG_NAMES.map((name) => join(root, directory, name)).find(existsSync);
+  return path && inside(root, realpathSync(path)) ? relative(root, realpathSync(path)) : null;
 }
 
 function oracle(root, tests, entries) {
@@ -188,16 +286,14 @@ function oracle(root, tests, entries) {
 }
 
 export function discover(root, spec) {
+  const canonicalRoot = realpathSync(root);
   const tests = spec.tests.map(({ file }) => file);
   const directories = new Map(tests.map((file) => [file, packageDir(root, file)]));
   const packages = new Map();
   const entries = new Set();
-  const defaults = ['vitest.config', 'vite.config'].flatMap((stem) =>
-    ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'].map((ext) => stem + ext));
   for (const directory of new Set(directories.values())) {
-    const manifest = join(directory, 'package.json');
-    const path = defaults.map((name) => join(root, directory, name)).find(existsSync);
-    const config = path && inside(root, realpathSync(path)) ? relative(root, realpathSync(path)) : null;
+    const override = spec.configFiles instanceof Map ? spec.configFiles.get(directory) : spec.configFiles?.[directory];
+    const config = resolveVitestConfig(root, directory, override);
     packages.set(directory, {
       config,
       current: testScript(root, directory),
@@ -205,10 +301,8 @@ export function discover(root, spec) {
     });
     if (!config) continue;
     entries.add(config);
-    for (const setup of setupPaths(read(join(root, config)))) {
-      const entry = resolveModule(root, manifest, setup.startsWith('@ap/') ? setup : './' + setup);
-      if (entry) entries.add(entry);
-    }
+    const loaded = loadVitestConfig(canonicalRoot, directory, config);
+    for (const file of [...loaded.configFiles, ...loaded.setupFiles]) entries.add(file);
   }
   const oracleFiles = oracle(root, tests, entries);
   for (const { file } of spec.faults) {
