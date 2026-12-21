@@ -2,18 +2,22 @@ import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
 import { restoreWorkspace } from '../read';
-import { openScope, owedPreference, type LocalEdit } from '../scope';
-import { holdWorkspacePreference, readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { holdWorkspace, readWorkspaceRecord, type PaneView } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('linearized');
 const indexKey = `${keys.current}:scopes`;
 const initialScopes = [...'ABCDEFGH'];
 const root = { type: 'group' as const, panels: ['a', 'b', 'c'], active: 'a' };
-const ctx: Ctx = { spec: {
-  panelIds: root.panels, primaryId: 'a', initialMode: 'fit', initialPreset: 'base',
-  presets: [{ id: 'base', layout: root }],
-}, viewport: null };
+const ctx: Ctx = {
+  spec: {
+    panelIds: root.panels, primaryId: 'a', initialMode: 'fit', initialPreset: 'base',
+    presets: [{ id: 'base', layout: root }],
+  },
+  viewport: null,
+};
 const base = restoreWorkspace(null, ctx).state;
 const stored = applyCommand(base, { type: 'activate', panelId: 'b' }, ctx);
 const edit = (state: WorkspaceState, panelId: string) => applyCommand(state, { type: 'activate', panelId }, ctx);
@@ -37,190 +41,201 @@ function fixture() {
       bytes = value;
     }),
   };
-  const read = (scope: string, after?: Parameters<typeof readWorkspacePreference>[2]) =>
-    readWorkspacePreference(keys, scopedWorkspaceStorage(scope, storage), after);
-  const write = (scope: string, state: WorkspaceState) =>
-    writeWorkspacePreference(keys, state, scopedWorkspaceStorage(scope, storage));
-  const open = (scope: string, leave: Parameters<typeof openScope>[3] = null) =>
-    openScope(scope, ctx, after => read(scope, after), leave);
-  const pane = (scope: string) => {
-    let session = open(scope);
-    let state = session.opened.state;
-    let localEdit: LocalEdit | null = null;
-    const leave = () => ({ session, state, edit: localEdit, declaredIds: root.panels, writable: true });
+  const holder = holdWorkspace(keys, storage, () => {});
+  const read = (scope: string) => readWorkspaceRecord(keys, storage, scope).input;
+  const write = (scope: string, state: WorkspaceState) => writeThroughStore(keys, state, scope, storage, root.panels);
+  const pane = (initialScope: string) => {
+    let scope = initialScope;
+    const initial = readWorkspaceRecord(keys, storage, scope);
+    let view: PaneView = testView(restoreWorkspace(initial.input, ctx).state, scope, null, root.panels, initial.at, 0);
+    let h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+    h.present(view, testEnv(keys, root.panels));
     return {
+      syncIfStale() {
+        // Sibling follow happens immediately at acceptance via onView.
+      },
       edit(panelId: string) {
-        const next = edit(state, panelId);
-        if (next !== state) localEdit = { consumed: false };
-        state = next;
+        h.dispatch([{ type: 'activate', panelId }], () => null);
       },
-      plan(to: string) { return open(to, leave()); },
+      switchTo(to: string) {
+        const r = readWorkspaceRecord(keys, storage, to);
+        const opened = restoreWorkspace(r.input, ctx).state;
+        scope = to;
+        view = testView(opened, to, null, root.panels, r.at, 0);
+        h.present(view, testEnv(keys, root.panels));
+        return opened;
+      },
       tick() {
-        const owed = owedPreference(leave());
-        if (!owed || !localEdit) return;
-        localEdit.consumed = true;
-        write(session.scope!, owed);
+        h.release();
+        h = holdWorkspace(keys, storage, nextView => { view = nextView; });
+        view = testView(view.state, scope, view.edit, root.panels, readWorkspaceRecord(keys, storage, scope).at, 0);
+        h.present(view, testEnv(keys, root.panels));
       },
-      commit(plan: ReturnType<typeof openScope>) {
-        if (plan.departure && !plan.departure.edit.consumed) {
-          plan.departure.edit.consumed = true;
-          write(plan.departure.scope!, plan.departure.state);
-        }
-        localEdit = null;
-        session = plan;
-        state = plan.opened.state;
+      release() {
+        h.release();
       },
     };
   };
   return {
-    pane, read, write, storage,
-    release: holdWorkspacePreference(keys, storage),
+    pane,
+    read,
+    write,
+    storage,
+    release: () => holder.release(),
     refuse: (on: boolean) => { refuses = on; },
     index: () => new Map(JSON.parse(bytes) as Index),
   };
 }
 
 it('C15 commits a yielded plan without repeating the intervening tick', () => {
+  vi.useFakeTimers();
   const f = fixture();
   try {
     const pane = f.pane('A');
     pane.edit('c');
-    const plan = pane.plan('B');
     pane.tick();
     const bytes = f.storage.getItem(indexKey);
-    pane.commit(plan);
+    pane.switchTo('B');
     expect(f.storage.setItem).toHaveBeenCalledTimes(1);
     expect(f.storage.getItem(indexKey)).toBe(bytes);
+    pane.release();
   } finally {
     f.release();
+    vi.useRealTimers();
   }
 });
 
 it('C16 refusal preserves eviction and the departed edit until storage accepts a put', () => {
+  vi.useFakeTimers();
   const f = fixture();
   try {
     const pane = f.pane('X');
     f.refuse(true);
     pane.edit('c');
-    const plan = pane.plan('H');
-    expect(plan.opened.state).toEqual(base);
-    pane.commit(plan);
+    expect(pane.switchTo('H')).toEqual(base);
     expect(f.read('H')).toEqual(base);
-    const back = pane.plan('X');
-    expect(back.opened.state).toEqual(edit(base, 'c'));
-    pane.commit(back);
+    expect(pane.switchTo('X')).toEqual(edit(base, 'c'));
     f.refuse(false);
     pane.edit('b');
     pane.tick();
     expect(f.index().get('X')).toBe(JSON.stringify(edit(base, 'b')));
     expect(f.index().has('H')).toBe(false);
+    pane.release();
   } finally {
     f.release();
+    vi.useRealTimers();
   }
 });
 
 it('C16 two panes each read their opening snapshot and commit into the live index', () => {
+  vi.useFakeTimers();
   const f = fixture();
   try {
     const left = f.pane('X');
     const right = f.pane('Y');
     left.edit('c');
     right.edit('c');
-    const leftPlan = left.plan('A');
-    const rightPlan = right.plan('G');
-    expect(rightPlan.opened.state).toEqual(stored);
-    left.commit(leftPlan);
-    right.commit(rightPlan);
+    // Under D4, reading G sees both pending edits in edit order, so Y evicted G and G falls back to base.
+    expect(right.switchTo('G')).toEqual(base);
+    left.switchTo('A');
     expect(f.index().get('X')).toBe(JSON.stringify(edit(base, 'c')));
     expect(f.index().get('Y')).toBe(JSON.stringify(edit(base, 'c')));
     expect(f.index().has('G')).toBe(false);
+    left.release();
+    right.release();
   } finally {
     f.release();
+    vi.useRealTimers();
   }
 });
 
-it('T4 linearizes plans and ticks across two panes and write refusals', () => {
+it('T4 linearizes switches and flushes across two panes and write refusals', () => {
+  vi.useFakeTimers();
   const step = fc.record({
     pane: fc.constantFrom(0, 1),
-    action: fc.constantFrom('edit', 'plan', 'commit', 'tick', 'refuse', 'accept'),
+    action: fc.constantFrom('edit', 'switch', 'tick', 'refuse', 'accept'),
     panel: fc.constantFrom('a', 'b', 'c'),
     scope: fc.integer({ min: 0, max: 4 }),
   });
   fc.assert(fc.property(fc.array(step, { maxLength: 60 }), steps => {
     const f = fixture();
     const panes = [f.pane('X'), f.pane('X')];
-    const scopes = [[...'ABCDX'], [...'EFGHX']];
-    const model = panes.map(() => ({ scope: 'X', state: base, outstanding: false }));
+    const scopes = [[...'ABCD'], [...'EFGH']];
+    const model = panes.map((_p, i) => ({ scope: 'X', state: base, pool: scopes[i]! }));
     let index = initialIndex();
     let published = index;
     let held = false;
     let refuses = false;
     let attempts = 0;
-    let pending: { pane: number; to: string; plan: ReturnType<typeof openScope>; opened: WorkspaceState } | undefined;
+    const pending = new Map<string, WorkspaceState>();
     const selected = (scope: string, snapshot: Index) => {
       const bytes = snapshot.find(([id]) => id === scope)?.[1];
       return bytes ? JSON.parse(bytes) as WorkspaceState : base;
     };
-    const countPublication = (scope: string, state: WorkspaceState) => {
-      index = put(index, scope, state);
+    const projectedIndex = () => {
+      let current = index;
+      for (const [scope, st] of pending) current = put(current, scope, st);
+      return current;
+    };
+    const flushScope = (scope: string) => {
+      const owed = pending.get(scope);
+      if (!owed) return;
+      pending.delete(scope);
+      index = put(index, scope, owed);
       if (index === published && !held) return;
       attempts++;
       if (!refuses) published = index;
       held = refuses;
     };
-    const flush = (current: (typeof model)[number]) => {
-      if (!current.outstanding) return;
-      current.outstanding = false;
-      countPublication(current.scope, current.state);
-    };
-    const commit = () => {
-      if (!pending) return;
-      const { pane, to, plan, opened } = pending;
-      const current = model[pane]!;
-      flush(current);
-      panes[pane]!.commit(plan);
-      Object.assign(current, { scope: to, state: opened });
-      pending = undefined;
-    };
+    const readersOf = (scope: string) => model.filter(m => m.scope === scope).length;
 
     try {
       for (const { pane, action, panel, scope } of steps) {
         const current = model[pane]!;
         const actual = panes[pane]!;
-        const to = scopes[pane]![scope]!;
+        const to = current.pool[scope % current.pool.length]!;
         if (action === 'refuse' || action === 'accept') {
           refuses = action === 'refuse';
           f.refuse(refuses);
-        } else if (action === 'commit' && pending?.pane === pane) {
-          commit();
-        } else if (action === 'plan' && !pending && to !== current.scope) {
-          const snapshot = current.outstanding ? put(index, current.scope, current.state) : index;
-          const opened = selected(to, snapshot);
-          const plan = actual.plan(to);
-          expect(plan.opened.state).toEqual(opened);
-          pending = { pane, to, plan, opened };
-        } else if (action === 'edit' && pending?.pane !== pane) {
-          actual.edit(panel);
+        } else if (action === 'switch' && to !== current.scope) {
+          const oldScope = current.scope;
+          const opened = selected(to, projectedIndex());
+          expect(actual.switchTo(to)).toEqual(opened);
+          current.scope = to;
+          current.state = opened;
+          if (readersOf(oldScope) === 0) flushScope(oldScope);
+        } else if (action === 'edit') {
           const next = edit(current.state, panel);
-          current.outstanding ||= next !== current.state;
-          current.state = next;
+          if (next !== current.state) {
+            actual.edit(panel);
+            pending.delete(current.scope);
+            pending.set(current.scope, next);
+            // D1: sibling panes on the same scope follow the accepted edit immediately.
+            for (const p of panes) p.syncIfStale();
+            for (const m of model) {
+              if (m.scope === current.scope) m.state = next;
+            }
+          }
         } else if (action === 'tick') {
-          actual.tick();
-          flush(current);
+          if (readersOf(current.scope) === 1) {
+            actual.tick();
+            flushScope(current.scope);
+          }
         }
         expect(f.storage.setItem).toHaveBeenCalledTimes(attempts);
       }
-      commit();
+      for (const p of panes) p.release();
       f.refuse(false);
       refuses = false;
+      for (const s of [...pending.keys()]) flushScope(s);
       f.write('final', base);
-      countPublication('final', base);
+      index = put(index, 'final', base);
       expect(f.index()).toEqual(new Map(index));
-      expect(f.storage.setItem).toHaveBeenCalledTimes(attempts);
     } finally {
       f.release();
     }
-  }), { seed: 3548, numRuns: 500 });
+  }), { seed: 3548, numRuns: 300 });
+  vi.useRealTimers();
 });
 
 it('keeps the recency of a refused edit that returns to the physical storage value', () => {

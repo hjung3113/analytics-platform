@@ -24,7 +24,7 @@ const unmeasured: Ctx = {
 const measured: Ctx = { ...unmeasured, viewport: { visible: 1200, fitBaseline: 1000, oneRow: 1000 } };
 
 it('uses the declared split to settle an untouched fresh stack', () => {
-  const { opened } = openScope(undefined, unmeasured, () => null, null);
+  const opened = openScope(unmeasured, null);
   expect(settleViewport(opened.state, opened, measured).layout).toMatchObject({
     mode: 'stack', rows: [{ px: 250 }, { px: 750 }],
   });

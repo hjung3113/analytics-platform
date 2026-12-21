@@ -3,7 +3,8 @@ import { layoutAddress } from '../../../dock/engineModel';
 import { panelOrder } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceState } from '../types';
 import { replays, type Replay } from './placementReplay.inputs';
 
@@ -28,9 +29,9 @@ function applyStage(state: WorkspaceState, ids: string[]) {
     setItem: (key: string, value: string) => { wire.set(key, value); },
   };
   const keys = standaloneWorkspaceKeys('impl18-seed');
-  writeWorkspacePreference(keys, state, storage);
+  writeRawBaseRecord(storage, keys, state);
   const result = applyCommand(state, { type: 'stage' }, ctx);
-  expect(readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx)).toEqual(result);
+  expect(readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx)).toEqual(result);
   return result;
 }
 

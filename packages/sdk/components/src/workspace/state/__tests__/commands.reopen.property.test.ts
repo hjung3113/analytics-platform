@@ -5,7 +5,8 @@ import { readingOrder, type FreeBranch, type FreeGroup, type Layout } from '../.
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import { applyWorkspaceCommands } from '../scope';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Command, Ctx, WorkspaceState } from '../types';
 
 const group = (...panels: string[]): FreeGroup => ({ type: 'group', panels, active: panels[0]! });
@@ -37,8 +38,8 @@ function reload(state: WorkspaceState, ctx: Ctx, salt: number): WorkspaceState {
     setItem: (key: string, value: string) => { values.set(key, JSON.stringify(shuffleKeys(JSON.parse(value), salt))); },
   };
   const keys = standaloneWorkspaceKeys('reopen-property');
-  writeWorkspacePreference(keys, state, store);
-  return readWorkspace(readWorkspacePreference(keys, store), ctx.spec, ctx);
+  writeRawBaseRecord(store, keys, state);
+  return readWorkspace(readRawRecord(store, keys), ctx.spec, ctx);
 }
 
 function withoutReopen(state: WorkspaceState): WorkspaceState {

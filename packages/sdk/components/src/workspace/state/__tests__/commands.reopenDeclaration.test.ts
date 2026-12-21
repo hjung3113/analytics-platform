@@ -5,7 +5,8 @@ import { applyCommand } from '../commands';
 import { initializedWorkspace, restoreWorkspace } from '../read';
 import { layoutRows, STACK_GAP } from '../rows';
 import { settleViewport } from '../scope';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceState } from '../types';
 
 const viewport = { visible: 800, fitBaseline: 740, oneRow: 760 };
@@ -39,8 +40,8 @@ function reloadHidden(state: WorkspaceState, ctx: Ctx): WorkspaceState {
     setItem: (key: string, value: string) => { wire.set(key, value); },
   };
   const keys = standaloneWorkspaceKeys('reopen-declaration');
-  writeWorkspacePreference(keys, state, storage);
-  const opened = restoreWorkspace(readWorkspacePreference(keys, storage), { ...ctx, viewport: null });
+  writeRawBaseRecord(storage, keys, state);
+  const opened = restoreWorkspace(readRawRecord(storage, keys), { ...ctx, viewport: null });
   expect(opened.hasStoredState).toBe(true);
   expect(opened.state.hiddenLayout).toEqual(state.hiddenLayout);
   return settleViewport(opened.state, opened, ctx);

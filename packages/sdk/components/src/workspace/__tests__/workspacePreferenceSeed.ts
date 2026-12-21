@@ -1,6 +1,7 @@
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, writeWorkspacePreference, type PanelWorkspaceStorage } from '../state/storage';
+import { standaloneWorkspaceKeys, workspaceStorageKeys, type PanelWorkspaceStorage } from '../state/storage';
+import { writeRawBaseRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import type { Command, PanelWorkspaceLayout, WorkspaceSpec, WorkspaceState } from '../state/types';
 
 type PreferenceSeed = {
@@ -32,7 +33,16 @@ export function seedWorkspacePreference(spec: WorkspaceSpec, seed: PreferenceSee
   });
   const { key, platform, scope, storage } = destination;
   const keys = platform ? workspaceStorageKeys(platform.user, platform.menu, key) : standaloneWorkspaceKeys(key);
-  writeWorkspacePreference(keys, state, scope === undefined ? storage : scopedWorkspaceStorage(scope, storage));
+  if (scope === undefined) {
+    writeRawBaseRecord(storage, keys, state);
+    return;
+  }
+  const existing = storage.getItem(`${keys.current}:scopes`);
+  const entries: [string, string][] = existing ? JSON.parse(existing) as [string, string][] : [];
+  if (entries.some(([id]) => id === scope)) {
+    throw new Error(`seedWorkspacePreference does not reimplement scope promotion for duplicate scope "${scope}"`);
+  }
+  writeRawScopeIndex(storage, keys, [[scope, state], ...entries]);
 }
 
 /** Give reader tests the exact record written at save time, before any restore can repair it. */

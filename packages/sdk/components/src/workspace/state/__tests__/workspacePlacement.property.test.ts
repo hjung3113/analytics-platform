@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { FreeNode, StackRow } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 const primary = 'trend';
@@ -31,9 +32,9 @@ function stage(state: WorkspaceState, ids: string[], declarations?: Partial<Work
   const keys = standaloneWorkspaceKeys('placement-property');
   const wire = new Map<string, string>();
   const storage = { getItem: (key: string) => wire.get(key) ?? null, setItem: (key: string, value: string) => { wire.set(key, value); } };
-  writeWorkspacePreference(keys, state, storage);
+  writeRawBaseRecord(storage, keys, state);
   const live = applyCommand(state, { type: 'stage' }, ctx);
-  const stored = readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx);
+  const stored = readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
   expect(stored).toEqual(live);
   expect(applyCommand(live, { type: 'stage' }, ctx)).toEqual(live);
   return live;

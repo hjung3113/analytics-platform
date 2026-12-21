@@ -4,7 +4,8 @@ import { groups, type FreeBranch, type FreeGroup, type FreeNode, type Layout } f
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import { layoutRows } from '../rows';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 const group = (...panels: string[]): FreeGroup => ({ type: 'group', panels, active: panels[0]! });
@@ -47,8 +48,8 @@ function stored(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   const keys = standaloneWorkspaceKeys('3548-placement');
   const wire = new Map<string, string>();
   const storage = { getItem: (key: string) => wire.get(key) ?? null, setItem: (key: string, value: string) => { wire.set(key, value); } };
-  writeWorkspacePreference(keys, state, storage);
-  return readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx);
+  writeRawBaseRecord(storage, keys, state);
+  return readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
 }
 
 describe.each([

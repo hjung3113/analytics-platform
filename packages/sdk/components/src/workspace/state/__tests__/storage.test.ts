@@ -1,8 +1,11 @@
+import { expect, it, vi } from 'vitest';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { expect, it, vi } from 'vitest';
-import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, workspaceStorageKeys, writeWorkspacePreference } from '../storage';
+import { serializePreference, standaloneWorkspaceKeys, workspaceStorageKeys } from '../storage';
+import { readWorkspaceRecord } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { writeRawBaseRecord } from './seedStorage';
+import { writeThroughStore } from './storeTestHelper';
 
 const root = { type: 'group' as const, panels: ['a'], active: 'a' };
 const legacy = { v: 1, preset: 'main', layout: root };
@@ -22,12 +25,13 @@ it('separates colliding legacy identities, even when a persist key ends in the o
   const suffix = workspaceStorageKeys('a', 'module:screen', 'main:scopes');
   const storage = memory();
   const edited = { ...state, preset: 'edited' };
-  const scope = scopedWorkspaceStorage('s', storage);
-  writeWorkspacePreference(keys, state, scope);
-  writeWorkspacePreference(suffix, edited, storage);
-  expect(readWorkspacePreference(keys, scope)).toEqual(state);
-  expect(readWorkspacePreference(suffix, storage)).toEqual(edited);
-  expect(readWorkspacePreference(other, scope)).toBeNull();
+
+  writeThroughStore(keys, state, 's', storage);
+  writeThroughStore(suffix, edited, null, storage);
+
+  expect(readWorkspaceRecord(keys, storage, 's').input).toEqual(state);
+  expect(readWorkspaceRecord(suffix, storage, null).input).toEqual(edited);
+  expect(readWorkspaceRecord(other, storage, 's').input).toBeNull();
 });
 
 it('inherits the legacy base and scope index until their tuple records take precedence', () => {
@@ -36,16 +40,17 @@ it('inherits the legacy base and scope index until their tuple records take prec
   const scoped = { ...state, preset: 'scope' };
   const legacyIndex = JSON.stringify(Array.from({ length: 8 }, (_, i) => [String(i), JSON.stringify(scoped)]));
   const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
-  const target = (scope: string) => scopedWorkspaceStorage(scope, storage);
-  expect(readWorkspacePreference(keys, target('7'))).toEqual(scoped);
-  expect(readWorkspacePreference(keys, target('new'))).toEqual(state);
+
+  expect(readWorkspaceRecord(keys, storage, '7').input).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, 'new').input).toEqual(state);
 
   const edited = { ...state, preset: 'edited' };
-  writeWorkspacePreference(keys, edited, target('new'));
-  writeWorkspacePreference(keys, edited, storage);
-  expect(readWorkspacePreference(keys, target('new'))).toEqual(edited);
-  expect(readWorkspacePreference(keys, target('0'))).toEqual(scoped);
-  expect(readWorkspacePreference(keys, target('7'))).toEqual(edited);
+  writeThroughStore(keys, edited, 'new', storage);
+  writeThroughStore(keys, edited, null, storage);
+
+  expect(readWorkspaceRecord(keys, storage, 'new').input).toEqual(edited);
+  expect(readWorkspaceRecord(keys, storage, '0').input).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, '7').input).toEqual(edited);
   expect(storage.getItem(`${base}:scopes`)).toBe(legacyIndex);
   expect(storage.getItem(base)).toBe(JSON.stringify(state));
 });
@@ -57,19 +62,19 @@ it('preserves a shared standalone record while restoring the uniquely owned plat
   const legacyIndex = JSON.stringify([['saved', JSON.stringify(scoped)]]);
   const indexKey = `${standalone.current}:scopes`;
   const storage = memory([[indexKey, legacyIndex]]);
-  writeWorkspacePreference(standalone, state, storage);
+  writeRawBaseRecord(storage, standalone, state);
   storage.setItem.mockClear();
 
-  expect(readWorkspacePreference(standalone, storage)).toEqual(state);
-  expect(readWorkspacePreference(keys, storage)).toBeNull();
-  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('missing', storage))).toBeNull();
-  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('saved', storage))).toEqual(scoped);
+  expect(readWorkspaceRecord(standalone, storage, null).input).toEqual(state);
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 'missing').input).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(scoped);
   expect(storage.setItem).not.toHaveBeenCalled();
 
-  writeWorkspacePreference(keys, state, storage);
-  writeWorkspacePreference(keys, state, scopedWorkspaceStorage('edited', storage));
+  writeThroughStore(keys, state, null, storage);
+  writeThroughStore(keys, state, 'edited', storage);
   expect(storage.getItem(keys.current)).toBe(JSON.stringify(state));
-  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('saved', storage))).toEqual(scoped);
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(scoped);
   expect(storage.getItem(standalone.current)).toBe(JSON.stringify(state));
   expect(storage.getItem(indexKey)).toBe(legacyIndex);
 });
@@ -81,10 +86,10 @@ it.each(['current', 'missing'] as const)('skips legacy ownership when storage is
   const stored = JSON.stringify(state);
   const index = JSON.stringify([['saved', stored]]);
   const storage = status === 'current' ? memory([[keys.current, stored], [`${keys.current}:scopes`, index]]) : memory();
-  const target = scopedWorkspaceStorage('saved', storage);
-  expect(readWorkspacePreference(keys, storage)).toEqual(status === 'current' ? state : null);
-  expect(readWorkspacePreference(keys, target)).toEqual(status === 'current' ? state : null);
-  writeWorkspacePreference(keys, state, target);
+
+  expect(readWorkspaceRecord(keys, storage, null).input).toEqual(status === 'current' ? state : null);
+  expect(readWorkspaceRecord(keys, storage, 'saved').input).toEqual(status === 'current' ? state : null);
+  writeThroughStore(keys, { ...state, preset: 'edited' }, 'saved', storage);
   expect(registry.has.mock.calls.length).toBe(0);
   expect(registry.successorOf.mock.calls.length).toBe(0);
   expect(retiredIds.mock.calls.length).toBe(0);
@@ -95,11 +100,13 @@ it('keeps an unreadable legacy scope on the declared default when migrating the 
   const base = 'platform:workspace:v2:u1:home:main';
   const legacyIndex = JSON.stringify([['unreadable', '{']]);
   const storage = memory([[base, JSON.stringify(state)], [`${base}:scopes`, legacyIndex]]);
-  const blocked = scopedWorkspaceStorage('unreadable', storage);
-  expect(readWorkspacePreference(keys, blocked)).toBeNull();
-  writeWorkspacePreference(keys, state, scopedWorkspaceStorage('edited', storage));
-  expect(readWorkspacePreference(keys, blocked)).toBeNull();
-  expect(storage.getItem(`${keys.current}:scopes`)).toBe(JSON.stringify([['edited', JSON.stringify(state)], ['unreadable', 'null']]));
+
+  expect(readWorkspaceRecord(keys, storage, 'unreadable').input).toBeNull();
+  writeThroughStore(keys, { ...state, preset: 'edited' }, 'edited', storage);
+  expect(readWorkspaceRecord(keys, storage, 'unreadable').input).toBeNull();
+  expect(storage.getItem(`${keys.current}:scopes`)).toBe(
+    JSON.stringify([['edited', JSON.stringify({ ...state, preset: 'edited' })], ['unreadable', 'null']]),
+  );
   expect(storage.getItem(`${base}:scopes`)).toBe(legacyIndex);
 });
 
@@ -108,10 +115,10 @@ it('does not adopt a legacy record an older workspace could have written with a 
     has: id => ['module', 'module:screen'].includes(id),
     successorOf: () => null,
   });
-  const legacy = 'platform:workspace:v2:u1:module:screen:main';
-  const storage = memory([[legacy, JSON.stringify(state)]]);
-  expect(readWorkspacePreference(keys, storage)).toBeNull();
-  expect(storage.getItem(legacy)).toBe(JSON.stringify(state));
+  const legacyKey = 'platform:workspace:v2:u1:module:screen:main';
+  const storage = memory([[legacyKey, JSON.stringify(state)]]);
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
+  expect(storage.getItem(legacyKey)).toBe(JSON.stringify(state));
 });
 
 it('uses the present tuple record even when it is unreadable and an old value exists', () => {
@@ -121,30 +128,35 @@ it('uses the present tuple record even when it is unreadable and an old value ex
     ['platform:workspace:v2:u1:home:main', JSON.stringify(state)],
     [keys.current, '{'],
   ]);
-  expect(readWorkspacePreference(keys, storage)).toBeNull();
+  expect(readWorkspaceRecord(keys, storage, null).input).toBeNull();
   expect(storage.getItem.mock.calls).toEqual([[keys.current]]);
 });
 
 it('K15 persists a declared maximize snapshot and exits it on a structural command', () => {
   const detail = { type: 'group' as const, panels: ['detail'], active: 'detail' };
   const split = { type: 'branch' as const, dir: 'row' as const, sizes: [50, 50], children: [root, detail] };
-  const ctx: Ctx = { viewport: null, spec: {
-    panelIds: ['a', 'detail'], primaryId: 'a', initialPreset: 'main', initialMode: 'fit',
-    presets: [{ id: 'main', layout: split }],
-    features: { persistMaximize: true },
-  } };
-  const shown = readWorkspace(undefined, ctx.spec, ctx);
-  const maximized = applyCommand(shown, { type: 'maximize', panelId: 'detail' }, ctx);
+  const maxCtx: Ctx = {
+    viewport: null,
+    spec: {
+      panelIds: ['a', 'detail'], primaryId: 'a', initialPreset: 'main', initialMode: 'fit',
+      presets: [{ id: 'main', layout: split }],
+      features: { persistMaximize: true },
+    },
+  };
+  const shown = readWorkspace(undefined, maxCtx.spec, maxCtx);
+  const maximized = applyCommand(shown, { type: 'maximize', panelId: 'detail' }, maxCtx);
   const keys = standaloneWorkspaceKeys('maximize');
   const storage = memory();
-  writeWorkspacePreference(keys, maximized, storage);
-  expect(readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx)).toEqual(shown);
-  writeWorkspacePreference(keys, maximized, storage, ctx.spec.features);
-  const restored = readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx);
+
+  storage.setItem(keys.current, serializePreference(maximized, false));
+  expect(readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx)).toEqual(shown);
+
+  storage.setItem(keys.current, serializePreference(maximized, true));
+  const restored = readWorkspace(readWorkspaceRecord(keys, storage, null).input, maxCtx.spec, maxCtx);
   expect(restored).toEqual(maximized);
-  expect(readWorkspace(restored, ctx.spec, ctx)).toBe(restored);
+  expect(readWorkspace(restored, maxCtx.spec, maxCtx)).toBe(restored);
   expect(restored.layout).toEqual(shown.layout);
-  const hidden = applyCommand(restored, { type: 'hide', panelId: 'detail' }, ctx);
+  const hidden = applyCommand(restored, { type: 'hide', panelId: 'detail' }, maxCtx);
   expect(hidden.maximized).toBeUndefined();
   expect(hidden.layout).toEqual({ mode: 'fit', root });
   expect(hidden.panels?.detail?.place).toEqual({ at: 'hidden' });
