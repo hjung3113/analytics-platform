@@ -249,11 +249,15 @@ it(
     const css = await compileConsumerCss(TOOLTIP_CONTENT_MOTION.split(' '));
     const delayed = String.raw`.data-\[state\=delayed-open\]\:`;
     const state = '[data-state="delayed-open"]';
+    const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+    const ruleBody = (utility: string) =>
+      css.match(new RegExp(`${escapeRegExp(`${delayed}${utility}${state}`)} \\{([^}]+)\\}`))?.[1];
 
-    expect(css).toContain(`${delayed}animate-in${state} { animation: enter var(--tw-animation-duration,var(--tw-duration,.15s))var(--tw-ease,ease)`);
-    expect(css).toContain(`${delayed}fade-in-0${state} { --tw-enter-opacity: calc(0/100); --tw-enter-opacity: 0;`);
-    expect(css).toContain(`${delayed}animation-duration-base${state} { --tw-animation-duration: var(--motion-duration-base);`);
-    expect(css).toContain(`${delayed}ease-enter${state} { --tw-ease: var(--motion-ease-enter);`);
+    // Match declarations rather than spacing: tw-animate-css 1.5 adds spaces between var() args and around `/`.
+    expect(ruleBody('animate-in')).toMatch(/animation:\s*enter\s+var\(--tw-animation-duration,\s*var\(--tw-duration,\s*\.15s\)\)\s*var\(--tw-ease,\s*ease\)/);
+    expect(ruleBody('fade-in-0')).toContain('--tw-enter-opacity: 0;');
+    expect(ruleBody('animation-duration-base')).toContain('--tw-animation-duration: var(--motion-duration-base);');
+    expect(ruleBody('ease-enter')).toContain('--tw-ease: var(--motion-ease-enter);');
     expect(css).not.toContain('[data-state="instant-open"]');
   },
   COMPILE_TIMEOUT,
