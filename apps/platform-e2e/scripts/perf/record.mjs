@@ -1,6 +1,7 @@
 // Browser recording layer for the trace-based benchmark (#4443, design §7).
 // Runs inside an isolated worker process: plain `await` and `try/finally`, NO deadline-race wrappers.
 // The supervisor owns every hard deadline and kills the worker + browser process group on hang/exit.
+import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serveStatic } from './serve.mjs';
@@ -11,8 +12,26 @@ const here = dirname(fileURLToPath(import.meta.url));
 const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
 
 /**
+ * The executable Playwright's default `chromium.launch()` (headless, no channel) runs: the
+ * `chromium-headless-shell` registry entry (FINAL27 C15). `browserType.executablePath()` names the
+ * full Chromium instead, which is the headed default. The shell lives in the registry directory
+ * beside the full build of the same revision; `launch.test.mjs` proves this against a real launch.
+ */
+export function defaultChromiumExecutable(browserType) {
+  const parts = browserType.executablePath().split(/[\\/]/);
+  const index = parts.findIndex(part => /^chromium-\d+$/.test(part));
+  if (index === -1) throw new Error(`cannot locate the Playwright registry directory from ${parts.join('/')}`);
+  const shellDir = resolve(parts.slice(0, index).join('/'), parts[index].replace(/^chromium-/, 'chromium_headless_shell-'));
+  const shell = readdirSync(shellDir, { recursive: true, encoding: 'utf8' })
+    .find(entry => /^chrome-headless-shell(\.exe)?$/.test(entry.split(/[\\/]/).pop()));
+  if (!shell) throw new Error(`chromium-headless-shell is not installed under ${shellDir}; run playwright install chromium`);
+  return join(shellDir, shell);
+}
+
+/**
  * Returns Playwright `chromium.launch()` options that route launch through `launch-browser.sh`
- * so the supervisor owns the detached browser process group from creation (design §7, C2).
+ * so the supervisor owns the detached browser process group from creation (design §7, C2),
+ * while running the same binary the unguarded default launch runs (C15).
  */
 export function guardedLaunchOptions(browserType) {
   const pgidDir = process.env.AP_BENCH_PGID_DIR;
@@ -22,7 +41,7 @@ export function guardedLaunchOptions(browserType) {
     executablePath: LAUNCH_WRAPPER_PATH,
     env: {
       ...process.env,
-      AP_BENCH_REAL_CHROME: browserType.executablePath(),
+      AP_BENCH_REAL_CHROME: defaultChromiumExecutable(browserType),
       AP_BENCH_PGID_DIR: pgidDir,
       AP_BENCH_STOP_FLAG: stopFlag,
     },
