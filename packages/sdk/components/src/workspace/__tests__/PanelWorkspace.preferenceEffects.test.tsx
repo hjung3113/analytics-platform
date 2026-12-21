@@ -22,7 +22,7 @@ const edited: WorkspaceState = {
 const laterEdit: WorkspaceState = {
   ...original, layout: { mode: 'fit', root: { type: 'group', panels: declaredIds, active: 'c' } },
 };
-const initialOpening = { scope: null, opened: { state: original, hasStoredState: false, built: true, legacy: false, settled: false }, at: 0 };
+const initialOpening = { scope: null, opened: { state: original, hasStoredState: false, built: true, settled: false }, at: 0 };
 const declaration = { identity: declaredIds.join(','), ids: declaredIds };
 const noop = () => {};
 

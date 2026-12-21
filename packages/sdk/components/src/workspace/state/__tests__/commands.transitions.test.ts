@@ -300,7 +300,7 @@ it('uses fallback tab placement when a restored branch replaces another returnâ€
       type: 'branch', dir: 'row', sizes: [2, 1],
       children: [{ ...a, panels: ['a', 'c'] }, b],
     }),
-    arranged: false,
+    arranged: true,
   });
 });
 

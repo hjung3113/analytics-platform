@@ -588,7 +588,7 @@ describe('default start and stackPreset (ADR-0130)', () => {
     expect(back.mode).toBeUndefined();
   });
 
-  it('resized splits and reordered tabs count as arranged and survive a mode switch; active tab does not (#4443 C4)', () => {
+  it('resized splits, reordered tabs, and unmarked old records count as arranged; marked following active tab does not (#4443)', () => {
     const tweaked = readFixture(workspacePreferenceRecord(withStack, {
       mode: 'fit', layout: { ...balanced.layout, sizes: [9, 1, 5] } as PanelWorkspaceLayout,
     }), withStack);
@@ -598,10 +598,13 @@ describe('default start and stackPreset (ADR-0130)', () => {
       mode: 'fit', layout: group(['kpi', 'detail', 'selector', 'trend'], 'detail'),
     }), spec2);
     expect(arrangeMode(reordered, 'stack', spec2, env).preset).toBe('balanced');
-    const activeOnly = readFixture(workspacePreferenceRecord(spec2, {
+    const unmarkedActiveOnly = readFixture(workspacePreferenceRecord(spec2, {
       mode: 'fit', layout: group(['trend', 'selector', 'detail', 'kpi'], 'detail'),
     }), spec2);
-    expect(arrangeMode(activeOnly, 'stack', spec2, env).preset).toBe('column');
+    expect(arrangeMode(unmarkedActiveOnly, 'stack', spec2, env).preset).toBe('balanced');
+    const markedBase = readFixture(workspacePreferenceRecord(spec2, { mode: 'fit' }), spec2);
+    const markedActiveOnly = editFixture(markedBase, { type: 'activate', panelId: 'detail' }, spec2, env);
+    expect(arrangeMode(markedActiveOnly, 'stack', spec2, env).preset).toBe('column');
   });
 
   it('hidden panels: the layout is compared with the preset arranged over the panels now shown', () => {

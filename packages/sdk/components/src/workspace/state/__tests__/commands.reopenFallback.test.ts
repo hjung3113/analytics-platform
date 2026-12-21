@@ -294,8 +294,8 @@ describe('saved hide undo', () => {
     ['unreadable record', { get hidden() { throw new Error('preference getter'); } }],
   ])('discards an invalid record (%s) and reads the rest of the preference', (_, candidate) => {
     const loaded = readWorkspace({ ...legacy, hiddenLayout: candidate }, spec, ctx);
-    expect(loaded).toEqual({ ...legacy, arranged: false });
-    expect(applyCommand(loaded, show, ctx)).toEqual({ ...applyCommand(legacy, show, ctx), arranged: false });
+    expect(loaded).toEqual({ ...legacy, arranged: true });
+    expect(applyCommand(loaded, show, ctx)).toEqual({ ...applyCommand(legacy, show, ctx), arranged: true });
   });
 
   it('checks a structurally stale saved record again when reopening', () => {

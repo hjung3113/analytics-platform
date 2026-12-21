@@ -42,7 +42,7 @@ it('ignores an invalid free intent while retaining an exact fit layout', () => {
   };
   const root = { ...a, panels: ['a', 'b'] };
   const stored = { ...fit, layout: { mode: 'fit', root }, panels: { b: { place: { at: 'free' } } } };
-  expect(readWorkspace(stored, spec, { spec, viewport: null })).toEqual({ ...fit, arranged: false, layout: { mode: 'fit', root } });
+  expect(readWorkspace(stored, spec, { spec, viewport: null })).toEqual({ ...fit, arranged: true, layout: { mode: 'fit', root } });
 });
 }
 

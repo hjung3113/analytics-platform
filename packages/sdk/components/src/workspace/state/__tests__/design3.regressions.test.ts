@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { panelOrder, type FreeBranch, type FreeGroup, type FreeNode } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
-import { openScopePane, reconcilePane } from '../pane';
+import { openScopePane, reconcilePane, settlePane } from '../pane';
 import { openWorkspace } from '../read';
 import { openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from '../scope';
 import type { PanelWorkspaceStorage } from '../storage';
@@ -43,6 +43,7 @@ describe('design 3 regressions (#4443)', () => {
   const releases: Array<() => void> = [];
   afterEach(() => {
     while (releases.length) releases.pop()?.();
+    vi.useRealTimers();
   });
 
   it('T-C8a: explicit pick of mode default writes arranged: true and keeps split across author, sibling, and reload on revision', () => {
@@ -345,7 +346,8 @@ describe('design 3 regressions (#4443)', () => {
     expect(keptExistingC.state.layout.mode === 'fit' && keptExistingC.state.layout.root.type === 'group' ? keptExistingC.state.layout.root.active : undefined).toBe('b');
   });
 
-  it('T-L1: raw legacy default bytes open, live revision rebuild writes once, and reload matches live pane', () => {
+  it('T-C13: unmarked Stack record without row px stays stored on revision flush, keeping author, sibling, and reload at 360/360', () => {
+    vi.useFakeTimers();
     let writeCount = 0;
     const data = new Map<string, string>();
     const storage: PanelWorkspaceStorage = {
@@ -355,7 +357,199 @@ describe('design 3 regressions (#4443)', () => {
         data.set(key, value);
       },
     };
-    const keys = makeKeys('tl1');
+    const keys = makeKeys('tc13');
+    const v1Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 's',
+      stackPreset: 's',
+      initialMode: 'stack',
+      defaultRevision: 'v1',
+      presets: [{ id: 's', layout: col([25, 75], group(['a']), group(['b'])) }],
+    };
+    const v2Spec: WorkspaceSpec = {
+      ...v1Spec,
+      defaultRevision: 'v2',
+      presets: [{ id: 's', layout: col([25, 75], group(['a']), group(['b'])) }],
+    };
+    const viewport = vp(1000);
+    // Seed an unmarked v2 Stack record with rows A and B and no row px.
+    data.set(keys.current, JSON.stringify({
+      version: 2,
+      preset: 's',
+      layout: { mode: 'stack', rows: [{ node: group(['a']) }, { node: group(['b']) }] },
+    }));
+    writeCount = 0;
+
+    // Cold author, warm same-key sibling.
+    let authorView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport: null }, {
+      scope: null,
+      at: 0,
+      declaration: { identity: 'v1', ids: v1Spec.panelIds },
+      removedSeq: null,
+    });
+    let siblingView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
+      scope: null,
+      at: 0,
+      declaration: { identity: 'v1', ids: v1Spec.panelIds },
+      removedSeq: null,
+    });
+    const authorHandle = holdWorkspace(keys, storage, (next) => { authorView = next; });
+    const siblingHandle = holdWorkspace(keys, storage, (next) => { siblingView = next; });
+    releases.push(() => authorHandle.release(), () => siblingHandle.release());
+    authorHandle.present(authorView, { spec: v1Spec, viewport: null, keys, writable: true });
+    siblingHandle.present(siblingView, { spec: v1Spec, viewport, keys, writable: true });
+
+    // Advance declaration revision while the author is cold, present both, and let the 300ms timer flush.
+    authorView = reconcilePane(authorView, { spec: v2Spec, viewport: null }, {
+      declaration: { identity: 'v2', ids: v2Spec.panelIds },
+      declarationChanged: true,
+      deleteIds: [],
+      removedSeq: null,
+      writable: true,
+      readInput: () => readWorkspaceRecord(keys, storage, null).input,
+    }).view;
+    siblingView = reconcilePane(siblingView, { spec: v2Spec, viewport }, {
+      declaration: { identity: 'v2', ids: v2Spec.panelIds },
+      declarationChanged: true,
+      deleteIds: [],
+      removedSeq: null,
+      writable: true,
+      readInput: () => readWorkspaceRecord(keys, storage, null).input,
+    }).view;
+    authorHandle.present(authorView, { spec: v2Spec, viewport: null, keys, writable: true });
+    // Mirror React: after author's present notifies sibling, sibling reconciles with incoming v2 declaration before presenting.
+    if (siblingView.declaration.identity !== 'v2') {
+      siblingView = reconcilePane(siblingView, { spec: v2Spec, viewport }, {
+        declaration: { identity: 'v2', ids: v2Spec.panelIds },
+        declarationChanged: true,
+        deleteIds: [],
+        removedSeq: null,
+        writable: true,
+        readInput: () => readWorkspaceRecord(keys, storage, null).input,
+      }).view;
+    }
+    siblingHandle.present(siblingView, { spec: v2Spec, viewport, keys, writable: true });
+    vi.advanceTimersByTime(300);
+
+    // Measure author after the timer flush.
+    const measuredAuthor = settlePane(authorView, { spec: v2Spec, viewport });
+    const reloaded = openWorkspace(readWorkspaceRecord(keys, storage, null).input, { spec: v2Spec, viewport }).state;
+
+    expect(rowHeights(measuredAuthor.state)).toEqual([360, 360]);
+    expect(rowHeights(siblingView.state)).toEqual([360, 360]);
+    expect(rowHeights(reloaded)).toEqual([360, 360]);
+    expect(writeCount).toBe(0);
+  });
+
+  it('T-C13b: marked following cold rebuild that flushes after a prior edit settles to 360/360 on author, sibling, and reload', () => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    const storage: PanelWorkspaceStorage = {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => { data.set(key, value); },
+    };
+    const keys = makeKeys('tc13b');
+    const v1Spec: WorkspaceSpec = {
+      panelIds: ['a', 'b'],
+      primaryId: 'a',
+      initialPreset: 's',
+      stackPreset: 's',
+      initialMode: 'stack',
+      defaultRevision: 'v1',
+      presets: [{ id: 's', layout: col([25, 75], group(['a']), group(['b'])) }],
+    };
+    const v2Spec: WorkspaceSpec = {
+      ...v1Spec,
+      defaultRevision: 'v2',
+      presets: [{ id: 's', layout: col([25, 75], group(['a']), group(['b'])) }],
+    };
+    const viewport = vp(1000);
+    // Start with a marked following v1 Stack record with rows A and B and no row px.
+    data.set(keys.current, JSON.stringify({
+      version: 2,
+      preset: 's',
+      arranged: false,
+      defaultRevision: 'v1',
+      layout: { mode: 'stack', rows: [{ node: group(['a']) }, { node: group(['b']) }] },
+    }));
+
+    let authorView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport: null }, {
+      scope: null,
+      at: 0,
+      declaration: { identity: 'v1', ids: v1Spec.panelIds },
+      removedSeq: null,
+    });
+    let siblingView = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
+      scope: null,
+      at: 0,
+      declaration: { identity: 'v1', ids: v1Spec.panelIds },
+      removedSeq: null,
+    });
+    const authorHandle = holdWorkspace(keys, storage, (next) => { authorView = next; });
+    const siblingHandle = holdWorkspace(keys, storage, (next) => { siblingView = next; });
+    releases.push(() => authorHandle.release(), () => siblingHandle.release());
+    authorHandle.present(authorView, { spec: v1Spec, viewport: null, keys, writable: true });
+    siblingHandle.present(siblingView, { spec: v1Spec, viewport, keys, writable: true });
+
+    // Simulate a prior accepted edit token on the opening without changing the state identity.
+    authorView = { ...authorView, edit: { consumed: true } };
+
+    // Revision v2 arrives while author is cold, causing a rebuild AND a write.
+    authorView = reconcilePane(authorView, { spec: v2Spec, viewport: null }, {
+      declaration: { identity: 'v2', ids: v2Spec.panelIds },
+      declarationChanged: true,
+      deleteIds: [],
+      removedSeq: null,
+      writable: true,
+      readInput: () => readWorkspaceRecord(keys, storage, null).input,
+    }).view;
+    siblingView = reconcilePane(siblingView, { spec: v2Spec, viewport }, {
+      declaration: { identity: 'v2', ids: v2Spec.panelIds },
+      declarationChanged: true,
+      deleteIds: [],
+      removedSeq: null,
+      writable: true,
+      readInput: () => readWorkspaceRecord(keys, storage, null).input,
+    }).view;
+    authorHandle.present(authorView, { spec: v2Spec, viewport: null, keys, writable: true });
+    // Mirror React: after author's present notifies sibling, sibling reconciles with incoming v2 declaration before presenting.
+    if (siblingView.declaration.identity !== 'v2') {
+      siblingView = reconcilePane(siblingView, { spec: v2Spec, viewport }, {
+        declaration: { identity: 'v2', ids: v2Spec.panelIds },
+        declarationChanged: true,
+        deleteIds: [],
+        removedSeq: null,
+        writable: true,
+        readInput: () => readWorkspaceRecord(keys, storage, null).input,
+      }).view;
+    }
+    siblingHandle.present(siblingView, { spec: v2Spec, viewport, keys, writable: true });
+    vi.advanceTimersByTime(300);
+
+    const measuredAuthor = settlePane(authorView, { spec: v2Spec, viewport });
+    const saved = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
+    const reloaded = openWorkspace(saved, { spec: v2Spec, viewport }).state;
+
+    expect(saved.arranged).toBe(false);
+    expect(saved.defaultRevision).toBe('v2');
+    expect(rowHeights(measuredAuthor.state)).toEqual([360, 360]);
+    expect(rowHeights(siblingView.state)).toEqual([360, 360]);
+    expect(rowHeights(reloaded)).toEqual([360, 360]);
+  });
+
+  it('T-C14: unmarked Fit record with 70/30 split concealed in hiddenLayout stays arranged on revision and restores 70/30 on show', () => {
+    vi.useFakeTimers();
+    let writeCount = 0;
+    const data = new Map<string, string>();
+    const storage: PanelWorkspaceStorage = {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        writeCount += 1;
+        data.set(key, value);
+      },
+    };
+    const keys = makeKeys('tc14');
     const v1Spec: WorkspaceSpec = {
       panelIds: ['a', 'b'],
       primaryId: 'a',
@@ -367,16 +561,24 @@ describe('design 3 regressions (#4443)', () => {
     const v2Spec: WorkspaceSpec = {
       ...v1Spec,
       defaultRevision: 'v2',
-      presets: [{ id: 'p', layout: col([40, 60], group(['a']), group(['b'])) }],
+      presets: [{ id: 'p', layout: row([50, 50], group(['a']), group(['b'])) }],
     };
     const viewport = vp(900);
-    // Raw legacy bytes (no arranged / defaultRevision keys).
-    const rawLegacy = {
+    // Generate unmarked v2 bytes: start 50/50, resize to 70/30, hide B (concealing 70/30 inside hiddenLayout.base).
+    const baseState: WorkspaceState = {
       version: 2,
       preset: 'p',
       layout: { mode: 'fit', root: row([500_000, 500_000], group(['a']), group(['b'])) },
     };
-    data.set(keys.current, JSON.stringify(rawLegacy));
+    const resized = applyCommand(baseState, {
+      type: 'engineEdit',
+      edit: { kind: 'resizeBoundary', path: { row: 0, path: [] }, index: 0, delta: 200_000, minimums: [10_000, 10_000] },
+    }, { spec: v1Spec, viewport });
+    const hidden = applyCommand(resized, { type: 'hide', panelId: 'b' }, { spec: v1Spec, viewport });
+    const unmarked = JSON.parse(JSON.stringify(hidden)) as Record<string, unknown>;
+    delete unmarked.arranged;
+    delete unmarked.defaultRevision;
+    data.set(keys.current, JSON.stringify(unmarked));
     writeCount = 0;
 
     let view = openScopePane(readWorkspaceRecord(keys, storage, null).input, { spec: v1Spec, viewport }, {
@@ -386,28 +588,31 @@ describe('design 3 regressions (#4443)', () => {
       removedSeq: null,
     });
     const handle = holdWorkspace(keys, storage, (next) => { view = next; });
+    releases.push(() => handle.release());
     handle.present(view, { spec: v1Spec, viewport, keys, writable: true });
     expect(writeCount).toBe(0);
-    expect(view.opening.opened.legacy).toBe(true);
 
-    // Live revision rebuild triggers exactly one write on flush.
-    const reconciled = reconcilePane(view, { spec: v2Spec, viewport }, {
+    // Trigger live revision to v2 and flush.
+    view = reconcilePane(view, { spec: v2Spec, viewport }, {
       declaration: { identity: 'v2', ids: v2Spec.panelIds },
       declarationChanged: true,
       deleteIds: [],
       removedSeq: null,
       writable: true,
       readInput: () => readWorkspaceRecord(keys, storage, null).input,
-    });
-    view = reconciled.view;
+    }).view;
     handle.present(view, { spec: v2Spec, viewport, keys, writable: true });
-    handle.release();
+    vi.advanceTimersByTime(300);
 
-    expect(writeCount).toBe(1);
-    const saved = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
-    expect(saved.arranged).toBe(false);
-    expect(saved.defaultRevision).toBe('v2');
-    const reloaded = openWorkspace(saved, { spec: v2Spec, viewport }).state;
-    expect(reloaded).toEqual(view.state);
+    // Show B in the live pane and after reload: exact 70/30 geometry must survive.
+    const liveShown = applyCommand(view.state, { type: 'show', panelId: 'b' }, { spec: v2Spec, viewport });
+    const reloaded = openWorkspace(readWorkspaceRecord(keys, storage, null).input, { spec: v2Spec, viewport }).state;
+    const reloadedShown = applyCommand(reloaded, { type: 'show', panelId: 'b' }, { spec: v2Spec, viewport });
+
+    const rootSizes = (s: WorkspaceState) =>
+      s.layout.mode === 'fit' && s.layout.root.type === 'branch' ? s.layout.root.sizes : null;
+    expect(rootSizes(liveShown)).toEqual([700_000, 300_000]);
+    expect(rootSizes(reloadedShown)).toEqual([700_000, 300_000]);
+    expect(writeCount).toBe(0);
   });
 });

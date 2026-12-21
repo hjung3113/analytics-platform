@@ -262,7 +262,7 @@ describe('PanelWorkspace: default-following vs arranged (#4443)', () => {
     expect(flush()?.arranged).not.toBe(false);
   });
 
-  it('treats an old v2 Fit record matching the declared preset exactly (ignoring active tab) as default-following', async () => {
+  it('treats an unmarked old v2 Fit record matching the declared preset as arranged (no legacy inference)', async () => {
     const { storage, flush, renderWorkspace } = setup();
     const oldDefault: WorkspaceState = {
       version: 2,
@@ -302,18 +302,18 @@ describe('PanelWorkspace: default-following vs arranged (#4443)', () => {
     await screen.findByRole('tab', { name: 'Source' });
     expect(fitMode()).toBe('fit');
 
-    // Old default record should follow Q3 B when raw arrives.
+    // Without a written `arranged` marker, raw joins in place instead of rebuilding to Q3 B.
     view.rerender(renderWorkspace(true));
     await screen.findByRole('tab', { name: 'Raw' });
     expect(fitMode()).toBe('fit');
-    expect(groupsOnScreen()).toEqual([['tree'], ['source'], ['average'], ['trend'], ['raw']]);
+    expect(savedTreeSizes(flush())).toEqual([250_000, 750_000]);
 
-    // And switching to Stack applies the declared stackPreset.
+    // Switching to Stack converts the stored arrangement instead of replacing it with stackPreset.
     await switchMode('stack');
     await waitFor(() => expect(fitMode()).toBe('stack'));
     const stacked = flush();
-    expect(stacked?.preset).toBe('stack-step');
-    expect(stacked?.arranged).toBe(false);
+    expect(stacked?.preset).toBe('fit-step');
+    expect(stacked?.arranged).toBe(true);
   });
 
   it('restores default-following on reset when already on the mode default preset, while keeping the height mode', async () => {

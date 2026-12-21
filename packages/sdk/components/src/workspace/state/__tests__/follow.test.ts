@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../commands';
 import { asArranged, buildDefault, classify, type ArrangementClass } from '../follow';
@@ -31,7 +32,7 @@ function listSourceFiles(dir: string): string[] {
   return out;
 }
 
-describe('default-following owner & legacy classification (#4443)', () => {
+describe('default-following owner (#4443)', () => {
   const twoRowSpec = (extra: Partial<WorkspaceSpec> = {}): WorkspaceSpec => ({
     panelIds: ['a', 'b'],
     primaryId: 'a',
@@ -85,105 +86,40 @@ describe('default-following owner & legacy classification (#4443)', () => {
     }
   });
 
-  it('T5 (C3): unmarked untouched records read as following; viewport-clamped and hand-resized rows read as arranged', () => {
-    // 1. Fit default
-    const fitSpec = twoRowSpec({ initialMode: 'fit' });
-    const fitDefault: WorkspaceState = {
+  it('unmarked records (written before #4443) always read as arranged and are never rebuilt by a revision change', () => {
+    const fitSpec = twoRowSpec({ initialMode: 'fit', defaultRevision: 'v2' });
+    const fitUnmarked: WorkspaceState = {
       version: 2,
       preset: 'fit-p',
       layout: { mode: 'fit', root: row([500_000, 500_000], group('a'), group('b')) },
     };
-    expect(openScope({ spec: fitSpec, viewport: vp(900) }, fitDefault).state.arranged).toBe(false);
+    const openedFit = openScope({ spec: fitSpec, viewport: vp(900) }, fitUnmarked);
+    expect(openedFit.state.arranged).toBe(true);
+    expect(openedFit.state.defaultRevision).toBeUndefined();
 
-    // 2. Stack automatic rows (no px)
-    const autoSpec = twoRowSpec({ below: ['b'] });
-    const stackAuto: WorkspaceState = {
-      version: 2,
-      preset: 'stack-p',
-      layout: { mode: 'stack', rows: [{ node: group('a') }, { node: group('b') }] },
-    };
-    expect(openScope({ spec: autoSpec, viewport: vp(900) }, stackAuto).state.arranged).toBe(false);
-
-    // 3. Stack rows at viewport-free 360 px (non-automatic equal weights)
-    const stackSpec = twoRowSpec();
+    const stackSpec = twoRowSpec({ defaultRevision: 'v2' });
     const stack360: WorkspaceState = {
       version: 2,
       preset: 'stack-p',
       layout: { mode: 'stack', rows: [{ node: group('a'), px: 360 }, { node: group('b'), px: 360 }] },
     };
-    expect(openScope({ spec: stackSpec, viewport: vp(900) }, stack360).state.arranged).toBe(false);
+    const openedStack = openScope({ spec: stackSpec, viewport: vp(900) }, stack360);
+    expect(openedStack.state.arranged).toBe(true);
+    expect(openedStack.state.layout).toEqual(stack360.layout);
 
-    // 4. Stack rows at unclamped preferredHeight (720 px)
-    const prefSpec = twoRowSpec({
-      preferredHeights: new Map([['a', 720]]),
-      rowPreferred: node => node.type === 'group' && node.panels[0] === 'a' ? 720 : undefined,
-    });
-    const stackUnclamped: WorkspaceState = {
-      version: 2,
-      preset: 'stack-p',
-      layout: { mode: 'stack', rows: [{ node: group('a'), px: 720 }, { node: group('b'), px: 360 }] },
-    };
-    expect(openScope({ spec: prefSpec, viewport: vp(480) }, stackUnclamped).state.arranged).toBe(false);
-
-    // 5. Stack px 480 for a 720 preference (clamped by short viewport): read as arranged, preserved unchanged
-    const stackClamped: WorkspaceState = {
-      version: 2,
-      preset: 'stack-p',
-      layout: { mode: 'stack', rows: [{ node: group('a'), px: 480 }, { node: group('b'), px: 360 }] },
-      preferredSeen: { a: 720 },
-    };
-    const openedClamped = openScope({ spec: prefSpec, viewport: vp(900) }, stackClamped);
-    expect(openedClamped.state.arranged).not.toBe(false);
-    expect(openedClamped.state.layout).toEqual(stackClamped.layout);
-
-    // 6. Hand-resized [415, 415] px: read as arranged, preserved unchanged
-    const stackResized: WorkspaceState = {
-      version: 2,
-      preset: 'stack-p',
-      layout: { mode: 'stack', rows: [{ node: group('a'), px: 415 }, { node: group('b'), px: 415 }] },
-    };
-    const openedResized = openScope({ spec: stackSpec, viewport: vp(900) }, stackResized);
-    expect(openedResized.state.arranged).not.toBe(false);
-    expect(openedResized.state.layout).toEqual(stackResized.layout);
-  });
-
-  it('T6 (C3): unmarked unscoped Fit default opened under a declaration adding a third group follows the new preset when a revision is declared, and joins in place without one', () => {
-    const oldRecord: WorkspaceState = {
-      version: 2,
-      preset: 'fit-p',
-      layout: { mode: 'fit', root: row([300_000, 700_000], group('tree'), group('source')) },
-    };
-    const incomingSpec: WorkspaceSpec = {
-      panelIds: ['tree', 'source', 'trend'],
-      primaryId: 'source',
-      initialPreset: 'fit-p',
+    // Revised declaration with extra panel joins in place instead of rebuilding.
+    const revisedSpec = twoRowSpec({
+      panelIds: ['a', 'b', 'c'],
       initialMode: 'fit',
-      defaultRevision: 'v1',
+      defaultRevision: 'v3',
       presets: [
-        { id: 'fit-p', layout: row([30, 70], group('tree'), col([50, 50], group('source'), group('trend'))) },
+        { id: 'fit-p', layout: col([30, 70], group('a'), row([50, 50], group('b'), group('c'))) },
+        { id: 'stack-p', layout: col([1, 1], group('a'), group('b')) },
       ],
-    };
-    const opened = openScope({ spec: incomingSpec, viewport: vp(900) }, oldRecord);
-    expect(opened.state.arranged).toBe(false);
-    expect(opened.state.defaultRevision).toBe('v1');
-    expect(opened.state.layout).toEqual({
-      mode: 'fit',
-      root: row([300_000, 700_000], group('tree'), col([500_000, 500_000], group('source'), group('trend'))),
     });
-
-    // Control without a revision: third group joins by arrival rules and equals the live result.
-    const noRevSpec: WorkspaceSpec = {
-      panelIds: ['tree', 'source', 'trend'],
-      primaryId: 'source',
-      initialPreset: 'fit-p',
-      initialMode: 'fit',
-      presets: incomingSpec.presets,
-    };
-    const openedNoRev = openScope({ spec: noRevSpec, viewport: vp(900) }, oldRecord);
-    expect(openedNoRev.state.arranged).toBe(false);
-    expect(openedNoRev.state.defaultRevision).toBeUndefined();
-    const liveNoRev = normalizeWorkspace(oldRecord, { spec: noRevSpec, viewport: vp(900) }, 'live');
-    expect(openedNoRev.state.layout).toEqual(liveNoRev.layout);
+    const reconciled = reconcileWorkspaceDeclaration({ state: openedFit.state, caps: null }, { spec: revisedSpec, viewport: vp(900) });
+    expect(reconciled.rebuilt).toBe(false);
+    expect(reconciled.state.arranged).toBe(true);
   });
 
   it('T7 (C4): cold reopen of a following 70:30 Stack preset produces the same row heights as warm open', () => {
@@ -367,39 +303,85 @@ describe('default-following owner & legacy classification (#4443)', () => {
     expect(classify({ type: 'engineEdit', edit: { kind: 'drop', panels: ['b'], whole: false, target: { panelId: 'a', position: 'center' }, tabIndex: 0 } }, state)).toBe('arrange');
   });
 
-  it('T12: source-scan guards for arranged/defaultRevision, parseStoredWorkspace, and stored normalizeWorkspace', () => {
+  it('T12: AST-safe source-scan guards for arranged/defaultRevision, parseStoredWorkspace, stored normalizeWorkspace, and deleted names', () => {
+    const FORBIDDEN_MARKERS = new Set(['arranged', 'defaultRevision']);
+    const DELETED_NAMES = new Set([
+      'openAs', 'defaultMoved', 'settlesAsBuilt', 'stripArranged', 'followsDefault',
+      'provablyDefault', 'isLegacy', 'restoreWorkspace',
+    ]);
+
+    const scanFile = (rel: string, content: string) => {
+      const source = ts.createSourceFile(
+        rel,
+        content,
+        ts.ScriptTarget.Latest,
+        true,
+        rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      let markerHit = false;
+      let parseHit = false;
+      let storedNormalizeHit = false;
+      const deletedHits: string[] = [];
+
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && FORBIDDEN_MARKERS.has(node.name.text)) {
+          markerHit = true;
+        }
+        if ((ts.isPropertyAssignment(node) || ts.isPropertySignature(node)) && ts.isIdentifier(node.name)) {
+          const name = node.name.text;
+          if (name === 'arranged') markerHit = true;
+          if (name === 'defaultRevision' && rel !== 'PanelWorkspace.tsx') markerHit = true;
+        }
+        if (ts.isShorthandPropertyAssignment(node) && FORBIDDEN_MARKERS.has(node.name.text)) {
+          markerHit = true;
+        }
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+          if (node.expression.text === 'parseStoredWorkspace') parseHit = true;
+          if (node.expression.text === 'normalizeWorkspace') {
+            const third = node.arguments[2];
+            if (third && ts.isStringLiteral(third) && third.text === 'stored') storedNormalizeHit = true;
+          }
+        }
+        if (ts.isIdentifier(node) && DELETED_NAMES.has(node.text)) {
+          deletedHits.push(node.text);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      return { markerHit, parseHit, storedNormalizeHit, deletedHits };
+    };
+
+    // Controls (C15): comments are ignored; strings containing comment delimiters never mask real accesses.
+    expect(scanFile('control.ts', '// state.arranged;\n/* state.defaultRevision */').markerHit).toBe(false);
+    expect(scanFile('control.ts', "const origin = 'https://example.test'; const marker = state.arranged;").markerHit).toBe(true);
+    expect(scanFile('control.ts', "const glob = 'a/*b'; const rev = state.defaultRevision;").markerHit).toBe(true);
+
     const files = listSourceFiles(WORKSPACE_ROOT);
     const markerOffenders: string[] = [];
     const parseOffenders: string[] = [];
     const storedNormalizeOffenders: string[] = [];
+    const deletedOffenders: string[] = [];
     for (const file of files) {
       const rel = relative(WORKSPACE_ROOT, file).replace(/\\/g, '/');
       const content = readFileSync(file, 'utf8');
-      const code = content.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-      if (rel !== 'state/follow.ts' && rel !== 'state/migrate.ts' && rel !== 'state/types.ts') {
-        if (/\.arranged\b|\barranged\s*:/.test(code) || /\.defaultRevision\b|\bdefaultRevision\s*:/.test(code)) {
-          // PanelWorkspace.tsx passes `defaultRevision: defaultLayoutRevision` into WorkspaceSpec.
-          if (!(rel === 'PanelWorkspace.tsx' && !/\.arranged\b|\barranged\s*:/.test(code) && !/\.defaultRevision\b/.test(code))) {
-            markerOffenders.push(rel);
-          }
-        }
+      const result = scanFile(rel, content);
+      if (rel !== 'state/follow.ts' && rel !== 'state/migrate.ts' && rel !== 'state/types.ts' && result.markerHit) {
+        markerOffenders.push(rel);
       }
-      if (/\bparseStoredWorkspace\s*\(/.test(code) && rel !== 'state/read.ts' && rel !== 'state/storage.ts') {
+      if (result.parseHit && rel !== 'state/read.ts' && rel !== 'state/storage.ts') {
         parseOffenders.push(rel);
       }
-      if (/\bnormalizeWorkspace\([^)]*'stored'/.test(code) && rel !== 'state/read.ts') {
+      if (result.storedNormalizeHit && rel !== 'state/read.ts') {
         storedNormalizeOffenders.push(rel);
+      }
+      if (result.deletedHits.length) {
+        deletedOffenders.push(`${rel}: ${result.deletedHits.join(',')}`);
       }
     }
     expect(markerOffenders).toEqual([]);
     expect(parseOffenders).toEqual([]);
     expect(storedNormalizeOffenders).toEqual([]);
-    const scopeSource = readFileSync(join(WORKSPACE_ROOT, 'state/scope.ts'), 'utf8');
-    expect(scopeSource).not.toMatch(/ScopeOpening\s*=[^;]*arranged/);
-    const readSource = readFileSync(join(WORKSPACE_ROOT, 'state/read.ts'), 'utf8');
-    expect(readSource).not.toMatch(/\brestoreWorkspace\b/);
-    const followSource = readFileSync(join(WORKSPACE_ROOT, 'state/follow.ts'), 'utf8');
-    expect(followSource).not.toMatch(/\b(openAs|defaultMoved|settlesAsBuilt|stripArranged|followsDefault)\b/);
+    expect(deletedOffenders).toEqual([]);
   });
 
   it('T13: following Stack hide -> reload -> show keeps other row heights and returns the panel to its row', () => {
@@ -544,44 +526,6 @@ describe('default-following owner & legacy classification (#4443)', () => {
     expect(revised.arranged).toBe(false);
     expect(revised.defaultRevision).toBe('v2');
     expect(revised.layout).toEqual({ mode: 'fit', root: col([400_000, 600_000], group('a'), group('b')) });
-  });
-
-  it('T17: legacy default under a menu with a revision keeps stored heights when panel set matches, and rebuilds when it differs', () => {
-    const sameSpec = twoRowSpec({
-      defaultRevision: 'v2',
-      presets: [
-        { id: 'fit-p', layout: row([50, 50], group('a'), group('b')) },
-        { id: 'stack-p', layout: col([1, 1], group('a'), group('b')) },
-      ],
-    });
-    const legacySame: WorkspaceState = {
-      version: 2,
-      preset: 'stack-p',
-      layout: { mode: 'stack', rows: [{ node: group('a'), px: 360 }, { node: group('b'), px: 360 }] },
-    };
-    const openedSame = openScope({ spec: sameSpec, viewport: null }, legacySame).state;
-    expect(openedSame.arranged).toBe(false);
-    expect(openedSame.defaultRevision).toBe('v2');
-    expect(openedSame.layout).toEqual(legacySame.layout);
-
-    const diffSpec = twoRowSpec({
-      panelIds: ['a', 'b', 'c'],
-      defaultRevision: 'v2',
-      presets: [
-        { id: 'fit-p', layout: row([50, 50], group('a'), group('b', 'c')) },
-        { id: 'stack-p', layout: col([50, 50], group('a'), row([50, 50], group('b'), group('c'))) },
-      ],
-    });
-    const openedDiff = openScope({ spec: diffSpec, viewport: vp(1000) }, legacySame).state;
-    expect(openedDiff.arranged).toBe(false);
-    expect(openedDiff.defaultRevision).toBe('v2');
-    expect(openedDiff.layout).toEqual({
-      mode: 'stack',
-      rows: [
-        { node: group('a'), px: 500 },
-        { node: row([500_000, 500_000], group('b'), group('c')), px: 500 },
-      ],
-    });
   });
 
   it('T18: live revision change after a late arrival and a hide rebuilds a following pane and keeps an arranged pane', () => {

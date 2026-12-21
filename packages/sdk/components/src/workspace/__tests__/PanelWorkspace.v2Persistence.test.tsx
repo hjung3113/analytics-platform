@@ -110,7 +110,7 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
   try {
     const initial: PaneView = {
       rev: 0,
-      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true, built: false, legacy: true, settled: false }, at: 0 },
+      opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true, built: false, settled: false }, at: 0 },
       state: base,
       caps: null,
       edit: null,
