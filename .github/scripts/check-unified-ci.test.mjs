@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, matchesGlob } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
 import { test } from 'node:test';
 import { matrixParallel, maxPrE2eShards } from './select-e2e.mjs';
@@ -37,7 +37,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
-    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_shards: '[1]', e2e_total: '1',
+    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
     e2e_parallel: '3', integration_parallel: '3' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
@@ -237,16 +237,18 @@ function workflowJobs(yaml) {
   }));
 }
 
-function prJobActive(condition, outputs) {
+// `changesResult` 'failure' models a failed Changes job: GitHub drops its outputs, so each guard yields '' whatever `outputs` holds.
+function prJobActive(condition, outputs, changesResult = 'success') {
   if (condition === undefined) return true;
   assert.match(condition, /^\$\{\{ .+ \}\}$/);
   const evalTerm = (term) => {
     if (term === '!cancelled()' || term === 'failure()') return true;
-    if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return true;
-    const match = /^(github\.event_name|changes\.(\w+)) (==|!=) '([^']+)'$/.exec(term);
+    if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return changesResult === 'success';
+    const match = /^\(?((?:github\.event_name|changes\.\w+))\)? (==|!=) '([^']*)'$/.exec(term);
     assert.ok(match, `unsupported job condition term: ${term}`);
-    const value = match[2] ? resultGuard(match[2], '', outputs) : 'pull_request';
-    return (value === match[4]) === (match[3] === '==');
+    const key = match[1].replace(/^changes\./, '');
+    const value = key !== 'github.event_name' ? resultGuard(key, '', changesResult === 'success' ? outputs : {}) : 'pull_request';
+    return (value === match[3]) === (match[2] === '==');
   };
   return condition.slice(4, -3).trim().replace(comparableOutput, (expression, key, fallback) => {
     assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
@@ -330,6 +332,7 @@ function resolveChangesJob(yaml, { isPr = true, classify, e2e }) {
       e2e: e2e.e2e,
       e2e_base_path: e2e.e2e_base_path ?? 'false',
       e2e_storybook: e2e.e2e_storybook ?? 'false',
+      e2e_perf: e2e.e2e_perf ?? 'false',
       e2e_shards: e2e.e2e_shards ?? '[1]',
       e2e_total: String(e2e.total ?? 1),
       e2e_kit: String(!isPr),
@@ -437,6 +440,46 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   }
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookOnly.outputs), false);
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookAndBase), true);
+
+  // #4443: `launch.live.mjs` needs the Playwright image's browser, so it runs on shard 1 of a PR that changes the benchmark scripts,
+  // and the required verdict then needs that shard's result. Platform static runs `*.test.mjs` under scripts/perf only.
+  const perfOnly = resolveChangesJob(workflow, { classify: { code: 'true', server: 'false' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assert.equal(perfOnly.outputs.e2e_perf, 'true', 'the shard job and the verdict must see the benchmark launch selection');
+  assert.equal(perfOnly.outputs.e2e_shards, '[1]', 'a benchmark-script-only PR runs one shard');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, perfOnly.outputs), true, 'a benchmark-script-only PR runs the shard job');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
+  // Six workspace jobs, three integration shards and the one E2E shard: a server PR that also changes the benchmark scripts stays inside the budget.
+  const perfServer = resolveChangesJob(workflow, { classify: { code: 'true', server: 'true' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assertPrBudget(jobs, JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8')).maxParallelPrJobs, perfServer.outputs);
+  const launchStep = parsed.jobs['platform-contracts-e2e-shard'].steps.find(step => step.name === 'Action-speed benchmark launch check');
+  assert.match(launchStep?.run ?? '', /node --test apps\/platform-e2e\/scripts\/perf\/launch\.live\.mjs/, 'the launch check runs in the Playwright image job');
+  // The launch check runs on shard 1 after the image guard, and in the full E2E fallback (a failed Changes job, like the Storybook step) so the
+  // required verdict cannot pass without it.
+  const launchGuard = "${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' && ";
+  assert.ok(launchStep.if.startsWith(launchGuard), 'the launch check runs on shard 1 after the image guard');
+  const launchCondition = `${'$'}{{ ${launchStep.if.slice(launchGuard.length)}`;
+  assert.equal(prJobActive(launchCondition, perfOnly.outputs), true, 'a benchmark-script PR runs the launch check');
+  assert.equal(prJobActive(launchCondition, serverOnly.outputs), false, 'other PRs do not run the launch check');
+  assert.equal(prJobActive(launchCondition, { e2e: 'none', e2e_perf: 'false' }), false, 'an explicit false skips the launch check');
+  assert.equal(prJobActive(launchCondition, perfOnly.outputs, 'failure'), true, 'a failed Changes job with partial outputs still runs the launch check');
+  assert.equal(prJobActive(launchCondition, {}, 'failure'), true, 'a failed Changes job without outputs still runs the launch check');
+  const shardVerdict = parsed.jobs['platform-contracts-e2e'].steps.find(step => step.name === 'Shard verdict');
+  assert.equal(shardVerdict.env.E2E_PERF, "${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '' }}", 'the verdict reads the benchmark launch selection');
+  const staticJob = parsed.jobs['platform-static'].steps.flatMap(step => typeof step.run === 'string' ? step.run.split('\n') : []);
+  const perfLines = staticJob.filter(line => line.includes('node --test') && line.includes('apps/platform-e2e/scripts/perf/'));
+  assert.equal(perfLines.length, 1, 'Platform static runs the benchmark unit tests once');
+  // C19: the step is Node's own quoted glob. No shell expansion and no filter: a shell command that selects test files failed CI twice.
+  assert.equal(perfLines[0].trim(), "node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'", 'Platform static runs the quoted glob and nothing else');
+  assert.ok(!staticJob.some(line => line.includes('launch.live.mjs') && !line.trimStart().startsWith('#')), 'Platform static must not run the live-browser launch file');
+  // The glob is safe only while no file it matches launches a browser: the live check keeps a name outside `*.test.mjs`.
+  const perfDir = new URL('../../apps/platform-e2e/scripts/perf/', import.meta.url);
+  const perfFiles = readdirSync(perfDir);
+  assert.ok(existsSync(new URL('launch.live.mjs', perfDir)), 'launch.live.mjs exists beside the unit tests');
+  assert.match(readFileSync(new URL('launch.live.mjs', perfDir), 'utf8'), /from '@playwright\/test'/, 'launch.live.mjs is the browser-launching check');
+  const launchesBrowser = source => /from ['"]@playwright\/test['"]|chromium\.launch\(/.test(source);
+  for (const name of perfFiles.filter(file => file.endsWith('.test.mjs'))) {
+    assert.equal(launchesBrowser(readFileSync(new URL(name, perfDir), 'utf8')), false, `${name} matches the Platform static glob and must not launch a browser`);
+  }
 
   // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.
   const bothSuites = resolveChangesJob(workflow, {

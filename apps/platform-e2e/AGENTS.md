@@ -1,11 +1,11 @@
 # apps/platform-e2e — automated platform contract checks (E2E)
 
-Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and checks the platform contract (#44), never menu-screen requirements. Menu screens are only windows onto the contract.
+Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and checks the platform contract (#44), never menu-screen requirements; menus are only windows onto the contract.
 
 ## What is checked
 
-- Prove that a check really guards the contract by breaking the Kernel guard on purpose and seeing it fail (PR body "mutation check"). Do the same when you fix or add a check.
-- **Known gap:** server-side menu-permission denial is checked by the mock-server unit test (`packages/host/mock-server/src/__tests__/menu-permission.test.ts`). The client route gate renders first, so the UI cannot show a server denial; the "direct URL denied" check observes the client gate. Space-entry denial (§9.1) has the same gap: E2E observes the `RouteOutlet` client gate.
+- Prove a check guards the contract by breaking the Kernel guard and seeing it fail (PR body "mutation check"); likewise when you fix or add one.
+- **Known gap:** server-side menu-permission denial is covered only by the mock-server unit test (`packages/host/mock-server/src/__tests__/menu-permission.test.ts`): the client route gate renders first, so the UI cannot show it and "direct URL denied" observes the client gate. Space-entry denial (§9.1) is the same: E2E observes the `RouteOutlet` client gate.
 
 ## Rules
 
@@ -13,36 +13,42 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Selectors use roles and accessible names (Korean UI); update them when copy changes.
 - Attach evidence screenshots with `evidence(page, testInfo, name)` at the moment the contract is visible (right after a transition).
 - Only width-dependent contracts (ADR-0013 detail slot, ADR-0015 Context bar) use `setViewportSize` (1280, 1920, …) in their `test`.
-- `layout="fill"` pages (cycle time) start with the head collapsed (#680). Before touching head controls (page filters, chip row) call `expandPageHead(page)` from `tests/support.ts`; clear the account-owned head key from `browserPreferenceKey` in `tests/support.ts` before load when it must not persist.
+- `layout="fill"` pages (cycle time) start with the head collapsed (#680). Before touching head controls (page filters, chip row) call `expandPageHead(page)` from `tests/support.ts`; clear the account-owned head key from `browserPreferenceKey` there before load when it must not persist.
 - Fixed-URL `page` must be inside the real range for that filter combination (#314: `page=2` on a table filtered to 1 row fails).
 - A new page starts at `about:blank`, so `history.length` is not 1. Assert replace as "one Back leaves the app (`about:blank`)".
 - Reproduce local-pass/CI-fail with CPU throttling (`Emulation.setCPUThrottlingRate` 8) and compare with main.
 - For temporary captures, see [Operations](../../docs/agents/operations.md).
 
+### Action-speed benchmark (`scripts/perf/`)
+
+- Rules and reasons: [BENCHMARK.md](scripts/perf/BENCHMARK.md); they bind, because a rule kept only in a review is lost.
+- Metrics come only from `analyze(recording, action)` over one immutable trace: collectors drift apart.
+- Launch the binary Playwright selects by default, so overhead and trace checks compare one browser.
+
 ### Wheel and drag checks (#700, #705)
 
-- A wheel goes to the nearest scroll container under the pointer. To observe outer scroll, first create a container with scroll room (inject height into `#platform-main`) and assert which element moved.
+- A wheel goes to the nearest scroll container under the pointer. To observe outer scroll, give `#platform-main` scroll room (inject height) and assert which element moved.
 - A `has:` locator matches inside the outer element, so start it with a relative selector.
 - Compare zoom on the stable horizontal-axis tick strip at the same pointer position, not on the whole plot (hover tooltips mix in).
-- Before continuing after scrolling a table to the end, wait until row height is stable (two equal reads on consecutive `expect.poll` iterations, never a fixed sleep).
-- To drag after zoom: move the pointer to an empty spot over the figure first, wheel-zoom (a pointer outside the figure does not zoom), drag with press → several move steps → release, then compare the tick strip at the same spot.
-- Drag-and-drop: use press → several move steps → release. Wait for `panesLoaded` first (indicator visible, no busy skeletons); replacing a target during the drag loses the drop under CI throttling.
-- Workspace height mode (#686, #3548). Poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match. Follow the [workspace key and scope index rules](../../docs/contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822) to select the record. A narrow panel can still fix row px. Seed a `2x1` sheet when testing stacking in a board cell so it has room.
+- After scrolling a table to the end, wait until row height is stable (two equal reads on consecutive `expect.poll` iterations, never a fixed sleep).
+- To drag after zoom: move the pointer to an empty spot over the figure, wheel-zoom (a pointer outside the figure does not zoom), drag press → several move steps → release, then compare the tick strip at the same spot.
+- Drag-and-drop: press → several move steps → release. Wait for `panesLoaded` first (indicator visible, no busy skeletons); replacing a target mid-drag loses the drop under CI throttling.
+- Workspace height mode (#686, #3548): poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match; select it by the [workspace key and scope index rules](../../docs/contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822). A narrow panel can still fix row px. Seed a `2x1` sheet to test stacking in a board cell.
 - Sequential Tab loops use a generous cap (300) plus a reach assertion. On failure, read the error-context snapshot for the focus position first (#356).
 
 ## Running and reporting
 
-- If you set `PLAYWRIGHT_BROWSERS_PATH`, give the same value to install and run. Never reuse an old browser folder from another path: a folder lacking the revision the current Playwright wants fails every test at browser launch (#608).
-- If the port is taken, find the PID with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, check ownership with `lsof -a -p <PID> -d cwd`, and never kill another checkout's server; pick another port.
+- Give `PLAYWRIGHT_BROWSERS_PATH` the same value for install and run; an old folder from another path lacks the current revision and fails every launch (#608).
+- Port taken: find the PID with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, check its ownership with `lsof -a -p <PID> -d cwd`, never kill another checkout's server; pick another port.
 - CI sharding (#666):
   - To reproduce one shard run `pnpm e2e --shard=2/8`; never put `--` before the argument (Playwright reads it as a file filter).
   - Re-measure the weights from a merged report when a spec grows or a new slow spec lands.
-- Storybook table CI: `pnpm --filter @ap/platform-e2e run e2e:storybook`. HTML and screenshots go to `playwright-report-storybook/`. See `.github/scripts/select-e2e.mjs` for PR triggers.
+- Storybook table CI: `pnpm --filter @ap/platform-e2e run e2e:storybook`; output in `playwright-report-storybook/`. PR triggers: `.github/scripts/select-e2e.mjs`.
 
 ## Start-kit browser check (#1702)
 
-- `playwright.kit.config.ts` drives `tests-kit/*.spec.ts` against an installed kit outside the repository. Like the other specs, it imports no `@ap/*`; the kit installs release tarballs only.
-- Prepare with `pnpm sdk:pack --out <empty-directory>`, then `AP_SDK_KIT_DIR_FILE=<path-file> pnpm sdk:consumer-check <directory>`. On success the file contains the installed kit directory, which is retained for the browser run. Export that path as `AP_SDK_KIT_DIR`, then run `pnpm --filter @ap/platform-e2e exec playwright test --config playwright.kit.config.ts`. Remove the retained kit and tarball directory when finished.
+- `playwright.kit.config.ts` drives `tests-kit/*.spec.ts` against an installed kit outside the repo; like other specs it imports no `@ap/*`, and the kit installs release tarballs only.
+- Prepare: `pnpm sdk:pack --out <empty-directory>`, then `AP_SDK_KIT_DIR_FILE=<path-file> pnpm sdk:consumer-check <directory>`. The file then holds the retained installed kit directory: export it as `AP_SDK_KIT_DIR` and run `pnpm --filter @ap/platform-e2e exec playwright test --config playwright.kit.config.ts`. Remove the kit and tarball directory afterwards.
 - The static job runs the workflow pin tests in `tests-kit/*.test.mjs`.
 - This gate proves mock 통과 only. It does not prove a real-server assembly.
 
@@ -50,13 +56,13 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 
 CI's platform-app browser checks use the mock assembly. Run changed real-server specs with `e2e:real` before pushing. See [`real-server-checklist.md`](../../docs/integration/real-server-checklist.md) for coverage and the flows unavailable on the real server.
 
-- Use an isolated `platform_<name>` DB from `verify-db.sh`, with `platform_app` and `platform_migrate` on port 5439. Use core seed. Guard the URLs before any reset. Use SQL only for rate-limit cleanup and fixtures with no HTTP surface.
-- For bridge coverage, register the expected GET before navigation, require 2xx, then assert loaded rows or an explicit empty state. Poll the authenticated usage-summary GET for persisted deltas.
-- Worker-token tests use Node `fetch`, keep browser recording off and revoke tokens at teardown. Playwright writes failed request headers to its report. Keep the catalog and queue fixtures isolated per test.
+- Use an isolated `platform_<name>` DB from `verify-db.sh`, `platform_app` and `platform_migrate` on port 5439, and core seed. Guard the URLs before any reset. SQL only for rate-limit cleanup and fixtures with no HTTP surface.
+- Bridge coverage: register the expected GET before navigation, require 2xx, then assert loaded rows or an explicit empty state. Poll the authenticated usage-summary GET for persisted deltas.
+- Worker-token tests use Node `fetch`, keep browser recording off and revoke tokens at teardown (Playwright writes failed request headers to its report). Keep catalog and queue fixtures isolated per test.
 
 ### Procedure
 
-1. Prepare the local env template and the throwaway DB container. Read an existing `ops/platform-api/.env` and leave it; copy `.env.example` only when absent. `up` creates the `platform-verify` container on port 5439 (memory cap default 2g, adjust with `VERIFY_DB_MEMORY`) and migrates the template DB. Record whether this call created the container. Use a container that was already running (possibly another session's).
+1. Prepare the env template and throwaway DB container. Read an existing `ops/platform-api/.env` and leave it; copy `.env.example` only when absent. `up` creates `platform-verify` on port 5439 (memory cap default 2g, `VERIFY_DB_MEMORY`) and migrates the template DB. Record whether this call created the container; one already running may be another session's.
 
    ```sh
    [ -f ops/platform-api/.env ] || cp ops/platform-api/.env.example ops/platform-api/.env
@@ -65,7 +71,7 @@ CI's platform-app browser checks use the mock assembly. Run changed real-server 
    bash ops/platform-api/conductor/scripts/verify-db.sh up
    ```
 
-2. Create a named throwaway DB. The helper clones `platform_<name>`, writes `$WAVE_STATE/env.verify.<name>` and migrates that DB. Load the generated env, then set the core workspace ID and ports.
+2. Create a named throwaway DB: the helper clones `platform_<name>`, writes `$WAVE_STATE/env.verify.<name>` and migrates it. Load that env, then set the core workspace ID and ports.
 
    ```sh
    bash ops/platform-api/conductor/scripts/verify-db.sh create 593-real
@@ -83,7 +89,7 @@ CI's platform-app browser checks use the mock assembly. Run changed real-server 
    pnpm --filter @ap/platform-e2e run e2e:real
    ```
 
-4. Clean up as soon as the run ends, whatever the result: drop the named DB, and `down` the container only if this run created it (`CREATED_CONTAINER=1`).
+4. Clean up right after the run, whatever the result: drop the named DB; `down` the container only if this run created it (`CREATED_CONTAINER=1`).
 
    ```sh
    bash ops/platform-api/conductor/scripts/verify-db.sh drop 593-real

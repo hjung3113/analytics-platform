@@ -1,0 +1,29 @@
+# Action-speed benchmark — rules and reasons (#4443)
+
+Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change must keep each rule below true, because the benchmark is decision-grade only while all of them hold.
+
+## Rules
+
+- Every number in a benchmark record must come from the pure function `analyze(recording, action)` over one immutable Chromium trace, because mixing live page snapshots with separate collectors produces clock-skew and poll-moment drift. Host load and recorder metadata belong in `record.meta`, not alongside analyzer values.
+
+- Every metric passes through the single `clip(window, item)` rule (spans intersect, instants satisfy `start < ts <= end`, missing start/end lifetimes are clipped and counted as `unknownStart` / `pendingAtEnd`; an unknown-start lifetime with only post-cutoff evidence is discarded). Keep the tail, head, and additivity tests green so boundary bugs fail immediately.
+
+- Process isolation (design §7, L2): the supervisor's import graph contains no Playwright (shared classifiers live in dependency-free modules) so a missing or broken browser dependency cannot bypass guarded startup and reporting. The supervisor enforces one deadline per worker call (`open`, `attempt`, `close`, contract `scenario`) and validates every operation reply against its schema, failing malformed or missing payloads as protocol errors so invalid replies cannot produce metric-less successes or skip teardown. Any non-reply (deadline, exit, error, protocol) records the ledger gap and ends the segment via kill procedure K before any progress or report I/O, so a timed-out segment can never receive a later clean close or lose foreign-request evidence. K maintains continuous browser process-group ownership from launch through pre-open exit (via the launcher handshake), requires a bounded successful process inventory, verifies every live member of owned groups without killing recycled PGIDs, and treats OS zombies as dead (Linux `/proc/<pid>/stat` state `Z`/`X`, macOS `ps -o stat=`) so healthy teardown succeeds without a container reaper. Both CLIs keep `SIGINT`/`SIGTERM`/`SIGHUP` handlers registered until K and final output finish, exiting with the signal's code and a named cause. After a verified K, measure continues in a new worker up to the dead-segment cap. Worker code uses plain `await`, native Playwright timeouts, and between-poll `StopTimeout` checks with no timer-race wrappers or stale-snapshot fallback.
+
+- `analyze` throws `IncompleteRecording` when any precondition fails (data loss, missing `ap:rec`/`ap:t0`/`ap:stop`/`ap:done`/`ap:closed`, short pre-input or quiet margin, missing or late `Commit`, `ap:first` paint outside the window, or a continuous recording with no frame gaps); every successful record carries a finite primary metric and never substitutes a fallback value.
+
+- Unit-test fixtures under `scripts/perf/fixtures/` are recorded from real Chromium on synthetic pages and modified only by named transforms (`shift`, `drop`, `truncate`, `append`), never hand-shaped.
+
+- Compute the origin verdict once from the single `OriginLedger` after kill procedure K is verified (design §7, L4/L6), write it into both `results.json` and `results.md`, and set the exit code from that same object. A segment that ended without a `close` reply appends a ledger `gap` so `origin.ok` is false (killed attempts carry `origin.ok: null` and are not retried). Preserve any setup, recording, or analysis exception through finalization so an aborted or empty benchmark always records the failure and exits non-zero. Claimed foreign entries fail the attempt and block retry; retried attempts stay in `results.json` with `superseded: true`.
+
+- Label approximate diagnostics (`shift(!ri) ≈`, `mock ≈`, `net ≈`, `kb / req ≈`, `dl ≈`, and sampled `React ≈` / `chart engine ≈` / `other script ≈` profile splits) with `≈` in reports; `shift` (all shifts) is decision-grade, and no decision rule may read diagnostics.
+
+- The guarded launch runs the binary Playwright selects by default (`chromium-headless-shell`): `guardedLaunchOptions` routes `chromium.launch()` through `launch-browser.sh`, and a wrapper that named another binary would make overhead and trace checks compare different browsers. `launch.live.mjs` fails on any difference; it launches a real browser, so CI runs it in the E2E shard job (Playwright image), never in Platform static. The resolver takes the revision directory nearest the executable, so a cache root that itself contains `chromium-<number>` resolves correctly (`record.test.mjs`).
+
+- Guard Playwright/Chromium bumps with `node apps/platform-e2e/scripts/perf/trace-contract.mjs` at CPU 1× and 6× (CPU 1× runs in the E2E CI job on shard 1), and run an A/A comparison with trace overhead measured whenever changing collection or analysis.
+
+## Files
+
+- `record.mjs` (`guardedLaunchOptions`, `defaultChromiumExecutable`), `launch-browser.sh`: guarded browser launch.
+- `launch.live.mjs`: C15 binary check (real browser). `record.test.mjs`: C18 resolver paths, no browser.
+- `analyze.mjs`, `measure.mjs`, `trace-contract.mjs`, `supervise.mjs`, `origin.mjs`: analyzer, benchmark, trace contract, supervisor, ledger.

@@ -1,4 +1,5 @@
 import { expect, test as base } from '@playwright/test';
+import { foreignRequests } from './foreign-requests';
 
 /**
  * Same-origin guard (#2897, #1705 §3): every spec imports `test` from here, never from '@playwright/test' (lint enforces it).
@@ -7,17 +8,7 @@ import { expect, test as base } from '@playwright/test';
  * on a closed network, and this is the only check that watches the running screens rather than the build output.
  */
 
-/** Schemes the browser serves without leaving the page, so they are not requests to another origin. */
-const LOCAL_SCHEMES: ReadonlySet<string> = new Set(['data:', 'blob:', 'about:']);
-
-/** Requests whose origin is not `baseURL`'s, in the order made. */
-export function foreignRequests(urls: readonly string[], baseURL: string): string[] {
-  const origin = new URL(baseURL).origin;
-  return urls.filter(raw => {
-    const url = new URL(raw);
-    return !LOCAL_SCHEMES.has(url.protocol) && url.origin !== origin;
-  });
-}
+export { foreignRequests };
 
 export const test = base.extend<{ sameOriginOnly: void }>({
   sameOriginOnly: [async ({ context, baseURL }, use) => {
