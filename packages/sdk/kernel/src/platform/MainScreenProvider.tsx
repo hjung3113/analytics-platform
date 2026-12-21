@@ -64,7 +64,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   });
 
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
-    readAddress() !== null && mainAddress.dispatch({ kind: 'write', request: { next, how, options } }), [mainAddress, readAddress]);
+    readAddress() !== null && mainAddress.dispatch({
+      kind: 'write',
+      request: { next, how, options: { ...options, authority: options.authority ?? isCurrentGeneration } },
+    }), [mainAddress, readAddress, isCurrentGeneration]);
   const go = useCallback<ScreenSource['go']>((next, options) => commit(next, options?.replace ? 'replace' : 'push', {
     focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
     keepFragment: options?.keepFragment, onWritten: options?.onWritten,

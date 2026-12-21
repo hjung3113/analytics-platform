@@ -1,11 +1,11 @@
-import { createContext, memo, Suspense, useContext, useId, useInsertionEffect, useMemo, useState, type ComponentType, type MemoExoticComponent, type ReactNode } from 'react';
+import { createContext, memo, Suspense, useContext, useId, useInsertionEffect, useLayoutEffect, useMemo, useState, type ComponentType, type MemoExoticComponent, type ReactNode } from 'react';
 import { heldSelectionProblem, missingRequiredContext, type GlobalContext, type PanelBinding } from '@ap/contracts';
 import { useHeldAnalysisSelection } from '../context/analysisSelection';
 import { messageText } from '../i18n';
 import { cloneEqual } from '../clone-equal';
 import { jsonEqual } from '../json-equal';
 import { AppContext, LentPanelOutputsContext, LentPanelPlatformContext } from '../platform/contexts';
-import { lentPanelOutputs, lentPanelPlatform } from '../platform/lent-panel-platform';
+import { createLentVisitOwner, lentPanelOutputs, lentPanelPlatform, lentSyntheticAddress, type LentVisitOwner } from '../platform/lent-panel-platform';
 import { ControlledScreenSubscriptions, ReceivingPlatformSubscriptions } from '../platform/subscriptions';
 import { useHostPlatform } from '../platform/platform';
 import { useQueryContext } from '../query/condition-preset';
@@ -159,6 +159,14 @@ function LentPanelActions() {
 
 const headerActions = <LentPanelActions />;
 
+function LentVisitVisibility({ owner }: { owner: LentVisitOwner }) {
+  useLayoutEffect(() => {
+    owner.visible = true;
+    return () => { owner.visible = false; };
+  }, [owner]);
+  return null;
+}
+
 function LentPanelSource({ resolved, actions, disablePageOutputs }: {
   resolved: Extract<ReturnType<typeof useResolvedLending>, { allowed: true }>;
   actions?: ReactNode;
@@ -181,11 +189,13 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
   const { controller, generation } = lifetime;
   // Revoke before layout effects can use a previous callback. StrictMode's layout-effect replay does not end this binding.
   useInsertionEffect(() => () => controller.abort(), [controller]);
-  const platform = useMemo(() => lentPanelPlatform(receiverPlatform, queryInputs), [receiverPlatform, queryInputs]);
   const query = useMemo(() => ({
     source, context: structuredClone(queryInputs.context), instanceId: `${instanceId}:${generation}`, signal: controller.signal,
     current: () => !controller.signal.aborted && adapter.session() === session && currentRevision?.() === revision,
   }), [source, queryInputs, instanceId, generation, controller, adapter, session, currentRevision, revision]);
+  const lentAddress = useMemo(() => lentSyntheticAddress(queryInputs), [queryInputs]);
+  const visitOwner = useMemo(() => createLentVisitOwner(controller.signal, lentAddress.url, query.current), [controller, lentAddress.url, query]);
+  const platform = useMemo(() => lentPanelPlatform(receiverPlatform, queryInputs, visitOwner), [receiverPlatform, queryInputs, visitOwner]);
   // Writes end with the binding, with any input change (display too, without cancelling queries) and, at call time, with a
   // session or revision change, so a callback kept from an earlier render cannot write (#2763 R C2, R2 C2).
   const outputBinding = useStable({ controller, inputs, disablePageOutputs }, shallowEqual);
@@ -199,6 +209,7 @@ function LentPanelSource({ resolved, actions, disablePageOutputs }: {
       <LentPanelPlatformContext.Provider value={platform}>
         <ControlledScreenSubscriptions snapshot={platform}>
         <LentPanelOutputsContext.Provider value={outputs}>
+          <LentVisitVisibility owner={visitOwner} />
           <Suspense fallback={null}>
             <Component inputs={inputs} actions={actions == null ? actions : headerActions} {...(outputKeys && { outputs: outputKeys })} />
           </Suspense>

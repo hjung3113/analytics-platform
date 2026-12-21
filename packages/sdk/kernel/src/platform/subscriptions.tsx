@@ -23,7 +23,7 @@ type MainMetadata = {
 export type ScreenPlatform = Omit<HostPlatform, 'favorites'>;
 export type ScreenPublication = { snapshot: ScreenPlatform; screen?: ScreenState | null; main?: MainMetadata | null; settledEntry?: EntryKey; onCommit?: () => void };
 type Snapshot = { publication: ScreenPublication; platform: HostPlatform; screen: ScreenState | null; main: MainMetadata | null; actions: ScreenActions; mainReads?: MainReads };
-type CommittedScreen = { current: Snapshot | null; visible: boolean };
+type CommittedScreen = { current: Snapshot | null; visible: boolean; readLive: (() => Snapshot) | null };
 type Source = ScreenConnection;
 type MainReads = Pick<MainBound, 'spaceResume' | 'spaceEntry' | 'recentHref'>;
 
@@ -200,7 +200,7 @@ function createSource<I extends readonly ScreenInput[], P extends ScreenPublicat
 export function useScreenSubscription<I extends readonly ScreenInput[], P extends ScreenPublication, E>(definition: ScreenDefinition<I, P, E>) {
   const favorites = use(AppContext)?.internal.favorites;
   if (!favorites) throw new Error('Screen subscription outside PlatformProvider');
-  const [committed] = useState<CommittedScreen>(() => ({ current: null, visible: false }));
+  const [committed] = useState<CommittedScreen>(() => ({ current: null, visible: false, readLive: null }));
   const [published] = useState(() => () => (committed.visible ? committed.current?.publication.snapshot.visit ?? null : null));
   const active = useRef<ReturnType<typeof createSource<I, P, E>> | null>(null);
   const dispatch = useCallback((event: E) => active.current?.send(event), []);
@@ -209,12 +209,14 @@ export function useScreenSubscription<I extends readonly ScreenInput[], P extend
     ? previous : createSource(definition, favorites, committed, active, dispatch, published, previous?.read());
   useInsertionEffect(() => {
     active.current = source;
+    committed.readLive = () => source.store.get();
     const disconnect = source.connect();
     return () => {
       disconnect();
       active.current = null;
+      committed.readLive = null;
     };
-  }, [source]);
+  }, [source, committed]);
   return source;
 }
 
@@ -422,5 +424,16 @@ export function useReadHostPlatform(): () => HostPlatform {
   return useMemo(() => () => {
     if (!committed.current) throw new Error('Platform screen is no longer mounted');
     return committed.current.platform;
+  }, [committed]);
+}
+
+/** Event-time read of the nearest screen's current Scope and route state from its source (ahead of commit). */
+export function useReadLiveScreenScope(): () => Pick<HostPlatform, 'route' | 'scope'> {
+  const committed = useSource()?.committed;
+  if (!committed) throw new Error('useReadLiveScreenScope outside PlatformProvider');
+  return useMemo(() => () => {
+    if (!committed.current || !committed.readLive) throw new Error('Platform screen is no longer mounted');
+    const { route, scope } = committed.readLive().platform;
+    return { route, scope };
   }, [committed]);
 }

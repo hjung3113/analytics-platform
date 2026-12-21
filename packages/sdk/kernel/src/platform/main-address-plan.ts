@@ -18,6 +18,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   keepFragment?: boolean;
   myMenuPick?: MyMenuPick;
   shareNotice?: ShareNotice;
+  /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
+  authority?: () => boolean;
 };
 type WriteMode = 'push' | 'replace';
 export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions };

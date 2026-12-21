@@ -138,6 +138,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
     const { options, how } = request;
+    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.isCurrent(addressPolicy)) return { kind: 'refused', cancelFocus: false, report: false };
     const raw = writeHref(request, options.kind === 'redirect' ? location.read() ?? '' : '');
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
@@ -154,6 +155,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return { kind: 'refused', cancelFocus: true, report: false };
     }
+    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.allowsWrite(addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
     const stamping = location.readState !== undefined;
     const state = location.readState?.();
@@ -183,8 +185,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const { via } = usageNav.current;
           const { request } = plan;
           guard.request({ change: plan.change, destination: env.menuFor(plan.raw)?.label ?? null, via, proceed: () => {
+            const prevVia = usageNav.current.via;
             usageNav.current.via = via;
-            dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave' } } });
+            const moved = dispatch({ kind: 'write', request: { ...request, next: plan.raw, options: { ...request.options, kind: 'confirmed-leave' } } });
+            if (!moved) usageNav.current.via = prevVia;
           } });
         }
         pageNavigation.cancel();
@@ -219,6 +223,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       }
       case 'compensate': {
         const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus } = plan;
+        const authority = env.originProofs.isCurrentGeneration;
         traversal = trackTraversal(traversal, { compensating: originIndex });
         try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
           traversal = trackTraversal(traversal, { compensating: undefined });
@@ -226,12 +231,13 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
         guard.request({ change, destination: env.menuFor(raw)?.label ?? null, via: 'history', proceed: () => {
+          if (!authority()) return;
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
           try { executeHistory(location, { kind: 'go', delta }); } catch {
             traversal = trackTraversal(traversal, { replaying: undefined });
             report('NavGuardHistoryError');
             // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop' } } });
+            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop', authority } } });
           }
         } });
         return false;
