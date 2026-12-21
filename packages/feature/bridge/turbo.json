@@ -23,7 +23,8 @@
         "!$TURBO_ROOT$/**/node_modules/**",
         "!$TURBO_ROOT$/**/dist/**",
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
-        "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs"
+        "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"
       ]
     },
     "build": {

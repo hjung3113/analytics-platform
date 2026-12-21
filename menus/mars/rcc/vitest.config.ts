@@ -1,3 +1,4 @@
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({ test: { environment: 'node', isolate: false } });
+// Kept isolated: shared-worker runs with one worker leaked `@ap/components` mocks between RCC drill and abbreviation tests (#4451).
+export default defineConfig({ test: { environment: 'node', isolate: true } });
