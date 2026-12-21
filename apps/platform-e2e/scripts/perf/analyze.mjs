@@ -67,6 +67,7 @@ export function clip(win, item) {
   if (item.kind === 'lifetime') {
     const unknownStart = item.start === null || !Number.isFinite(item.start);
     const pendingAtEnd = item.end === null || !Number.isFinite(item.end) || item.end > win.end;
+    if (unknownStart && pendingAtEnd) return null;
     const effStart = unknownStart ? win.recStart : item.start;
     const effEnd = pendingAtEnd ? win.end : item.end;
     const lo = Math.max(effStart, win.start);
@@ -140,7 +141,7 @@ export function resolveWindow(recording, action) {
   }
   if (!Number.isFinite(recStart)) recStart = start;
 
-  const firstMark = marks.find(e => e.name === 'ap:first' && e.ts > start) ?? marks.find(e => e.name === 'ap:first') ?? null;
+  const firstMark = marks.find(e => e.name === 'ap:first' && e.ts > start) ?? null;
   const changeMarks = marks.filter(e => e.name === 'ap:change');
   const doneMark = marks.find(e => e.name === 'ap:done') ?? null;
   const closedMark = marks.findLast(e => e.name === 'ap:closed') ?? null;
@@ -214,7 +215,19 @@ export function resolveWindow(recording, action) {
       seenAt = doneCommitEnd;
     }
     if (firstMark) {
+      if (firstMark.ts > end) {
+        throw new IncompleteRecording(
+          'FIRST_OUTSIDE_WINDOW',
+          `ap:first (${round1((firstMark.ts - start) / US_PER_MS)} ms) falls after window end (${round1((end - start) / US_PER_MS)} ms) for ${action.id}`,
+        );
+      }
       firstAt = painted(firstMark, 'ap:first');
+      if (!clip({ start, end, recStart }, { kind: 'instant', ts: firstAt })) {
+        throw new IncompleteRecording(
+          'FIRST_OUTSIDE_WINDOW',
+          `ap:first paint (${round1((firstAt - start) / US_PER_MS)} ms) falls outside window [0, ${round1((end - start) / US_PER_MS)}] ms for ${action.id}`,
+        );
+      }
     }
   }
 
@@ -401,6 +414,12 @@ export function analyze(recording, action, { reactRegion = null } = {}) {
   }
   const gapsMs = [];
   for (let i = 1; i < frameEnds.length; i++) gapsMs.push((frameEnds[i] - frameEnds[i - 1]) / US_PER_MS);
+  if (win.kind === 'continuous' && gapsMs.length === 0) {
+    throw new IncompleteRecording(
+      'NO_FRAME_GAPS',
+      `continuous recording has ${frameEnds.length} in-window Commit(s) (need >= 2 for frame gaps) for ${action.id}`,
+    );
+  }
   const sortedGaps = gapsMs.slice().sort((a, b) => a - b);
 
   // 3. DOM/size changes marked in W.
@@ -410,7 +429,7 @@ export function analyze(recording, action, { reactRegion = null } = {}) {
     if (clip(win, { kind: 'instant', ts: m.ts })) changes += 1;
   }
 
-  // 4. Layout shifts inside W (report both total and !had_recent_input until A/A picks the stable one).
+  // 4. Layout shifts inside W (`shift` with all shifts is decision-grade; `shiftNoRecentInput` is diagnostic).
   let shift = 0;
   let shiftNoRecentInput = 0;
   for (const e of events) {

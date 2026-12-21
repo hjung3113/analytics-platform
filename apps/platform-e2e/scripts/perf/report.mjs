@@ -64,13 +64,13 @@ export function summarize(records, { repeat }) {
       kb: round1(pick('kb')),
       requests: pick('requests'),
       download: round1(pick('download')),
-      load: round1(median(ok.map(record => record.loadavg?.[0]).filter(Number.isFinite))),
+      load: round1(median(ok.map(record => record.meta?.loadavg?.[0]).filter(Number.isFinite))),
       timers: [...new Set(ok.flatMap(record => record.mockTimers ?? []))].sort((a, b) => a - b),
     };
   });
 }
 
-export function markdown(summary, records, { rounds, repeat, cpu, sites, origin }) {
+export function markdown(summary, records, { rounds, repeat, cpu, sites, origin, error = null }) {
   const sorted = summary.slice().sort((a, b) => (a.runs === a.failed) - (b.runs === b.failed) || (b.median ?? -1) - (a.median ?? -1));
   const originLine = origin
     ? (origin.ok
@@ -84,15 +84,16 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin 
     `Sites: ${sites.map(site => `${site.name} = ${site.target}`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${VIEWPORT.width}×${VIEWPORT.height}, ko-KR, CPU ${cpu}×; first visits also 40 ms latency and 10 Mbit/s.`,
     '',
     originLine,
+    ...(error ? ['', `Invocation status: **FAILED** — ${error}.`] : []),
     '',
-    '- Decision-grade metrics (exact functions of the Chromium trace, clipped to `[start, end]`): `done` (primary for discrete/nav), `first`, `seen`, `busy` (sum of main-thread `RunTask`; primary for `window`), `longestTask` (longest clipped `RunTask`), `frameP95` / `frameMedian` (primary for continuous), `shift` (all `LayoutShift` scores) and `shift(!ri)` (excluding `had_recent_input`).',
-    '- Diagnostics marked `≈` are outside correctness decisions except for the clip rule: `mock ≈` (idle part of mock-shaped timer lifetimes: 80, 120–180, 350 ms), `net ≈` (`done − mock`), `kb / req ≈` and `dl ≈` (renderer trace network events; navigation document requests start at commit).',
+    '- Decision-grade metrics (exact functions of the Chromium trace, clipped to `[start, end]`): `done` (primary for discrete/nav), `first`, `seen`, `busy` (sum of main-thread `RunTask`; primary for `window`), `longestTask` (longest clipped `RunTask`), `frameP95` / `frameMedian` (primary for continuous), `shift` (all `LayoutShift` scores).',
+    '- Diagnostics marked `≈` are outside correctness decisions except for the clip rule: `shift(!ri) ≈` (exact `LayoutShift` sum excluding `had_recent_input`), `mock ≈` (idle part of mock-shaped timer lifetimes: 80, 120–180, 350 ms), `net ≈` (`done − mock`), `kb / req ≈` and `dl ≈` (renderer trace network events; navigation document requests start at commit).',
     '- `unstable`: the medians of the two whole-set repeats differ by more than 15 %.',
     '',
     '## Ranked table',
     '',
-    '| # | action | area | role | ok | primary med (min–max) | first | busy | longest | shift / !ri | mock ≈ | net ≈ | kb / req ≈ | dl ≈ | load | unstable | notes |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    '| # | action | area | role | ok | primary med (min–max) | first | busy | longest | shift | shift(!ri) ≈ | mock ≈ | net ≈ | kb / req ≈ | dl ≈ | load | unstable | notes |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
   ];
 
   sorted.forEach((row, i) => {
@@ -104,7 +105,7 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin 
       row.absent ? '!absent (observable already on screen before the input)' : '',
       row.retried ? `${row.retried} retried` : '',
     ].filter(Boolean).join('; ');
-    lines.push(`| ${i + 1} | \`${row.site}/${row.id}\` | ${row.area} | ${row.role} | ${row.runs - row.failed}/${row.runs} | ${numbers}${kind} | ${cell(row.first)} | ${cell(row.busy)} | ${cell(row.longestTask)} | ${cell(row.shift)} / ${cell(row.shiftNoRecentInput)} | ${cell(row.mockWait)} | ${row.kind === 'continuous' ? '–' : cell(row.doneNet)} | ${cell(row.kb)} / ${cell(row.requests)} | ${cell(row.download)} | ${cell(row.load)} | ${row.unstable ? '**unstable**' : ''} | ${notes} |`);
+    lines.push(`| ${i + 1} | \`${row.site}/${row.id}\` | ${row.area} | ${row.role} | ${row.runs - row.failed}/${row.runs} | ${numbers}${kind} | ${cell(row.first)} | ${cell(row.busy)} | ${cell(row.longestTask)} | ${cell(row.shift)} | ${cell(row.shiftNoRecentInput)} | ${cell(row.mockWait)} | ${row.kind === 'continuous' ? '–' : cell(row.doneNet)} | ${cell(row.kb)} / ${cell(row.requests)} | ${cell(row.download)} | ${cell(row.load)} | ${row.unstable ? '**unstable**' : ''} | ${notes} |`);
   });
 
   const perArea = {};
@@ -115,8 +116,8 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin 
   for (const record of records) {
     if (record.superseded) continue;
     const key = `${record.repeat}.${record.round} ${record.site}`;
-    const entry = roundLoads.get(key) ?? { start: record.loadavg, end: record.loadEnd, runs: 0 };
-    entry.end = record.loadEnd ?? entry.end;
+    const entry = roundLoads.get(key) ?? { start: record.meta?.loadavg, end: record.meta?.loadEnd, runs: 0 };
+    entry.end = record.meta?.loadEnd ?? entry.end;
     entry.runs += 1;
     roundLoads.set(key, entry);
   }

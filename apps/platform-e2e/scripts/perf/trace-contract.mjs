@@ -181,19 +181,53 @@ function startSyntheticServer() {
   });
 }
 
-async function captureTrace(cdp, categories, fn) {
+const TRACE_END_TIMEOUT_MS = 15_000;
+const EVAL_TIMEOUT_MS = 10_000;
+
+const raceWithDeadline = (promise, remainingMs, onTimeout) => {
+  if (remainingMs <= 0) return Promise.reject(onTimeout());
+  let timer;
+  return new Promise((resolvePromise, rejectPromise) => {
+    timer = setTimeout(() => rejectPromise(onTimeout()), remainingMs);
+    promise.then(
+      value => { clearTimeout(timer); resolvePromise(value); },
+      error => { clearTimeout(timer); rejectPromise(error); },
+    );
+  });
+};
+
+const evalBounded = (page, fn, timeoutMs = EVAL_TIMEOUT_MS) => raceWithDeadline(
+  page.evaluate(fn),
+  timeoutMs,
+  () => new Error(`page.evaluate timeout after ${timeoutMs} ms`),
+);
+
+async function captureTrace(cdp, categories, fn, timeoutMs = TRACE_END_TIMEOUT_MS) {
   const events = [];
   const onData = ({ value }) => events.push(...value);
   cdp.on('Tracing.dataCollected', onData);
   const complete = new Promise(done => cdp.once('Tracing.tracingComplete', done));
-  await cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
-  const result = await fn();
-  const endStart = performance.now();
-  await cdp.send('Tracing.end');
-  const meta = await complete;
-  const traceEndMs = Math.round((performance.now() - endStart) * 10) / 10;
-  cdp.off('Tracing.dataCollected', onData);
-  return { events, meta: { dataLossOccurred: Boolean(meta?.dataLossOccurred), traceEndMs, eventCount: events.length, ...result } };
+  try {
+    await cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
+    const result = await fn();
+    const endStart = performance.now();
+    const deadline = endStart + timeoutMs;
+    const remaining = () => Math.max(0, deadline - performance.now());
+    await raceWithDeadline(
+      cdp.send('Tracing.end'),
+      remaining(),
+      () => new Error(`Tracing.end timeout after ${timeoutMs} ms`),
+    );
+    const meta = await raceWithDeadline(
+      complete,
+      remaining(),
+      () => new Error(`Tracing.tracingComplete timeout after ${timeoutMs} ms`),
+    );
+    const traceEndMs = Math.round((performance.now() - endStart) * 10) / 10;
+    return { events, meta: { dataLossOccurred: Boolean(meta?.dataLossOccurred), traceEndMs, eventCount: events.length, ...result } };
+  } finally {
+    cdp.off('Tracing.dataCollected', onData);
+  }
 }
 
 async function recordScenario(browser, origin, scenario, cpu, categories) {
@@ -210,51 +244,54 @@ async function recordScenario(browser, origin, scenario, cpu, categories) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
 
   let recording;
-  if (scenario === 'discrete') {
-    await page.goto(`${origin}/`);
-    await page.waitForTimeout(100);
-    recording = await captureTrace(cdp, categories, async () => {
-      await page.evaluate(() => performance.mark('ap:rec'));
-      await page.waitForTimeout(380);
-      await page.click('#go');
-      await page.waitForTimeout(650);
-      await page.evaluate(() => performance.mark('ap:stop'));
-      return { actionId: 'synthetic.discrete', kind: 'discrete', url: `${origin}/`, cpu };
-    });
-  } else if (scenario === 'window') {
-    await page.goto(`${origin}/window`);
-    await page.waitForTimeout(100);
-    recording = await captureTrace(cdp, categories, async () => {
-      await page.evaluate(() => performance.mark('ap:rec'));
-      await page.waitForTimeout(380);
-      await page.evaluate(() => window.__runWindow());
-      await page.waitForTimeout(320);
-      await page.evaluate(() => performance.mark('ap:stop'));
-      return { actionId: 'synthetic.window', kind: 'window', windowMs: 200, url: `${origin}/window`, cpu };
-    });
-  } else if (scenario === 'continuous') {
-    await page.goto(`${origin}/continuous`);
-    await page.waitForTimeout(100);
-    recording = await captureTrace(cdp, categories, async () => {
-      await page.evaluate(() => performance.mark('ap:rec'));
-      await page.waitForTimeout(380);
-      await page.click('#drag');
-      await page.waitForTimeout(300);
-      await page.evaluate(() => performance.mark('ap:stop'));
-      return { actionId: 'synthetic.continuous', kind: 'continuous', url: `${origin}/continuous`, cpu };
-    });
-  } else if (scenario === 'nav') {
-    await page.goto(`${origin}/blank`);
-    recording = await captureTrace(cdp, categories, async () => {
-      await page.goto(`${origin}/nav`, { waitUntil: 'commit' });
-      await page.waitForTimeout(650);
-      await page.evaluate(() => performance.mark('ap:stop'));
-      return { actionId: 'synthetic.nav', kind: 'nav', url: `${origin}/nav`, cpu };
-    });
-  } else {
-    throw new Error(`unknown scenario: ${scenario}`);
+  try {
+    if (scenario === 'discrete') {
+      await page.goto(`${origin}/`);
+      await page.waitForTimeout(100);
+      recording = await captureTrace(cdp, categories, async () => {
+        await evalBounded(page, () => performance.mark('ap:rec'));
+        await page.waitForTimeout(380);
+        await page.click('#go');
+        await page.waitForTimeout(650);
+        await evalBounded(page, () => performance.mark('ap:stop'));
+        return { actionId: 'synthetic.discrete', kind: 'discrete', url: `${origin}/`, cpu };
+      });
+    } else if (scenario === 'window') {
+      await page.goto(`${origin}/window`);
+      await page.waitForTimeout(100);
+      recording = await captureTrace(cdp, categories, async () => {
+        await evalBounded(page, () => performance.mark('ap:rec'));
+        await page.waitForTimeout(380);
+        await evalBounded(page, () => window.__runWindow());
+        await page.waitForTimeout(320);
+        await evalBounded(page, () => performance.mark('ap:stop'));
+        return { actionId: 'synthetic.window', kind: 'window', windowMs: 200, url: `${origin}/window`, cpu };
+      });
+    } else if (scenario === 'continuous') {
+      await page.goto(`${origin}/continuous`);
+      await page.waitForTimeout(100);
+      recording = await captureTrace(cdp, categories, async () => {
+        await evalBounded(page, () => performance.mark('ap:rec'));
+        await page.waitForTimeout(380);
+        await page.click('#drag');
+        await page.waitForTimeout(300);
+        await evalBounded(page, () => performance.mark('ap:stop'));
+        return { actionId: 'synthetic.continuous', kind: 'continuous', url: `${origin}/continuous`, cpu };
+      });
+    } else if (scenario === 'nav') {
+      await page.goto(`${origin}/blank`);
+      recording = await captureTrace(cdp, categories, async () => {
+        await page.goto(`${origin}/nav`, { waitUntil: 'commit' });
+        await page.waitForTimeout(650);
+        await evalBounded(page, () => performance.mark('ap:stop'));
+        return { actionId: 'synthetic.nav', kind: 'nav', url: `${origin}/nav`, cpu };
+      });
+    } else {
+      throw new Error(`unknown scenario: ${scenario}`);
+    }
+  } finally {
+    await context.close().catch(() => {});
   }
-  await context.close();
   return recording;
 }
 
@@ -334,19 +371,19 @@ async function main() {
   const cpus = (values.cpu ?? '1,6').split(',').map(Number);
   const categories = values.profile ? PROFILE_CATEGORIES : TRACE_CATEGORIES;
   const server = await startSyntheticServer();
-  const browser = await chromium.launch();
+  let browser = null;
   let analyze = null;
-  if (!values['shapes-only']) {
-    try {
-      ({ analyze } = await import('./analyze.mjs'));
-    } catch {
-      console.error('trace-contract: analyze.mjs not found (red until implemented)');
-      await browser.close();
-      await server.close();
-      process.exit(1);
-    }
-  }
   try {
+    browser = await chromium.launch();
+    if (!values['shapes-only']) {
+      try {
+        ({ analyze } = await import('./analyze.mjs'));
+      } catch {
+        console.error('trace-contract: analyze.mjs not found (red until implemented)');
+        process.exitCode = 1;
+        return;
+      }
+    }
     console.log(`chromium ${browser.version()} cpus=${cpus.join(',')} categories=${values.profile ? 'profile' : 'default'}`);
     if (values['write-fixtures']) await mkdir(FIXTURES_DIR, { recursive: true });
     for (const cpu of cpus) {
@@ -397,7 +434,7 @@ async function main() {
       }
     }
   } finally {
-    await browser.close();
+    await browser?.close().catch(() => {});
     await server.close();
   }
 }

@@ -262,3 +262,99 @@ test('settle mode ignores missing ap:done when ap:change exists and uses last ch
   assert.equal(result.seen, result.done);
   assert.ok(result.done > 0);
 });
+
+// --- C3: tail unmatched completions and first-answer window bounds ---
+
+test('C3 tail: unmatched TimerFire after window end is ignored', () => {
+  const win = resolveWindow(discreteFixture, discreteAction);
+  const base = analyze(discreteFixture, discreteAction);
+  const timerFire = discreteFixture.events.find(e => e.name === 'TimerFire' && win.onMain(e));
+  assert.ok(timerFire, 'fixture must contain a main-thread TimerFire');
+  const tailFire = {
+    ...timerFire,
+    ts: win.end + 20_000,
+    args: { data: { ...timerFire.args?.data, timerId: 999_999 } },
+  };
+  const next = append(discreteFixture, [tailFire]);
+  assert.deepEqual(analyze(next, discreteAction), base);
+});
+
+test('C3 tail: unmatched ResourceFinish after window end is ignored', () => {
+  const win = resolveWindow(discreteFixture, discreteAction);
+  const base = analyze(discreteFixture, discreteAction);
+  const finish = discreteFixture.events.find(e => e.name === 'ResourceFinish' && e.pid === win.pid);
+  assert.ok(finish, 'fixture must contain a ResourceFinish');
+  const tailFinish = {
+    ...finish,
+    ts: win.end + 20_000,
+    args: { data: { ...finish.args?.data, requestId: '999999.999' } },
+  };
+  const next = append(discreteFixture, [tailFinish]);
+  assert.deepEqual(analyze(next, discreteAction), base);
+});
+
+test('C3: ap:first moved after window end throws IncompleteRecording(FIRST_OUTSIDE_WINDOW)', () => {
+  const win = resolveWindow(discreteFixture, discreteAction);
+  const firstMark = win.marks.find(m => m.name === 'ap:first');
+  assert.ok(firstMark, 'fixture must contain ap:first');
+  const afterEnd = shift(discreteFixture, e => e.name === 'ap:first', (win.end + 20_000) - firstMark.ts);
+  assert.throws(
+    () => analyze(afterEnd, discreteAction),
+    err => err instanceof IncompleteRecording && err.code === 'FIRST_OUTSIDE_WINDOW',
+  );
+});
+
+test('C3: ap:first inside W whose commit finishes after window end throws IncompleteRecording(FIRST_OUTSIDE_WINDOW)', () => {
+  const win = resolveWindow(discreteFixture, discreteAction);
+  const firstMark = win.marks.find(m => m.name === 'ap:first');
+  assert.ok(firstMark, 'fixture must contain ap:first');
+  const endCommit = win.commits.find(c => c.ts + c.dur === win.end);
+  assert.ok(endCommit, 'fixture must have commit ending at win.end');
+  const nextCommit = win.commits.find(c => c.ts > endCommit.ts);
+  assert.ok(nextCommit, 'fixture must have a trailing commit after win.end');
+  // Place ap:first strictly inside W, after endCommit.ts, so its first commit with c.ts >= firstMark.ts is nextCommit (after win.end).
+  const targetTs = Math.min(win.end - 1, endCommit.ts + 1);
+  assert.ok(targetTs > endCommit.ts && targetTs <= win.end);
+  const shifted = shift(discreteFixture, e => e.name === 'ap:first', targetTs - firstMark.ts);
+  assert.throws(
+    () => analyze(shifted, discreteAction),
+    err => err instanceof IncompleteRecording && err.code === 'FIRST_OUTSIDE_WINDOW',
+  );
+});
+
+test('C3 head: ap:first at or before start is ignored', () => {
+  const win = resolveWindow(discreteFixture, discreteAction);
+  const firstMark = win.marks.find(m => m.name === 'ap:first');
+  assert.ok(firstMark, 'fixture must contain ap:first');
+  const atStart = shift(discreteFixture, e => e.name === 'ap:first', win.start - firstMark.ts);
+  assert.equal(analyze(atStart, discreteAction).first, null);
+  const beforeStart = shift(discreteFixture, e => e.name === 'ap:first', (win.start - 10_000) - firstMark.ts);
+  assert.equal(analyze(beforeStart, discreteAction).first, null);
+});
+
+// --- C4: continuous recording without frame gaps is IncompleteRecording ---
+
+test('C4: continuous recording with zero or one in-window Commit throws IncompleteRecording(NO_FRAME_GAPS)', () => {
+  const win = resolveWindow(continuousFixture, continuousAction);
+  const inWindowCommits = win.commits.filter(c => clip(win, { kind: 'instant', ts: c.ts + c.dur }));
+  assert.ok(inWindowCommits.length >= 2, 'continuous fixture must have >= 2 in-window commits');
+
+  const zeroCommits = drop(
+    continuousFixture,
+    e => e.name === 'Commit' && e.ph === 'X' && win.onMain(e) && e.ts + e.dur > win.start && e.ts + e.dur <= win.end,
+  );
+  assert.throws(
+    () => analyze(zeroCommits, continuousAction),
+    err => err instanceof IncompleteRecording && err.code === 'NO_FRAME_GAPS',
+  );
+
+  const keepTs = inWindowCommits[0].ts;
+  const oneCommit = drop(
+    continuousFixture,
+    e => e.name === 'Commit' && e.ph === 'X' && win.onMain(e) && e.ts + e.dur > win.start && e.ts + e.dur <= win.end && e.ts !== keepTs,
+  );
+  assert.throws(
+    () => analyze(oneCommit, continuousAction),
+    err => err instanceof IncompleteRecording && err.code === 'NO_FRAME_GAPS',
+  );
+});
