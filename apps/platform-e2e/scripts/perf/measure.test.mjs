@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { main, shouldRetry } from './measure.mjs';
 import { OriginLedger } from './origin.mjs';
-import { StopTimeout, awaitStop } from './record.mjs';
+import { Site, StopTimeout, TraceSession, awaitStop, recordAction } from './record.mjs';
 import { markdown, summarize } from './report.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -209,8 +209,8 @@ test('OriginLedger assigns at most one claimant per entry', () => {
 
 test('report labels diagnostics with ≈ and uses busy as primary metric for window actions', () => {
   const records = [
-    { site: 'a', id: 'w', area: 'shell', role: 'admin', kind: 'window', repeat: 1, round: 1, status: 'ok', done: 800, busy: 42.5, longestTask: 18, shift: 0, shiftNoRecentInput: 0, mockWait: 10, doneNet: 790, kb: 4, requests: 1, download: 5, loadavg: [1.2] },
-    { site: 'a', id: 'c', area: 'analysis', role: 'admin', kind: 'continuous', repeat: 1, round: 1, status: 'ok', done: 500, frameP95: 33.2, busy: 99, longestTask: 20, shift: 0, shiftNoRecentInput: 0, mockWait: 0, doneNet: 500, kb: 0, requests: 0, download: 0, loadavg: [1.2] },
+    { site: 'a', id: 'w', area: 'shell', role: 'admin', kind: 'window', repeat: 1, round: 1, status: 'ok', done: 800, busy: 42.5, longestTask: 18, shift: 0, shiftNoRecentInput: 0, mockWait: 10, doneNet: 790, kb: 4, requests: 1, download: 5, meta: { loadavg: [1.2] } },
+    { site: 'a', id: 'c', area: 'analysis', role: 'admin', kind: 'continuous', repeat: 1, round: 1, status: 'ok', done: 500, frameP95: 33.2, busy: 99, longestTask: 20, shift: 0, shiftNoRecentInput: 0, mockWait: 0, doneNet: 500, kb: 0, requests: 0, download: 0, meta: { loadavg: [1.2] } },
   ];
   const summary = summarize(records, { repeat: 1 });
   assert.equal(summary.find(r => r.id === 'w').median, 42.5);
@@ -221,6 +221,292 @@ test('report labels diagnostics with ≈ and uses busy as primary metric for win
   assert.match(md, /net ≈/);
   assert.match(md, /kb \/ req ≈/);
   assert.match(md, /dl ≈/);
+  assert.match(md, /shift\(!ri\) ≈/);
   assert.match(md, /\(busy, fixed window\)/);
   assert.match(md, /\(p95 frame\)/);
+  const decisionLine = md.split('\n').find(line => line.startsWith('- Decision-grade metrics'));
+  assert.ok(decisionLine, 'missing decision-grade legend line');
+  assert.doesNotMatch(decisionLine, /shift\(!ri\)/);
+  const diagLine = md.split('\n').find(line => line.startsWith('- Diagnostics marked'));
+  assert.ok(diagLine, 'missing diagnostics legend line');
+  assert.match(diagLine, /shift\(!ri\) ≈/);
+});
+
+// --- C1: setup, recording or analysis exception fails invocation; empty benchmark never exits 0 ---
+
+test('C1: missing build directory error propagates through main(), records error, and exits non-zero', async () => {
+  const files = new Map();
+  const prevExitCode = process.exitCode;
+  process.exitCode = undefined;
+  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
+  try {
+    await assert.rejects(
+      () => main(
+        ['--site', 'a=/nonexistent/dist-dir-for-c1-test', '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
+        {
+          launch: async () => fakeBrowser,
+          actions: [{ id: 'a.ok', area: 'test', kind: 'discrete', done: { role: 'text' } }],
+          createSite: (site, browser, options, ledger) => new Site(site, browser, options, ledger),
+          writeFileFn: async (path, content) => { files.set(path, content); },
+          mkdirFn: async () => {},
+          log: () => {},
+          logError: () => {},
+        },
+      ),
+      /index\.html/,
+    );
+    assert.equal(fakeBrowser.closed, true);
+    assert.equal(process.exitCode, 1);
+    const json = JSON.parse(files.get('/virtual-out/results.json'));
+    const md = files.get('/virtual-out/results.md');
+    assert.equal(json.records.length, 0);
+    assert.match(String(json.error ?? ''), /index\.html/);
+    assert.match(md, /Invocation status: \*\*FAILED\*\*/);
+  } finally {
+    process.exitCode = prevExitCode;
+  }
+});
+
+test('C1: exception after one successful attempt propagates, preserves partial results, and exits non-zero', async () => {
+  const files = new Map();
+  const prevExitCode = process.exitCode;
+  process.exitCode = undefined;
+  const fakeBrowser = { closed: false, async close() { this.closed = true; } };
+  const ctx = {};
+  let calls = 0;
+  try {
+    await assert.rejects(
+      () => main(
+        ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--out', '/virtual-out'],
+        {
+          launch: async () => fakeBrowser,
+          actions: [
+            { id: 'a.first', area: 'test', kind: 'discrete', done: { role: 'text' } },
+            { id: 'a.boom', area: 'test', kind: 'discrete', done: { role: 'text' } },
+          ],
+          runRecord: async (site, _action, { ledger, attemptId }) => {
+            calls += 1;
+            if (calls === 2) throw new Error('recorder exploded mid-run');
+            const from = ledger.cursor();
+            ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
+            const origin = ledger.claim(site.name, ctx, from, attemptId);
+            return { recording: discreteFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
+          },
+          createSite: (site, browser, options, ledger) => ({
+            name: site.name,
+            target: site.target,
+            url: ORIGIN,
+            options,
+            ledger,
+            reactRegion: null,
+            async open() {},
+            async close() {},
+          }),
+          writeFileFn: async (path, content) => { files.set(path, content); },
+          mkdirFn: async () => {},
+          log: () => {},
+          logError: () => {},
+        },
+      ),
+      /recorder exploded mid-run/,
+    );
+    assert.equal(fakeBrowser.closed, true);
+    assert.equal(process.exitCode, 1);
+    const json = JSON.parse(files.get('/virtual-out/results.json'));
+    assert.equal(json.records.length, 1);
+    assert.equal(json.records[0].status, 'ok');
+    assert.match(String(json.error ?? ''), /recorder exploded mid-run/);
+  } finally {
+    process.exitCode = prevExitCode;
+  }
+});
+
+test('C1: empty benchmark (no matching actions) exits non-zero', async () => {
+  const { result, exitCode, json } = await runMainWithFake({
+    actions: [],
+    runRecord: async () => { throw new Error('should not be called'); },
+  });
+  assert.equal(json.records.length, 0);
+  assert.equal(result.exitCode, 1);
+  assert.equal(exitCode, 1);
+});
+
+// --- C2: deadlines cover late readiness, failure diagnostics, and Tracing.end ---
+
+test('C2: awaitStop rejects a ready observation that resolves past the deadline', async () => {
+  let clock = 0;
+  const page = {
+    evaluate: async () => {
+      clock = 101;
+      return { status: { t0: 0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 };
+    },
+  };
+  await assert.rejects(
+    () => awaitStop(page, { kind: 'discrete', done: { role: 'dialog' } }, 100, { timeoutMs: 100, pollMs: 5, nowFn: () => clock }),
+    err => err instanceof StopTimeout,
+  );
+});
+
+test('C2: recordAction bounds hung poll and hung catch-path diagnostics by deadline', async () => {
+  const ledger = new OriginLedger();
+  const hungPage = {
+    on() {},
+    off() {},
+    url: () => ORIGIN,
+    async goto() {},
+    getByRole: () => ({ getByRole: () => ({ first: () => ({ async waitFor() {} }) }) }),
+    async waitForTimeout() {},
+    async screenshot() { return new Promise(() => {}); },
+    evaluate: fn => {
+      const src = String(fn);
+      // Hung poll read and hung failure body text read.
+      if (src.includes('__perfProbe?.status') || src.includes('innerText')) return new Promise(() => {});
+      return Promise.resolve(true);
+    },
+  };
+  const fakeSite = {
+    name: 'a',
+    url: ORIGIN,
+    options: { timeout: 25, out: '/tmp/perf-c2-test' },
+    async context() {
+      return {
+        context: { async close() {} },
+        page: hungPage,
+        session: {
+          async startTrace() {},
+          async stopTrace() { return new Promise(() => {}); },
+        },
+      };
+    },
+  };
+  const start = Date.now();
+  const captured = await recordAction(
+    fakeSite,
+    { id: 'a.hung', kind: 'discrete', done: { role: 'dialog' }, async input() {} },
+    { round: 1, repeat: 1, ledger, attemptId: 1 },
+  );
+  assert.ok(Date.now() - start < 500, `recordAction blocked for ${Date.now() - start} ms`);
+  assert.ok(captured.error instanceof StopTimeout);
+  assert.equal(captured.pageText, null);
+});
+
+test('C2: TraceSession.stopTrace bounds a hung Tracing.end command by deadline', async () => {
+  const listeners = new Map();
+  const fakeCdp = {
+    on(event, fn) { listeners.set(event, fn); },
+    once() {},
+    async send(method) {
+      if (method === 'Tracing.end') return new Promise(() => {});
+    },
+  };
+  const session = new TraceSession({}, fakeCdp, { cpu: 1, profile: false });
+  await session.startTrace();
+  const start = Date.now();
+  await assert.rejects(
+    () => session.stopTrace(25),
+    err => err instanceof StopTimeout && err.phase === 'tracing-end',
+  );
+  assert.ok(Date.now() - start < 500, `stopTrace blocked for ${Date.now() - start} ms`);
+});
+
+test('C2: TraceSession.stopTrace shares one deadline across Tracing.end and Tracing.tracingComplete', async () => {
+  const fakeCdp = {
+    on() {},
+    once() {}, // Tracing.tracingComplete never fires
+    async send(method) {
+      if (method === 'Tracing.end') {
+        await new Promise(done => setTimeout(done, 40));
+      }
+    },
+  };
+  const session = new TraceSession({}, fakeCdp, { cpu: 1, profile: false });
+  await session.startTrace();
+  const start = Date.now();
+  await assert.rejects(
+    () => session.stopTrace(60),
+    err => err instanceof StopTimeout && err.phase === 'tracing-complete',
+  );
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed >= 50 && elapsed < 85, `expected ~60 ms shared deadline, got ${elapsed} ms`);
+});
+
+// --- C6: profile split labels approximate columns with ≈ ---
+
+test('C6: profiles.md labels sampled React, chart engine, and other script columns with ≈', async () => {
+  const files = new Map();
+  const ctx = {};
+  const profileFixture = {
+    ...discreteFixture,
+    events: [
+      ...discreteFixture.events,
+      { name: 'Profile', pid: discreteFixture.events.find(e => e.name === 'ap:t0').pid, tid: discreteFixture.events.find(e => e.name === 'ap:t0').tid, id: '0x1', ts: discreteFixture.events.find(e => e.name === 'ap:t0').ts, args: { data: { startTime: discreteFixture.events.find(e => e.name === 'ap:t0').ts } } },
+    ],
+  };
+  const prevExitCode = process.exitCode;
+  process.exitCode = undefined;
+  try {
+    await main(
+      ['--site', `a=${ORIGIN}`, '--rounds', '1', '--repeat', '1', '--profile', '1', '--out', '/virtual-out'],
+      {
+        launch: async () => ({ async close() {} }),
+        actions: [{ id: 'a.prof', area: 'test', kind: 'discrete', done: { role: 'text' } }],
+        runRecord: async (site, _action, { ledger, attemptId }) => {
+          const from = ledger.cursor();
+          ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
+          const origin = ledger.claim(site.name, ctx, from, attemptId);
+          return { recording: profileFixture, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
+        },
+        createSite: (site, browser, options, ledger) => ({
+          name: site.name,
+          target: site.target,
+          url: ORIGIN,
+          options,
+          ledger,
+          reactRegion: null,
+          async open() {},
+          async close() {},
+        }),
+        writeFileFn: async (path, content) => { files.set(path, content); },
+        mkdirFn: async () => {},
+        fetchReactRegion: async () => new Map(),
+        log: () => {},
+        logError: () => {},
+      },
+    );
+    const profilesMd = files.get('/virtual-out/profiles.md');
+    assert.ok(profilesMd, 'profiles.md must be written');
+    assert.match(profilesMd, /React ≈/);
+    assert.match(profilesMd, /chart engine ≈/);
+    assert.match(profilesMd, /other script ≈/);
+  } finally {
+    process.exitCode = prevExitCode;
+  }
+});
+
+// --- C7: successful action rows carry only analyzer values; host/recorder metadata live in meta ---
+
+test('C7: successful action rows keep host load and recorder metadata inside meta', async () => {
+  const ctx = {};
+  const { json } = await runMainWithFake({
+    actions: [{ id: 'a.clean', area: 'test', kind: 'discrete', done: { role: 'text' } }],
+    runRecord: async (site, _action, { ledger, attemptId }) => {
+      const from = ledger.cursor();
+      ledger.record(site.name, ctx, `${ORIGIN}/`, ORIGIN);
+      const origin = ledger.claim(site.name, ctx, from, attemptId);
+      const rec = {
+        events: discreteFixture.events,
+        meta: { ...discreteFixture.meta, traceEndMs: 12.3, eventCount: 456 },
+      };
+      return { recording: rec, absentBefore: true, origin, error: null, errors: [], screenshot: null, pageText: null };
+    },
+  });
+  const row = json.records[0];
+  assert.equal(row.status, 'ok');
+  for (const forbidden of ['loadavg', 'loadEnd', 'traceEndMs', 'eventCount']) {
+    assert.equal(forbidden in row, false, `unexpected top-level field: ${forbidden}`);
+  }
+  assert.equal(row.meta?.traceEndMs, 12.3);
+  assert.equal(row.meta?.eventCount, 456);
+  assert.ok(Array.isArray(row.meta?.loadavg));
+  assert.ok(Array.isArray(row.meta?.loadEnd));
 });

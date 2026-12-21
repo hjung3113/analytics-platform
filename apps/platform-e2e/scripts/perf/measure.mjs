@@ -64,9 +64,11 @@ function buildRecord(site, action, { round, repeat, captured }) {
     kind: action.nav ? 'nav' : (action.kind ?? (action.download ? 'download' : 'discrete')),
     round,
     repeat,
-    loadavg: loadavg().map(round1),
     absentBefore: captured.absentBefore,
     origin: captured.origin,
+    meta: {
+      loadavg: loadavg().map(round1),
+    },
   };
 
   let actionReason = null;
@@ -83,9 +85,9 @@ function buildRecord(site, action, { round, repeat, captured }) {
       Object.assign(record, {
         status: 'ok',
         ...metrics,
-        traceEndMs: captured.recording.meta.traceEndMs,
-        eventCount: captured.recording.meta.eventCount,
       });
+      record.meta.traceEndMs = captured.recording.meta.traceEndMs;
+      record.meta.eventCount = captured.recording.meta.eventCount;
     } catch (error) {
       actionReason = String(error?.message ?? error).split('\n')[0].slice(0, 400);
       record.status = 'failed';
@@ -114,11 +116,19 @@ export async function finish({
   rounds,
   repeat,
   profileN,
+  error = null,
   writeFileFn = writeFile,
   mkdirFn = mkdir,
 }) {
-  for (const site of opened) await site.close();
-  await browser.close();
+  let closeError = null;
+  for (const site of opened) {
+    try { await site.close(); } catch (err) { closeError ??= err; }
+  }
+  try { await browser.close(); } catch (err) { closeError ??= err; }
+  const invocationError = error ?? closeError;
+  const errorMessage = invocationError
+    ? String(invocationError?.message ?? invocationError)
+    : (records.length === 0 ? 'no action records captured' : null);
   const origin = ledger.verdict();
   const summary = summarize(records, { repeat });
   const report = markdown(summary, records, {
@@ -127,9 +137,10 @@ export async function finish({
     cpu: options.cpu,
     sites: opened.map(site => ({ name: site.name, target: site.target })),
     origin,
+    error: errorMessage,
   });
   await mkdirFn(options.out, { recursive: true });
-  await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, origin, summary, records }, null, 1));
+  await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, error: errorMessage, origin, summary, records }, null, 1));
   await writeFileFn(`${options.out}/results.md`, report);
 
   if (profileN > 0) {
@@ -156,9 +167,9 @@ export async function finish({
       await writeFileFn(`${options.out}/profiles.md`, [
         '# CPU profile split of the slowest actions (ms, the run closest to its median)',
         '',
-        'Collected from `ProfileChunk` trace events when `--profile` is enabled. Diagnostics (`download`, `mockAdapter`) are approximate.',
+        'Collected from `ProfileChunk` trace events when `--profile` is enabled. Diagnostics (`download`, `mockAdapter`) and sampled script splits (`React`, `chart engine`, `other script`) are approximate (`≈`).',
         '',
-        '| action | window | busy | longest | download ≈ | mock ≈ | React | chart engine | other script |',
+        '| action | window | busy | longest | download ≈ | mock ≈ | React ≈ | chart engine ≈ | other script ≈ |',
         '|---|---|---|---|---|---|---|---|---|',
         ...lines,
         '',
@@ -166,7 +177,7 @@ export async function finish({
     }
   }
 
-  return { origin, summary, report, exitCode: origin.ok ? 0 : 1 };
+  return { origin, error: errorMessage, summary, report, exitCode: origin.ok && !errorMessage ? 0 : 1 };
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -225,6 +236,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const records = [];
   let attemptSeq = 0;
 
+  let invocationError = null;
+  let finalized = null;
   try {
     for (const site of opened) {
       await site.open();
@@ -240,7 +253,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
               const captured = await runRecord(site, action, { round, repeat: iteration, ledger, attemptId: attemptSeq });
               const rec = buildRecord(site, action, { round, repeat: iteration, captured });
               if (isRetry) rec.retried = true;
-              rec.loadEnd = loadavg().map(round1);
+              rec.meta.loadEnd = loadavg().map(round1);
               return rec;
             };
             const firstAttempt = await runOnce(false);
@@ -260,17 +273,37 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         }
       }
     }
+  } catch (error) {
+    invocationError = error;
   } finally {
-    const finalized = await finish({ opened, browser, ledger, records, options, rounds, repeat, profileN, writeFileFn, mkdirFn });
+    finalized = await finish({
+      opened,
+      browser,
+      ledger,
+      records,
+      options,
+      rounds,
+      repeat,
+      profileN,
+      error: invocationError,
+      writeFileFn,
+      mkdirFn,
+    });
     const active = records.filter(record => !record.superseded);
     log(finalized.report.split('\n').slice(0, 6).join('\n'));
     log(`\n${active.filter(record => record.status === 'ok').length}/${active.length} runs ok (origin ok=${finalized.origin.ok}) → ${options.out}/results.md`);
     if (!finalized.origin.ok) {
-      process.exitCode = 1;
       logError(`origin verdict FAILED (#2897): foreign=${finalized.origin.foreign.join(' ')} residual=${finalized.origin.residual.join(' ')}`);
     }
-    return finalized;
+    if (finalized.error) {
+      logError(`invocation FAILED: ${finalized.error}`);
+    }
+    if (finalized.exitCode !== 0) {
+      process.exitCode = 1;
+    }
   }
+  if (invocationError) throw invocationError;
+  return finalized;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

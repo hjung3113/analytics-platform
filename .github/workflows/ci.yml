@@ -775,6 +775,10 @@ jobs:
         run: |
           want="$(node -p "require('./apps/platform-e2e/node_modules/@playwright/test/package.json').version")"
           test "$want" = "1.66.0" || { echo "::error::@playwright/test is $want but the E2E container is mcr.microsoft.com/playwright:v1.66.0-noble — bump both"; exit 1; }
+      # #4443: verify live Chromium trace event shapes and analyzer values once per E2E run (CPU 1x).
+      - name: Action-speed benchmark trace contract
+        if: ${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' }}
+        run: node apps/platform-e2e/scripts/perf/trace-contract.mjs --cpu 1
       - name: Start kit browser check
         if: ${{ matrix.shard == 1 && (needs.changes.result == 'success' && needs.changes.outputs.e2e_kit || '') != 'false' && github.event_name != 'pull_request' }}
         run: |
