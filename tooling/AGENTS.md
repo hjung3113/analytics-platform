@@ -78,11 +78,3 @@ Scripts: `&&` chains ending in `[prefix] vitest run [supported flags]`. The load
 ## scripts/show-and-pick.mjs
 
 - Builds the one-decision HTML page of the `menu-show-and-pick` skill (`.agents/skills/menu-show-and-pick/SKILL.md`, which owns the input shape). The page must load nothing from outside: CSS/JS inline, system fonts, images as data URIs, so it works on in-house machines without network (#3769). Its node test runs in the `ci.yml` static step.
-
-## test-support/vitest-projects.mjs & scripts/check-node-tests.mjs (#4451)
-
-- A DOM-free test file is named `*.node.test.ts(x)`: the project is chosen by name, not a list, so a delete or rename cannot leave a stale entry; a new test is otherwise `jsdom`.
-- `splitNodeAndJsdomProjects({ nodeIsolate, nodeSetupFiles, include, exclude, jsdom, node })` splits a jsdom-default package: `node` takes `**/*.node.test.{ts,tsx}` (package `include` mapped with `.node.`, so a narrower include gains no file), `jsdom` the rest.
-- `nodeIsolate: false` shares a worker across `node` files; enable it only after three shuffled runs (`--sequence.shuffle --sequence.seed=...`) pass.
-- `tooling/scripts/check-node-tests.mjs` checks every `*.node.test.{ts,tsx}`: no `@vitest-environment jsdom`/`happy-dom`, DOM library or browser-only `react-dom` import, free `document`/`window`, or gate/skip on browser globals. Unit test: `node --test tooling/scripts/check-node-tests.test.mjs` (`ci.yml` static step).
-- `tooling/eslint/src/relative-escape.js` allows `vitest.config.*` files to import `tooling/test-support/vitest-projects.mjs`. Any package using it must also have `$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs` in its Turbo `test` inputs (covered by root `tasks.test` and package overrides).

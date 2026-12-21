@@ -3,7 +3,12 @@
 // a test file that never touches the DOM or browser globals is named `*.node.test.ts(x)`. Everything else, and every
 // newly added test file, stays in the `jsdom` project by default.
 //
-// `*.node.test.ts(x)` files are guarded in CI by `tooling/scripts/check-node-tests.mjs`.
+// `*.node.test.ts(x)` files run under the runtime trap `tooling/test-support/node-project-setup.mjs` (always their first setup file):
+// a read of a browser global from workspace source throws, so a test cannot quietly take its no-browser branch.
+
+import { fileURLToPath } from 'node:url';
+
+const NODE_PROJECT_SETUP = fileURLToPath(new URL('./node-project-setup.mjs', import.meta.url));
 
 const DEFAULT_EXCLUDE = [
   '**/node_modules/**',
@@ -20,7 +25,7 @@ export const NODE_TEST_PATTERN = '**/*.node.test.{ts,tsx}';
  *
  * @param {object} options
  * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
- * @param {string[]} [options.nodeSetupFiles=[]] Setup files for the `node` project (defaults to none so jsdom setup is skipped).
+ * @param {string[]} [options.nodeSetupFiles=[]] Setup files for the `node` project, run after the runtime trap (defaults to none so jsdom setup is skipped).
  * @param {string[]} [options.include] Optional shared `include` globs applied to the `jsdom` project. The `node` project
  *   gets the same globs with `.test.` replaced by `.node.test.`, so a package whose include is narrower than the
  *   runner default gains no file through the `node` project.
@@ -48,7 +53,7 @@ export function splitNodeAndJsdomProjects({
         name: 'node',
         environment: 'node',
         isolate: nodeIsolate,
-        setupFiles: nodeSetupFiles,
+        setupFiles: [NODE_PROJECT_SETUP, ...nodeSetupFiles],
         include: nodeInclude,
         exclude: baseExclude,
       },
