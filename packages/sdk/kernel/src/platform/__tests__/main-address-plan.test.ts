@@ -47,7 +47,8 @@ const env = {
   generation: Symbol(),
   traversalFrom: () => ({ owner: {}, departureMenuId: 'source', departureScopeId: null }),
 };
-const entry: MainAddressEntry = { idx, seg, arrival: { url: start, hidden: [], rewrite: false, generation: Symbol() } };
+const initialGeneration = Symbol();
+const entry: MainAddressEntry = { idx, seg, arrival: { url: start, hidden: [], rewrite: false, generation: initialGeneration, visitKey: initialGeneration } };
 const state = { apIdx: destinationIndex, apSeg: seg, apHidden: { v: 1, pairs: hidden } };
 const browser: BrowserPop = { idx: destinationIndex, seg, url: destination, state, hiddenKeys };
 const record: OriginRecord = {
@@ -127,8 +128,28 @@ it('plans a failed replay push as a traversal without restoring an origin or foc
   if (plan.kind !== 'ready') throw new Error('Expected a write plan');
   expect(plan.focus).toBeUndefined();
   const acceptance = plan.nextEntry({ url: next, state: { apIdx: idx + 1, apSeg: seg } }, env);
-  expect(acceptance.visit.kind).toBe('traversal');
+  expect(acceptance.move.kind).toBe('traversal');
+  expect(acceptance.entry.arrival.visitKey).toBe(env.generation);
+  expect(acceptance.entry.arrival.visitKey).not.toBe(entry.arrival.visitKey);
   expect(acceptance.memos).toContainEqual({ kind: 'origin', idx: idx + 1, seg, origin: undefined });
+});
+
+it('mints a fresh visitKey for a same-menu failed replay push even when continuesVisit is true', () => {
+  const next = start + '&page=2';
+  const request: WriteRequest = { next, how: 'push', options: { kind: 'failed-pop' } };
+  const target = prepareWrite(entry, request, next, {
+    addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined,
+  });
+  const plan = planWrite(entry, request, {
+    kind: 'admitted', target, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
+    here: idx, hereSeg: seg, stamping: true, newSegment: null,
+  });
+  expect(plan.kind).toBe('ready');
+  if (plan.kind !== 'ready') throw new Error('Expected a write plan');
+  const acceptance = plan.nextEntry({ url: next, state: { apIdx: idx + 1, apSeg: seg } }, env);
+  expect(acceptance.move.kind).toBe('traversal');
+  expect(acceptance.entry.arrival.visitKey).toBe(env.generation);
+  expect(acceptance.entry.arrival.visitKey).not.toBe(entry.arrival.visitKey);
 });
 
 it('preserves the fragment only for opted-in replacements and existing arrival rewrites', () => {

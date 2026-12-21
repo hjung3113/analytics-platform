@@ -17,7 +17,7 @@ import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, Serve
 import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useArrivalFocus, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
+import { type HostPlatform, useArrivalFocus, useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
@@ -61,7 +61,7 @@ function HeaderOverflow({ actions }: { actions: ReactNode }) {
   const group = m('pageOtherActions');
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<((control: HeaderOverflowDialogControl) => ReactNode) | null>(null);
-  const { location } = useHostPlatform();
+  const location = useHostPlatformSelector(platform => platform.location);
   const openingPath = useRef<string | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -157,7 +157,7 @@ export type PlatformPageProps = {
 
 /** §8 Shell Slots. Pages never insert global UI outside these slots. */
 export function PlatformPage(props: PlatformPageProps) {
-  const { route } = useHostPlatform();
+  const route = useHostPlatformSelector(platform => platform.route);
   const declaration = route?.menu.pageConditions;
   return <NextAnalysisBridge>
     {declaration ? <DeclaredPageConditions declaration={declaration} options={props.pageConditionOptions} extension={props.queryBarExtension}>
@@ -173,10 +173,25 @@ export const PlatformPageTitleLead = createContext<ReactNode>(null);
 
 const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
 
+function samePageMetadata<T>(a: T, b: T): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function requirePageRoute(route: HostPlatform['route']) {
+  if (!route) throw new TypeError('PlatformPage requires an active menu route');
+  return route;
+}
+
+function PageArrivalFocus({ onArrival }: { onArrival: Parameters<typeof useArrivalFocus>[0] }) {
+  const url = useHostPlatformSelector(platform => platform.url);
+  useArrivalFocus(onArrival, { rereadKey: url });
+  return null;
+}
+
 function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
-  const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
+  const { global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector } = useHostPlatformSelector(({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }) => ({ global, equipmentAxes, route, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, registry, slots, currentSpace, screenMode, arrivalNotice, canOpen, scopeSelector }), 'shallow');
   const detailFullscreen = useContext(DetailPanelFullscreenContext);
   const covered = detailFullscreen?.expanded === true;
   const [heldStatusHost, setHeldStatusHost] = useState<HTMLDivElement | null>(null);
@@ -311,8 +326,6 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     measuredYield.current = headerYield;
     measureRef.current();
   }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title, description, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
-  const arrivalTargetRef = useRef(arrivalTarget);
-  useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
     programmaticHeadingFocus.current = target === heading.current;
     if (programmaticHeadingFocus.current) setHeadingTooltipOpen(false);
@@ -320,15 +333,15 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     finally { programmaticHeadingFocus.current = false; }
   }
   // A palette selection remains pending until Dialog's close autofocus completes; the hook reads it again then.
-  useArrivalFocus(request => {
+  const handleArrival: Parameters<typeof useArrivalFocus>[0] = request => {
     // A pane takes no automatic arrival focus; its explicit drill/return requests still land inside the pane.
     if (inPane && request === 'page') return;
     const currentStep = request === 'drill' && root.current ? drillDestinationOf(root.current) : null;
-    const registered = request === 'drill' ? null : arrivalTargetRef.current?.();
+    const registered = request === 'drill' ? null : arrivalTarget?.();
     const target = currentStep ?? (registered?.isConnected ? registered : null) ?? heading.current;
     if (!target) { if (inPane) focusPageFallback(root.current); return; }
     focusPageDestination(target);
-  }, { rereadKey: url });
+  };
   // If contextExtension unmounts while focus is inside its portaled controls, keep focus in the query row or page fallback (#3684).
   const watchExtensionContent = useDetachFocusFallback(() => focusQueryRowFallback(root.current));
   // If the favorite button disappears while focused, keep focus on the adjacent heading without opening its tooltip (#3684).
@@ -337,30 +350,33 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     if (target?.isConnected) focusPageDestination(target);
     else focusPageFallback(root.current);
   });
-  if (!route) throw new TypeError('PlatformPage requires an active menu route');
-  const { menu, params } = route;
+  const { menu, params } = requirePageRoute(route);
   // `분석 보드에 열기…` (docs/16 §6): the app's slot item, only on the main screen of a menu that declares board support and the user can open.
   const boardEntry = !inPane && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
   // Items the app adds to every analysis screen's `⋯` (#1424): the same main-screen gate as the board entry; the page keys are the ones this menu declares.
   const analysisSlot = slots.analysisActions;
   const AnalysisActions = !inPane && (analysisSlot?.pageTypes ?? ['analysis']).includes(menu.pageType) && (analysisSlot?.appliesTo?.(menu.id) ?? true) ? analysisSlot?.Actions : undefined;
-  const analysisPage = Object.fromEntries(menu.pageKeys.flatMap(key => {
-    const values = pageParams(key);
-    const [first] = values;
-    return first === undefined ? [] : [[key, menu.repeatedPageKeys?.includes(key) ? values : first]];
-  }));
+  const analysisPage = useHostPlatformSelector(({ pageParams }) => Object.fromEntries(
+    (AnalysisActions ? menu.pageKeys : Object.values(menu.subjectPageKeys ?? {})).flatMap(key => {
+      const values = pageParams(key);
+      const [first] = values;
+      return first === undefined ? [] : [[key, menu.repeatedPageKeys?.includes(key) ? values : first]];
+    }),
+  ), samePageMetadata);
   const analysisSubject = Object.fromEntries(Object.entries(menu.subjectPageKeys ?? {}).flatMap(([kind, key]) => { const value = analysisPage[key]; return typeof value === 'string' ? [[kind, value]] : []; }));
   const analysisActions = AnalysisActions ? <AnalysisActions menuId={menu.id} global={global} page={analysisPage} {...(Object.keys(analysisSubject).length ? { subject: analysisSubject } : {})} /> : null;
   // Match analysisActions: header additions are main-screen only; pane headers belong to their host.
-  const objectGroups = !inPane ? Object.entries(menu.subjectLinks ?? {}).flatMap(([kind, source]) => {
+  const groups = useHostPlatformSelector(({ objectLinks }) => inPane ? [] : Object.entries(menu.subjectLinks ?? {}).flatMap(([kind, source]) => {
     const id = source === true ? analysisSubject[kind] : params[source.param];
     if (!id) return [];
     const links = objectLinks({ kind, id }, { returnTo: true });
-    if (!links.length) return [];
-    return [<HeaderOverflowGroup key={kind} title={<><span className="font-mono">{id}</span> {t('objectLinks')}</>}>
+    return links.length ? [{ kind, id, links }] : [];
+  }), samePageMetadata);
+  const objectGroups = groups.map(({ kind, id, links }) =>
+    <HeaderOverflowGroup key={kind} title={<><span className="font-mono">{id}</span> {t('objectLinks')}</>}>
       <ObjectLinkItems links={links} />
-    </HeaderOverflowGroup>];
-  }) : [];
+    </HeaderOverflowGroup>);
+  const parentHref = useHostPlatformSelector(({ linkTo }) => menu.parent ? linkTo(menu.parent) : '');
   const favoriteTarget = menu.navHidden ? null : menu;
   const isFavorite = favoriteTarget ? favorites.includes(favoriteTarget.id) : false;
   const parent: MenuEntry | null = menu.parent ? registry.menuById(menu.parent) : null;
@@ -373,7 +389,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   // `Scope 선택` (#1938) only opens the shell's selector; it is drawn on the main screen while a selector is mounted to answer it (a pane has no selector that answers for it).
   const selectorAvailable = useSyncExternalStore(scopeSelector.subscribe, scopeSelector.available, scopeSelector.available) && screenMode === 'main';
   const gate: ReactNode = menu.requiresScope && scope.status !== 'valid' ? <ScopeGate root={root} selectorAvailable={selectorAvailable} /> : null;
-  const notes = (contextNotes ?? []).filter(note => note != null && note !== false);
+  const notes = useMemo(() => (contextNotes ?? []).filter(note => note != null && note !== false), [contextNotes]);
   const headVisible = (notes.length > 0 || Boolean(contextExtension)) && !gate;
   // Declared keys already have their own chips and polite region; legacy head metadata keeps only menu-published keys.
   const legacySummary = queryBarExtension?.pageSummary;
@@ -421,16 +437,21 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const completion = queryResult?.completedAt != null
     ? `${queryResult.failed ? t(failedKey) : m('workspaceQueryCompleted')} ${formatSummaryTime(queryResult.completedAt, lang)}`
     : null;
-  const workspaceStatus = queryResult && queryResult.status !== 'idle' ? <span role="status" className="shrink-0 whitespace-nowrap t-caption text-text-secondary">
-    {queryResult.status === 'loading' || queryResult.status === 'refreshing'
-      ? <>{t(queryResult.status)}{queryResult.completedAt !== null && <> {formatSummaryTime(queryResult.completedAt, lang)}</>}</>
-      : completion ?? (queryResult.failed ? t(failedKey) : m('workspaceQueryCompleted'))}
-  </span> : null;
-  const completionShown = completion && (queryResult?.status === 'done' || queryResult?.status === 'refreshing');
+  const phase = queryResult?.status;
+  const completedAt = queryResult?.completedAt ?? null;
+  const completedText = queryResult?.failed ? t(failedKey) : m('workspaceQueryCompleted');
+  const workspaceStatus = useMemo(() => phase && phase !== 'idle' ? <span role="status" className="shrink-0 whitespace-nowrap t-caption text-text-secondary">
+    {phase === 'loading' || phase === 'refreshing'
+      ? <>{t(phase)}{completedAt !== null && <> {formatSummaryTime(completedAt, lang)}</>}</>
+      : completion ?? completedText}
+  </span> : null, [phase, t, completedAt, lang, completion, completedText]);
+  const completionShown = completion && (phase === 'done' || phase === 'refreshing');
   const issueCount = queryBarExtension?.issues?.length ?? 0;
-  const pending = queryDraft.dirty.some(key => menu.pageKeys.includes(key));
+  const pending = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.some(key => menu.pageKeys.includes(key)));
   const pageSummary = new Map(filterSummaries.flatMap(entry => entry.items).map(item => [item.key, item]));
   for (const item of withoutDeclaredConditions(appliedSummary ?? [])) pageSummary.set(item.key, item);
+  const summaryKey = JSON.stringify([...pageSummary.values()]);
+  const summary = useMemo<PageFilterSummaryItem[]>(() => JSON.parse(summaryKey), [summaryKey]);
   const carriesOrigin = carriesReturnTo(registry.carrySetOf(menu));
   const navigation = useReturnNavigation({ announceReverted: !carriesOrigin });
   const showReturn = showReturnRow && !gate && navigation.origin.accepted;
@@ -441,19 +462,24 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : <OutcomeBanners compact />}
     {layout === 'fill' ? <div data-platform-page-fill className={fixedFill ? 'flex min-h-[520px] flex-1 flex-col' : 'flex flex-1 flex-col'}>{children}</div> : children}
   </OutcomeScope>;
-  const queryRow = {
-    status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded: shownBarStatus?.folded === true,
-    line: { active: workspaceActive, extension: hasExtension && contextLineReady ? pageExtension : null, notes,
+  const extension = hasExtension && contextLineReady ? pageExtension : null;
+  const pendingText = pending ? t('pageFilterPendingChanges') : '';
+  const issues = issueCount > 0 ? t('pageIssuesCount', { count: issueCount }) : '';
+  const legacyFolded = shownBarStatus?.folded === true;
+  const queryRow = useMemo(() => ({
+    status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
-      summary: [...pageSummary.values()], pending: pending ? t('pageFilterPendingChanges') : '',
-      issues: issueCount > 0 ? t('pageIssuesCount', { count: issueCount }) : '', registerToolbar },
-  };
+      summary, pending: pendingText, issues, registerToolbar },
+  }), [workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+    extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
-  const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={{
+  const liveRow = useMemo(() => ({
     ...queryRow, status: null, live: { pinnedTarget: livePinTarget },
     line: { ...queryRow.line, active: true, extension: livePageEditor ? queryRow.line.extension : null,
-      notes: livePageEditor ? notes : [], summary: livePageEditor ? queryRow.line.summary : [] },
-  }}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
+      notes: livePageEditor ? queryRow.line.notes : [], summary: livePageEditor ? queryRow.line.summary : [] },
+  }), [queryRow, livePinTarget, livePageEditor]);
+  const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
   return <WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
     {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className="sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band">
       <header ref={pageHeader} onFocus={event => {
@@ -478,7 +504,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
           {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
             {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
             {sectionShown && <><span data-breadcrumb-label data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-            {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={parentHref}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
             {crumbs.map((crumb, index) => <span key={index} className="flex min-w-0 items-center gap-1">
               {crumb.href ? <PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span data-breadcrumb-label className="truncate">{crumb.label}</span>}
               <ChevronRight className="size-3 shrink-0" aria-hidden />
@@ -549,7 +575,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
     </PageHeldStatusContext.Provider>
-  </div></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
+  </div><PageArrivalFocus onArrival={handleArrival} /></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
 }
 
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
@@ -642,7 +668,7 @@ function fitTitleFloor(heading: HTMLHeadingElement) {
 
 /** The screen standing in for a page whose Scope is not usable: one branch per `scope.status` (everything but `valid`; `forbidden` is the default branch and carries the request entry, place (c)). */
 function ScopeGate({ root, selectorAvailable }: { root: React.RefObject<HTMLDivElement | null>; selectorAvailable: boolean }) {
-  const { scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace } = useHostPlatform();
+  const { scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace } = useHostPlatformSelector(({ scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace }) => ({ scope, retryScope, setGlobal, lastScope, scopeSelector, registry, resolveLink, sidebarSpace }), 'shallow');
   const accessRequest = useScopeAccessRequest();
   const { t, lang } = useI18n();
   switch (scope.status) {

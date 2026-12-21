@@ -1,4 +1,4 @@
-import { useMessages, useI18n, usePlatform } from '@ap/kernel';
+import { useMessages, useI18n, usePlatformSelector } from '@ap/kernel';
 import { PanelCatalog } from './PanelCatalog';
 import { ColumnGroupsExample } from './ColumnGroupsExample';
 import { DEV_MESSAGES } from './messages';
@@ -33,7 +33,8 @@ const SCENARIOS: { id: Scenario; ko: string; en: string }[] = [
 
 export function DevTools() {
   const m = useMessages(DEV_MESSAGES);
-  const { navigate, toast } = usePlatform();
+  const navigate = usePlatformSelector(platform => platform.navigate);
+  const toast = usePlatformSelector(platform => platform.toast);
   const { t, tx, lang } = useI18n();
   const scenario = useSyncExternalStore(subscribeServer, getScenario);
   const role = useSyncExternalStore(subscribeServer, getRole);

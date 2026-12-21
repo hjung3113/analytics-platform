@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnPinningState, ColumnSizingState, OnChangeFn, VisibilityState } from '@tanstack/react-table';
 import { writeLocalStorage } from '@ap/ui';
 import type { JsonValue } from '@ap/contracts';
-import { usePlatformOptional, usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
+import { usePreferenceController, usePreferenceState, type PreferenceController } from '@ap/kernel';
+import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 
 import { browserPreferenceKey, readBrowserPreference } from '../preferences/browserPreference';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -10,6 +11,7 @@ import { sanitizeColumnGroups, type StoredColumnGroups } from './columnGroups';
 
 export type Preferences = { sizing: ColumnSizingState; visibility: VisibilityState; pinning: ColumnPinningState; /** Column ids in display order; `[]` = declaration order (#556a). */ order: string[]; groups?: StoredColumnGroups };
 const defaults: Preferences = { sizing: {}, visibility: {}, pinning: { left: [], right: [] }, order: [] };
+const noInitialPins: readonly string[] = [];
 function uniqueLeftPins(ids: readonly unknown[]): string[] {
   return [...new Set(ids.filter((id): id is string => typeof id === 'string'))];
 }
@@ -69,12 +71,11 @@ export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) =
  * Column visibility, width and left-pin preferences per `preferenceKey` (§15, ADR-0024): in the browser, or — when the Kernel
  * carries the server preference seam (ADR-0098) — on the server under a hashed table key, shown from the server only.
  */
-export function useColumnPreferences(preferenceKey: string, initialLeft: string[] = []) {
+export function useColumnPreferences(preferenceKey: string, initialLeft: readonly string[] = noInitialPins) {
   const preview = usePanelPreview();
-  const fallback = initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults;
-  const localKey = browserPreferenceKey('columns', usePlatformOptional()?.session.user.id, preferenceKey);
+  const fallback = useMemo(() => initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults, [initialLeft]);
+  const localKey = browserPreferenceKey('columns', useHostPlatformSelectorOptional(platform => platform.session.user.id) ?? undefined, preferenceKey);
   const controller = usePreferenceController();
-  const controllerState = usePreferenceState(controller);
   const readSlot = () => openSlot(
     { controller, localKey, preview },
     controller ? fallback : readPreferences(localKey, preview ? undefined : preferenceKey, fallback),
@@ -82,6 +83,8 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
   // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
   const [slot, setSlot] = useState(readSlot);
   const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
+  const watchedKey = tableKey?.controller === controller && tableKey?.rawKey === preferenceKey ? tableKey.hash : null;
+  const controllerState = usePreferenceState(controller, watchedKey === null ? [] : [watchedKey]);
   // The controller and local key own the slot. The raw key identifies the server hash record.
   if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.preview !== preview) {
     setSlot(readSlot());
@@ -125,41 +128,43 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: string[
     window.addEventListener('pagehide', flush);
     return () => { window.removeEventListener('pagehide', flush); flush(); };
   }, [flush]);
-  // Capture owner and value together in the event, before a batched identity change can reset state.
-  const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later') => {
-    if (preview) return;
-    const key = controller ? preferenceKey : localKey;
-    const previous = pending.current;
-    const sameOwner = previous?.key === key && previous.controller === controller;
-    if (previous && !sameOwner) flush();
-    const base = sameOwner ? { ...slot, value: previous.value } : slot;
-    const edited = editSlot(base, update);
-    if (edited === base) return;
-    pending.current = { key, value: edited.value, controller, mode };
-    setSlot(edited);
-  };
-  const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
-  const onColumnVisibilityChange: OnChangeFn<VisibilityState> = u => updatePreferences(pr => ({ ...pr, visibility: typeof u === 'function' ? u(pr.visibility) : u }), 'now');
-  // Only the user's left pins are stored: the merged state carries the derived right pin of `_action`.
-  const onColumnPinningChange = (actionPinned: boolean): OnChangeFn<ColumnPinningState> => u => updatePreferences(pr => {
-    const next = typeof u === 'function' ? u({ left: pr.pinning.left ?? [], right: actionPinned ? ['_action'] : [] }) : u;
-    return { ...pr, pinning: { left: uniqueLeftPins((next.left ?? []).filter(id => id !== '_action')), right: [] } };
-  }, 'now');
-  const onColumnOrderChange = (order: string[]) => updatePreferences(pr => ({ ...pr, order }), 'now');
-  /** Membership and its gathered order are one intent; width uses the same delayed write as column widths. */
-  const onColumnGroupsChange = (update: (previous: Preferences) => { groups: StoredColumnGroups; order?: string[] } | null, mode: 'now' | 'later') => updatePreferences(pr => {
-    const next = update(pr);
-    return next === null ? pr : { ...pr, ...next };
-  }, mode);
-  /** Saved views replace only groups; absence restores the declaration, without changing column order or other settings. */
-  const applyColumnGroups = (groups: StoredColumnGroups | undefined) => updatePreferences(pr => {
-    if (JSON.stringify(pr.groups) === JSON.stringify(groups)) return pr;
-    const { groups: _groups, ...rest } = pr;
-    return groups === undefined ? rest : { ...rest, groups };
-  }, 'now');
-  /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */
-  const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now');
   // A saved-view intent stays in the slot until both the controller read and this table's hash/baseline are ready.
   const groupsReady = !controller || (controllerState.status === 'ready' && slot.baseline !== null);
-  return { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
+  return useMemo(() => {
+    // Capture owner and value together in the event, before a batched identity change can reset state.
+    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later') => {
+      if (preview) return;
+      const key = controller ? preferenceKey : localKey;
+      const previous = pending.current;
+      const sameOwner = previous?.key === key && previous.controller === controller;
+      if (previous && !sameOwner) flush();
+      const base = sameOwner ? { ...slot, value: previous.value } : slot;
+      const edited = editSlot(base, update);
+      if (edited === base) return;
+      pending.current = { key, value: edited.value, controller, mode };
+      setSlot(edited);
+    };
+    const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
+    const onColumnVisibilityChange: OnChangeFn<VisibilityState> = u => updatePreferences(pr => ({ ...pr, visibility: typeof u === 'function' ? u(pr.visibility) : u }), 'now');
+    // Only the user's left pins are stored: the merged state carries the derived right pin of `_action`.
+    const onColumnPinningChange = (actionPinned: boolean): OnChangeFn<ColumnPinningState> => u => updatePreferences(pr => {
+      const next = typeof u === 'function' ? u({ left: pr.pinning.left ?? [], right: actionPinned ? ['_action'] : [] }) : u;
+      return { ...pr, pinning: { left: uniqueLeftPins((next.left ?? []).filter(id => id !== '_action')), right: [] } };
+    }, 'now');
+    const onColumnOrderChange = (order: string[]) => updatePreferences(pr => ({ ...pr, order }), 'now');
+    /** Membership and its gathered order are one intent; width uses the same delayed write as column widths. */
+    const onColumnGroupsChange = (update: (previous: Preferences) => { groups: StoredColumnGroups; order?: string[] } | null, mode: 'now' | 'later') => updatePreferences(pr => {
+      const next = update(pr);
+      return next === null ? pr : { ...pr, ...next };
+    }, mode);
+    /** Saved views replace only groups; absence restores the declaration, without changing column order or other settings. */
+    const applyColumnGroups = (groups: StoredColumnGroups | undefined) => updatePreferences(pr => {
+      if (JSON.stringify(pr.groups) === JSON.stringify(groups)) return pr;
+      const { groups: _groups, ...rest } = pr;
+      return groups === undefined ? rest : { ...rest, groups };
+    }, 'now');
+    /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */
+    const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now');
+    return { preferences, groupsReady, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
+  }, [controller, fallback, flush, groupsReady, localKey, preferenceKey, preferences, preview, slot]);
 }

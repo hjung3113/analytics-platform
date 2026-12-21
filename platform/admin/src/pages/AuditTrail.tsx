@@ -1,4 +1,4 @@
-import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, useQueryContext, type Lang } from '@ap/kernel';
+import { formatListTime, useMessages, PlatformLink, useI18n, usePlatformSelector, useQueryContext, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
 import { isAnswered, isUuid, labelComparisonKey, personFallbackLabel, personLabelAlternate, preferDistinctLabels, serializeGlobal, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
@@ -269,15 +269,17 @@ function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef,
 
 /** The detail belongs to the selected, currently loaded audit record. */
 export default function AuditTrail() {
-  const { revision, user, scope } = usePlatform();
-  return <AuditTrailView key={JSON.stringify([user?.id, revision, scope.scopeId, scope.status])} />;
+  const owner = usePlatformSelector(({ revision, user, scope }) => JSON.stringify([user.id, revision, scope.scopeId, scope.status]));
+  return <AuditTrailView key={owner} />;
 }
 
 function AuditTrailView() {
   const m = useMessages(ADMIN_MESSAGES);
   const { lang } = useI18n();
   const timeZone = viewerTimeZone();
-  const { adapter, resolveLink, user, revision } = usePlatform();
+  const adapter = usePlatformSelector(platform => platform.adapter);
+  const user = usePlatformSelector(platform => platform.user);
+  const revision = usePlatformSelector(platform => platform.revision);
   const context = useQueryContext();
   const labelScope = JSON.stringify([user.id, revision, serializeGlobal(context)]);
   const [labels, setLabels] = useState<{
@@ -379,16 +381,97 @@ function AuditTrailView() {
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
   ], [m, lang, timeZone, filterColumnProps, targetType, activateCell, verified]);
-  const destination = openRow && auditDestination(resolveLink, openRow.target);
+  const fullPageHref = usePlatformSelector(({ resolveLink }) => {
+    const destination = openRow && auditDestination(resolveLink, openRow.target);
+    return destination?.ok ? destination.href : undefined;
+  });
   const drawer = !invalid && openRow && <AuditChangesDrawer
     row={openRow}
     lang={lang}
     timeZone={timeZone}
-    fullPageHref={destination?.ok ? destination.href : undefined}
+    fullPageHref={fullPageHref}
     returnFocusRef={returnFocus}
     returnFocus={() => returnToRecord(openRow.id)}
     onClose={close}
   />;
+  const loadPage = useCallback<NonNullable<React.ComponentProps<typeof PlatformDataTable<AuditRow>>['loadPage']>>(async (pageQuery, signal) => {
+    const query = toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting });
+    const settleRows = (rows: readonly AuditRow[]) => {
+      if (signal.aborted) return;
+      // Keep exact labels through the pending read and revalidate against the settled projection.
+      const actors = rows.map(row => row.actorChoice);
+      const targets = query.type === 'actor' ? rows.filter(row => row.target.type === 'actor').map(row => row.targetChoice) : [];
+      setLabels(current => {
+        const previous = current?.scope === labelScope ? current : null;
+        return {
+          scope: labelScope,
+          actors: verifiedLabels(actors, previous?.actors, query.actor),
+          targets: verifiedLabels(targets, previous?.targetType === query.type ? previous?.targets : undefined, query.targetId),
+          targetType: query.type,
+        };
+      });
+      const byId = new Map(rows.map(row => [row.id, row]));
+      rowsById.current = byId;
+      setOpenRow(current => current ? byId.get(current.id) ?? null : null);
+      setSelectedCell(current => current && byId.has(current.row) ? current : null);
+    };
+    let response;
+    try {
+      response = await adapter.auditTrail({ ...query, includeLabels: true }, signal);
+    } catch (error) {
+      settleRows([]);
+      throw error; // PlatformDataTable displays the failed load and its recovery.
+    }
+    const { data } = response;
+    const items = data?.items ?? [];
+    const displayIds = unnamedTargetLabels(items);
+    const choices = items.map(item => ({ item, actor: actorChoice(item), target: targetChoice(item) }));
+    const actorNames = personLabels(choices.map(({ actor }) => actor));
+    const targetNames = personLabels(choices.map(({ target }) => target));
+    const rows = choices.map(({ item, actor, target }) => {
+      let actorDisplayLabel = actorNames.get(item.actor);
+      let targetDisplayLabel = target.person ? targetNames.get(item.target.id) : undefined;
+      if (item.actorIsTarget) {
+        const shared = actorDisplayLabel !== actor.label ? actorDisplayLabel : targetDisplayLabel;
+        actorDisplayLabel = targetDisplayLabel = shared ?? actorDisplayLabel;
+      } else if (actorDisplayLabel && targetDisplayLabel && labelComparisonKey(actorDisplayLabel) === labelComparisonKey(targetDisplayLabel)) {
+        // The actor key and target ID are in separate domains, even when their strings match.
+        [actorDisplayLabel, targetDisplayLabel] = preferDistinctLabels([
+          { id: 'actor', text: actorDisplayLabel, alternate: personLabelAlternate(actorDisplayLabel, '', actor.disambiguation)?.text },
+          { id: 'target', text: targetDisplayLabel, alternate: personLabelAlternate(targetDisplayLabel, '', target.disambiguation)?.text },
+        ]);
+      }
+      return {
+        ...item,
+        actorChoice: actor,
+        targetChoice: target,
+        targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id),
+        ...(actorDisplayLabel !== undefined && { actorDisplayLabel }),
+        ...(targetDisplayLabel !== undefined && { targetDisplayLabel }),
+      };
+    });
+    settleRows(isAnswered(response.outcome) ? rows : []);
+    return { ...response, data: data && { rows, total: data.total } };
+  }, [adapter, labelScope]);
+  const tableElement = useMemo(() => (
+    <PlatformDataTable<AuditRow>
+      // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
+      title={m('auditTrailAuditTrail')}
+      hideTitle
+      ariaLabel={m('auditTrailAuditTrailList')}
+      subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
+      columns={columns} getRowId={getAuditRowId}
+      preferenceKey="admin-audit:columns:v1" pageSize={25}
+      activeRowId={openRow?.id}
+      selectedCell={selectedCell}
+      onSelectCell={selectCell}
+      onActivateCell={activateCell}
+      urlState={urlState}
+      loadPage={loadPage}
+      emptyAction={clearButton}
+      rowAction={renderAuditRowAction}
+    />
+  ), [m, columns, openRow?.id, selectedCell, selectCell, activateCell, urlState, loadPage, clearButton]);
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
       drawer={drawer}
@@ -396,91 +479,26 @@ function AuditTrailView() {
         <OpenAuditRow.Provider value={openRow?.id ?? null}><div ref={tableBox} className="contents" onFocusCapture={event => {
           if (event.target instanceof HTMLElement && event.target.closest('[role="gridcell"]')) returnFocus.current = event.target;
         }}>
-          <PlatformDataTable<AuditRow>
-            // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
-            title={m('auditTrailAuditTrail')}
-            hideTitle
-            ariaLabel={m('auditTrailAuditTrailList')}
-            subtitle={m('auditTrailDefaultSortIsNewestFirstNoRoom')}
-            columns={columns} getRowId={row => row.id}
-            preferenceKey="admin-audit:columns:v1" pageSize={25}
-            activeRowId={openRow?.id}
-            selectedCell={selectedCell}
-            onSelectCell={selectCell}
-            onActivateCell={activateCell}
-            urlState={urlState}
-            loadPage={async (pageQuery, signal) => {
-              const query = toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting });
-              const settleRows = (rows: readonly AuditRow[]) => {
-                if (signal.aborted) return;
-                // Keep exact labels through the pending read and revalidate against the settled projection.
-                const actors = rows.map(row => row.actorChoice);
-                const targets = query.type === 'actor' ? rows.filter(row => row.target.type === 'actor').map(row => row.targetChoice) : [];
-                setLabels(current => {
-                  const previous = current?.scope === labelScope ? current : null;
-                  return {
-                    scope: labelScope,
-                    actors: verifiedLabels(actors, previous?.actors, query.actor),
-                    targets: verifiedLabels(targets, previous?.targetType === query.type ? previous?.targets : undefined, query.targetId),
-                    targetType: query.type,
-                  };
-                });
-                const byId = new Map(rows.map(row => [row.id, row]));
-                rowsById.current = byId;
-                setOpenRow(current => current ? byId.get(current.id) ?? null : null);
-                setSelectedCell(current => current && byId.has(current.row) ? current : null);
-              };
-              let response;
-              try {
-                response = await adapter.auditTrail({ ...query, includeLabels: true }, signal);
-              } catch (error) {
-                settleRows([]);
-                throw error; // PlatformDataTable displays the failed load and its recovery.
-              }
-              const { data } = response;
-              const items = data?.items ?? [];
-              const displayIds = unnamedTargetLabels(items);
-              const choices = items.map(item => ({ item, actor: actorChoice(item), target: targetChoice(item) }));
-              const actorNames = personLabels(choices.map(({ actor }) => actor));
-              const targetNames = personLabels(choices.map(({ target }) => target));
-              const rows = choices.map(({ item, actor, target }) => {
-                let actorDisplayLabel = actorNames.get(item.actor);
-                let targetDisplayLabel = target.person ? targetNames.get(item.target.id) : undefined;
-                if (item.actorIsTarget) {
-                  const shared = actorDisplayLabel !== actor.label ? actorDisplayLabel : targetDisplayLabel;
-                  actorDisplayLabel = targetDisplayLabel = shared ?? actorDisplayLabel;
-                } else if (actorDisplayLabel && targetDisplayLabel && labelComparisonKey(actorDisplayLabel) === labelComparisonKey(targetDisplayLabel)) {
-                  // The actor key and target ID are in separate domains, even when their strings match.
-                  [actorDisplayLabel, targetDisplayLabel] = preferDistinctLabels([
-                    { id: 'actor', text: actorDisplayLabel, alternate: personLabelAlternate(actorDisplayLabel, '', actor.disambiguation)?.text },
-                    { id: 'target', text: targetDisplayLabel, alternate: personLabelAlternate(targetDisplayLabel, '', target.disambiguation)?.text },
-                  ]);
-                }
-                return {
-                  ...item,
-                  actorChoice: actor,
-                  targetChoice: target,
-                  targetDisplayId: displayIds.get(item.target.id) ?? shortId(item.target.id),
-                  ...(actorDisplayLabel !== undefined && { actorDisplayLabel }),
-                  ...(targetDisplayLabel !== undefined && { targetDisplayLabel }),
-                };
-              });
-              settleRows(isAnswered(response.outcome) ? rows : []);
-              return { ...response, data: data && { rows, total: data.total } };
-            }}
-            emptyAction={clearButton}
-            rowAction={(row, { compact }) => {
-              const link = auditDestination(resolveLink, row.target);
-              const name = m('auditTrailDetail', { id: targetLabel(row, m('auditTrailUnknownActor')) });
-              if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
-              const none = m('auditTrailNoDetailPage');
-              return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>
-                {compact ? <><Minus className="size-4" aria-hidden /><span className="sr-only">{none}</span></> : none}
-              </span>;
-            }}
-          />
+          {tableElement}
         </div></OpenAuditRow.Provider>
       )}
     />
   </PlatformPage>;
+}
+
+const getAuditRowId = (row: AuditRow) => row.id;
+const renderAuditRowAction = (row: AuditRow, { compact }: { compact: boolean }) => <AuditRowAction row={row} compact={compact} />;
+
+function AuditRowAction({ row, compact }: { row: AuditRow; compact: boolean }) {
+  const m = useMessages(ADMIN_MESSAGES);
+  const href = usePlatformSelector(({ resolveLink }) => {
+    const link = auditDestination(resolveLink, row.target);
+    return link.ok ? link.href : null;
+  });
+  const name = m('auditTrailDetail', { id: targetLabel(row, m('auditTrailUnknownActor')) });
+  if (href) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={href} />} />;
+  const none = m('auditTrailNoDetailPage');
+  return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>
+    {compact ? <><Minus className="size-4" aria-hidden /><span className="sr-only">{none}</span></> : none}
+  </span>;
 }

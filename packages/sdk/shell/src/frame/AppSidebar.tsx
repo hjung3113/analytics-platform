@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { ChevronLeft, Clock3, Star } from 'lucide-react';
 import { emptyGlobal, type NavView, type SpaceId } from '@ap/contracts';
 import { badgeCountText } from '@ap/components';
-import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentLinks } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatform } from '@ap/kernel/host';
+import { type MenuEntry, PlatformLink, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
+import { isImplementedMenu, useHostPlatformSelector } from '@ap/kernel/host';
 import { navRowVariants, NavCurrentMarker, cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MyMenusSection } from './MyMenusSection';
 import { ScopeSelector } from '../context/ScopeSelector';
@@ -16,10 +17,13 @@ import { isSidebarMenu } from './sidebarVisibility';
 
 /** The business-system sidebar (240px). Collapsing removes it and leaves the rail (#2727); `onToggle` collapses it. */
 export function AppSidebar({ onToggle }: { onToggle: () => void }) {
-  const { visibleMenus, route, favorites, registry, sidebarSpace, slots, page, linkTo, canOpen } = useHostPlatform();
+  return <AppSidebarBody onToggle={onToggle} />;
+}
+
+const AppSidebarBody = memo(function AppSidebarBody({ onToggle }: { onToggle: () => void }) {
+  const { visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen } = useHostPlatformSelector(({ visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen }) => ({ visibleMenus, route, favorites, registry, sidebarSpace, slots, canOpen }), 'shallow');
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const activeId = route?.menu.navHidden && route.menu.parent ? route.menu.parent : route?.menu.id;
   const systems = useSystemSections();
   // In a real system only the current section is drawn (15 §3.2). Fallback screens (unmatched, entry denied) keep every group.
   const currentSection = systems?.sections.find(section => section.group.id === systems.currentGroupId) ?? null;
@@ -34,8 +38,6 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
   const hasHierarchy = grouped.some(({ items }) => items.some(menu => menu.navTree && canOpen(menu.id)));
   const sectionName = currentSection === null ? null : tx(currentSection.group.label);
   const favoriteMenus = favorites.map(id => visibleMenus.find(m => m.id === id)).filter((m): m is MenuEntry => !!m);
-  // A favorite is a menu id, not an address: it opens the menu's default view and never borrows the current carry-set page state (the global Context still follows).
-  const favoriteHref = (menu: MenuEntry) => linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) });
   // The counts component is rendered once around the menu list; without a slot (or for a space without counts) the list gets `null` counts (06 §8 `navCounts`).
   // A matched menu the actor cannot open is refused by the outlet; its space-slot subtrees (and their sessions and queries) are never resolved or mounted either, even when another member keeps the space reachable.
   const slotMenu = route !== null && !canOpen(route.menu.id) ? undefined : route?.menu ?? null;
@@ -65,10 +67,9 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
               if ('undeclaredPermission' in entry) return <li key={entry.menu.id}><UndeclaredNavRow menu={entry.menu} permission={entry.undeclaredPermission} /></li>;
               const menu = entry;
               const views = menu.navViews?.length ? menu.navViews : null;
-              const currentView = views !== null && route?.menu.id === menu.id ? currentNavView(views, page) : null;
               return <li key={menu.id}>
-                <NavItem menu={menu} active={menu.id === activeId && currentView === null} navCount={counts?.[menu.id]} />
-                {views !== null && <ul className="mt-0.5 space-y-0.5">{views.map(view => <li key={view.id}><NavViewItem menu={menu} view={view} active={view === currentView} count={counts?.[`${menu.id}/${view.id}`]} /></li>)}</ul>}
+                <NavItem menu={menu} navCount={counts?.[menu.id]} />
+                {views !== null && <ul className="mt-0.5 space-y-0.5">{views.map(view => <li key={view.id}><NavViewItem menu={menu} view={view} count={counts?.[`${menu.id}/${view.id}`]} /></li>)}</ul>}
               </li>;
             })}</ul>
             {items.filter(menu => menu.navTree && canOpen(menu.id)).map(menu => <SidebarHierarchy key={menu.id} menu={menu} />)}
@@ -80,7 +81,7 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
         <section aria-label={t('favorites')}>
           <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Star className="size-3" aria-hidden />{t('favorites')}</p>
           {favoriteMenus.length > 0
-            ? <ul className="space-y-0.5">{favoriteMenus.map(menu => <li key={menu.id}><NavItem menu={menu} active={false} href={favoriteHref(menu)} /></li>)}</ul>
+            ? <ul className="space-y-0.5">{favoriteMenus.map(menu => <li key={menu.id}><NavItem menu={menu} active={false} favorite /></li>)}</ul>
             : <p className="break-keep px-3 py-1 text-xs leading-4 text-text-muted">{t('noFavorites')}</p>}
         </section>
         <SidebarRecent />
@@ -89,7 +90,7 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
       {slots.sidebarNotice != null && <div data-sidebar-notice className="shrink-0 border-t border-border-subtle px-4 py-2.5 text-caption text-text-muted"><ShellBoundary fallback={null}>{slots.sidebarNotice}</ShellBoundary></div>}
     </aside>
   </TooltipProvider>;
-}
+});
 
 /**
  * A menu hidden by an undeclared permission, shown to the operator in place (06 §7, #1846): the same row frame as `NavItem`, not navigable
@@ -115,14 +116,14 @@ function CountsBoundary({ spaceId, menu, children }: { spaceId: SpaceId | null; 
   return <ShellBoundary fallback={<NoCounts>{children}</NoCounts>}><CountsHostSlot spaceId={spaceId} menu={menu}>{children}</CountsHostSlot></ShellBoundary>;
 }
 function CountsHostSlot({ spaceId, menu, children }: { spaceId: SpaceId | null; menu: MenuEntry | null; children: CountsRender }) {
-  const { slots } = useHostPlatform();
+  const slots = useHostPlatformSelector(platform => platform.slots);
   const Host: ComponentType<{ children: CountsRender }> = (spaceId === null ? null : slots.navCounts?.For(spaceId, menu)) ?? NoCounts;
   return <Host>{children}</Host>;
 }
 
 /** The space's own nav section (`spaceNavSection`): the `For` selector and the body both run under the caller's boundary. */
 function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEntry | null }) {
-  const { slots } = useHostPlatform();
+  const slots = useHostPlatformSelector(platform => platform.slots);
   const { tx } = useI18n();
   const section = slots.spaceNavSection?.For(spaceId, menu) ?? null;
   if (section === null) return null;
@@ -134,10 +135,13 @@ function SpaceNavSectionSlot({ spaceId, menu }: { spaceId: SpaceId; menu: MenuEn
 
 /** The recent-visit list, a leaf of its own: a visit wakes only this list, never the menu tree around it (#824). */
 function SidebarRecent() {
-  const { visibleMenus } = useHostPlatform();
-  const recent = useRecentLinks();
+  const visits = useRecentVisits();
   const { t } = useI18n();
-  const recentItems = recent.filter(({ menu }) => visibleMenus.some(visible => visible.id === menu.id)).slice(0, 5);
+  const recentItems = useHostPlatformSelector(({ visibleMenus, recentHref }) => visits.flatMap(visit => {
+    const menu = visibleMenus.find(menu => menu.id === visit.menuId);
+    const href = menu && recentHref(visit);
+    return menu && href ? [{ menu, href }] : [];
+  }).slice(0, 5), (a, b) => a.length === b.length && a.every((item, index) => item.menu === b[index]?.menu && item.href === b[index]?.href));
   return <section aria-label={t('recent')}>
     <p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5 flex items-center gap-1')}><Clock3 className="size-3" aria-hidden />{t('recent')}</p>
     {recentItems.length > 0
@@ -163,7 +167,7 @@ export const SIDEBAR_ID = 'platform-sidebar';
 // A space may supply its own list-scope control (06 §8 `scopeControl`): it stays at the top of the space's sidebar. Every other space keeps
 // the analytics Scope selector, which is the title-row chip (`PageScopeChip`, #2727), not a sidebar row.
 function SidebarScope() {
-  const { slots, sidebarSpace, route, canOpen } = useHostPlatform();
+  const { slots, sidebarSpace, route, canOpen } = useHostPlatformSelector(({ slots, sidebarSpace, route, canOpen }) => ({ slots, sidebarSpace, route, canOpen }), 'shallow');
   const denied = route !== null && !canOpen(route.menu.id);
   if (sidebarSpace === null || denied || !slots.scopeControl) return null;
   return <ShellBoundary key={`scope:${sidebarSpace.id}`}><ScopeControlSlot spaceId={sidebarSpace.id} menu={route?.menu ?? null}>{Control => Control && <Control />}</ScopeControlSlot></ShellBoundary>;
@@ -171,7 +175,7 @@ function SidebarScope() {
 
 /** Leaf of its own so the `scopeControl.For` selector runs under the caller's boundary. The sidebar is never collapsed while it is drawn. */
 function ScopeControlSlot({ spaceId, menu, children }: { spaceId: SpaceId; menu: MenuEntry | null; children: (control: ComponentType | null) => ReactNode }) {
-  const { slots } = useHostPlatform();
+  const slots = useHostPlatformSelector(platform => platform.slots);
   return children(slots.scopeControl?.For(spaceId, menu) ?? null);
 }
 
@@ -180,7 +184,7 @@ function ScopeControlSlot({ spaceId, menu, children }: { spaceId: SpaceId; menu:
  * (no space) have none; nor has a space with `scopePresentation: 'hidden'` or one whose own `scopeControl` sits in its sidebar (#1251).
  */
 export function PageScopeChip() {
-  const { slots, sidebarSpace, route, registry, canOpen } = useHostPlatform();
+  const { slots, sidebarSpace, route, registry, canOpen } = useHostPlatformSelector(({ slots, sidebarSpace, route, registry, canOpen }) => ({ slots, sidebarSpace, route, registry, canOpen }), 'shallow');
   if (route === null || registry.spaceOf(route.menu) === null || sidebarSpace === null || sidebarSpace.scopePresentation === 'hidden') return null;
   const chip = <div data-page-scope-chip className="flex min-w-0"><ScopeSelector /></div>;
   if (!canOpen(route.menu.id) || !slots.scopeControl) return chip;
@@ -188,30 +192,37 @@ export function PageScopeChip() {
 }
 
 function FeatureBlock() {
-  const { slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink, linkTo } = useHostPlatform();
+  const block = useHostPlatformSelector(({ slots, route, currentSpace, sidebarSpace, accessibleSpaces, can, resolveLink }) => {
+    const slot = slots.features;
+    // A denied space or an unmatched path cannot show features from the fallback sidebar.
+    if (!slot || !route || !sidebarSpace || currentSpace?.id !== sidebarSpace.id
+      || !accessibleSpaces.some(space => space.id === sidebarSpace.id)
+      || (slot.permission !== undefined && !can(slot.permission))) return null;
+    const links = slot.entriesFor(sidebarSpace.id)?.flatMap(({ key, menuId, page, label, icon }) => {
+      const target = resolveLink(menuId, { global: emptyGlobal, page, returnTo: true });
+      return target.allowed ? [{ key, label, icon, href: target.href }] : [];
+    });
+    return links?.length ? { space: sidebarSpace, links } : null;
+  }, (a, b) => a === b || (a !== null && b !== null && a.space === b.space && a.links.length === b.links.length
+    && a.links.every((link, index) => {
+      const other = b.links[index];
+      return other !== undefined && link.key === other.key && link.href === other.href && link.icon === other.icon
+        && link.label.ko === other.label.ko && link.label.en === other.label.en;
+    })));
   const { tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const slot = slots.features;
-  // Only the space this sidebar is drawing, and only when the route is that space's menu.
-  // A denied-space URL and an unmatched path keep a fallback sidebar but must not query another space.
-  if (!slot || sidebarSpace === null || !accessibleSpaces.some(space => space.id === sidebarSpace.id)) return null;
-  if (route === null || currentSpace?.id !== sidebarSpace.id) return null;
-  // No access to features → no block at all (ADR-0081 decision 8); the shell names no app permission, the slot does.
-  if (slot.permission !== undefined && !can(slot.permission)) return null;
-  // An entry opens in this tab with only its own page keys and the way back; no global Context is carried (ADR-0045, UX-9).
-  const entries = slot.entriesFor(sidebarSpace.id)
-    ?.filter(entry => resolveLink(entry.menuId, { global: emptyGlobal, page: entry.page, returnTo: true }).allowed);
-  if (!entries || entries.length === 0) return null;
-  const spaceName = tx(sidebarSpace.label);
+  if (!block) return null;
+  const { space, links } = block;
+  const spaceName = tx(space.label);
   const featureName = m('featuresLabel');
   const heading = `${featureName} · ${spaceName}`;
   return <nav aria-label={heading} className="shrink-0 border-t border-border-subtle px-2 py-2">
     <p className={cn(SIDEBAR_GROUP_TITLE)}>{heading}</p>
-    <ul className="space-y-0.5 [&_a:has(>[data-equipment-selection-notice])]:grid [&_a:has(>[data-equipment-selection-notice])]:grid-cols-[auto_minmax(0,1fr)] [&_a:has(>[data-equipment-selection-notice])]:gap-y-0 [&_a>[data-equipment-selection-notice]]:col-start-2">{entries.map(entry => {
+    <ul className="space-y-0.5 [&_a:has(>[data-equipment-selection-notice])]:grid [&_a:has(>[data-equipment-selection-notice])]:grid-cols-[auto_minmax(0,1fr)] [&_a:has(>[data-equipment-selection-notice])]:gap-y-0 [&_a>[data-equipment-selection-notice]]:col-start-2">{links.map(entry => {
       const Icon = entry.icon;
       const label = tx(entry.label);
       const inShellName = `${label} · ${spaceName}, ${featureName}`;
-      const inShell = <PlatformLink via="sidebar" href={linkTo(entry.menuId, { global: emptyGlobal, page: entry.page, returnTo: true })} aria-label={inShellName}
+      const inShell = <PlatformLink via="sidebar" href={entry.href} aria-label={inShellName}
         className={navRowVariants({ feature: true })}>
         <Icon className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -221,32 +232,52 @@ function FeatureBlock() {
   </nav>;
 }
 
-export function NavItem({ menu, active, href, labelPrefix, label: labelOverride, unread, navCount }: { menu: MenuEntry; active: boolean; href?: string; labelPrefix?: string; label?: string; unread?: number | null; navCount?: number }) {
-  const { linkTo } = useHostPlatform();
+export const NavItem = memo(function NavItem({ menu, active: activeOverride, href: explicitHref, favorite, labelPrefix, label: labelOverride, unread, navCount }: {
+  menu: MenuEntry;
+  active?: boolean;
+  href?: string;
+  favorite?: boolean;
+  labelPrefix?: string;
+  label?: string;
+  unread?: number | null;
+  navCount?: number;
+}) {
+  const href = useHostPlatformSelector(({ linkTo, registry }) => explicitHref ?? linkTo(menu.id, favorite
+    ? { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) }
+    : undefined));
+  const active = useHostPlatformSelector(({ route, page }) => {
+    if (activeOverride !== undefined) return activeOverride;
+    const routed = route?.menu;
+    const activeId = routed?.navHidden && routed.parent ? routed.parent : routed?.id;
+    if (activeId !== menu.id) return false;
+    return routed?.id !== menu.id || !menu.navViews?.length || currentNavView(menu.navViews, page) === null;
+  });
   const { tx, t } = useI18n();
   const Icon = menu.icon;
   const label = labelOverride ?? tx(menu.label);
   const count = unread !== undefined && unread !== null && unread > 0 ? unread : 0;
   const name = labelPrefix ? `${labelPrefix}: ${label}` : label;
   const hasCount = navCount !== undefined && navCount >= 0;
-  return <PlatformLink via="sidebar" href={href ?? linkTo(menu.id)} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
+  return <PlatformLink via="sidebar" href={href} aria-label={count > 0 ? t('unreadNamed', { label: name, count }) : hasCount ? t('countNamed', { label: name, count: navCount }) : name} aria-current={active ? 'page' : undefined}
     className={navRowVariants({ active })}>
     {active && <NavCurrentMarker />}
     <Icon className="size-4 shrink-0" aria-hidden />
     <span className="min-w-0 flex-1 truncate">{label}</span>{!isImplementedMenu(menu) && <span className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{t('planned')}</span>}{count > 0 && <span aria-hidden className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{badgeCountText(count)}</span>}{count === 0 && hasCount && <span aria-hidden className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{badgeCountText(navCount)}</span>}
   </PlatformLink>;
-}
+});
 
 /** A `navViews` sub-item under its menu row (expanded sidebar only). Only the current view carries `aria-current`; its parent row then does not. */
-function NavViewItem({ menu, view, active, count }: { menu: MenuEntry; view: NavView; active: boolean; count?: number }) {
-  const { linkTo } = useHostPlatform();
+const NavViewItem = memo(function NavViewItem({ menu, view, count }: { menu: MenuEntry; view: NavView; count?: number }) {
+  const href = useHostPlatformSelector(({ linkTo }) => linkTo(menu.id, { page: view.page }));
+  const active = useHostPlatformSelector(({ route, page }) =>
+    route?.menu.id === menu.id && currentNavView(menu.navViews ?? [], page)?.id === view.id);
   const { tx, t } = useI18n();
   const label = tx(view.label);
   const hasCount = count !== undefined && count >= 0;
-  return <PlatformLink via="sidebar" href={linkTo(menu.id, { page: view.page })} aria-label={hasCount ? t('countNamed', { label, count }) : label} aria-current={active ? 'page' : undefined}
+  return <PlatformLink via="sidebar" href={href} aria-label={hasCount ? t('countNamed', { label, count }) : label} aria-current={active ? 'page' : undefined}
     className={navRowVariants({ inset: true, active })}>
     {active && <NavCurrentMarker />}
     <span className="min-w-0 flex-1 truncate">{label}</span>
     {hasCount && <span aria-hidden className="rounded-pill bg-surface-row-selected px-1.5 py-0.5 t-badge text-text-secondary">{badgeCountText(count)}</span>}
   </PlatformLink>;
-}
+});

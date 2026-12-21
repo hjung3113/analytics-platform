@@ -1,7 +1,7 @@
 import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
-import { registerMainScrollReset, SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
+import { registerMainScrollReset, SavedViewPreview, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
@@ -21,7 +21,7 @@ import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
 import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
 import { ScreenOutlet } from '../routing/RouteOutlet';
-import { OpenApprovalReview, type ApprovalReview } from '../saved-view/approvalReview';
+import { OpenApprovalReview, originLive, originShown, reviewShowable, type ApprovalReview, type ReviewHandle } from '../saved-view/approvalReview';
 import type { ToastBottom } from '../board/windowLayout';
 
 const TOAST_TONE_TEXT: Record<Toast['tone'], Text> = {
@@ -44,29 +44,116 @@ function bindMainScrollReset(main: HTMLElement | null) {
 
 /** Application Shell (§7): 52px rail, a 240px sidebar the rail opens and closes, page-owned 50px header; pages render into content and the registered detail slot. */
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
-  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
+  const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatformSelector(({ detailExpanded, setDetailExpanded, platformScreen }) => ({ detailExpanded, setDetailExpanded, platformScreen }), 'shallow');
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><DocumentTitle productName={productName} /><ShellLayout>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
-function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {
+function DocumentTitle({ productName }: { productName: string | undefined }) {
   useDocumentTitle(productName);
+  return null;
+}
+
+type ReviewSlot = { review: ApprovalReview; approved: boolean; id: number };
+
+function createReviewSlotStore() {
+  let slot: ReviewSlot | null = null;
+  let visible = false;
+  let seq = 0;
+  let focusFrame: number | null = null;
+  let main: HTMLElement | null = null;
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  const cancelFocusFrame = () => {
+    if (focusFrame !== null) {
+      cancelAnimationFrame(focusFrame);
+      focusFrame = null;
+    }
+  };
+  const setSlot = (next: ReviewSlot | null) => {
+    cancelFocusFrame();
+    if (slot === next) return;
+    slot = next;
+    notify();
+  };
+  return {
+    getSnapshot: () => slot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setVisible(next: boolean) {
+      visible = next;
+      if (!next) cancelFocusFrame();
+    },
+    bindMain(el: HTMLElement | null) { main = el; },
+    unbindMain(el: HTMLElement | null) { if (main === el) main = null; },
+    open(review: ApprovalReview, readLiveScope: () => Pick<HostPlatform, 'route' | 'scope'>): ReviewHandle | null {
+      if (!visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
+      const installed: ReviewSlot = { review, approved: false, id: ++seq };
+      setSlot(installed);
+      return {
+        isOpen: () => visible && slot?.id === installed.id
+          && originLive(review.origin) && reviewShowable(readLiveScope()),
+      };
+    },
+    reconcile(platform: Pick<HostPlatform, 'visit' | 'appliedUrl' | 'route' | 'scope'>) {
+      if (!slot || (originShown(slot.review.origin, platform) && reviewShowable(platform))) return;
+      cancelFocusFrame();
+      slot = null;
+      return notify;
+    },
+    toggleApproved(expectedId: number) {
+      if (!visible || !slot || slot.id !== expectedId) return;
+      setSlot({ ...slot, approved: !slot.approved });
+    },
+    close(expectedId?: number) {
+      const current = slot;
+      if (!current) return;
+      if (expectedId !== undefined && current.id !== expectedId) return;
+      setSlot(null);
+      const target = main;
+      if (!visible || !target || !originLive(current.review.origin)) return;
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = null;
+        if (visible && main === target && target.isConnected && originLive(current.review.origin)) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    },
+  };
+}
+
+function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { route, registry, sidebarSpace, platformScreen, slots, global, page, absoluteUrl, appliedUrl, isCurrentGeneration, scope, session, canOpen } = useHostPlatform();
-  const [active, setActive] = useState<{ review: ApprovalReview; entry: string; generation: typeof isCurrentGeneration; approved: boolean } | null>(null);
-  const openReview = useCallback((review: ApprovalReview) => {
-    if (isCurrentGeneration()) setActive({ review, entry: appliedUrl, generation: isCurrentGeneration, approved: false });
-  }, [appliedUrl, isCurrentGeneration]);
-  const review = active && active.entry === appliedUrl && active.generation === isCurrentGeneration && (!route?.menu.requiresScope || scope.status === 'valid') ? active.review : null;
-  if (active && !review) setActive(null);
+  const { registry, sidebarSpace, platformScreen, slots, session, canOpen } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen }), 'shallow');
+  const route = useHostPlatformSelector(platform => platform.route);
+  const readPlatform = useReadHostPlatform();
+  const readLiveScope = useReadLiveScreenScope();
+  const subscribeScreen = useSubscribeScreen();
+  const [reviewStore] = useState(() => createReviewSlotStore());
+  const slot = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot, reviewStore.getSnapshot);
+  useInsertionEffect(() => subscribeScreen(platform => reviewStore.reconcile(platform)), [subscribeScreen, reviewStore]);
+  useLayoutEffect(() => {
+    reviewStore.setVisible(true);
+    return () => { reviewStore.setVisible(false); };
+  }, [reviewStore]);
+  const bindMain = useCallback((el: HTMLElement | null) => {
+    reviewStore.bindMain(el);
+    const cleanup = bindMainScrollReset(el);
+    return () => {
+      reviewStore.unbindMain(el);
+      cleanup?.();
+    };
+  }, [reviewStore]);
+  const openReview = useCallback((review: ApprovalReview): ReviewHandle | null => reviewStore.open(review, readLiveScope), [reviewStore, readLiveScope]);
+  const review = useHostPlatformSelector(platform =>
+    slot && originShown(slot.review.origin, platform) && reviewShowable(platform) ? slot.review : null);
   const reviewRequester = useReviewRequester(review?.requester);
-  const copy = active?.approved ? review?.approved : review?.proposal;
-  const closeReview = () => {
-    setActive(current => current?.review === review ? null : current);
-    requestAnimationFrame(() => document.getElementById('platform-main')?.focus({ preventScroll: true }));
-  };
+  const copy = slot?.approved ? review?.approved : review?.proposal;
+  const closeReview = (expectedId?: number) => reviewStore.close(expectedId);
   const approverSpaceId = review?.request?.approverSpace;
   const approverSpace = registry.spaces.find(space => space.id === approverSpaceId);
   const metric = review?.proposal.view.chartOptions.metricVersion;
@@ -82,7 +169,11 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
   const { collapsed, toggle: setCollapsed } = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
-  const voc = useVocDrawer(slots.vocCompose, () => ({ route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') }), detail.activation, session, canOpen);
+  const freezeVoc = useCallback(() => {
+    const { route, platformScreen, global, page, absoluteUrl, registry } = readPlatform();
+    return { route, platformScreen, global, page, absoluteUrl, registry, lang, axes, asOf: t('membershipAsOf') };
+  }, [readPlatform, lang, axes, t]);
+  const voc = useVocDrawer(slots.vocCompose, freezeVoc, detail.activation, session, canOpen);
   const detailShown = !review && detail.open && !voc?.visible;
   const surfaceOpen = detailShown || (!review && voc?.visible === true);
   const expanded = surfaceOpen && detail.expanded;
@@ -111,6 +202,11 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
     document.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus();
   }, [collapsed]);
   const railSidebar = useMemo(() => (showSidebar || showPlatformSidebar ? { collapsed, setCollapsed, platform: showPlatformSidebar } : undefined), [showSidebar, showPlatformSidebar, collapsed, setCollapsed]);
+  const navigation = useMemo(() => <>
+    <AppRail sidebar={railSidebar} />
+    {showSidebar && !collapsed && <AppSidebar onToggle={toggle} />}
+    {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
+  </>, [railSidebar, showSidebar, showPlatformSidebar, collapsed, toggle]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -125,19 +221,16 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
     <a href="#platform-main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToContent')}</a>
     {/* The menu is the second stop after the content link: Enter focuses the first menu link (the nav itself is not a focus stop). */}
     {(showSidebar || showPlatformSidebar) && !collapsed && <a href="#platform-nav" onClick={e => { const first = document.querySelector<HTMLElement>('#platform-nav a[href]'); if (first) { e.preventDefault(); first.focus(); } }} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-surface-card focus:px-3 focus:py-2">{t('skipToMenu')}</a>}
-    <AppRail sidebar={railSidebar} />
-    {/* Collapsed leaves the rail alone (#2727); the open sidebar pushes the page, it never overlays it. */}
-    {showSidebar && !collapsed && <AppSidebar onToggle={toggle} />}
-    {showPlatformSidebar && !collapsed && <PlatformSidebar onToggle={toggle} />}
+    {navigation}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
-    {review && <ApprovalReviewFrame name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
-      activeCopy={copy && 'href' in copy ? (active?.approved ? 'approved' : 'proposal') : undefined} onClose={closeReview} />}
+    {review && slot && <ApprovalReviewFrame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
+      activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area className="relative min-h-0 min-w-0 flex-1 [contain:paint]">
-        <main id="platform-main" ref={bindMainScrollReset} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        <main id="platform-main" ref={bindMain} tabIndex={-1} className="h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
               <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
@@ -164,7 +257,7 @@ function ShellLayout({ children, productName }: { children: ReactNode; productNa
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
-        approved={review.approved && { shown: active?.approved === true, toggle: () => setActive(current => current && { ...current, approved: !current.approved }) }} />
+        approved={review.approved && slot ? { shown: slot.approved, toggle: () => reviewStore.toggleApproved(slot.id) } : undefined} />
     </aside>}
     {voc && <VocDrawer voc={review ? { ...voc, visible: false } : voc} lang={lang} expandedStyle={expandedStyle} />}
     </div>
@@ -219,7 +312,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
  * is raised — a layout change or a dismissal announces nothing.
  */
 /** `bottom` clears the strip under main: the board's sheet strip (56px) or the minimized board's chip row (64px, so its focus ring is not clipped). */
-function Toasts({ bottom }: { bottom: ToastBottom }) {
+const Toasts = memo(function Toasts({ bottom }: { bottom: ToastBottom }) {
   const toasts = useToastList();
   const heard = useRef<Set<number> | null>(null);
   const displacedFocus = useRef(false);
@@ -268,14 +361,14 @@ function Toasts({ bottom }: { bottom: ToastBottom }) {
     <div aria-live="polite" aria-atomic="false" className="sr-only">{polite.map(said)}</div>
     <div aria-live="assertive" aria-atomic="false" className="sr-only">{assertive.map(said)}</div>
   </div>;
-}
+});
 
 function focusToastMain() {
   document.getElementById('platform-main')?.focus({ preventScroll: true });
 }
 
-function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
-  const { dismissToast, holdToast } = useHostPlatform();
+const ToastItem = memo(function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
+  const { dismissToast, holdToast } = useHostPlatformSelector(({ dismissToast, holdToast }) => ({ dismissToast, holdToast }), 'shallow');
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const { id, action } = tst;
@@ -310,4 +403,4 @@ function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRe
     {action && <button type="button" onClick={() => { leave(); action.onAction(); dismissToast(id); }} className="font-medium text-accent-primary hover:underline">{action.label}</button>}
     <button type="button" aria-label={m('dismissToast')} onClick={() => { leave(); dismissToast(id); }} className="text-text-muted hover:text-text-primary"><X className="size-3.5" aria-hidden /></button>
   </div>;
-}
+});

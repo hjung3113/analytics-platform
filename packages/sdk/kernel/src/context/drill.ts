@@ -3,7 +3,8 @@ import type { DrillLevel, Pair, Text } from '@ap/contracts';
 import { useI18n } from '../i18n';
 import { usePlatform } from '../platform/platform';
 import type { MenuPlatform } from '../platform/types';
-import { LentPanelPlatformContext, PaneScreenContext, ScreenContext } from '../platform/contexts';
+import { LentPanelPlatformContext } from '../platform/contexts';
+import { useScreenMetadata } from '../platform/subscriptions';
 import { composePagePatch, drillGap, drillLevelChanged, drillLevelKeys } from './drillReset';
 import { drillValueLabel } from './drillValueLabel';
 
@@ -85,7 +86,7 @@ export function drillEntryPage({ route, page }: Pick<MenuPlatform, 'route' | 'pa
 export function useDrill(): DrillState {
   const { route, page, pageParam, setPage } = usePlatform();
   const lent = use(LentPanelPlatformContext);
-  const screen = lent ? null : use(PaneScreenContext) ?? use(ScreenContext);
+  const rejectedBasis = useScreenMetadata(screen => lent ? null : screen?.rejectedBasis ?? null);
   const { lang } = useI18n();
   const declared = route?.menu.drill?.levels;
 
@@ -136,5 +137,5 @@ export function useDrill(): DrillState {
     write(patch, options);
   }, [declared, write]);
 
-  return { levels, depth, trail, invalid, rejectedBasis: screen?.rejectedBasis ?? null, enter, goTo };
+  return { levels, depth, trail, invalid, rejectedBasis, enter, goTo };
 }

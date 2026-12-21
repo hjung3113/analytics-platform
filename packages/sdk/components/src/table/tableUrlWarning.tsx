@@ -1,7 +1,7 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { invalidValueSentence, useI18n, usePlatform, type Text } from '@ap/kernel';
-import { encodeFilterParams, type ColumnFilter } from '@ap/contracts';
+import { invalidValueSentence, useI18n, usePageParam, usePlatformSelector, type Text } from '@ap/kernel';
+import { encodeFilterParams } from '@ap/contracts';
 import { encodeTableSort, parsePageIndex, parseTableSort, type TableUrlState } from './PlatformDataTable';
 import { filterProblemCause, readTableFilters, type TableFilterOption, type TableFilterRead } from './tableFilterUrl';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -23,18 +23,21 @@ const WARNING_TITLE = { sortPage: 'invalidTableTitle', filter: 'invalidFilterTit
  * drops the conditions and a bad filter never drops the sort. Without the option nothing here changes.
  */
 export function useTableUrlWarning(allowedSort: readonly string[], filters?: TableFilterOption) {
-  const { pageParam, pageParams } = usePlatform();
   const { lang, text } = useI18n();
-  const sortRaw = pageParam('sort');
-  const pageRaw = pageParam('page');
-  const parsedSort = parseTableSort(sortRaw, allowedSort);
-  const parsedPage = parsePageIndex(pageRaw);
-  const values = filters ? pageParams(filters.key) : [];
-  const legacyRaw = (filters?.legacy ?? []).map(entry => pageParam(entry.key));
-  const signature = JSON.stringify([values, legacyRaw]);
+  const sortRaw = usePageParam('sort');
+  const pageRaw = usePageParam('page');
+  const parsedSort = useMemo(() => parseTableSort(sortRaw, allowedSort), [sortRaw, allowedSort]);
+  const parsedPage = useMemo(() => parsePageIndex(pageRaw), [pageRaw]);
+  const signature = usePlatformSelector(({ pageParam, pageParams }) => JSON.stringify([
+    filters ? pageParams(filters.key) : [], (filters?.legacy ?? []).map(entry => pageParam(entry.key)),
+  ]));
   // The read result is memoised on the raw strings so a re-render never hands the table (and `loadPage`) a new filter array.
   const filterRead: TableFilterRead | null = useMemo(
-    () => filters ? readTableFilters(filters, values, legacyRaw) : null,
+    () => {
+      if (!filters) return null;
+      const [values, legacyRaw]: [string[], (string | null)[]] = JSON.parse(signature);
+      return readTableFilters(filters, values, legacyRaw);
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `filters` is the page's declaration and the raw strings are its only changing input
     [signature, filters?.key, filters?.specs],
   );
@@ -77,10 +80,11 @@ export function useTableUrlState(
 ) {
   const filterOption = options?.filters;
   const warning = useTableUrlWarning(allowedSort, filterOption);
-  const { setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const { parsedSort, parsedPage, filterRead } = warning;
   const extraPatch = options?.extraPatch;
-  const legacyKeys = (filterOption?.legacy ?? []).map(entry => entry.key);
+  const legacy = filterOption?.legacy;
+  const legacyKeys = useMemo(() => (legacy ?? []).map(entry => entry.key), [legacy]);
   const rewrite = filterOption && filterRead?.ok && filterRead.legacyPresent ? { key: filterOption.key, values: encodeFilterParams(filterRead.filters) } : null;
   const rewriteSignature = rewrite ? JSON.stringify([rewrite, legacyKeys]) : null;
   useEffect(() => {
@@ -88,20 +92,22 @@ export function useTableUrlState(
     setPage({ [rewrite.key]: rewrite.values, ...Object.fromEntries(legacyKeys.map(key => [key, null])) }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per distinct legacy state; `rewriteSignature` is that state
   }, [rewriteSignature]);
-  const filterWrite = filterOption ? (filters: readonly ColumnFilter[]) => ({
-    [filterOption.key]: encodeFilterParams(filters),
-    ...Object.fromEntries(legacyKeys.map(key => [key, null])),
-  }) : null;
-  const urlState: TableUrlState | undefined = parsedSort.ok && parsedPage.ok && (!filterRead || filterRead.ok) ? {
+  const filterKey = filterOption?.key;
+  const validate = filterOption?.validate;
+  const onChange = useCallback<TableUrlState['onChange']>(({ page, sorting, filters }, reason) => {
+    const filterPatch = filters && filterKey ? {
+      [filterKey]: encodeFilterParams(filters),
+      ...Object.fromEntries(legacyKeys.map(key => [key, null])),
+    } : {};
+    setPage({ sort: encodeTableSort(sorting), page: page === null ? null : String(page), ...filterPatch, ...extraPatch?.(reason) }, { replace: reason === 'clamp' });
+  }, [filterKey, legacyKeys, extraPatch, setPage]);
+  const urlState = useMemo<TableUrlState | undefined>(() => parsedSort.ok && parsedPage.ok && (!filterRead || filterRead.ok) ? {
     page: parsedPage.page === 1 ? null : parsedPage.page,
     sorting: parsedSort.sorting,
     ...(filterRead?.ok ? { filters: filterRead.filters } : {}),
-    ...(filterOption?.validate ? { validate: filterOption.validate } : {}),
-    onChange: ({ page, sorting, filters }, reason) => setPage(
-      { sort: encodeTableSort(sorting), page: page === null ? null : String(page), ...(filters && filterWrite ? filterWrite(filters) : {}), ...extraPatch?.(reason) },
-      { replace: reason === 'clamp' },
-    ),
-  } : undefined;
+    ...(validate ? { validate } : {}),
+    onChange,
+  } : undefined, [parsedSort, parsedPage, filterRead, validate, onChange]);
   return { ...warning, urlState };
 }
 
@@ -118,11 +124,15 @@ export type PageKeyRule = { key: string; label: Text; valid: (raw: string) => bo
  * those keys and `recover` clears exactly them in one `setPage`. While `invalid` the screen sends no query and shows `PageKeyWarning`.
  */
 export function usePageKeyRules(rules: readonly PageKeyRule[]): { invalid: boolean; sentences: string[]; badKeys: string[]; recover: () => void } {
-  const { pageParam, pageParams, setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const { lang } = useI18n();
-  const bad = rules.flatMap(rule => {
+  const invalidValues = usePlatformSelector(({ pageParam, pageParams }) => rules.map(rule => {
     const raw = rule.repeated ? (pageParams(rule.key).find(value => !rule.valid(value)) ?? null) : pageParam(rule.key);
-    return raw === null || rule.valid(raw) ? [] : [{ rule, raw }];
+    return raw === null || rule.valid(raw) ? null : raw;
+  }), (a, b) => a.length === b.length && a.every((value, index) => value === b[index]));
+  const bad = rules.flatMap((rule, index) => {
+    const raw = invalidValues[index];
+    return raw == null ? [] : [{ rule, raw }];
   });
   const badKeys = bad.map(({ rule }) => rule.key);
   return {
@@ -149,7 +159,7 @@ function UrlWarning({ title, sentences, action, search }: { title: string; sente
  */
 export function TableUrlWarning({ sentences, search, recoverKeys = ['sort', 'page'], cause = 'sortPage' }: { sentences: readonly string[]; search?: ReactNode; recoverKeys?: readonly string[]; cause?: TableUrlWarningCause }) {
   const { t } = useI18n();
-  const { setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   return <UrlWarning title={t(WARNING_TITLE[cause])} sentences={sentences} search={search}
     action={<RecoverButton onRecover={() => setPage(Object.fromEntries(recoverKeys.map(key => [key, null])))} />} />;
 }

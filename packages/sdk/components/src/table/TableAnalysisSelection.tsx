@@ -1,5 +1,6 @@
 import { createContext, use, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Context, type ReactElement, type ReactNode } from 'react';
-import { ANALYSIS_SELECTION_MAX_VALUES, useMessages, usePlatformOptional } from '@ap/kernel';
+import { ANALYSIS_SELECTION_MAX_VALUES, useMessages } from '@ap/kernel';
+import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
 import { Button, Popover, PopoverAnchor, PopoverContent } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -22,7 +23,7 @@ export const isSelectionValue = (value: unknown): value is string => typeof valu
 function OutputBinding({ output, writer, children }: { output: Output; writer: Context<Writer | null>; children: ReactNode }) {
   // The table's rows are a view of the dimension and cannot establish its available values.
   const { selection, select } = useOptionalAnalysisSelectionOutput(output, { subscribeHighlight: false });
-  const toast = usePlatformOptional()?.toast;
+  const toast = useHostPlatformSelectorOptional(platform => platform.toast);
   const m = useMessages(COMPONENTS_MESSAGES);
   const nextValues = selection?.shape === 'set' ? selection.values : emptyValues;
   const [values, setValues] = useState(nextValues);

@@ -1,4 +1,4 @@
-import type { Pair } from '@ap/contracts';
+import type { MainUsageVia, Pair } from '@ap/contracts';
 import { readHiddenState, sameHidden, splitHidden, validateHidden, withHiddenState } from '../context/hiddenState';
 import type { PageFocus } from '../context/pageNavigation';
 import { stripDetailExpansion } from '../links/detail-expansion';
@@ -9,6 +9,7 @@ import type { Invalidation, OriginMemo } from './entry-memos';
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
 import { recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
+import { continuesVisit } from './visit';
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
@@ -17,6 +18,10 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   keepFragment?: boolean;
   myMenuPick?: MyMenuPick;
   shareNotice?: ShareNotice;
+  /** Usage attribution published when this write is accepted. */
+  via?: MainUsageVia | null;
+  /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
+  authority?: () => boolean;
 };
 type WriteMode = 'push' | 'replace';
 export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions };
@@ -35,7 +40,7 @@ export type MemoChange =
 export type Acceptance = {
   entry: MainAddressEntry;
   memos: MemoChange[];
-  visit: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean } | { kind: 'traversal'; focus: Focus };
+  move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus };
 };
 export type WriteTarget = { url: string; hidden: Pair[]; declaresHidden: boolean; focus: Focus; guarded: boolean };
 export type WriteEnvironment = {
@@ -228,20 +233,21 @@ function planWritten(
   }
   const presentationOnly = how === 'replace' && sameHidden(target.hidden, arrival.hidden)
     && stripDetailExpansion(departure) === stripDetailExpansion(url);
-  const sameVisit = arrivalRewrite || presentationOnly;
+  const rePresents = arrivalRewrite || presentationOnly;
   let traversal: MainTraversal | undefined;
-  if (options.kind === 'address-open' || sameVisit) traversal = arrival.traversal;
+  if (options.kind === 'address-open' || rePresents) traversal = arrival.traversal;
+  const visitKey = options.kind !== 'failed-pop' && continuesVisit(from, to, arrival.url, url) ? arrival.visitKey : env.generation;
 
   const next = {
     entry: { idx, seg, arrival: {
-      url, hidden: target.hidden, rewrite: false, generation: env.generation, origin, traversal,
+      url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal,
       shareNotice: shareNotice?.pathname === pathname(url) ? shareNotice : undefined,
     } },
     memos,
   };
   return options.kind === 'failed-pop'
     ? traversalArrival(entry, from, next, target.focus, env)
-    : { ...next, visit: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && sameVisit } };
+    : { ...next, move: { kind: 'write', pick: options.myMenuPick, keepsPick: !scopeChanged && rePresents, via: options.via } };
 }
 
 function popFocus(from: string, to: string): PageFocus | undefined {
@@ -311,15 +317,15 @@ export function planPopArrival(entry: MainAddressEntry, browser: Position, arriv
   }
   const origin = memos.length === 0 && record ? { proofs: env.originProofs, record } : undefined;
   return traversalArrival(entry, from, {
-    entry: { ...browser, arrival: { ...arrived, rewrite: false, generation: env.generation, origin } },
+    entry: { ...browser, arrival: { ...arrived, rewrite: false, generation: env.generation, visitKey: env.generation, origin } },
     memos,
   }, { kind: 'advance', url, focus: popFocus(entry.arrival.url, url) }, env);
 }
 
-function traversalArrival(departure: MainAddressEntry, from: OriginAddress, next: Omit<Acceptance, 'visit'>, focus: Focus, env: ArrivalEnvironment): Acceptance {
+function traversalArrival(departure: MainAddressEntry, from: OriginAddress, next: Omit<Acceptance, 'move'>, focus: Focus, env: ArrivalEnvironment): Acceptance {
   return {
     ...next,
     entry: { ...next.entry, arrival: { ...next.entry.arrival, traversal: env.traversalFrom(departure.arrival.url, from) } },
-    visit: { kind: 'traversal', focus },
+    move: { kind: 'traversal', focus },
   };
 }

@@ -1,3 +1,4 @@
+import { useHostPlatformSelector } from '../platform/subscriptions';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType } from 'react';
 import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { jsonHash } from '../json-hash';
@@ -70,7 +71,7 @@ export type PlatformQueryOptions = {
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
-  const { global, route } = useHostPlatform();
+  const { global, route } = useHostPlatformSelector(({ global, route }) => ({ global, route }), 'shallow');
   const instance = useId();
   const requestRoute = screenReadRoute(route);
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
@@ -80,7 +81,7 @@ export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiRes
 /** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
 export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
   const { chartId, scopeId, axisKind, from, to } = ref;
-  const { adapter, route } = useHostPlatform();
+  const { adapter, route } = useHostPlatformSelector(({ adapter, route }) => ({ adapter, route }), 'shallow');
   const { client, gen } = useQueryEngine();
   const instance = useId();
   const requestRoute = screenReadRoute(route);
@@ -250,7 +251,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
  * server-side change (revision) or a ref change does. The menu casts the result; the kernel stays type-agnostic.
  */
 export function useEntityQuery<T>(ref: EntityRef, pageInputs: unknown = null, enabled = true): QueryState<T> {
-  const { adapter } = useHostPlatform();
+  const adapter = useHostPlatformSelector(platform => platform.adapter);
   return useQueryLifecycle<T>(['entity', ref, pageInputs], async signal => ({ response: await adapter.getEntity(ref, signal) as ApiResponse<T> }), enabled, 0, null);
 }
 
@@ -269,7 +270,7 @@ export type AuditMoreLast = CursorMoreLast;
  * list starts again from the first page. The page count is not in the URL.
  */
 export function useEntityAudit(ref: EntityRef, enabled = true): { query: QueryState<EntityAuditPage>; timeline: { events: readonly AuditEvent[]; more: AuditMore } } {
-  const { adapter } = useHostPlatform();
+  const adapter = useHostPlatformSelector(platform => platform.adapter);
   const { client, gen, auditReads } = useQueryEngine();
   const hash = jsonHash(['audit', gen, ref, false]);
   const getAuditRead = useCallback(() => auditReads.get(hash), [auditReads, hash]);
@@ -354,6 +355,16 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
 }
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
+function useMenuRequestInputs() {
+  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore }), 'shallow');
+  const presetKey = fields.route?.menu.conditionPreset?.key;
+  const preset = useHostPlatformSelector(platform => presetKey === undefined ? null : platform.pageParam(presetKey));
+  return useMemo(() => ({
+    ...fields,
+    page: presetKey !== undefined && preset !== null ? [[presetKey, preset]] as MenuRequestInputs['page'] : [],
+  }), [fields, presetKey, preset]);
+}
+
 export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore'> & { queryEngine: QueryEngine };
 
 /** The Context a menu request carries: `projectContext` over the global Context narrowed to the screen's applied Condition preset (06 §6.4). */
@@ -494,7 +505,7 @@ export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>,
 export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryState<P, T> {
   const options = typeof third === 'object' ? third : fourth;
   const enabled = (typeof third === 'boolean' ? third : true) && (options?.enabled ?? true);
-  const platform = useHostPlatform();
+  const platform = useMenuRequestInputs();
   const scopeValidationId = useScopeValidationId();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
@@ -520,7 +531,7 @@ export type MenuFetch<P, T> = {
  * never sends an unvalidated Scope.
  */
 export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
-  const platform = useHostPlatform();
+  const platform = useMenuRequestInputs();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
   const isolated = useContext(IsolatedReadContext);
@@ -545,7 +556,7 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
  * different write sets.
  */
 export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number {
-  const { refreshEpochs } = useHostPlatform();
+  const refreshEpochs = useHostPlatformSelector(platform => platform.refreshEpochs);
   // Joined ids are a stable primitive, so an inline array does not resubscribe or change the snapshot function.
   const key = endpointIds.join('\u0000');
   const getSnapshot = useCallback(() => (key === '' ? [] : key.split('\u0000')).reduce((sum, id) => sum + refreshEpochs.get(id), 0), [refreshEpochs, key]);
@@ -557,7 +568,7 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
  * A read key with this snapshot can only reuse an answer from the same set and counts.
  */
 export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string {
-  const { refreshEpochs } = useHostPlatform();
+  const refreshEpochs = useHostPlatformSelector(platform => platform.refreshEpochs);
   // The id list as one primitive: an inline array neither resubscribes nor changes the snapshot function.
   const ids = JSON.stringify([...new Set(endpointIds)].sort());
   const getSnapshot = useCallback(() => JSON.stringify((JSON.parse(ids) as string[]).map(id => [id, refreshEpochs.get(id)])), [refreshEpochs, ids]);
@@ -570,7 +581,7 @@ export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
  */
 export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
-  const platform = useHostPlatform();
+  const platform = useMenuRequestInputs();
   const scopeValidationId = useScopeValidationId();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);

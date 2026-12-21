@@ -5,24 +5,14 @@ import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
-import { AppContext, IsolatedReadContext, LentPanelPlatformContext, MainBoundContext, OverlayContext, PaneScreenContext, RecentContext, ScreenContext, ToastsContext, type OverlayState } from './contexts';
+import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
+import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
 function useMerged(): HostPlatform | null {
-  const app = useContext(AppContext);
-  const main = useContext(MainBoundContext);
-  const paneScreen = useContext(PaneScreenContext);
-  const lent = useContext(LentPanelPlatformContext);
-  // `use` reads the main screen only outside a pane, so a pane reader has no dependency on it.
-  const screen = paneScreen ?? (lent ? null : use(ScreenContext));
-  return useMemo(() => {
-    if (lent) return lent;
-    if (!app || !main || !screen) return null;
-    const { pageParamsNow: _pageParamsNow, analysisSelectionAvailability: _analysisSelectionAvailability, returnCarry: _returnCarry, rejectedBasis: _rejectedBasis, explicitSavedViewEntry: _explicitSavedViewEntry, scopeValidationId: _scopeValidationId, ...snapshot } = screen;
-    return { ...app.pub, ...main, ...snapshot };
-  }, [app, main, screen, lent]);
+  return useWholePlatform(use(LentPanelPlatformContext));
 }
 
 /** The rendering generation and lent-panel status for the write-attempt hook. */
@@ -45,8 +35,7 @@ export function useScreenSessionGeneration(): string {
  * Matches `useMenuQuery`'s Scope validation identity so menus retaining state across query changes never restore a prior Scope check.
  */
 export function useScopeValidationId(): number | null {
-  const paneScreen = useContext(PaneScreenContext);
-  return (paneScreen ?? use(ScreenContext))?.scopeValidationId ?? null;
+  return useScreenMetadata(screen => screen?.scopeValidationId ?? null);
 }
 
 /** Recent visits of the main screen, newest first. For a rendered list; an event handler reads `readRecent()` (host). Throws outside a provider. */
@@ -63,9 +52,9 @@ const EMPTY_RECENT_LINKS: readonly { menu: MenuEntry; href: string; at: number }
  * A pane or a lent-panel source receives the same empty list across renders.
  */
 export function useRecentLinks(): readonly { menu: MenuEntry; href: string; at: number }[] {
-  const embedded = use(PaneScreenContext) !== null || use(LentPanelPlatformContext) !== null;
+  const embedded = usePanePresent() || use(LentPanelPlatformContext) !== null;
   const visits = embedded ? null : use(RecentContext);
-  const recentHref = embedded ? undefined : use(MainBoundContext)?.recentHref;
+  const recentHref = useHostPlatformSelectorOptional(platform => embedded ? undefined : platform.recentHref);
   const registry = embedded ? undefined : use(AppContext)?.pub.registry;
   return useMemo(() => {
     if (embedded) return EMPTY_RECENT_LINKS;
@@ -115,17 +104,20 @@ export function useHostPlatformOptional(): HostPlatform | null {
 
 /** Anchor that navigates through the kernel (keeps modifier-click/open-in-new-tab behavior). */
 export function PlatformLink({ href, children, className, onNavigate, via, ...rest }: React.ComponentPropsWithRef<'a'> & { href: string; onNavigate?: () => void; /** How this link is reported in the usage entry it leads to (default `link`). */ via?: MainUsageVia }) {
-  const platform = usePlatform();
-  const { navigate, location, pathname } = platform;
-  const compare = useLinkEquipmentSelectionChange(platform);
+  const readPlatform = useReadHostPlatform();
+  const location = useHostPlatformSelector(platform => platform.location);
   const noticeId = useId();
   const enabled = rest['aria-disabled'] !== true && rest['aria-disabled'] !== 'true' && (rest.download === undefined || rest.download === false);
   // #4380: a rest (pointer or focus) starts the linked menu's code download after a short wait; leaving, blurring or unmounting cancels the wait.
-  const downloadAhead = useContext(AppContext)?.internal.downloadAhead;
+  const app = useContext(AppContext);
+  const downloadAhead = app?.internal.downloadAhead;
+  const change = useHostPlatformSelector(({ global, registry, canOpen, scope }) => enabled
+    ? equipmentSelectionChange(href, global.selection, { registry, canOpen, scope, app: app?.internal.addressState ? app : null })
+    : null);
   const restTimer = useRef<Timeout | null>(null);
   // The wait ends on the link, permission and Host as they are then, not as they were when it began.
-  const latest = useRef({ enabled, href, platform, downloadAhead });
-  useLayoutEffect(() => { latest.current = { enabled, href, platform, downloadAhead }; });
+  const latest = useRef({ enabled, href, readPlatform, downloadAhead });
+  useLayoutEffect(() => { latest.current = { enabled, href, readPlatform, downloadAhead }; });
   const endRest = useCallback(() => { clearTimeout(restTimer.current ?? undefined); restTimer.current = null; }, []);
   // A layout effect, so a link hidden behind a Suspense fallback ends its wait too: while hidden it no longer follows the permission.
   useLayoutEffect(() => endRest, [endRest]);
@@ -135,14 +127,14 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
     restTimer.current = setTimeout(() => {
       restTimer.current = null;
       // A rest that is not a link to another menu, or that the person asked the browser to spare, downloads nothing.
-      const { enabled, href, platform, downloadAhead } = latest.current;
+      const { enabled, href, readPlatform, downloadAhead } = latest.current;
+      const platform = readPlatform();
       const target = enabled && !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? linkPreloadTarget(href, platform) : null;
       if (target) downloadAhead?.(() => {
         if (platform.session === platform.adapter.session()) return startMenuDownload(target);
       });
     }, LINK_PRELOAD_DELAY_MS);
   };
-  const change = useMemo(() => enabled ? compare(href) : null, [href, compare, enabled]);
   const showNotice = change !== null;
   const description = showNotice ? [rest['aria-describedby'], noticeId].filter(Boolean).join(' ') : rest['aria-describedby'];
   return <a href={location.href(href)} className={className} {...rest} aria-describedby={description}
@@ -154,12 +146,13 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
     rest.onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    const { pathname, navigate } = readPlatform();
     const focus = href.split('?')[0] !== pathname ? { focus: 'page' as const } : undefined;
     if (navigate(href, via ? { ...focus, via } : focus)) onNavigate?.();
   }}>{children}{showNotice && <>{' '}<EquipmentSelectionNotice id={noticeId} change={change} /></>}</a>;
 }
 
-function useLinkEquipmentSelectionChange({ global: { selection }, registry, canOpen, scope }: MenuPlatform) {
+function useLinkEquipmentSelectionChange({ global: { selection }, registry, canOpen, scope }: Pick<MenuPlatform, 'global' | 'registry' | 'canOpen' | 'scope'>) {
   const app = useContext(AppContext);
   const address = app?.internal.addressState ? app : null;
   return useCallback((href: string) => equipmentSelectionChange(href, selection, { registry, canOpen, app: address, scope }),
@@ -168,7 +161,7 @@ function useLinkEquipmentSelectionChange({ global: { selection }, registry, canO
 
 /** Host actions that navigate through the same Kernel address boundary as PlatformLink. */
 export function useLinkEquipmentSelectionNotice() {
-  const compare = useLinkEquipmentSelectionChange(usePlatform());
+  const compare = useLinkEquipmentSelectionChange(useHostPlatformSelector(({ global, registry, canOpen, scope }) => ({ global, registry, canOpen, scope }), 'shallow'));
   const { t } = useI18n();
   return (href: string) => {
     const change = compare(href);
@@ -206,7 +199,7 @@ export function useSelectionPortCache(): PortCache {
  */
 export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
-  const unloadOnly = useContext(PaneScreenContext) !== null;
+  const unloadOnly = usePanePresent();
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<UnsavedGuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);

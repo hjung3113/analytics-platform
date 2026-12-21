@@ -15,6 +15,7 @@
 | §5 (2) | 페이지 조건 레이어 (Candidate; 필드명 Candidate) | [05-02-page-condition-layer.md](kernel/05-02-page-condition-layer.md) |
 | §5 (3) | 금지 | [05-03-prohibited.md](kernel/05-03-prohibited.md) |
 | §5 (4) | 동적 사이드바 계층 (Decided) | [05-04-dynamic-sidebar-hierarchy.md](kernel/05-04-dynamic-sidebar-hierarchy.md) |
+| §5 (5) | 화면 상태 구독 | [05-05-screen-subscriptions.md](kernel/05-05-screen-subscriptions.md) |
 | §6 | 6. Context Capability Contract | [06-00-context-capability-contract.md](kernel/06-00-context-capability-contract.md) |
 | §6 (1) | 규칙 | [06-01-rules.md](kernel/06-01-rules.md) |
 | §6.1 | 6.1 식별자와 URL 소유 상태 (Decided) | [06-02-identifier-and-url-ownership.md](kernel/06-02-identifier-and-url-ownership.md) |

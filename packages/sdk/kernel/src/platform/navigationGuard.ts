@@ -55,6 +55,8 @@ const valuesOf = (url: string, key: string): string[] => {
 };
 const sameValues = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
+export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean };
+
 /**
  * The Kernel-internal registry of unsaved-edit guards and the one pending leave request. Headless: the shell draws the dialog.
  * Registered entries are the dirty ones; a hook unregisters on `dirty=false` or unmount.
@@ -66,7 +68,15 @@ export function createNavigationGuard() {
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
-  const notify = () => { for (const l of [...listeners]) l(); };
+  const releases = new WeakMap<LeaveRequest, number>();
+  let revision = 0;
+  let snapshot: LeaveReleaseSnapshot = { released: () => false };
+  const release = (view: LeaveRequest) => { releases.set(view, revision + 1); };
+  const notify = () => {
+    const at = ++revision;
+    snapshot = { released: view => (releases.get(view) ?? Infinity) <= at };
+    for (const l of [...listeners]) l();
+  };
 
   let unloadAttached = false;
   const onUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -84,7 +94,7 @@ export function createNavigationGuard() {
   };
   const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => !e.unloadOnly && blocks(e, change)).sort((a, b) => a.seq - b.seq);
 
-  const dropRequest = () => { if (request !== null) { request = null; notify(); } };
+  const dropRequest = () => { if (request !== null) { release(request.view); request = null; notify(); } };
 
   return {
     /** Registers a dirty guard; returns its unregister. */
@@ -124,11 +134,13 @@ export function createNavigationGuard() {
             info.proceed();
           } finally {
             confirming.delete(view);
+            release(view);
             notify();
           }
         },
         cancel: () => { if (request?.view === view) dropRequest(); },
       };
+      if (request !== null) release(request.view);
       request = { view, blockers };
       for (const option of options) option.onRequest?.();
       notify();
@@ -137,6 +149,7 @@ export function createNavigationGuard() {
     dropRequest,
     subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getRequest: (): LeaveRequest | null => request?.view ?? null,
+    getSnapshot: () => snapshot,
     /** Held navigation work stays active until confirmation finishes replaying, even after the dialog closes. */
     isRequestActive: (view: LeaveRequest): boolean => request?.view === view || confirming.has(view),
     /** An address arrival by Back/Forward the Kernel accepted (not a cancelled or compensated one). */

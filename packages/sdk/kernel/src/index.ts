@@ -52,3 +52,5 @@ export type { RegisteredPanel } from './registry/panels';
 export { LentPanel, useLentPanel, type LentPanelOptions, type LentPanelProps, type LentPanelRegistration } from './registry/LentPanel';
 export type { LentPanelBindingValues, LentPanelReason, LentPanelVerdict, RegisteredLentPanel } from './registry/lent-panels';
 export { screenModule } from './platform/screen-module';
+
+export { usePlatformSelector, usePageParam, usePageParams } from './platform/subscriptions';

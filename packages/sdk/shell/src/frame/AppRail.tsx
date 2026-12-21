@@ -1,7 +1,7 @@
-import { useContext } from 'react';
+import { memo, useContext } from 'react';
 import { CircleHelp, House, LayoutGrid, Languages, LogOut, MessageSquarePlus, Search } from 'lucide-react';
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
-import { isImplementedMenu, useHostPlatform } from '@ap/kernel/host';
+import { isImplementedMenu, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { MotionPreferenceMenu } from './MotionPreference';
 import { SystemSwitcher } from './SystemSwitcher';
@@ -24,23 +24,20 @@ export type RailSidebar = { collapsed: boolean; setCollapsed: (collapsed: boolea
 
 /** System switcher, the current system's section buttons and global tools; the app keeps ownership of topBarTools. */
 export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
-  const voc = useContext(VocDrawerContext);
-  const { slots, user, setPaletteOpen, navigate, linkTo, canOpen, registry, visibleMenus, currentSpace } = useHostPlatform();
-  const { t, tx, lang, setLang } = useI18n();
+  return <AppRailBody sidebar={sidebar} />;
+}
+
+const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSidebar }) {
+  const { navigate, registry, visibleMenus, currentSpace } = useHostPlatformSelector(({ navigate, registry, visibleMenus, currentSpace }) => ({ navigate, registry, visibleMenus, currentSpace }), 'shallow');
+  const readPlatform = useReadHostPlatform();
+  const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const systems = useSystemSections();
-  // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).
-  const showBoard = placeableMenus(registry, canOpen).length > 0;
-  const board = useBoardPresentation();
-  const boardCopy = boardText(lang);
-  // Three states told by words, not by colour: closed, open (this screen), minimized (a shape on the icon too).
-  const boardLabel = board.maximized ? boardCopy.railOpen : board.floating ? (board.windowFill ? boardCopy.railOpen : boardCopy.railFloating) : board.minimized ? boardCopy.railMinimized : boardCopy.railClosed;
-  const vocLabel = m('railVoc');
   // VS Code's activity bar (#2727): the current category toggles the sidebar; another category opens its first menu with the sidebar open.
   // `data-sidebar-toggle` marks the button that reopens the sidebar: focus lands there when the sidebar closes under it.
   const sidebarProps = (active: boolean) => sidebar && { 'aria-expanded': active && !sidebar.collapsed, 'aria-controls': sidebar.collapsed ? undefined : SIDEBAR_ID, 'data-sidebar-toggle': active ? 'true' : undefined };
   const openSection = (active: boolean, items: readonly MenuEntry[]) => {
-    if (!active) navigate(linkTo(firstOpenableMenu(items).id), { focus: 'page', via: 'sidebar' });
+    if (!active) navigate(readPlatform().linkTo(firstOpenableMenu(items).id), { focus: 'page', via: 'sidebar' });
     if (sidebar && (active || sidebar.collapsed)) sidebar.setCollapsed(active ? !sidebar.collapsed : false);
   };
   const railButton = (active: boolean) => cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', active && (sidebar?.collapsed ? 'text-accent-primary' : 'bg-surface-row-selected text-accent-primary'));
@@ -87,59 +84,76 @@ export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
         </div>;
       }}</UndeclaredBoundary>}
       <div className="min-h-3 flex-1" />
-      <Tooltip><TooltipTrigger asChild>
-        <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t('searchPlaceholder')} aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
-          className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><Search className="size-4" aria-hidden /></button>
-      </TooltipTrigger><TooltipContent side="right">{t('searchPlaceholder')} · {shortcutLabel('K')}</TooltipContent></Tooltip>
-      {showBoard && <Tooltip><TooltipTrigger asChild>
-        <button type="button" data-board-state={board.maximized ? 'open' : board.floating ? 'floating' : board.minimized ? 'minimized' : 'closed'} aria-label={boardLabel} aria-current={board.maximized ? 'page' : undefined}
-          onClick={() => { if (board.floating) board.focusWindow(); else if (board.minimized) board.restore(boardCopy.announceRestored); else if (!board.maximized) board.open(); }}
-          className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', board.maximized && 'bg-surface-row-selected text-accent-primary', (board.minimized || board.floating) && 'text-accent-primary')}>
-          <LayoutGrid className="size-4" aria-hidden />
-          {board.floating && <span data-board-floating-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs bg-accent-primary" />}
-          {board.minimized && <span data-board-minimized-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs border border-accent-primary bg-surface-sidebar" />}
-        </button>
-      </TooltipTrigger><TooltipContent side="right">{boardLabel}</TooltipContent></Tooltip>}
-      {voc && <Tooltip><TooltipTrigger asChild>
-        <button ref={voc.railButton} type="button" onClick={voc.toggle} aria-expanded={voc.visible} aria-controls={voc.panelId} aria-label={voc.draftHidden ? m('railVocDraft') : vocLabel}
-          className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', voc.visible && 'bg-surface-row-selected text-accent-primary')}>
-          <MessageSquarePlus className="size-4" aria-hidden />
-          {voc.draftHidden && <span data-draft-dot aria-hidden className="absolute right-0.5 top-0.5 size-2 rounded-pill bg-accent-primary" />}
-        </button>
-      </TooltipTrigger><TooltipContent side="right">{vocLabel}</TooltipContent></Tooltip>}
-      {/* Menu code (count, recent list): a throw drops only the bell (#1876). */}
-      {slots.notifications && canOpen(slots.notifications.menuId) && <ShellBoundary fallback={null}><NotificationsBell slot={slots.notifications} /></ShellBoundary>}
-      <div className="flex shrink-0 flex-col items-center gap-1"><ShellBoundary fallback={null}>{slots.topBarTools}</ShellBoundary></div>
-      <div className="my-1 w-6 shrink-0 border-t border-border-subtle" aria-hidden />
-      <Popover>
-        <PopoverTrigger asChild><button type="button" aria-label={m('railHelp')} title={m('railHelp')} className="grid size-8 place-items-center rounded-md text-text-secondary hover:bg-surface-sunken"><CircleHelp className="size-4" aria-hidden /></button></PopoverTrigger>
-        <PopoverContent side="right" align="end" className="w-72">
-          <p className="t-card-title mb-2">{m('railShortcuts')}</p>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt><kbd className="rounded-xs border border-border-strong px-1">{shortcutLabel('K')}</kbd></dt><dd>{m('shortcutMenuPalette')}</dd>
-            <dt><kbd className="rounded-xs border border-border-strong px-1">[</kbd></dt><dd>{m('shortcutToggleSidebar')}</dd>
-            <dt><kbd className="rounded-xs border border-border-strong px-1">Esc</kbd></dt><dd>{m('shortcutCloseOverlay')}</dd>
-          </dl>
-        </PopoverContent>
-      </Popover>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={t('profile')} title={user.name} className="grid size-8 place-items-center rounded-pill hover:bg-surface-row-hover">
-            <span aria-hidden className="grid size-8 place-items-center rounded-pill bg-accent-primary-soft text-xs font-semibold text-accent-primary">{user.name.split(' ').map(w => w[0]).join('')}</span>
-
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="right" align="end" className="w-64">
-          <DropdownMenuLabel>{user.name} · {tx(user.title)}</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={event => { event.preventDefault(); setLang(lang === 'ko' ? 'en' : 'ko'); }}>
-            <Languages className="mr-2 size-3.5" aria-hidden />{t('language')} <span className="ml-auto text-caption text-text-muted">{m('languageSwitchLabel')}</span>
-          </DropdownMenuItem>
-          <MotionPreferenceMenu />
-          <DropdownMenuSeparator />
-          <DropdownMenuItem disabled><LogOut className="mr-2 size-3.5" aria-hidden />{t('signOut')} <span className="ml-auto text-caption">{t('signOutUnavailable')}</span></DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <RailTools />
     </nav>
   </TooltipProvider>;
-}
+});
+
+const RailTools = memo(function RailTools() {
+  const voc = useContext(VocDrawerContext);
+  const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen, registry }) => ({ slots, user, setPaletteOpen, canOpen, registry }), 'shallow');
+  const { t, tx, lang, setLang } = useI18n();
+  const m = useMessages(SHELL_MESSAGES);
+  // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).
+  const showBoard = placeableMenus(registry, canOpen).length > 0;
+  const board = useBoardPresentation();
+  const boardCopy = boardText(lang);
+  // Three states told by words, not by colour: closed, open (this screen), minimized (a shape on the icon too).
+  const boardLabel = board.maximized ? boardCopy.railOpen : board.floating ? (board.windowFill ? boardCopy.railOpen : boardCopy.railFloating) : board.minimized ? boardCopy.railMinimized : boardCopy.railClosed;
+  const vocLabel = m('railVoc');
+  return <>
+  <Tooltip><TooltipTrigger asChild>
+    <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t('searchPlaceholder')} aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
+      className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover"><Search className="size-4" aria-hidden /></button>
+  </TooltipTrigger><TooltipContent side="right">{t('searchPlaceholder')} · {shortcutLabel('K')}</TooltipContent></Tooltip>
+  {showBoard && <Tooltip><TooltipTrigger asChild>
+    <button type="button" data-board-state={board.maximized ? 'open' : board.floating ? 'floating' : board.minimized ? 'minimized' : 'closed'} aria-label={boardLabel} aria-current={board.maximized ? 'page' : undefined}
+      onClick={() => { if (board.floating) board.focusWindow(); else if (board.minimized) board.restore(boardCopy.announceRestored); else if (!board.maximized) board.open(); }}
+      className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover', board.maximized && 'bg-surface-row-selected text-accent-primary', (board.minimized || board.floating) && 'text-accent-primary')}>
+      <LayoutGrid className="size-4" aria-hidden />
+      {board.floating && <span data-board-floating-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs bg-accent-primary" />}
+      {board.minimized && <span data-board-minimized-mark aria-hidden className="absolute bottom-0.5 right-0.5 size-2 rounded-xs border border-accent-primary bg-surface-sidebar" />}
+    </button>
+  </TooltipTrigger><TooltipContent side="right">{boardLabel}</TooltipContent></Tooltip>}
+  {voc && <Tooltip><TooltipTrigger asChild>
+    <button ref={voc.railButton} type="button" onClick={voc.toggle} aria-expanded={voc.visible} aria-controls={voc.panelId} aria-label={voc.draftHidden ? m('railVocDraft') : vocLabel}
+      className={cn('relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', voc.visible && 'bg-surface-row-selected text-accent-primary')}>
+      <MessageSquarePlus className="size-4" aria-hidden />
+      {voc.draftHidden && <span data-draft-dot aria-hidden className="absolute right-0.5 top-0.5 size-2 rounded-pill bg-accent-primary" />}
+    </button>
+  </TooltipTrigger><TooltipContent side="right">{vocLabel}</TooltipContent></Tooltip>}
+  {/* Menu code (count, recent list): a throw drops only the bell (#1876). */}
+  {slots.notifications && canOpen(slots.notifications.menuId) && <ShellBoundary fallback={null}><NotificationsBell slot={slots.notifications} /></ShellBoundary>}
+  <div className="flex shrink-0 flex-col items-center gap-1"><ShellBoundary fallback={null}>{slots.topBarTools}</ShellBoundary></div>
+  <div className="my-1 w-6 shrink-0 border-t border-border-subtle" aria-hidden />
+  <Popover>
+    <PopoverTrigger asChild><button type="button" aria-label={m('railHelp')} title={m('railHelp')} className="grid size-8 place-items-center rounded-md text-text-secondary hover:bg-surface-sunken"><CircleHelp className="size-4" aria-hidden /></button></PopoverTrigger>
+    <PopoverContent side="right" align="end" className="w-72">
+      <p className="t-card-title mb-2">{m('railShortcuts')}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt><kbd className="rounded-xs border border-border-strong px-1">{shortcutLabel('K')}</kbd></dt><dd>{m('shortcutMenuPalette')}</dd>
+        <dt><kbd className="rounded-xs border border-border-strong px-1">[</kbd></dt><dd>{m('shortcutToggleSidebar')}</dd>
+        <dt><kbd className="rounded-xs border border-border-strong px-1">Esc</kbd></dt><dd>{m('shortcutCloseOverlay')}</dd>
+      </dl>
+    </PopoverContent>
+  </Popover>
+
+  <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <button type="button" aria-label={t('profile')} title={user.name} className="grid size-8 place-items-center rounded-pill hover:bg-surface-row-hover">
+        <span aria-hidden className="grid size-8 place-items-center rounded-pill bg-accent-primary-soft text-xs font-semibold text-accent-primary">{user.name.split(' ').map(w => w[0]).join('')}</span>
+
+      </button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent side="right" align="end" className="w-64">
+      <DropdownMenuLabel>{user.name} · {tx(user.title)}</DropdownMenuLabel>
+      <DropdownMenuItem onSelect={event => { event.preventDefault(); setLang(lang === 'ko' ? 'en' : 'ko'); }}>
+        <Languages className="mr-2 size-3.5" aria-hidden />{t('language')} <span className="ml-auto text-caption text-text-muted">{m('languageSwitchLabel')}</span>
+      </DropdownMenuItem>
+      <MotionPreferenceMenu />
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled><LogOut className="mr-2 size-3.5" aria-hidden />{t('signOut')} <span className="ml-auto text-caption">{t('signOutUnavailable')}</span></DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
+  </>;
+});

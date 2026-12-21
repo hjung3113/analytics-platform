@@ -3,7 +3,6 @@ import type { createHierarchyRefresh } from './hierarchy-refresh';
 import type { PaletteSession } from '../context/paletteFocus';
 import type { PageFocus, createPageNavigation } from '../context/pageNavigation';
 import type { PortCache } from '../scope/selection-port-cache';
-import type { MenuEntry } from '../registry/registry';
 import type { DraftStore } from '../query/draft-state';
 import type { createQueryClient, QueryEngine } from '../query/query-engine';
 import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@ap/contracts';
@@ -11,6 +10,7 @@ import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
 import type { createViewSlotStore } from '../saved-view/table-slots';
 import type { HostPlatform, Recent, Toast } from './types';
+import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
@@ -19,7 +19,7 @@ import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
-export type ScreenFields = 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
+export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
 /** Shell navigation state that always follows the main screen, even when read from inside a pane (ADR-0049). */
 export type MainBoundFields = 'visibleMenus' | 'sidebarSpace' | 'spaceResume' | 'spaceEntry' | 'switchSpace' | 'recentHref';
 export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'paneId' | 'paneLabel'> & {
@@ -35,9 +35,10 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
 };
 export type PageWriteOptions = NonNullable<Parameters<HostPlatform['setPage']>[1]> & { run?: CommitOptions['run'] };
 export type MainBound = Pick<HostPlatform, MainBoundFields>;
-export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel'>;
+export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel' | 'favorites'>;
 /** App-internal handles the screen layers need; never part of the public `usePlatform()` value. */
 export type AppInternal = {
+  favorites: { get: () => string[]; subscribe: (listener: () => void) => () => void };
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;
@@ -45,7 +46,6 @@ export type AppInternal = {
   hierarchyRefresh: ReturnType<typeof createHierarchyRefresh>;
   screenSessionGeneration: string;
   currentRevision: () => number;
-  enters: (menu: MenuEntry) => boolean;
   usageSessionId: string;
   /** Saved View support the screens declare (`useSavedViewSupport`), read by the host hook `useSavedViews`. */
   savedViewChanges: ReturnType<typeof createSavedViewChanges>;
@@ -73,14 +73,8 @@ export type AppValue = { pub: AppState; internal: AppInternal };
 
 export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
-export const MainBoundContext = createContext<MainBound | null>(null);
-export const ScreenContext = createContext<ScreenState | null>(null);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
-export const SavedViewTraversalContext = createContext<SavedViewTraversal | null>(null);
-// A pane gets its own context object: React re-renders every ScreenContext reader under the main provider when the main
-// screen changes, even below a nested provider of the same context, so a shared object would wake all panes (C3).
-export const PaneScreenContext = createContext<ScreenState | null>(null);
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
 /**
  * Inside a lent panel: the source output keys it may write, each to one receiver key (#2763). `receiver` is assembled from the
@@ -106,8 +100,10 @@ export const RecentContext = createContext<readonly Recent[] | null>(null);
 
 /** `redirect`: replace an alias address by its canonical one (ADR-0093) — the same arrival, so a pending focus request and the address-bar hash survive. */
 export type AddressTransition = { from: string; to: string };
-export type ScreenNavigationOptions = NonNullable<Parameters<HostPlatform['navigate']>[1]> & {
+export type ScreenNavigationOptions = Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'via'> & {
+  via?: MainUsageVia | null;
   restoreHidden?: readonly Pair[];
+  onWritten?: () => void;
 };
 export type CommitOptions = {
   /** Defaults to navigation. Scope changes and arrival rewrites bypass the leave guard. */
@@ -149,8 +145,14 @@ export type ScreenSource = ScreenAddress & {
   mode: 'main' | 'pane';
   paneId: string | null;
   paneLabel?: string | null;
+  /** Identity key for this screen visit, minted at the address owner. */
+  visitKey: symbol;
+  /** Reads the address owner's current visit key at call time, or null once the owner is gone. */
+  readVisitKey: () => symbol | null;
   /** Event-time write base, including any pane proposal since the rendered address. */
   readAddress: () => ScreenAddress | null;
+  /** Event-time accepted address from the owner. Never includes an unanswered pane proposal. */
+  readAccepted: () => ScreenAddress | null;
   navigation: ReturnType<typeof createPageNavigation>;
   /** Writes this screen's own address (history for main, `onChange` for a pane). Stable identity. False when nothing was written. */
   commit: (next: string, how: 'push' | 'replace', options?: CommitOptions) => boolean;

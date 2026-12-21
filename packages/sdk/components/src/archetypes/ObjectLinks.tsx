@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { PlatformLink, useI18n, usePlatform, type ObjectLinkOptions } from '@ap/kernel';
+import { PlatformLink, useI18n, usePlatformSelector, type ObjectLinkOptions } from '@ap/kernel';
 import { RowAction } from '../drawer/RowAction';
 import { ObjectLinkItems } from './ObjectLinkItems';
 
@@ -8,7 +8,7 @@ export type ObjectLinksProps = ObjectLinkOptions & { kind: string; id: string; c
 
 /** Body placements only (rows/drawers). PlatformPage owns the opt-in header groups (06 §22). */
 export function ObjectLinks({ kind, id, compact = false, ...options }: ObjectLinksProps) {
-  const { objectLinks } = usePlatform();
+  const objectLinks = usePlatformSelector(platform => platform.objectLinks);
   const { t, tx } = useI18n();
   const reasonId = useId();
   const links = objectLinks({ kind, id }, options);

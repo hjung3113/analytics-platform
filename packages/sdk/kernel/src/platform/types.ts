@@ -1,4 +1,5 @@
 import type { WriteAttemptStore } from './write-attempts';
+import type { ScreenVisit } from './visit';
 import type { CarryProof } from './return-origin';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
@@ -317,6 +318,8 @@ export type HostPlatform = {
   user: SessionUser;
   /** Bumps whenever the adapter announces a change; part of every query identity. */
   revision: number;
+  /** Host-only: the current visit of this screen. Compare with ===; call `isCurrent()` in async continuations. */
+  visit: ScreenVisit;
   /** Host-only write guard for the rendered adapter, session and revision. Reads the live generation when called. */
   isCurrentGeneration: () => boolean;
   /** App-wide refresh counters per endpoint: a write bumps what it invalidates and mounted queries refetch (ADR-0054). */

@@ -1,5 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Activity } from 'react';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApprovalReviewFrame } from '../ApprovalReviewFrame';
@@ -105,4 +106,42 @@ it.each(['approve', 'reject', 'withdraw', 'close'] as const)('handles %s in the 
   if (action === 'reject') expect(onAction).toHaveBeenCalledWith(action, '기간 수정 필요');
   else if (action !== 'close') expect(onAction).toHaveBeenCalledWith(action);
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it.each(['ok', 'fail', 'throw'] as const)('R3-2: settles submission state when %s finishes while hidden by Activity', async kind => {
+  const user = userEvent.setup();
+  let finish!: (value: { ok: true; value: null } | { ok: false; reason: 'unavailable' }) => void;
+  let fail!: (error: Error) => void;
+  const onAction = vi.fn(() => new Promise<{ ok: true; value: null } | { ok: false; reason: 'unavailable' }>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  }));
+  const onClose = vi.fn();
+  const tree = (mode: 'visible' | 'hidden') => (
+    <Activity mode={mode}>
+      <I18nProvider>
+        <ApprovalReviewFrame name="주간 분석" scope="MEM" canDecide canWithdraw={false} onAction={onAction} onClose={onClose} />
+      </I18nProvider>
+    </Activity>
+  );
+  const { rerender } = render(tree('visible'));
+  await user.click(screen.getByRole('button', { name: /^승인$/ }));
+  expect(screen.getByRole('button', { name: '검토 닫기' })).toBeDisabled();
+
+  rerender(tree('hidden'));
+  if (kind === 'ok') finish({ ok: true, value: null });
+  else if (kind === 'fail') finish({ ok: false, reason: 'unavailable' });
+  else fail(new Error('offline'));
+  await Promise.resolve();
+  await Promise.resolve();
+
+  rerender(tree('visible'));
+  expect(screen.getByRole('button', { name: '검토 닫기' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^승인$/ })).toBeEnabled();
+  if (kind === 'ok') {
+    expect(onClose).toHaveBeenCalledOnce();
+  } else {
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+  }
 });

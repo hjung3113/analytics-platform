@@ -1,11 +1,12 @@
 import { heldSelectionProblem, panelOutputRef, parseQuery, type AnalysisSelection, type AnalysisSelectionShape, type AnalysisSelectionUse, type PanelInstance, type PanelInstanceInput, type Text } from '@ap/contracts';
 import { createContext, createElement, use, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { LentPanelOutputsContext, LentPanelPlatformContext, PaneScreenContext, ScreenContext, type AddressTransition } from '../platform/contexts';
+import { useHostPlatformSelector, useScreenMetadata } from '../platform/subscriptions';
+import { LentPanelOutputsContext, LentPanelPlatformContext, type AddressTransition } from '../platform/contexts';
 import { usePlatform, usePlatformOptional } from '../platform/hooks';
 import type { MenuPlatform } from '../platform/types';
 import { analysisSelectionDependencies, indexChartSelectionChannels, indexInstanceOutputs, menuAnalysisSelections, selectionUses, type LentSelectionWriter } from '../registry/analysis-selections';
 import type { MenuEntry } from '../registry/registry';
-import { sameItems, useStable } from '../stable';
+import { sameItems, shallowEqual, useStable } from '../stable';
 import { analysisSelectionParam, parseAnalysisSelection } from './analysisSelectionCodec';
 import { analysisSelectionRangeCompare, isAnalysisSelectionAvailable, readAvailability, readEmptyAvailability, sameAvailability, subscribeToEmptyAvailability, type AnalysisSelectionAvailability } from './analysisSelectionAvailability';
 import { drillLevelKeys } from './drillReset';
@@ -93,7 +94,8 @@ export function useAnalysisSelectionLabels(platform: Pick<MenuPlatform, 'route' 
   return useCallback((key: string) => channels.get(key)?.label, [channels]);
 }
 
-const useWriteScreen = (route: MenuPlatform['route']) => route ? use(PaneScreenContext) ?? use(ScreenContext) : null;
+const useWriteScreen = (route: MenuPlatform['route']) => useScreenMetadata(screen => route ? screen : null);
+type SelectionScreen = Pick<NonNullable<ReturnType<typeof useWriteScreen>>, 'route' | 'analysisSelectionAvailability'> | null;
 
 const readNoGraph = () => undefined;
 
@@ -136,7 +138,7 @@ export function useChartInstanceSelectionOutput(key: string | undefined, instanc
   return configured.chartIds.has(instanceId) ? null : undefined;
 }
 
-function useSelectionDependencies(channels: ReturnType<typeof menuAnalysisSelections>, screen: ReturnType<typeof useWriteScreen>, menu: MenuEntry | undefined) {
+function useSelectionDependencies(channels: ReturnType<typeof menuAnalysisSelections>, screen: SelectionScreen, menu: MenuEntry | undefined) {
   const configured = use(AnalysisSelectionInstancesContext);
   const store = screen?.route?.menu === menu ? screen?.analysisSelectionAvailability : undefined;
   const local = configured?.store === store ? configured?.graph : undefined;
@@ -149,7 +151,7 @@ function drillAddress(menu: MenuEntry | undefined, pageParam: MenuPlatform['page
   return JSON.stringify(menu?.drill?.levels.flatMap(drillLevelKeys).map(pageParam) ?? []);
 }
 
-function useReportedAvailability(screen: ReturnType<typeof useWriteScreen>, address: string, graph: ReturnType<typeof analysisSelectionDependencies>) {
+function useReportedAvailability(screen: SelectionScreen, address: string, graph: ReturnType<typeof analysisSelectionDependencies>) {
   const store = screen?.analysisSelectionAvailability;
   const snapshot = useSyncExternalStore(store?.subscribe ?? subscribeToEmptyAvailability, store?.read ?? readEmptyAvailability, readEmptyAvailability);
   return (key: string) => readAvailability(snapshot, key, address, graph.publisher(key));
@@ -344,11 +346,14 @@ type AnalysisSelectionRead = AnalysisSelectionInputs & {
  * The saved hold supplies connection metadata. Its value must be provided by HeldAnalysisSelections.
  */
 export function useAnalysisSelectionReader(panelId: string): (inputs?: readonly PanelInstanceInput[]) => AnalysisSelectionRead {
-  const { route, pageParam, pageParams, registry } = usePlatform();
+  const { route, pageParam, pageParams, registry } = useHostPlatformSelector(
+    ({ route, pageParam, pageParams, registry }) => ({ route, pageParam, pageParams, registry }), 'shallow');
   const menu = route?.menu;
   const channels = useChannels(menu, registry);
   const heldSelections = use(HeldSelectionContext);
-  const screen = useWriteScreen(route);
+  const screen = useScreenMetadata(value => route && value ? {
+    route: value.route, analysisSelectionAvailability: value.analysisSelectionAvailability,
+  } : null, (a, b) => a === b || (a !== null && b !== null && shallowEqual(a, b)));
   const graph = useSelectionDependencies(channels, screen, menu);
   const availability = useReportedAvailability(screen, drillAddress(menu, pageParam), graph);
   if (menu && !menu.panels?.some(panel => panel.id === panelId)) throw new RangeError(`Unknown panel "${panelId}" in menu "${menu.id}"`);
@@ -411,7 +416,8 @@ function readInputs(panelId: string, channels: ReturnType<typeof menuAnalysisSel
 
 /** Reports applied inputs without running queries. Panels reading a filter use its value from applied. */
 export function useAnalysisSelectionInputs(panelId: string, inputs?: readonly PanelInstanceInput[]): AnalysisSelectionInputs {
-  const { route, session, revision, global } = usePlatform();
+  const { route, session, revision, global } = useHostPlatformSelector(
+    ({ route, session, revision, global }) => ({ route, session, revision, global }), 'shallow');
   const menu = route?.menu;
   const { applied, filtered, rejected, rejectedHeld, unavailable } = useAnalysisSelectionReader(panelId)(inputs);
   const result = { applied, filtered, rejected, rejectedHeld, unavailable };

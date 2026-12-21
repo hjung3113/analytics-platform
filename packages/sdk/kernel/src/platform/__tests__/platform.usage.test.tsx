@@ -381,4 +381,43 @@ describe('usage entry navigation path (#605)', () => {
     await settle();
     expect(entries(fixture.events)).toEqual(['equipment:direct:null', 'lots:sidebar:equipment', 'lots:direct:null']);
   });
+
+  it('R4-3: confirmed leave whose run accepts a nested replace keeps the nested navigation via', async () => {
+    const { useHostPlatform } = await import('../platform');
+    const { useLeaveRequest } = await import('../hooks');
+    const { useUnsavedGuard } = await import('../../index');
+    window.history.replaceState(null, '', '/mars/equipment');
+    const fixture = recordingFixture(ANALYST);
+    let host!: ReturnType<typeof useHostPlatform>;
+    let leave!: ReturnType<typeof useLeaveRequest>;
+    function GuardedProbe() {
+      host = useHostPlatform();
+      leave = useLeaveRequest();
+      useUnsavedGuard(true);
+      return null;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={fixture.adapter} registry={navRegistry}><GuardedProbe /></PlatformProvider>
+      </I18nProvider>,
+    );
+    await settle();
+    expect(entries(fixture.events)).toEqual(['equipment:direct:null']);
+
+    act(() => {
+      host.navigate('/mars/lots', {
+        via: 'board',
+        run: () => {
+          host.navigate('/', { replace: true, via: 'palette' });
+          return false;
+        },
+      } as Parameters<typeof host.navigate>[1]);
+    });
+    expect(leave).not.toBeNull();
+    act(() => { leave!.confirm(); });
+    await settle();
+
+    expect(window.location.pathname).toBe('/mars/home');
+    expect(entries(fixture.events)).toEqual(['equipment:direct:null', 'home:palette:equipment']);
+  });
 });

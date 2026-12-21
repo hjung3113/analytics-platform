@@ -5,7 +5,7 @@ import { memoryStorage } from '@ap/kernel/testing';
 import { useColumnPreferences } from '../useColumnPreferences';
 import { PanelPreviewContext } from '../../workspace/panelPreview';
 let userId = 'alice';
-vi.mock('@ap/kernel', async original => ({ ...await original<typeof import('@ap/kernel')>(), usePlatformOptional: () => ({ session: { user: { id: userId } } }) }));
+vi.mock('@ap/kernel/host', async original => ({ ...await original<typeof import('@ap/kernel/host')>(), useHostPlatformSelectorOptional: <T,>(selector: (platform: { session: { user: { id: string } } }) => T) => selector({ session: { user: { id: userId } } }) }));
 beforeEach(() => { userId = 'alice'; vi.stubGlobal('localStorage', memoryStorage()); vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('browser columns: migration and account ownership', () => {

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { BOARD_PATH, useHostPlatform, type HostPlatform } from '@ap/kernel/host';
+import { BOARD_PATH, useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
 import { useHomeHref } from '../frame/HomeLink';
 
 /**
@@ -17,20 +17,18 @@ type Presentation = {
   geometry: BoardWindowGeometry | null;
   /** The window is shown in its narrow replacement (`fill`): the rail must not call it a window. Set by the host that measures. */
   windowFill: boolean;
-  /**
-   * The last ordinary screen to go back to, with its hidden page pairs (`appliedUrl`, ADR-0105): navigating to it hands them to the entry's state, never the address.
-   * `returnVisible` is the same screen's visible address, written with it: the only part `safeReturnTo` judges, as on the screen itself.
-   */
-  returnHref: string | null;
-  returnVisible: string | null;
   lastSheetId: string | null;
   lastSheetName: string | null;
   /** The last status sentence for the chip's live region; `n` makes the same sentence announce again. */
   announcement: { text: string; n: number } | null;
 };
-const EMPTY: Presentation = { live: false, floating: false, lastMode: 'maximized', geometry: null, windowFill: false, returnHref: null, returnVisible: null, lastSheetId: null, lastSheetName: null, announcement: null };
+const EMPTY: Presentation = { live: false, floating: false, lastMode: 'maximized', geometry: null, windowFill: false, lastSheetId: null, lastSheetName: null, announcement: null };
 
-const states = new Map<string, Presentation>();
+// The return address has one owner. The visible address is admitted and the applied
+// address carries this entry's hidden page keys back to the Kernel.
+type ReturnAddress = { href: string; visible: string };
+type BoardState = { presentation: Presentation; returnAddress: ReturnAddress | null };
+const states = new Map<string, BoardState>();
 const listeners = new Set<() => void>();
 // Not part of the snapshot: read once by whoever takes them, so they never re-render anything.
 const focusBefore = new Map<string, HTMLElement>();
@@ -38,11 +36,21 @@ const chipFocus = new Set<string>();
 const displayFocus = new Map<string, 'window' | 'maximized'>();
 const windowFocus = new Map<string, () => void>();
 
-const read = (userId: string): Presentation => states.get(userId) ?? EMPTY;
+function stateFor(userId: string) {
+  let state = states.get(userId);
+  if (!state) {
+    state = { presentation: EMPTY, returnAddress: null };
+    states.set(userId, state);
+  }
+  return state;
+}
+
+const read = (userId: string): Presentation => states.get(userId)?.presentation ?? EMPTY;
 const write = (userId: string, patch: Partial<Presentation>) => {
-  const previous = read(userId);
+  const state = stateFor(userId);
+  const previous = state.presentation;
   if ((Object.keys(patch) as (keyof Presentation)[]).every(key => previous[key] === patch[key])) return;
-  states.set(userId, { ...previous, ...patch });
+  state.presentation = { ...previous, ...patch };
   for (const listener of Array.from(listeners)) listener();
 };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -106,14 +114,20 @@ function admitsReturn(href: string | null, registry: HostPlatform['registry'], c
   return route !== null && canOpen(route.menu.id);
 }
 
-/**
- * For the main screen's outlet: keeps the store in step with the address. Arriving at `/board` (typed, Back/Forward, a link) opens the board;
- * every ordinary path that can be opened again is remembered as the place a minimize goes back to. Returns whether the board is mounted.
- */
-export function useBoardPresentationSync(): { mounted: boolean; maximized: boolean; floating: boolean } {
-  const { user, platformScreen, url, appliedUrl, registry, canOpen } = useHostPlatform();
-  const state = useSyncExternalStore(subscribe, () => read(user.id));
-  const maximized = platformScreen === 'board';
+export function useBoardDisplay() {
+  const userId = useHostPlatformSelector(platform => platform.user.id);
+  const maximized = useHostPlatformSelector(platform => platform.platformScreen === 'board');
+  const live = useSyncExternalStore(subscribe, () => read(userId).live);
+  const windowed = useSyncExternalStore(subscribe, () => read(userId).floating);
+  return { mounted: live || maximized, maximized, floating: live && windowed && !maximized };
+}
+
+/** The outlet's address observer. Every resumable path is remembered independently of the visible board frame. */
+export function useBoardPresentationSync() {
+  const { user, registry, canOpen } = useHostPlatformSelector(({ user, registry, canOpen }) => ({ user, registry, canOpen }), 'shallow');
+  const url = useHostPlatformSelector(platform => withoutDetailKey(platform.url));
+  const appliedUrl = useHostPlatformSelector(platform => withoutDetailKey(platform.appliedUrl));
+  const { maximized, floating } = useBoardDisplay();
   // The mounted board of the previous user unmounts with this render (`mounted` is read per user); its stored state goes with it.
   const signedIn = useRef(user.id);
   useLayoutEffect(() => {
@@ -127,25 +141,21 @@ export function useBoardPresentationSync(): { mounted: boolean; maximized: boole
     wasMaximized.current = maximized;
     if (maximized) write(user.id, { live: true, lastMode: 'maximized', ...(arrived ? { floating: false } : {}) });
     else if (admitsReturn(url, registry, canOpen)) {
-      write(user.id, { returnHref: withoutDetailKey(appliedUrl), returnVisible: withoutDetailKey(url) });
+      stateFor(user.id).returnAddress = { href: appliedUrl, visible: url };
       return;
     }
-    const { returnVisible } = read(user.id);
-    if (returnVisible !== null && !admitsReturn(returnVisible, registry, canOpen)) {
-      write(user.id, { returnHref: null, returnVisible: null });
-    }
+    const state = states.get(user.id);
+    if (state?.returnAddress && !admitsReturn(state.returnAddress.visible, registry, canOpen)) state.returnAddress = null;
   }, [maximized, url, appliedUrl, user.id, registry, canOpen]);
   // `lastMode` is always the last visible mode, so an automatic minimize (the address moved) restores to what was on screen.
   useLayoutEffect(() => {
-    if (!maximized && state.live && state.floating) write(user.id, { lastMode: 'floating' });
-  }, [maximized, state.live, state.floating, user.id]);
-  const floating = state.live && state.floating && !maximized;
-  return { mounted: state.live || maximized, maximized, floating };
+    if (floating) write(user.id, { lastMode: 'floating' });
+  }, [floating, user.id]);
 }
 
 /** The board's presentation and its transitions. Every address change is a `replace`, so the history holds one entry however often the board comes and goes. */
 export function useBoardPresentation() {
-  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatform();
+  const { user, platformScreen, navigate, registry, canOpen } = useHostPlatformSelector(({ user, platformScreen, navigate, registry, canOpen }) => ({ user, platformScreen, navigate, registry, canOpen }), 'shallow');
   const state = useSyncExternalStore(subscribe, () => read(user.id));
   const home = useHomeHref();
   const maximized = state.live && platformScreen === 'board';
@@ -158,11 +168,9 @@ export function useBoardPresentation() {
    * the hidden pairs travel with it only to a screen that passes, and `navigate` moves them into the entry's state.
    */
   const leaveHref = (): string => {
-    const { returnHref, returnVisible } = read(user.id);
-    const visible = returnVisible === null ? null : withoutDetailKey(returnVisible);
-    const stored = returnHref === null ? null : withoutDetailKey(returnHref);
-    // Both are written together, so they name the same path; the check keeps a mismatch from ever leaving for a path that was not judged.
-    if (visible !== null && stored !== null && stored.split('?')[0] === visible.split('?')[0] && admitsReturn(visible, registry, canOpen)) return stored;
+    const address = states.get(user.id)?.returnAddress;
+    // Both values were already stripped of the detail key when recorded.
+    if (address && address.href.split('?')[0] === address.visible.split('?')[0] && admitsReturn(address.visible, registry, canOpen)) return address.href;
     return home ?? '/';
   };
   return {
@@ -186,7 +194,7 @@ export function useBoardPresentation() {
     },
     /** Maximized → window: back to the last ordinary path (replace), then the window shows; the stored geometry (or the default) places it. */
     toWindow: (text: string) => { displayFocus.set(user.id, 'window'); announce(text); navigate(leaveHref(), { replace: true }); write(user.id, { floating: true, lastMode: 'floating' }); },
-    /** Window → maximized: the background path is already in `returnHref`; the address becomes `/board?sheet=`. */
+    /** Window → maximized: the background path is already recorded; the address becomes `/board?sheet=`. */
     /** Held by a menu with unsaved edits (`guard`): nothing changes until the person confirms; a confirmed replay arrives at `/board`, which ends the window. */
     maximize: (text: string) => {
       displayFocus.set(user.id, 'maximized');

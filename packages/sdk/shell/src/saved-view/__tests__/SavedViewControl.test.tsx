@@ -1059,6 +1059,32 @@ describe('approval review', () => {
     expect(store.calls).toEqual([]);
   });
 
+  it('keeps review closed when Back changes the address while the pending read is delayed', async () => {
+    const { user, store, reviewButton } = setup();
+    const button = await reviewButton();
+    const original = platform.appliedUrl;
+    const earlier = original.replace('roomNames=PHOTO', 'roomNames=ETCH');
+    const get = store.get.bind(store);
+    const gate = gateOf();
+    vi.spyOn(store, 'get').mockImplementation(async id => {
+      await gate.promise;
+      return get(id);
+    });
+    await user.click(button);
+    Object.defineProperty(document.getElementById('platform-main')!, 'scrollTo', { configurable: true, value: () => {} });
+    act(() => {
+      window.history.replaceState(null, '', earlier);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(platform.appliedUrl).toBe(earlier));
+    await act(async () => {
+      gate.release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(store.get).toHaveBeenCalled());
+    expect(frame()).toBeNull();
+  });
+
   it('shows a conflict and preserves the newer request if the version changes during review', async () => {
     const { user, store, waiting, open } = setup();
     const decide = vi.spyOn(store, 'decide');

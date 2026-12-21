@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import type { Column, ColumnSizingState, Header, OnChangeFn } from '@tanstack/react-table';
-import { usePlatform, useQueryContext } from '@ap/kernel';
+import { usePlatformSelector, useQueryContext } from '@ap/kernel';
 import { renderedWidth } from './columnSizing';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { itemAt } from '../itemAt';
@@ -13,7 +13,7 @@ export function useColumnResize<T>(
   onSizingChange: OnChangeFn<ColumnSizingState>,
   { preferenceKey, tablePresent }: { preferenceKey: string; tablePresent: boolean },
 ) {
-  const { session } = usePlatform();
+  const session = usePlatformSelector(platform => platform.session);
   const { scopeId } = useQueryContext();
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
   const drag = useTableHandleDrag(preferenceKey);
