@@ -336,7 +336,11 @@ describe('default-following owner (#4443)', () => {
           markerHit = true;
         }
         // Aliased destructuring: `const { arranged: hasArrangement } = state` renames a forbidden property.
-        const destructured = ts.isBindingElement(node) ? node.propertyName ?? node.name : null;
+        // Only object patterns read properties: `const [arranged] = rows` binds by position, and `...rest` by name.
+        const element = ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken
+          ? node
+          : null;
+        const destructured = element ? element.propertyName ?? element.name : null;
         if (destructured && ts.isIdentifier(destructured) && FORBIDDEN_MARKERS.has(destructured.text)) {
           markerHit = true;
         }
@@ -370,10 +374,15 @@ describe('default-following owner (#4443)', () => {
     expect(scanFile('control.ts', 'const { defaultRevision: rev } = state;').markerHit).toBe(true);
     expect(scanFile('control.ts', 'const { arranged } = state;').markerHit).toBe(true);
     expect(scanFile('control.ts', 'const { other: arranged } = state;').markerHit).toBe(false);
+    // Array positions and rest bindings are not reads of marker properties (C20).
+    expect(scanFile('control.ts', 'const [arranged] = rows;').markerHit).toBe(false);
+    expect(scanFile('control.ts', 'const { ...arranged } = state;').markerHit).toBe(false);
+    expect(scanFile('control.ts', 'const [first, ...defaultRevision] = rows;').markerHit).toBe(false);
     expect(scanFile('control.ts', 'const parsed = stateRead.parseStoredWorkspace(input, ctx);').parseHit).toBe(true);
     expect(scanFile('control.ts', 'const parsed = parseStoredWorkspace(input, ctx);').parseHit).toBe(true);
     expect(scanFile('control.ts', "const next = stateRead.normalizeWorkspace(state, ctx, 'stored');").storedNormalizeHit).toBe(true);
     expect(scanFile('control.ts', "const next = normalizeWorkspace(state, ctx, 'live');").storedNormalizeHit).toBe(false);
+    expect(scanFile('control.ts', 'const { arranged } = state; const [first] = rows;').markerHit).toBe(true);
 
     const files = listSourceFiles(WORKSPACE_ROOT);
     const markerOffenders: string[] = [];

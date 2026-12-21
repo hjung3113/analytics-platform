@@ -501,13 +501,18 @@ describe('design 3 regressions (#4443)', () => {
     authorHandle.present(authorView, { spec: v1Spec, viewport: null, keys, writable: true });
     siblingHandle.present(siblingView, { spec: v1Spec, viewport, keys, writable: true });
 
-    // A real edit on the author handle (hide B) mints an edit token and owes bytes; nothing has reached disk yet.
-    authorHandle.dispatch([{ type: 'hide', panelId: 'b' }], () => null);
-    // Hiding is not arranging: the edit stays default-following.
+    // A real edit on the author handle (top-bar alignment) mints an edit token and owes bytes; nothing has reached disk yet.
+    authorHandle.dispatch([{ type: 'align', edge: 'top', value: 'right' }], () => null);
+    // Aligning is not arranging: the edit stays default-following and keeps both Stack rows A and B.
     expect(authorView.state.arranged).toBe(false);
-    expect(rowHeights(authorView.state)).toEqual([undefined]);
+    expect(rowHeights(authorView.state)).toEqual([undefined, undefined]);
     siblingHandle.present(siblingView, { spec: v1Spec, viewport, keys, writable: true });
-    expect(readWorkspaceRecord(keys, storage, null).input).not.toBeNull();
+    // Pre-deadline: the store overlay carries the pending alignment while the physical map still holds the seed.
+    const pendingEdit = readWorkspaceRecord(keys, storage, null).input as WorkspaceState | null;
+    expect(pendingEdit).not.toBeNull();
+    expect(pendingEdit?.shell?.align?.top).toBe('right');
+    expect(pendingEdit?.arranged).toBe(false);
+    expect(JSON.parse(seedBytes).shell).toBeUndefined();
     expect(data.get(keys.current)).toBe(seedBytes);
     // The activation's write lands at its own deadline before any revision arrives.
     vi.advanceTimersByTime(300);
@@ -551,31 +556,38 @@ describe('design 3 regressions (#4443)', () => {
     advance(v2Spec, 'v2');
     advance(v3Spec, 'v3');
 
-    // Owed snapshot right before the deadline.
-    const owed = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
-    expect(owed.arranged).toBe(false);
-    expect(owed.defaultRevision).toBe('v3');
-    expect(JSON.stringify(owed)).not.toBe(afterEdit);
     const measureAuthor = () => {
       authorView = settlePane(authorView, { spec: v3Spec, viewport });
       authorHandle.present(authorView, { spec: v3Spec, viewport, keys, writable: true });
     };
     if (measureAt === 'before') measureAuthor();
+    // Owed snapshot right before the deadline, after any measurement: a present replaces the pending payload.
+    const owed = readWorkspaceRecord(keys, storage, null).input as WorkspaceState;
+    expect(owed.arranged).toBe(false);
+    expect(owed.defaultRevision).toBe('v3');
+    expect(JSON.stringify(owed)).not.toBe(afterEdit);
+    // Measured before the deadline the owed rows carry restore heights; measured after, they carry no px.
+    const owedHeights = measureAt === 'before' ? [360, 360] : [undefined, undefined];
+    expect(rowHeights(owed)).toEqual(owedHeights);
 
     vi.advanceTimersByTime(300);
     // Physical boundary: read getItem, not the store overlay, before any release can flush.
     const physical = JSON.parse(data.get(keys.current) ?? 'null') as WorkspaceState | null;
     expect(writeCount).toBe(2);
     expect(physical).toEqual(JSON.parse(JSON.stringify(owed)));
+    expect(rowHeights(physical!)).toEqual(owedHeights);
     if (measureAt === 'after') measureAuthor();
 
     const reloaded = openWorkspace(physical, { spec: v3Spec, viewport }).state;
 
     expect(physical?.arranged).toBe(false);
     expect(physical?.defaultRevision).toBe('v3');
-    // The cold rebuild re-declares from v3 while the user's hide stays hidden: one row, which carries no px.
-    // Author (measured on either side of the deadline), warm sibling and reload all hold that same layout.
-    expect(allPanelIds(reloaded)).toEqual(['a']);
+    // The cold rebuild re-declares from v3 and settles both restored rows: author, warm sibling and reload agree
+    // on the restore heights, not the preset weights.
+    expect(allPanelIds(reloaded)).toEqual(['a', 'b']);
+    expect(rowHeights(authorView.state)).toEqual([360, 360]);
+    expect(rowHeights(siblingView.state)).toEqual([360, 360]);
+    expect(rowHeights(reloaded)).toEqual([360, 360]);
     expect(authorView.state.layout).toEqual(reloaded.layout);
     expect(siblingView.state.layout).toEqual(reloaded.layout);
     },
