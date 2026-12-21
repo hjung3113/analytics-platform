@@ -207,16 +207,12 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
-            if [ -n "$BASE_SHA" ] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              git fetch --no-tags --no-write-fetch-head origin "$BASE_SHA"
-            fi
-            node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME" --base "$BASE_SHA"
+            node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"
           else
             node tooling/scripts/test-count.mjs --event "$EVENT_NAME"
           fi

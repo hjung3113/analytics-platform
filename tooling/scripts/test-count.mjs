@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Counts test declaration sites and table rows (TypeScript AST), optional collected cases
+// Counts test declaration sites (TypeScript AST), optional collected cases
 // (runner JSON reports) and optional wall seconds per package, and emits a Markdown CI summary.
 //
 // On pull_request events (--check), counts the base commit from git objects (no checkout, no install)
-// and head with this same counter, failing any package whose declarations or table rows grew unless
+// and head with this same counter, failing any package whose declarations grew unless
 // the live PR body carries a same-line reason outside HTML comments:
 //   Test-Budget-Raise: <package-dir>: <reason>
+// On pull_request without an explicit --base, a two-parent merge commit uses HEAD^1 as its base.
 // Lowering is automatic because the next base commit is lower. No stored budget file is used.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -22,9 +23,10 @@ const FRAMEWORK_MODULES = new Set(['vitest', 'node:test', '@playwright/test']);
 const RUN_GLOBALS = new Set(['it', 'test']);
 const NON_TEST_TAIL = new Set([
   'beforeEach', 'afterEach', 'beforeAll', 'afterAll',
-  'setTimeout', 'slow', 'info', 'fixme', 'configure',
+  'setTimeout', 'slow', 'info', 'configure',
 ]);
-const ALLOWED_TAIL = new Set(['skip', 'only', 'todo', 'fails', 'concurrent', 'sequential', 'skipIf', 'runIf']);
+const MODIFIER_DECL_TAIL = new Set(['skip', 'only', 'fail', 'fixme']);
+const ALLOWED_TAIL = new Set(['todo', 'fails', 'concurrent', 'sequential', 'skipIf', 'runIf']);
 const EXCLUDED_CHAIN = new Set(['describe', 'step', 'use', 'extend']);
 const CI_CONFIG_FILES = [
   '.github/workflows/ci.yml',
@@ -32,7 +34,6 @@ const CI_CONFIG_FILES = [
   'ops/platform-api/paths.sh',
   'package.json',
 ];
-const MAX_SUMMARY_UNRESOLVED = 50;
 const RELATIVE_EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.mjs'];
 
 function scriptKindFor(filePath) {
@@ -55,15 +56,6 @@ function unwrapExpr(node) {
       || ts.isNonNullExpression(cur)
       || ts.isTypeAssertionExpression(cur)) {
       cur = cur.expression;
-      continue;
-    }
-    if (ts.isCallExpression(cur)
-      && ts.isPropertyAccessExpression(cur.expression)
-      && ts.isIdentifier(cur.expression.expression)
-      && cur.expression.expression.text === 'Object'
-      && cur.expression.name.text === 'freeze'
-      && cur.arguments.length === 1) {
-      cur = cur.arguments[0];
       continue;
     }
     break;
@@ -90,42 +82,16 @@ function titleOf(arg, sf) {
   return arg.getText(sf).slice(0, 200);
 }
 
-function countTaggedTemplateRows(template) {
-  let raw;
-  if (ts.isNoSubstitutionTemplateLiteral(template)) {
-    raw = template.text;
-  } else if (ts.isTemplateExpression(template)) {
-    raw = template.head.text;
-    for (const span of template.templateSpans) {
-      raw += ' __EXPR__ ' + span.literal.text;
-    }
-  } else {
-    return null;
-  }
-  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  return Math.max(0, lines.length - 1);
+function isTitleString(arg) {
+  if (!arg) return false;
+  const node = unwrapExpr(arg);
+  return ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
 }
 
-function resolveRowCount(expr, constArrays) {
-  if (!expr) return null;
-  const node = unwrapExpr(expr);
-  if (ts.isArrayLiteralExpression(node)) {
-    let total = 0;
-    for (const elem of node.elements) {
-      if (ts.isSpreadElement(elem)) {
-        const sub = resolveRowCount(elem.expression, constArrays);
-        if (sub === null) return null;
-        total += sub;
-      } else {
-        total += 1;
-      }
-    }
-    return total;
-  }
-  if (ts.isIdentifier(node) && constArrays.has(node.text)) {
-    return constArrays.get(node.text);
-  }
-  return null;
+function isFunctionBody(arg) {
+  if (!arg) return false;
+  const node = unwrapExpr(arg);
+  return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
 }
 
 function bindPatternNames(nameNode, target) {
@@ -164,7 +130,7 @@ function resolveRunnerChain(chain, bindings, { subtestOnly = false } = {}) {
     return null;
   }
   if (first.kind === 'table') {
-    return { kind: 'table', source: first.source, rows: first.rows, mod: first.mod, rest: chain.slice(1), root: chain[0] };
+    return { kind: 'table', source: first.source, mod: first.mod, rest: chain.slice(1), root: chain[0] };
   }
   if (first.kind === 'runner') {
     return { kind: 'runner', source: first.source, rest: chain.slice(1), root: chain[0] };
@@ -202,12 +168,10 @@ function isMergeTestsCall(expr, bindings) {
   return null;
 }
 
-function extractTableInit(expr, bindings, constArrays) {
-  let tableExpr = null;
+function extractTableInit(expr, bindings) {
   let calleeExpr = null;
   if (ts.isCallExpression(expr)) {
     calleeExpr = expr.expression;
-    tableExpr = expr.arguments[0] ?? null;
   } else if (ts.isTaggedTemplateExpression(expr)) {
     calleeExpr = expr.tag;
   } else {
@@ -220,10 +184,7 @@ function extractTableInit(expr, bindings, constArrays) {
   const last = rest[rest.length - 1];
   if (last !== 'each' && last !== 'for') return null;
   if (rest.some((part) => EXCLUDED_CHAIN.has(part))) return null;
-  const rows = ts.isTaggedTemplateExpression(expr)
-    ? countTaggedTemplateRows(expr.template)
-    : resolveRowCount(tableExpr, constArrays);
-  return { kind: 'table', source: resolved.source, rows, mod: rest.filter((p) => p !== '()' && p !== '``') };
+  return { kind: 'table', source: resolved.source, mod: rest.filter((p) => p !== '()' && p !== '``') };
 }
 
 function resolveImportSource(specifier, origName, localName, resolveRunnerImport) {
@@ -267,55 +228,14 @@ function registerImport(node, bindings, resolveRunnerImport) {
   }
 }
 
-function precollectConstArrays(statements, constArrays) {
-  // Collect const array literals in statement order within a block so forward references also resolve.
-  const decls = [];
-  for (const stmt of statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
-    for (const decl of stmt.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.initializer) {
-        decls.push([decl.name.text, decl.initializer]);
-        if (!constArrays.has(decl.name.text)) constArrays.set(decl.name.text, null);
-      }
-    }
-  }
-  let changed = true;
-  for (let pass = 0; pass < 4 && changed; pass += 1) {
-    changed = false;
-    for (const [name, init] of decls) {
-      const value = resolveRowCount(init, constArrays);
-      if (value !== null && constArrays.get(name) !== value) {
-        constArrays.set(name, value);
-        changed = true;
-      }
-    }
-  }
-}
-
-/** Extracts test declaration sites and table row counts from a single file using the TypeScript AST. */
+/** Extracts test declaration sites from a single file using the TypeScript AST. */
 export function findDeclarationSites(filePath, source, options = {}) {
   const { resolveRunnerImport } = options;
   const sf = parseSource(filePath, source);
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const sites = [];
-  const unresolvedTables = [];
-  let tableSites = 0;
-  let literalRows = 0;
-  let tableRows = 0;
 
-  function recordTable(rows, line, title) {
-    tableSites += 1;
-    if (rows === null) {
-      tableRows += 1;
-      unresolvedTables.push({ file: filePath, line, title });
-    } else {
-      literalRows += rows;
-      tableRows += rows;
-    }
-  }
-
-  function registerVarDecl(decl, isConst, bindings, constArrays) {
+  function registerVarDecl(decl, isConst, bindings) {
     const init = decl.initializer;
     if (init && isCallToRequire(init)) {
       const spec = init.arguments[0].text;
@@ -345,7 +265,7 @@ export function findDeclarationSites(filePath, source, options = {}) {
         bindings.set(decl.name.text, { kind: 'runner', source: merged });
         return;
       }
-      const table = extractTableInit(unwrapped, bindings, constArrays);
+      const table = extractTableInit(unwrapped, bindings);
       if (table) {
         bindings.set(decl.name.text, table);
         return;
@@ -358,9 +278,8 @@ export function findDeclarationSites(filePath, source, options = {}) {
     }
   }
 
-  function withFunctionParams(node, bindings, constArrays, contextParamName = null, contextSource = null) {
+  function withFunctionParams(node, bindings, contextParamName = null, contextSource = null) {
     const nextBindings = new Map(bindings);
-    const nextArrays = new Map(constArrays);
     node.parameters.forEach((param, idx) => {
       if (idx === 0 && contextParamName && ts.isIdentifier(param.name) && param.name.text === contextParamName) {
         nextBindings.set(contextParamName, { kind: 'context', source: contextSource });
@@ -370,42 +289,39 @@ export function findDeclarationSites(filePath, source, options = {}) {
       bindPatternNames(param.name, names);
       for (const name of names) {
         nextBindings.set(name, { kind: 'shadowed' });
-        nextArrays.delete(name);
       }
     });
-    return { nextBindings, nextArrays };
+    return nextBindings;
   }
 
-  function visitStatements(statements, bindings, constArrays, subtestOnly) {
+  function visitStatements(statements, bindings, subtestOnly) {
     const nextBindings = new Map(bindings);
-    const nextArrays = new Map(constArrays);
     for (const stmt of statements) {
       if (ts.isImportDeclaration(stmt)) registerImport(stmt, nextBindings, resolveRunnerImport);
       else if (ts.isFunctionDeclaration(stmt) && stmt.name) nextBindings.set(stmt.name.text, { kind: 'shadowed' });
       else if (ts.isClassDeclaration(stmt) && stmt.name) nextBindings.set(stmt.name.text, { kind: 'shadowed' });
     }
-    precollectConstArrays(statements, nextArrays);
     for (const stmt of statements) {
       if (ts.isVariableStatement(stmt)) {
         const isConst = Boolean(stmt.declarationList.flags & ts.NodeFlags.Const);
         for (const decl of stmt.declarationList.declarations) {
-          registerVarDecl(decl, isConst, nextBindings, nextArrays);
-          if (decl.initializer) visit(decl.initializer, nextBindings, nextArrays, subtestOnly);
+          registerVarDecl(decl, isConst, nextBindings);
+          if (decl.initializer) visit(decl.initializer, nextBindings, subtestOnly);
         }
         continue;
       }
-      visit(stmt, nextBindings, nextArrays, subtestOnly);
+      visit(stmt, nextBindings, subtestOnly);
     }
   }
 
-  function visit(node, bindings, constArrays, subtestOnly) {
+  function visit(node, bindings, subtestOnly) {
     if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)) {
-      visitStatements(node.statements, bindings, constArrays, subtestOnly);
+      visitStatements(node.statements, bindings, subtestOnly);
       return;
     }
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) {
-      const { nextBindings, nextArrays } = withFunctionParams(node, bindings, constArrays);
-      if (node.body) visit(node.body, nextBindings, nextArrays, subtestOnly);
+      const nextBindings = withFunctionParams(node, bindings);
+      if (node.body) visit(node.body, nextBindings, subtestOnly);
       return;
     }
     if (ts.isCallExpression(node)) {
@@ -414,7 +330,7 @@ export function findDeclarationSites(filePath, source, options = {}) {
       if (resolved) {
         const rest = resolved.rest;
         if (rest.length > 0 && rest[0] === 'describe') {
-          ts.forEachChild(node, (child) => visit(child, bindings, constArrays, subtestOnly));
+          ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
           return;
         }
         const last = rest[rest.length - 1];
@@ -422,55 +338,44 @@ export function findDeclarationSites(filePath, source, options = {}) {
         const isSavedTable = resolved.kind === 'table' && rest.length === 0;
         const isEachOuter = isSavedTable || rest.includes('each') || rest.includes('for');
         const isInnerEach = !isSavedTable && isEachOuter && (last === 'each' || last === 'for');
-        const validTail = isSavedTable || rest.length === 0 || last === '()' || last === '``' || ALLOWED_TAIL.has(last);
-        const fn = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
-        if (!excluded && !isInnerEach && (fn || node.arguments.length >= 1) && validTail) {
+        const isModifierDecl = !isSavedTable && last && MODIFIER_DECL_TAIL.has(last);
+        const fn = node.arguments.find((arg) => isFunctionBody(arg));
+        const bodyFn = node.arguments.slice(1).find((arg) => isFunctionBody(arg));
+        const isValidCall = isModifierDecl
+          ? isTitleString(node.arguments[0]) && Boolean(bodyFn)
+          : (isSavedTable || rest.length === 0 || last === '()' || last === '``' || ALLOWED_TAIL.has(last))
+            && (Boolean(fn) || node.arguments.length >= 1);
+        if (!excluded && !isInnerEach && isValidCall) {
           const line = lineOf(node.getStart(sf));
           const title = titleOf(node.arguments[0], sf);
-          let rows = null;
-          if (isSavedTable) {
-            rows = resolved.rows;
-          } else if (isEachOuter) {
-            if (ts.isCallExpression(node.expression)) {
-              rows = resolveRowCount(node.expression.arguments[0], constArrays);
-            } else if (ts.isTaggedTemplateExpression(node.expression)) {
-              rows = countTaggedTemplateRows(node.expression.template);
-            }
-          }
-          if (isEachOuter) recordTable(rows, line, title);
           sites.push({
             line,
             end: lineOf(node.getEnd()),
             title,
             each: isEachOuter,
-            rows,
             mod: isSavedTable ? resolved.mod : rest.filter((part) => part !== '()' && part !== '``'),
           });
           if (fn && (resolved.source === 'node:test' || resolved.kind === 'context-test')) {
             const firstParam = fn.parameters[0];
             const ctxName = firstParam && ts.isIdentifier(firstParam.name) ? firstParam.name.text : null;
-            const { nextBindings, nextArrays } = withFunctionParams(fn, bindings, constArrays, ctxName, 'node:test');
-            visit(fn.body, nextBindings, nextArrays, true);
+            const nextBindings = withFunctionParams(fn, bindings, ctxName, 'node:test');
+            visit(fn.body, nextBindings, true);
           }
           return;
         }
       }
       if (chain && (chain[0] === 'describe' && !bindings.has('describe'))) {
-        ts.forEachChild(node, (child) => visit(child, bindings, constArrays, subtestOnly));
+        ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
         return;
       }
     }
-    ts.forEachChild(node, (child) => visit(child, bindings, constArrays, subtestOnly));
+    ts.forEachChild(node, (child) => visit(child, bindings, subtestOnly));
   }
 
-  visit(sf, new Map(), new Map(), false);
+  visit(sf, new Map(), false);
   return {
     sites,
     lines: source.split('\n').length,
-    tableSites,
-    literalRows,
-    tableRows,
-    unresolvedTables,
   };
 }
 
@@ -776,19 +681,11 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, resolveRunner
     const row = map.get(pkg) ?? {
       files: 0,
       declarations: 0,
-      tableSites: 0,
-      literalRows: 0,
-      tableRows: 0,
-      unresolvedTables: [],
       cases: null,
       wallSeconds: null,
     };
     row.files += 1;
     row.declarations += info.sites.length;
-    row.tableSites += info.tableSites;
-    row.literalRows += info.literalRows;
-    row.tableRows += info.tableRows;
-    if (info.unresolvedTables.length > 0) row.unresolvedTables.push(...info.unresolvedTables);
     map.set(pkg, row);
   }
 
@@ -802,21 +699,13 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, resolveRunner
   const packages = Object.fromEntries([...map.entries()].sort(([a], [b]) => a.localeCompare(b)));
   let totalFiles = 0;
   let totalDeclarations = 0;
-  let totalTables = 0;
-  let totalLiteralRows = 0;
-  let totalTableRows = 0;
   let totalCases = 0;
   let anyCases = false;
   let totalWall = 0;
   let anyWall = false;
-  const unresolvedTables = [];
   for (const row of Object.values(packages)) {
     totalFiles += row.files;
     totalDeclarations += row.declarations;
-    totalTables += row.tableSites;
-    totalLiteralRows += row.literalRows;
-    totalTableRows += row.tableRows;
-    unresolvedTables.push(...row.unresolvedTables);
     if (row.cases !== null) { totalCases += row.cases; anyCases = true; }
     if (row.wallSeconds !== null) { totalWall += row.wallSeconds; anyWall = true; }
   }
@@ -826,18 +715,13 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, resolveRunner
     total: {
       files: totalFiles,
       declarations: totalDeclarations,
-      tableSites: totalTables,
-      literalRows: totalLiteralRows,
-      tableRows: totalTableRows,
-      unresolvedTables: unresolvedTables.length,
       cases: anyCases ? totalCases : null,
       wallSeconds: anyWall ? Number(totalWall.toFixed(2)) : null,
     },
-    unresolvedTables,
   };
 }
 
-/** Counts declarations and table rows from git objects at `ref` (single ls-tree + cat-file --batch). */
+/** Counts declaration sites from git objects at `ref` (single ls-tree + cat-file --batch). */
 export function countRef(root, ref, { reports, timingsPath, timingEntries } = {}) {
   const tree = readTreeBlobs(root, ref);
   tree.prefetch(CI_CONFIG_FILES.filter((f) => tree.fileSet.has(f)));
@@ -857,7 +741,7 @@ export function countRef(root, ref, { reports, timingsPath, timingEntries } = {}
   );
 }
 
-/** Counts declarations and table rows from tracked working-tree files grouped by nearest package.json dir. */
+/** Counts declaration sites from tracked working-tree files grouped by nearest package.json dir. */
 export function countRepo(root, { files, reports, timingsPath, timingEntries } = {}) {
   const allFiles = git(root, 'ls-files', '-z').split('\0').filter(Boolean);
   const fileSet = new Set(allFiles);
@@ -880,7 +764,68 @@ export function countRepo(root, { files, reports, timingsPath, timingEntries } =
   );
 }
 
-const stripHtmlComments = (text) => (text ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+function stripHtmlComments(text) {
+  const lines = (text ?? '').split(/\r?\n/);
+  const out = [];
+  let fence = null;
+  let inComment = false;
+
+  for (const line of lines) {
+    if (!inComment) {
+      if (fence) {
+        const closeRe = new RegExp(`^[ ]{0,3}${fence.char}{${fence.len},}[ \\t]*$`);
+        if (closeRe.test(line)) fence = null;
+        out.push('');
+        continue;
+      }
+      const fenceMatch = /^[ ]{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fenceMatch && (fenceMatch[1][0] === '~' || !line.slice(fenceMatch[0].length).includes('`'))) {
+        fence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
+        out.push('');
+        continue;
+      }
+    }
+
+    let cleaned = '';
+    let idx = 0;
+    while (idx < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', idx);
+        if (end < 0) break;
+        idx = end + 3;
+        inComment = false;
+      } else {
+        const start = line.indexOf('<!--', idx);
+        const tick = line.indexOf('`', idx);
+        if (tick >= 0 && (start < 0 || tick < start)) {
+          let tickEnd = tick;
+          while (tickEnd < line.length && line[tickEnd] === '`') tickEnd += 1;
+          const runLen = tickEnd - tick;
+          const closeRe = new RegExp(`(?<!\`)\`{${runLen}}(?!\`)`);
+          const closeMatch = closeRe.exec(line.slice(tickEnd));
+          if (closeMatch) {
+            const spanEnd = tickEnd + closeMatch.index + runLen;
+            cleaned += line.slice(idx, spanEnd);
+            idx = spanEnd;
+          } else {
+            cleaned += line.slice(idx, tickEnd);
+            idx = tickEnd;
+          }
+          continue;
+        }
+        if (start < 0) {
+          cleaned += line.slice(idx);
+          break;
+        }
+        cleaned += line.slice(idx, start);
+        idx = start + 4;
+        inComment = true;
+      }
+    }
+    out.push(cleaned);
+  }
+  return out.join('\n');
+}
 
 export function parseBudgetRaises(prBody = '') {
   const raises = new Map();
@@ -891,7 +836,7 @@ export function parseBudgetRaises(prBody = '') {
   return raises;
 }
 
-/** Compares head counts against base counts per package; either declaration or table-row growth needs a raise line. */
+/** Compares head declaration counts against base counts per package. */
 export function compareCounts(headCounts, baseCounts, { prBody = '' } = {}) {
   const raiseMap = parseBudgetRaises(prBody);
   const raises = [];
@@ -900,42 +845,32 @@ export function compareCounts(headCounts, baseCounts, { prBody = '' } = {}) {
 
   for (const [pkg, head] of Object.entries(headCounts.packages)) {
     const isNew = !Object.hasOwn(baseCounts.packages, pkg);
-    const base = isNew ? { files: 0, declarations: 0, tableRows: 0 } : baseCounts.packages[pkg];
-    const declGrew = head.declarations > base.declarations;
-    const rowsGrew = head.tableRows > base.tableRows;
-    if (declGrew || rowsGrew) {
+    const base = isNew ? { files: 0, declarations: 0 } : baseCounts.packages[pkg];
+    if (head.declarations > base.declarations) {
       const entry = {
         pkg,
         isNew,
-        declGrew,
-        rowsGrew,
         baseDeclarations: base.declarations,
         declarations: head.declarations,
-        baseRows: base.tableRows,
-        tableRows: head.tableRows,
       };
       const reason = raiseMap.get(pkg);
       if (reason) raises.push({ ...entry, reason });
       else unjustified.push(entry);
-    } else if (head.declarations < base.declarations || head.tableRows < base.tableRows) {
+    } else if (head.declarations < base.declarations) {
       lowered.push({
         pkg,
         baseDeclarations: base.declarations,
         declarations: head.declarations,
-        baseRows: base.tableRows,
-        tableRows: head.tableRows,
       });
     }
   }
 
   for (const [pkg, base] of Object.entries(baseCounts.packages)) {
-    if (!Object.hasOwn(headCounts.packages, pkg) && (base.declarations > 0 || base.tableRows > 0)) {
+    if (!Object.hasOwn(headCounts.packages, pkg) && base.declarations > 0) {
       lowered.push({
         pkg,
         baseDeclarations: base.declarations,
         declarations: 0,
-        baseRows: base.tableRows,
-        tableRows: 0,
       });
     }
   }
@@ -948,29 +883,43 @@ export function compareCounts(headCounts, baseCounts, { prBody = '' } = {}) {
   };
 }
 
-async function fetchLivePrBody({ apiUrl, repo, prNumber, token }) {
+async function fetchLivePrBody({ apiUrl, repo, prNumber, token, retries = 2, retryDelayMs = 250 }) {
   requireThat(repo && prNumber && token, 'GitHub API credentials unavailable (REPO, PR_NUMBER, GITHUB_TOKEN required for fork or live PR body check)');
   const base = (apiUrl || 'https://api.github.com').replace(/\/$/, '');
   const url = `${base}/repos/${repo}/pulls/${prNumber}`;
-  let res;
-  try {
-    res = await fetch(url, {
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
-  } catch (error) {
-    throw new Error(`GitHub API request failed while reading PR #${prNumber} body: ${error.message}`);
-  }
-  if (!res.ok) {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    let res;
+    try {
+      res = await fetch(url, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+    } catch (error) {
+      lastError = new Error(`GitHub API request failed while reading PR #${prNumber} body: ${error.message}`);
+      if (attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+        continue;
+      }
+      throw lastError;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      return typeof data?.body === 'string' ? data.body : '';
+    }
     const detail = (await res.text()).slice(0, 200);
-    throw new Error(`GitHub API returned HTTP ${res.status} while reading PR #${prNumber} body${detail ? `: ${detail}` : ''}`);
+    lastError = new Error(`GitHub API returned HTTP ${res.status} while reading PR #${prNumber} body${detail ? `: ${detail}` : ''}`);
+    if (res.status >= 500 && res.status < 600 && attempt < retries) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+      continue;
+    }
+    throw lastError;
   }
-  const data = await res.json();
-  return typeof data?.body === 'string' ? data.body : '';
+  throw lastError;
 }
 
 export function formatSummaryMarkdown(counts, comparison = null, { gating = true, apiError = null } = {}) {
@@ -978,11 +927,11 @@ export function formatSummaryMarkdown(counts, comparison = null, { gating = true
     '### Test count summary',
     '',
     comparison
-      ? '| Package | Files | Declarations | Base Decl | Rows | Base Rows | Cases | Wall (s) | Status |'
-      : '| Package | Files | Declarations | Rows | Cases | Wall (s) |',
+      ? '| Package | Files | Declarations | Base Decl | Cases | Wall (s) | Status |'
+      : '| Package | Files | Declarations | Cases | Wall (s) |',
     comparison
-      ? '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |'
-      : '| --- | ---: | ---: | ---: | ---: | ---: |',
+      ? '| --- | ---: | ---: | ---: | ---: | ---: | --- |'
+      : '| --- | ---: | ---: | ---: | ---: |',
   ];
   const unjustifiedSet = new Set(comparison?.unjustified.map((item) => item.pkg) ?? []);
   const raiseMap = new Map(comparison?.raises.map((item) => [item.pkg, item.reason]) ?? []);
@@ -998,41 +947,29 @@ export function formatSummaryMarkdown(counts, comparison = null, { gating = true
     const casesText = row.cases === null ? '-' : String(row.cases);
     const wallText = row.wallSeconds === null ? '-' : row.wallSeconds.toFixed(2);
     if (!comparison) {
-      lines.push(`| \`${pkg}\` | ${row.files} | ${row.declarations} | ${row.tableRows} | ${casesText} | ${wallText} |`);
+      lines.push(`| \`${pkg}\` | ${row.files} | ${row.declarations} | ${casesText} | ${wallText} |`);
       continue;
     }
     const baseInfo = baseByPkg.get(pkg);
     const baseDecl = baseInfo ? String(baseInfo.baseDeclarations) : String(row.declarations);
-    const baseRows = baseInfo ? String(baseInfo.baseRows) : String(row.tableRows);
     let status = 'ok';
     if (unjustifiedSet.has(pkg)) status = apiError ? 'OVER (PR body unavailable)' : 'OVER (no reason)';
     else if (raiseMap.has(pkg)) status = `raised (${raiseMap.get(pkg)})`;
     else if (loweredSet.has(pkg)) status = 'lowered';
-    lines.push(`| \`${pkg}\` | ${row.files} | ${row.declarations} | ${baseDecl} | ${row.tableRows} | ${baseRows} | ${casesText} | ${wallText} | ${status.replace(/\|/g, '\\|')} |`);
+    lines.push(`| \`${pkg}\` | ${row.files} | ${row.declarations} | ${baseDecl} | ${casesText} | ${wallText} | ${status.replace(/\|/g, '\\|')} |`);
   }
 
   const totalCases = counts.total.cases === null ? '-' : String(counts.total.cases);
   const totalWall = counts.total.wallSeconds === null ? '-' : counts.total.wallSeconds.toFixed(2);
   if (!comparison) {
-    lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | **${counts.total.tableRows}** | **${totalCases}** | **${totalWall}** |`);
+    lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | **${totalCases}** | **${totalWall}** |`);
   } else {
     const totalStatus = comparison.ok ? 'pass' : (gating ? 'FAIL' : 'over (report only)');
-    lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | - | **${counts.total.tableRows}** | - | **${totalCases}** | **${totalWall}** | ${totalStatus} |`);
+    lines.push(`| **Total** | **${counts.total.files}** | **${counts.total.declarations}** | - | **${totalCases}** | **${totalWall}** | ${totalStatus} |`);
   }
 
   if (apiError) {
     lines.push('', `> PR body check failed: ${apiError}`);
-  }
-
-  const unresolved = counts.unresolvedTables ?? [];
-  if (unresolved.length > 0) {
-    lines.push('', `#### Unresolved tables (${unresolved.length}, counted as 1 row each)`);
-    for (const item of unresolved.slice(0, MAX_SUMMARY_UNRESOLVED)) {
-      lines.push(`- \`${item.file}:${item.line}\` — \`${item.title.replace(/`/g, "'")}\``);
-    }
-    if (unresolved.length > MAX_SUMMARY_UNRESOLVED) {
-      lines.push(`- ... and ${unresolved.length - MAX_SUMMARY_UNRESOLVED} more`);
-    }
   }
 
   return lines.join('\n') + '\n';
@@ -1041,9 +978,28 @@ export function formatSummaryMarkdown(counts, comparison = null, { gating = true
 function formatGrowthDetail(item) {
   const parts = [];
   if (item.isNew) parts.push('new package');
-  if (item.declGrew) parts.push(`declarations ${item.baseDeclarations} -> ${item.declarations}`);
-  if (item.rowsGrew) parts.push(`rows ${item.baseRows} -> ${item.tableRows}`);
+  parts.push(`declarations ${item.baseDeclarations} -> ${item.declarations}`);
   return parts.join(', ');
+}
+
+function mergeFirstParent(root) {
+  let line;
+  try {
+    line = git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').trim();
+  } catch {
+    return null;
+  }
+  const parts = line.split(/\s+/).filter(Boolean);
+  return parts.length === 3 ? parts[1] : null;
+}
+
+function resolveBaseSha(root, { explicitBase, envBase, isPrEvent }) {
+  if (explicitBase !== undefined) return explicitBase;
+  if (isPrEvent) {
+    const mergeBase = mergeFirstParent(root);
+    if (mergeBase) return mergeBase;
+  }
+  return envBase || undefined;
 }
 
 async function main() {
@@ -1070,7 +1026,7 @@ async function main() {
   const eventName = values.event ?? process.env.EVENT_NAME ?? process.env.GITHUB_EVENT_NAME ?? '';
   const isPrEvent = eventName === 'pull_request';
   const shouldCheck = Boolean(values.check) && (isPrEvent || !eventName);
-  const baseSha = values.base !== undefined ? values.base : (process.env.BASE_SHA || undefined);
+  const baseSha = resolveBaseSha(root, { explicitBase: values.base, envBase: process.env.BASE_SHA, isPrEvent });
 
   let comparison = null;
   let apiError = null;

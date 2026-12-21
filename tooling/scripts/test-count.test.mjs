@@ -83,11 +83,6 @@ test('findDeclarationSites resolves aliases, default node:test, extend, saved ta
 
   const vitest = findDeclarationSites('sample.test.ts', vitestSource);
   assert.equal(vitest.sites.length, 7);
-  assert.equal(vitest.tableSites, 5);
-  // CASES(3) + dynamic(1 unresolved) + COMBINED(5) + tagged(2) + inline(2) = 13
-  assert.equal(vitest.tableRows, 13);
-  assert.equal(vitest.unresolvedTables.length, 1);
-  assert.match(vitest.unresolvedTables[0].title, /dynamic/);
 
   const nodeSource = [
     'import nodeTest from "node:test";',
@@ -102,8 +97,6 @@ test('findDeclarationSites resolves aliases, default node:test, extend, saved ta
 
   const nodeResult = findDeclarationSites('sample.test.mjs', nodeSource);
   assert.equal(nodeResult.sites.length, 5);
-  assert.equal(nodeResult.tableSites, 0);
-  assert.equal(nodeResult.tableRows, 0);
 
   const playwrightSource = [
     'import { test as base } from "@playwright/test";',
@@ -214,11 +207,35 @@ test('blank or HTML-commented reasons (including unclosed comments) fail', (t) =
     ['reason is only a comment', 'Test-Budget-Raise: packages/alpha: <!-- placeholder -->\n'],
     ['unclosed comment', '<!--\nTest-Budget-Raise: packages/alpha: unclosed\n'],
     ['unclosed comment hides later line', 'note <!-- oops\nTest-Budget-Raise: packages/alpha: real reason\n'],
+    ['comment spanning into heading', 'Test-Budget-Raise: packages/alpha: <!--\n-->## Later heading\n'],
+    ['comment spanning into text', 'Test-Budget-Raise: packages/alpha: <!--\n-->next line reason\n'],
+    ['fenced code example raise', '```md\nTest-Budget-Raise: packages/alpha: example only\n```\n'],
   ];
 
   for (const [label, body] of cases) {
     assert.equal(parseBudgetRaises(body).size, 0, label);
   }
+
+  assert.equal(
+    parseBudgetRaises('```html\n<!-- unclosed\n```\nTest-Budget-Raise: packages/alpha: real reason\n').get('packages/alpha'),
+    'real reason',
+    'unclosed comment inside fenced HTML block must not consume a later visible reason',
+  );
+  assert.equal(
+    parseBudgetRaises('~~~html\n<!-- unclosed\n~~~\nTest-Budget-Raise: packages/alpha: tilde reason\n').get('packages/alpha'),
+    'tilde reason',
+    'unclosed comment inside tilde fence must not consume a later visible reason',
+  );
+  assert.equal(
+    parseBudgetRaises('```<!--```\nTest-Budget-Raise: packages/alpha: after inline code\n').get('packages/alpha'),
+    'after inline code',
+    'inline backtick span must not open a fence',
+  );
+  assert.equal(
+    parseBudgetRaises('<!-- note -->Test-Budget-Raise: packages/alpha: after inline comment\n').get('packages/alpha'),
+    'after inline comment',
+    'same-line closed comment before reason keeps the reason visible',
+  );
 
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
@@ -240,7 +257,68 @@ test('blank or HTML-commented reasons (including unclosed comments) fail', (t) =
   }
 });
 
-test('row growth fails even when declarations stay constant, and unresolved tables count 1 and appear in summary', (t) => {
+test('Playwright modifier declarations count while annotations do not, using the origin-guard fixture shape', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'apps/platform-e2e/package.json': '{"name":"@ap/platform-e2e"}\n',
+    'apps/platform-e2e/tests/origin-guard.ts': [
+      'import { expect, test as base } from "@playwright/test";',
+      'export const test = base.extend<{ sameOriginOnly: void }>({',
+      '  sameOriginOnly: [async ({}, use) => { await use(); }, { auto: true }],',
+      '});',
+      'export { expect };',
+    ].join('\n'),
+    'apps/platform-e2e/tests/origin-guard.spec.ts': [
+      'import { expect, test } from "./origin-guard";',
+      'const cond = true;',
+      'test.describe("guard", () => {',
+      '  test.beforeEach(() => {',
+      '    test.skip(cond, "runtime skip annotation");',
+      '    test.fail(cond, "runtime fail annotation");',
+      '    test.fixme(cond, "runtime fixme annotation");',
+      '    test.slow();',
+      '    test.slow(cond, "slow annotation");',
+      '  });',
+      '  test.skip(({ browserName }) => browserName === "webkit", "callback skip");',
+      '  test.skip();',
+      '  test.fail();',
+      '  test.fixme();',
+      '  test.skip("not a declaration", "reason string");',
+      '  test("plain", async () => { expect(true).toBe(true); });',
+      '  test.fail("expected fail", async ({ page }) => { await page.goto("/"); });',
+      '  test.skip("skipped decl", async () => {});',
+      '  test.fixme("fixme decl", async () => {});',
+      '  test.only("only decl", async () => {});',
+      '  test.fail("with details", { annotation: [] }, async () => {});',
+      '  test.fail(`template ${1}`, async () => {});',
+      '});',
+    ].join('\n'),
+  });
+  commitAll(root, 'base');
+
+  const counts = countRepo(root);
+  assert.equal(counts.packages['apps/platform-e2e'].declarations, 7);
+  assert.equal('tableRows' in counts.packages['apps/platform-e2e'], false);
+  assert.equal('tableRows' in counts.total, false);
+  const specSource = readFileSync(join(root, 'apps/platform-e2e/tests/origin-guard.spec.ts'), 'utf8');
+  const parsed = findDeclarationSites('apps/platform-e2e/tests/origin-guard.spec.ts', specSource, {
+    resolveRunnerImport: (spec, orig) => (spec === './origin-guard' && orig === 'test' ? '@playwright/test' : null),
+  });
+  assert.deepEqual(parsed.sites.map((s) => s.title), [
+    'plain',
+    'expected fail',
+    'skipped decl',
+    'fixme decl',
+    'only decl',
+    'with details',
+    '`template ${1}`',
+  ]);
+  const md = formatSummaryMarkdown(counts);
+  assert.doesNotMatch(md, /\|\s*Rows\s*\|/);
+  assert.doesNotMatch(md, /Unresolved tables/);
+});
+
+test('table-row changes do not fail when declaration count is unchanged', (t) => {
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
     'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
@@ -250,30 +328,12 @@ test('row growth fails even when declarations stay constant, and unresolved tabl
 
   writeFileSync(
     join(root, 'packages/alpha/src/a.test.ts'),
-    'import { it } from "vitest";\nconst ROWS = [1, 2, 3];\nit.each(ROWS)("case %i", () => {});\n',
+    'import { it } from "vitest";\nconst ROWS = [1, 2, 3, 4];\nit.each(ROWS)("case %i", () => {});\n',
   );
-  const fail = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
-  assert.equal(fail.status, 1);
-  assert.match(fail.stderr, /rows 2 -> 3/i);
-
-  const prBodyFile = join(root, 'pr.md');
-  writeFileSync(prBodyFile, 'Test-Budget-Raise: packages/alpha: added boundary row\n');
-  const pass = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha, '--pr-body', prBodyFile]);
+  const pass = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha]);
   assert.equal(pass.status, 0, pass.stderr);
-
-  // Unresolved table counts as 1 row and is listed in the summary.
-  writeFileSync(
-    join(root, 'packages/alpha/src/a.test.ts'),
-    'import { it } from "vitest";\nit.each(dynamicRows())("dyn %s", () => {});\n',
-  );
-  const dyn = runCli(['--root', root, '--json']);
-  assert.equal(dyn.status, 0, dyn.stderr);
-  const data = JSON.parse(dyn.stdout);
-  assert.equal(data.packages['packages/alpha'].tableRows, 1);
-  assert.equal(data.packages['packages/alpha'].unresolvedTables.length, 1);
-  const md = formatSummaryMarkdown(data);
-  assert.match(md, /Unresolved tables/);
-  assert.match(md, /packages\/alpha\/src\/a\.test\.ts:2/);
+  assert.doesNotMatch(pass.stdout, /\|\s*Rows\s*\|/);
+  assert.doesNotMatch(pass.stdout, /Unresolved tables/);
 });
 
 test('reduction passes and becomes the new lower base automatically', (t) => {
@@ -370,13 +430,17 @@ test('live PR body is fetched from GitHub API only when a raise is needed; API f
 
   let requests = 0;
   let lastRequest = null;
-  let nextStatus = 500;
-  let nextBody = '';
+  let responses = [];
   const server = createServer((req, res) => {
     requests += 1;
     lastRequest = { url: req.url, auth: req.headers.authorization };
-    res.writeHead(nextStatus, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(nextStatus === 200 ? { body: nextBody } : { message: 'forbidden' }));
+    const next = responses.shift() ?? { status: 500, body: { message: 'unexpected' } };
+    if (next.destroy) {
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(next.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(next.body));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -393,25 +457,99 @@ test('live PR body is fetched from GitHub API only when a raise is needed; API f
   assert.equal(noGrowth.status, 0, noGrowth.stderr);
   assert.equal(requests, 0);
 
-  // Growth with API failure: fails with a clear message.
+  // Growth with persistent 500: retries bounded times then fails closed.
   writeFileSync(
     join(root, 'packages/alpha/src/a.test.ts'),
     'import { it } from "vitest";\nit("one", () => {});\nit("two", () => {});\n',
   );
+  responses = [
+    { status: 500, body: { message: 'down' } },
+    { status: 502, body: { message: 'bad gateway' } },
+    { status: 503, body: { message: 'unavailable' } },
+  ];
   const apiFail = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
   assert.equal(apiFail.status, 1);
-  assert.equal(requests, 1);
+  assert.equal(requests, 3);
   assert.deepEqual(lastRequest, { url: '/repos/owner/repo/pulls/42', auth: 'Bearer readonly-test-token' });
-  assert.match(apiFail.stderr, /GitHub API|HTTP 500/i);
+  assert.match(apiFail.stderr, /GitHub API|HTTP 503/i);
   assert.match(apiFail.stderr, /packages\/alpha/);
 
-  // Re-run after editing PR body: live API sees the new reason and passes.
-  nextStatus = 200;
-  nextBody = 'Updated body\nTest-Budget-Raise: packages/alpha: added regression test\n';
-  const apiPass = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
-  assert.equal(apiPass.status, 0, apiPass.stderr);
+  // Transient 503 then 200: succeeds on retry.
+  requests = 0;
+  responses = [
+    { status: 503, body: { message: 'temporary' } },
+    { status: 200, body: { body: 'Updated body\nTest-Budget-Raise: packages/alpha: added regression test\n' } },
+  ];
+  const retryPass = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(retryPass.status, 0, retryPass.stderr);
   assert.equal(requests, 2);
-  assert.match(apiPass.stdout, /raised \(added regression test\)/);
+  assert.match(retryPass.stdout, /raised \(added regression test\)/);
+
+  // Transient network error then 200: succeeds on retry.
+  requests = 0;
+  responses = [
+    { destroy: true },
+    { status: 200, body: { body: 'Updated body\nTest-Budget-Raise: packages/alpha: network retry\n' } },
+  ];
+  const netPass = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(netPass.status, 0, netPass.stderr);
+  assert.equal(requests, 2);
+  assert.match(netPass.stdout, /raised \(network retry\)/);
+
+  // 4xx error is not retried and fails closed.
+  requests = 0;
+  responses = [
+    { status: 403, body: { message: 'forbidden' } },
+    { status: 200, body: { body: 'Test-Budget-Raise: packages/alpha: should not reach\n' } },
+  ];
+  const authFail = await runCliAsync(['--root', root, '--check', '--event', 'pull_request', '--base', baseSha], apiEnv);
+  assert.equal(authFail.status, 1);
+  assert.equal(requests, 1);
+  assert.match(authFail.stderr, /HTTP 403/i);
+});
+
+test('pull_request pairs base with HEAD^1 on a two-parent merge commit and ignores stale BASE_SHA', (t) => {
+  const root = makeRepoFixture(t, {
+    'package.json': '{"name":"root","private":true}\n',
+    'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
+    'packages/alpha/src/a.test.ts': 'import { it } from "vitest";\nit("one", () => {});\n',
+  });
+  const base1 = commitAll(root, 'base with 1');
+
+  // Side branch adds a file in beta.
+  execFileSync('git', ['checkout', '-qb', 'side'], { cwd: root });
+  writeFiles(root, {
+    'packages/beta/package.json': '{"name":"@ap/beta"}\n',
+    'packages/beta/src/b.test.ts': 'import { it } from "vitest";\nit("b", () => {});\n',
+  });
+  commitAll(root, 'side adds beta');
+
+  // Main branch advances to 2 tests in alpha.
+  execFileSync('git', ['checkout', '-q', '-'], { cwd: root });
+  writeFileSync(
+    join(root, 'packages/alpha/src/a.test.ts'),
+    'import { it } from "vitest";\nit("one", () => {});\nit("two", () => {});\n',
+  );
+  const base2 = commitAll(root, 'base with 2');
+
+  // Merge commit: HEAD^1 is base2 (alpha=2), HEAD^2 is side (beta=1).
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'merge', '--no-ff', '-qm', 'merge side', 'side'], { cwd: root });
+
+  // Stale BASE_SHA=base1 (alpha=1) would falsely flag alpha as growing, but HEAD^1 is base2 (alpha=2).
+  const prBodyFile = join(root, 'pr.md');
+  writeFileSync(prBodyFile, 'Test-Budget-Raise: packages/beta: new beta test\n');
+  const paired = runCli(['--root', root, '--check', '--event', 'pull_request', '--pr-body', prBodyFile], { BASE_SHA: base1 });
+  assert.equal(paired.status, 0, paired.stderr);
+
+  // Explicit --base still overrides HEAD^1 for local use (base1 sees alpha growing 1 -> 2).
+  const explicit = runCli(['--root', root, '--check', '--event', 'pull_request', '--base', base1, '--pr-body', prBodyFile]);
+  assert.equal(explicit.status, 1);
+  assert.match(explicit.stderr, /packages\/alpha/);
+
+  // Without a raise for beta, pairing with HEAD^1 (base2) still catches genuine beta growth even if BASE_SHA=base2 is fine for alpha.
+  const missingBeta = runCli(['--root', root, '--check', '--event', 'pull_request'], { BASE_SHA: base2 });
+  assert.equal(missingBeta.status, 1);
+  assert.match(missingBeta.stderr, /packages\/beta/);
 });
 
 test('push and workflow_dispatch events write summary table and exit 0 even on growth', (t) => {
