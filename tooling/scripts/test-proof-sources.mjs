@@ -40,6 +40,7 @@ export function scan(source) {
 const support = /(?:^|\/)(?:test|__tests__|__fixtures__|__mocks__|test-support|testing|tests-kit|fixtures)(?:\/|\.)|(?:^|[./-])test-(?:setup|support)\./;
 const snapshot = /(?:^|\/)__snapshots__\//;
 export const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+export const configFilePattern = /(?:^|\/)(?:vitest|vite)(?:\.[^/]+)?\.config\.[cm]?[jt]s$/;
 const testFile = /\.(?:test|spec)\.[^/]+$/;
 export const databaseVariable = (name) =>
   /(?:^|_)(?:DATABASE|DB|PG|POSTGRES(?:QL)?|MSSQL|MYSQL|REHEARSAL)(?:_|$)|^PG[A-Z]+$|^WORKSPACE_ID$/.test(name);
@@ -128,11 +129,12 @@ if (configArg !== null) options.config = configArg;
 const viteConfig = await resolveConfig(options);
 
 const configFiles = new Set();
+const configDependencies = new Set();
 const setupFiles = new Set();
 const collect = (vc, tc) => {
   if (typeof vc?.configFile === 'string') configFiles.add(vc.configFile);
   for (const dep of vc?.configFileDependencies ?? []) {
-    if (typeof dep === 'string') configFiles.add(dep);
+    if (typeof dep === 'string') configDependencies.add(dep);
   }
   for (const file of tc?._containerConfigFiles ?? []) {
     if (typeof file === 'string') configFiles.add(file);
@@ -151,6 +153,7 @@ for (const entry of viteConfig.test?.resolvedProjects ?? []) {
 writeFileSync(outPath, JSON.stringify({
   configFile: typeof viteConfig.configFile === 'string' ? viteConfig.configFile : null,
   configFiles: [...configFiles],
+  configDependencies: [...configDependencies],
   setupFiles: [...setupFiles],
 }));
 `;
@@ -200,8 +203,11 @@ function loadVitestConfig(canonicalRoot, directory, configRel) {
   };
 
   const configFiles = (raw.configFiles ?? []).map((f) => normalizeEntry(f, 'config')).filter(Boolean);
+  // Config imports include product modules bundled by Vite; only inherited config files belong in the oracle.
+  const configDependencies = (raw.configDependencies ?? []).map((f) => normalizeEntry(f, 'config dependency')).filter(Boolean);
+  const inheritedConfigs = configDependencies.filter((rel) => configFilePattern.test(rel));
   const setupFiles = (raw.setupFiles ?? []).map((f) => normalizeEntry(f, 'setup')).filter(Boolean);
-  return { configFiles, setupFiles };
+  return { configFiles: [...new Set([...configFiles, ...inheritedConfigs])], configDependencies, setupFiles };
 }
 
 const DEFAULT_CONFIG_NAMES = ['vitest.config', 'vite.config'].flatMap((stem) =>
@@ -293,7 +299,7 @@ export function discover(root, spec) {
   const entries = new Set();
   for (const directory of new Set(directories.values())) {
     const override = spec.configFiles instanceof Map ? spec.configFiles.get(directory) : spec.configFiles?.[directory];
-    const config = resolveVitestConfig(root, directory, override);
+    const config = resolveVitestConfig(canonicalRoot, directory, override);
     packages.set(directory, {
       config,
       current: testScript(root, directory),

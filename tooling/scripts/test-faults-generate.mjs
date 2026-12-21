@@ -14,14 +14,14 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
 
-import { discover } from './test-proof-sources.mjs';
+import { configFilePattern, discover } from './test-proof-sources.mjs';
 import { git, read, requireThat } from './test-proof-tree.mjs';
 
 export const FAULT_MANIFEST_SCHEMA = 'ap.fault-manifest/v2';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[^/]+$/;
-const CONFIG_FILE_PATTERN = /(?:^|\/)(?:vitest|vite)(?:\.[^/]+)?\.config\.[cm]?[jt]s$/;
+const CONFIG_FILE_PATTERN = configFilePattern;
 const SUPPORT_FILE_PATTERN = /(?:^|\/)(?:test|__tests__|__fixtures__|__mocks__|__snapshots__|test-support|testing|tests-kit|fixtures)(?:\/|\.)|(?:^|[./-])test-(?:setup|support)\./;
 
 const LINE_RULES = [

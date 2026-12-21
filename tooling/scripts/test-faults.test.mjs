@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { discover } from './test-proof-sources.mjs';
 import {
   applyEdit,
   assertProductTargets,
@@ -378,6 +379,47 @@ test('pair self-test: fault targeting a fixture, test, setup, or config file is 
   assert.deepEqual(
     assertProductTargets({ root, pkg: '.', testFiles: ['src/app.test.ts'], targetFiles: ['src/app.ts'] }).targets,
     ['src/app.ts'],
+  );
+});
+
+test('pair self-test: config-imported product module stays mutable while setup and inherited configs stay refused', (t) => {
+  const root = makeTempDir(t, 'fault-config-import-');
+  writeFiles(root, {
+    'package.json': JSON.stringify({ name: 'fixture', private: true, type: 'module', scripts: { test: 'vitest run' } }),
+    'vitest.config.ts': 'import { defineConfig } from "vitest/config"; import { mode } from "./src/choice.ts"; export default defineConfig({ define: { __MODE__: JSON.stringify(mode()) }, test: { setupFiles: ["./src/setup.ts"] } });\n',
+    'vitest.alt.config.ts': 'import { mergeConfig } from "vitest/config"; import base from "./vitest.config.ts"; export default mergeConfig(base, { test: { fsModuleCache: false } });\n',
+    'src/choice.ts': 'export const mode = () => "new";\n',
+    'src/setup.ts': 'export const s = 1;\n',
+    'src/choice.test.ts': 'import { expect, it } from "vitest"; import { mode } from "./choice"; it("ok", () => expect(mode()).toBe("new"));\n',
+  });
+  initAndCommit(root);
+  symlinkSync(join(repoRoot, 'packages/sdk/components/node_modules'), join(root, 'node_modules'));
+
+  assert.deepEqual(
+    assertProductTargets({ root, pkg: '.', testFiles: ['src/choice.test.ts'], targetFiles: ['src/choice.ts'] }).targets,
+    ['src/choice.ts'],
+  );
+  for (const forbidden of ['src/setup.ts', 'vitest.config.ts']) {
+    assert.throws(
+      () => assertProductTargets({ root, pkg: '.', testFiles: ['src/choice.test.ts'], targetFiles: [forbidden] }),
+      /product code|oracle|제품 코드/i,
+      `expected refusal for ${forbidden}`,
+    );
+  }
+  assert.deepEqual(
+    assertProductTargets({ root, pkg: '.', testFiles: ['src/choice.test.ts'], targetFiles: ['src/choice.ts'], configFile: 'vitest.alt.config.ts' }).targets,
+    ['src/choice.ts'],
+  );
+  for (const forbidden of ['src/setup.ts', 'vitest.config.ts', 'vitest.alt.config.ts']) {
+    assert.throws(
+      () => assertProductTargets({ root, pkg: '.', testFiles: ['src/choice.test.ts'], targetFiles: [forbidden], configFile: 'vitest.alt.config.ts' }),
+      /product code|oracle|제품 코드/i,
+      `expected refusal for ${forbidden}`,
+    );
+  }
+  assert.throws(
+    () => discover(root, { tests: [{ file: 'src/choice.test.ts' }], faults: [{ file: 'vitest.config.ts' }], configFiles: { '.': 'vitest.alt.config.ts' } }),
+    /제품 코드/,
   );
 });
 

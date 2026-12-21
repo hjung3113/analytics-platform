@@ -632,3 +632,45 @@ test('a helper shared with another test helper is still part of the test', async
   assert.equal(result.status, 2, result.stdout || result.stderr);
   assert.match(result.output.error, /제품 코드/);
 });
+
+test('real Vitest: a product module imported by the config stays product and keeps historical bytes', async (t) => {
+  const { root, put, run, spec } = fixture(t, {
+    'src/choice.js': "export const mode = () => 'old';\n",
+  });
+  put('vitest.config.js', [
+    "import { mode } from './src/choice.js';",
+    "export default { define: { __CHOICE__: JSON.stringify(mode()) }, test: { setupFiles: ['./src/setup.js'] } };",
+  ].join('\n'));
+  put('src/setup.js', 'globalThis.__SETUP_READY__ = true;\n');
+  put('src/choice.js', "export const mode = () => 'new';\n");
+  put(file, `
+    import { describe, expect, it } from 'vitest';
+    import { mode } from './src/choice.js';
+    describe('suite', () => {
+      it('boundary', () => {
+        expect(globalThis.__SETUP_READY__).toBe(true);
+        expect(mode()).toBe('new');
+      });
+    });
+  `);
+  seedVitest(root);
+  const testSelection = { file, name, expect: "expected 'old' to be 'new'" };
+  // Without any fault, `before` must keep historical src/choice.js bytes (red fails as expected).
+  const historical = await run({ before: spec.before, tests: [testSelection], faults: [] });
+  assert.equal(historical.status, 0, historical.stdout || historical.stderr);
+  assert.equal(historical.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red');
+  // A product-only fault on src/choice.js must be admitted and killed.
+  const fault = { file: 'src/choice.js', find: "'new'", replace: "'old'", breaks: 'mode choice' };
+  const result = await run({ before: spec.before, tests: [testSelection], faults: [fault] });
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.equal(result.output.steps.find(({ check }) => check === 'red').rows[0].status, 'red');
+  assert.equal(result.output.steps.at(-1).rows[0].status, 'killed');
+  // The actual setup file referenced by the config must still be refused as a fault target.
+  const refused = await run({
+    tests: [testSelection],
+    faults: [{ file: 'src/setup.js', find: 'true', replace: 'false', breaks: 'setup flag' }],
+  });
+  assert.equal(refused.status, 2, refused.stdout || refused.stderr);
+  assert.deepEqual(refused.output.steps, []);
+  assert.match(refused.output.error, /제품 코드/);
+});
