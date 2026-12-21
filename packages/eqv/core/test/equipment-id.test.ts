@@ -8,6 +8,7 @@ import {
   aliasMetadataFileSchema,
   aliasRulesFileSchema,
   bindingsFileSchema,
+  equipmentIdSchema,
   equipmentRecordSchema,
   mappingVersionSchema,
   observedInventorySchema,
@@ -16,10 +17,11 @@ import {
   typeDictionaryFileSchema,
 } from '../src/index.js';
 
-const CASES: readonly [string, boolean][] = [
+const CASES: readonly [unknown, boolean][] = [
   ['PM01', true],
   ['pm01Ab', true],
   ['A', true],
+  ['1', true],
   ['ABCDEFGHIJ', true],
   ['ABCDEFGHIJK', false],
   ['', false],
@@ -28,13 +30,16 @@ const CASES: readonly [string, boolean][] = [
   ['EQ_1', false],
   [' PM01', false],
   ['설비1', false],
+  [1, false],
+  [null, false],
+  [undefined, false],
 ];
 
-const TIGHTENED_CASES: readonly [string, boolean][] = [['EQ1', true], ['eq-1', false], ...CASES];
+const TIGHTENED_CASES: readonly [unknown, boolean][] = [['EQ1', true], ['eq-1', false], ...CASES];
 const HASH = `sha256:${'a'.repeat(64)}`;
 const AT = '2026-01-01T00:00:00.000';
 const TO = '2026-01-02T00:00:00.000';
-const sampleOccurrence = (equipmentId: string) => ({
+const sampleOccurrence = (equipmentId: unknown) => ({
   id: 'occ-1',
   equipmentId,
   kind: 'VISIT' as const,
@@ -43,23 +48,23 @@ const sampleOccurrence = (equipmentId: string) => ({
   synthetic: false,
   source: { parserContractVersion: 'v1', dataGeneration: 'g1' },
 });
-const sampleIssue = (equipmentId: string) => ({
+const sampleIssue = (equipmentId: unknown) => ({
   id: 'dqi-1',
   equipmentId,
   issueType: 'UnmatchedEnd',
   seq: 2,
   at: AT,
 });
-const sampleBatch = (ids: { batch?: string; occurrence?: string; issue?: string } = {}) => ({
-  equipmentId: ids.batch ?? 'EQ1',
+const sampleBatch = (ids: { batch?: unknown; occurrence?: unknown; issue?: unknown } = {}) => ({
+  equipmentId: 'batch' in ids ? ids.batch : 'EQ1',
   from: AT,
   to: TO,
   timeDomain: 'site-synth',
   watermark: { seq: 2, at: AT },
   parserContractVersion: 'v1',
   dataGeneration: 'g1',
-  occurrences: [sampleOccurrence(ids.occurrence ?? 'EQ1')],
-  issues: [sampleIssue(ids.issue ?? 'EQ1')],
+  occurrences: [sampleOccurrence('occurrence' in ids ? ids.occurrence : 'EQ1')],
+  issues: [sampleIssue('issue' in ids ? ids.issue : 'EQ1')],
 });
 
 describe('@eqv/core equipment ID rule (#3448)', () => {
@@ -94,6 +99,13 @@ describe('@eqv/core equipment ID rule (#3448)', () => {
   });
 
   it('keeps observed-inventory and alias-metadata JSON Schema snapshots in sync', () => {
+    expect(z.toJSONSchema(equipmentIdSchema), 'equipmentIdSchema').toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      minLength: 1,
+      maxLength: EQUIPMENT_ID_MAX,
+      pattern: EQUIPMENT_ID_PATTERN.source,
+    });
     for (const [name, schema] of [
       ['observed-inventory', observedInventorySchema],
       ['alias-metadata', aliasMetadataFileSchema],
@@ -175,13 +187,6 @@ describe('@eqv/core mapping, occurrence and scene equipment IDs (#3468)', () => 
         markers: [],
       }).success,
     ).toBe(accepted);
-  });
-
-  it.each([
-    'alias-rules', 'type-dictionary', 'mapping-version', 'bindings', 'occurrence-batch', 'scene-state',
-  ])('keeps the equipment ID pattern in %s.schema.json', (name) => {
-    const snapshot = readFileSync(new URL(`../schema/${name}.schema.json`, import.meta.url), 'utf8');
-    expect(snapshot).toContain(`"pattern": "${EQUIPMENT_ID_PATTERN.source}"`);
   });
 
   const collectEquipmentIdNodes = (node: unknown, path = '$', out: [string, unknown][] = []): [string, unknown][] => {
