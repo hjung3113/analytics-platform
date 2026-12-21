@@ -396,7 +396,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }));
   const panelIds = panels.map(panel => panel.id);
   const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
-  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
+  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, defaultRevision: defaultLayoutRevision, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
@@ -412,7 +412,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const read = () => readWorkspaceRecord(keys, storage, scopeKey);
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
+  const declaration = { identity: panelIdentity, ids: spec.panelIds };
   const removedSeq = validRemovedSeq(removedPanels);
   const [view, setView] = useState<PaneView>(() => {
     const record = read();
@@ -492,13 +492,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const afterDeletes = deleteCommand
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
       : { state: storedState, caps };
-    const revisionChanged = defaultLayoutRevision !== undefined
-      && defaultLayoutRevision !== seenPanels.defaultLayoutRevision;
     const reconciled = declarationChanged
-      ? reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout, {
-          revisionChanged,
-          declaredIds: seenPanels.ids,
-        })
+      ? reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout)
       : afterDeletes;
     const deletedChange = afterDeletes.state !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);

@@ -1,16 +1,15 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
-import { defaultArrangement, followsDefault, freePanelIds, samePanelIdSet } from './follow';
+import { defaultArrangement, defaultMoved, settlesAsBuilt } from './follow';
 import { normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
-import { layoutPanelOrder } from './stage';
 import type { Command, Ctx, Viewport, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
 
 /** Settles row heights once, preserving any edit made before the first measurement. */
 export function settleViewport(state: WorkspaceState, opened: ScopeOpening, ctx: Ctx): WorkspaceState {
-  if (followsDefault(state)) return defaultArrangement(state, ctx, state.layout.mode);
+  if (settlesAsBuilt(state, ctx)) return defaultArrangement(state, ctx, 'stack');
   return applyCommand(state, { type: opened.hasStoredState ? 'restoreRows' : 'measure' }, ctx);
 }
 
@@ -36,11 +35,8 @@ export function reconcileWorkspaceDeclaration(
   previous: RowProjection,
   ctx: Ctx,
   seen?: Layout,
-  options?: { revisionChanged?: boolean; declaredIds?: readonly string[] },
 ): RowProjection {
-  const declaredChanged = options?.declaredIds !== undefined && !samePanelIdSet(options.declaredIds, ctx.spec.panelIds);
-  const freeChanged = !samePanelIdSet(layoutPanelOrder(previous.state.layout), freePanelIds(previous.state, ctx.spec));
-  if (followsDefault(previous.state) && (options?.revisionChanged || declaredChanged || freeChanged)) {
+  if (defaultMoved(previous.state, ctx.spec)) {
     return { state: defaultArrangement(previous.state, ctx, previous.state.layout.mode, seen), caps: null };
   }
   const state = normalizeWorkspace(previous.state, ctx, 'live', seen);

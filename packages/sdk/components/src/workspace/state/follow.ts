@@ -4,12 +4,13 @@ import { CAP, sumWeights } from '../../dock/engine/shares';
 import { isStackRowNode, locatePanel, readingOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
+import { sameHiddenLayout } from './hiddenLayout';
 import { sameProportions } from './placement';
 import { allocateStackRows, enteringStackWeights, fitRows, MAX_STORED_ROW_PX, withDeclaredPreferencesSeen } from './rows';
 import { intentOf, layoutPanelOrder, reconcileStage, singleGroup } from './stage';
 import type { Command, Ctx, Viewport, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
-export type ArrangementClass = 'arrange' | 'reset' | 'mode' | 'membership' | 'neutral';
+export type ArrangementClass = 'arrange' | 'reset' | 'mode' | 'keep';
 
 const VIEWPORT_FREE: Viewport = { visible: MAX_STORED_ROW_PX, fitBaseline: 0, oneRow: MAX_STORED_ROW_PX };
 
@@ -18,11 +19,28 @@ export function followsDefault(state: WorkspaceState): boolean {
   return state.arranged === false;
 }
 
-/** Return a copy of `state` without the `arranged` marker (absence means arranged). */
+/** Return a copy of `state` without the `arranged` marker or `defaultRevision` stamp (absence means arranged). */
 export function stripArranged(state: WorkspaceState): WorkspaceState {
-  if (!Object.hasOwn(state, 'arranged')) return state;
-  const { arranged: _arranged, ...rest } = state;
+  if (!Object.hasOwn(state, 'arranged') && !Object.hasOwn(state, 'defaultRevision')) return state;
+  const { arranged: _arranged, defaultRevision: _defaultRevision, ...rest } = state;
   return rest;
+}
+
+/** True when a following state was built from a different revision than the current declaration. */
+export function defaultMoved(state: WorkspaceState, spec: WorkspaceSpec): boolean {
+  return followsDefault(state)
+    && spec.defaultRevision !== undefined
+    && state.defaultRevision !== spec.defaultRevision;
+}
+
+/** Stamp a legacy following state in memory with `arranged: false` and the spec's revision (if any). */
+export function markFollowing(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  const { defaultRevision: _old, ...rest } = state;
+  return {
+    ...rest,
+    arranged: false,
+    ...(spec.defaultRevision !== undefined ? { defaultRevision: spec.defaultRevision } : {}),
+  };
 }
 
 export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
@@ -83,7 +101,7 @@ export function classify(command: Command, state: WorkspaceState): ArrangementCl
       return 'arrange';
     case 'move':
     case 'split':
-      return isOwnGroupCenterDrop(state.layout, [command.panelId], command.target) ? 'neutral' : 'arrange';
+      return isOwnGroupCenterDrop(state.layout, [command.panelId], command.target) ? 'keep' : 'arrange';
     case 'engineEdit': {
       const { edit } = command;
       switch (edit.kind) {
@@ -93,10 +111,10 @@ export function classify(command: Command, state: WorkspaceState): ArrangementCl
         case 'structure':
           return 'arrange';
         case 'drop':
-          return isOwnGroupCenterDrop(state.layout, edit.panels, edit.target, edit.tabIndex) ? 'neutral' : 'arrange';
+          return isOwnGroupCenterDrop(state.layout, edit.panels, edit.target, edit.tabIndex) ? 'keep' : 'arrange';
         case 'activate':
         case 'float':
-          return 'neutral';
+          return 'keep';
         default:
           return assertNever(edit);
       }
@@ -118,7 +136,6 @@ export function classify(command: Command, state: WorkspaceState): ArrangementCl
     case 'popin':
     case 'delete':
     case 'stage':
-      return 'membership';
     case 'activate':
     case 'moveFloat':
     case 'maximize':
@@ -128,7 +145,7 @@ export function classify(command: Command, state: WorkspaceState): ArrangementCl
     case 'measure':
     case 'constraints':
     case 'restoreRows':
-      return 'neutral';
+      return 'keep';
     default:
       return assertNever(command);
   }
@@ -138,7 +155,6 @@ export function classify(command: Command, state: WorkspaceState): ArrangementCl
 export function hasEvidence(state: WorkspaceState): boolean {
   if (state.memory?.marked?.length) return true;
   if (state.memory?.receivers && Object.keys(state.memory.receivers).length > 0) return true;
-  if (state.memory?.away?.length) return true;
   if (state.sharedRows && Object.values(state.sharedRows).some((row) =>
     row.height !== undefined || row.share !== undefined || row.widths !== undefined)) return true;
   return false;
@@ -219,6 +235,7 @@ export function defaultArrangement(prev: WorkspaceState | null, ctx: Ctx, mode: 
     preset: allocated.preset,
     layout: finalLayout,
     arranged: false,
+    ...(spec.defaultRevision !== undefined ? { defaultRevision: spec.defaultRevision } : {}),
     ...(allocated.panels ? { panels: allocated.panels } : {}),
     ...(allocated.shell ? { shell: allocated.shell } : {}),
     ...(maximized ? { maximized } : {}),
@@ -278,8 +295,6 @@ export function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boo
   const mode = saved.layout.mode;
   if (saved.preset !== defaultPresetId(spec, mode) || hasEvidence(saved)) return false;
   const savedOrder = layoutPanelOrder(saved.layout);
-  const awayIds = spec.awayIds;
-  if (awayIds?.size && savedOrder.some((id) => awayIds.has(id))) return false;
   const savedIds = new Set(savedOrder);
   const free = spec.panelIds.filter((id) => savedIds.has(id));
   const [firstFree] = free;
@@ -295,10 +310,24 @@ export function provablyDefault(saved: WorkspaceState, spec: WorkspaceSpec): boo
   return sameArrangement(restricted, ref.layout);
 }
 
-/** Resolve whether a freshly decoded stored record follows the declared default. */
-export function resolvesAsFollowing(saved: WorkspaceState, spec: WorkspaceSpec): boolean {
-  if (saved.preset !== defaultPresetId(spec, saved.layout.mode) || hasEvidence(saved)) return false;
-  return followsDefault(saved) ? true : provablyDefault(saved, spec);
+/** Decide how a freshly decoded stored record opens under the current declaration. */
+export function openAs(saved: WorkspaceState, spec: WorkspaceSpec): 'restore-following' | 'rebuild' | 'arranged' {
+  if (saved.preset !== defaultPresetId(spec, saved.layout.mode) || hasEvidence(saved)) return 'arranged';
+  if (followsDefault(saved)) return defaultMoved(saved, spec) ? 'rebuild' : 'restore-following';
+  if (!provablyDefault(saved, spec)) return 'arranged';
+  const sameSet = samePanelIdSet(layoutPanelOrder(saved.layout), freePanelIds(saved, spec));
+  return sameSet || spec.defaultRevision === undefined ? 'restore-following' : 'rebuild';
+}
+
+/** True when a following unmeasured Stack state still has the builder's structure (ignoring active tab and row px). */
+export function settlesAsBuilt(state: WorkspaceState, ctx: Ctx): boolean {
+  return followsDefault(state)
+    && state.layout.mode === 'stack'
+    && state.layout.rows.every((row) => row.px === undefined)
+    && !state.hiddenLayout
+    && !state.memory?.away?.length
+    && !state.memory?.departures?.length
+    && sameHiddenLayout(state.layout, defaultArrangement(state, { ...ctx, viewport: null }, 'stack').layout);
 }
 
 export function samePanelIdSet(left: readonly string[], right: readonly string[]): boolean {

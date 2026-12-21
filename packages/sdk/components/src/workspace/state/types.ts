@@ -31,6 +31,8 @@ export type WorkspaceState = {
   layout: Layout;
   /** False while the arrangement still follows the declared default (separately from height mode). Absence means arranged. */
   arranged?: false;
+  /** Revision of the default declaration this following state was built from. Present only alongside `arranged: false`. */
+  defaultRevision?: string;
   panels?: Record<string, PanelIntent>;
   shell?: ShellIntent;
   maximized?: { panelId: string; restore: { openEdges: Edge[] } };
@@ -72,6 +74,7 @@ export type WorkspaceSpec = {
   initialPreset: string;
   initialMode?: 'fit' | 'stack';
   stackPreset?: string;
+  defaultRevision?: string;
   below?: readonly string[];
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   sharedRows?: readonly SharedRow[];

@@ -1,7 +1,7 @@
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
-import { defaultArrangement, defaultPresetId, followsDefault, presetOf, presetRoot, resolvesAsFollowing, stripArranged } from './follow';
+import { defaultArrangement, defaultPresetId, followsDefault, markFollowing, openAs, presetOf, presetRoot, stripArranged } from './follow';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
@@ -91,43 +91,22 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-function sameOptionalRecord<T>(left: T | undefined, right: T | undefined): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function sameState(left: WorkspaceState, right: WorkspaceState): boolean {
-  return left.version === right.version
-    && left.preset === right.preset
-    && followsDefault(left) === followsDefault(right)
-    && sameOptionalRecord(left.layout, right.layout)
-    && sameOptionalRecord(left.panels, right.panels)
-    && sameOptionalRecord(left.shell, right.shell)
-    && sameOptionalRecord(left.maximized, right.maximized)
-    && sameOptionalRecord(left.memory, right.memory)
-    && sameOptionalRecord(left.sharedRows, right.sharedRows)
-    && sameOptionalRecord(left.preferredSeen, right.preferredSeen)
-    && sameOptionalRecord(left.hiddenLayout, right.hiddenLayout);
-}
-
 export function restoreWorkspace(
   input: unknown,
   ctx: Ctx,
 ): { state: WorkspaceState; hasStoredState: boolean } {
   const saved = parseStoredWorkspace(input, ctx);
   if (!saved) return { state: defaultArrangement(null, ctx, ctx.spec.initialMode ?? 'stack'), hasStoredState: false };
-  if (resolvesAsFollowing(saved, ctx.spec)) {
-    const rebuilt = defaultArrangement(saved, ctx, saved.layout.mode);
-    return {
-      state: followsDefault(saved) && sameState(saved, rebuilt) ? saved : rebuilt,
-      hasStoredState: true,
-    };
+  switch (openAs(saved, ctx.spec)) {
+    case 'rebuild':
+      return { state: defaultArrangement(saved, ctx, saved.layout.mode), hasStoredState: true };
+    case 'restore-following': {
+      const state = normalizeWorkspace(saved, ctx, 'stored');
+      return { state: followsDefault(saved) ? state : markFollowing(state, ctx.spec), hasStoredState: true };
+    }
+    case 'arranged':
+      return { state: normalizeWorkspace(stripArranged(saved), ctx, 'stored'), hasStoredState: true };
   }
-  return {
-    state: normalizeWorkspace(stripArranged(saved), ctx, 'stored'),
-    hasStoredState: true,
-  };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {

@@ -1,7 +1,7 @@
 import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoundary, resizeLayout, type Share, type Target } from '../../dock/engine/edit';
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeNode, type Layout } from '../../dock/engine/tree';
-import { classify, defaultArrangement, defaultPresetId, followsDefault, freePanelIds, isOwnGroupCenterDrop, presetOf, presetRoot, samePanelIdSet, stripArranged } from './follow';
+import { classify, defaultArrangement, defaultPresetId, followsDefault, isOwnGroupCenterDrop, presetOf, presetRoot, stripArranged } from './follow';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
@@ -440,18 +440,16 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
     next = recordHide(state, command.panelId, ctx);
   } else {
     let before = state;
+    let reopened: WorkspaceState | undefined;
     if (state.hiddenLayout) {
       if (command.type === 'show' && state.hiddenLayout.hidden.includes(command.panelId)) {
-        const reopened = reopen(state, command.panelId, ctx);
-        if (reopened) before = reopened;
-        else before = discardHiddenLayout(state);
+        reopened = reopen(state, command.panelId, ctx);
+        if (!reopened) before = discardHiddenLayout(state);
       } else if (endsHiddenUndo(state, command)) {
         before = discardHiddenLayout(state);
       }
     }
-    next = before !== state && command.type === 'show' && state.hiddenLayout?.hidden.includes(command.panelId)
-      ? before
-      : keepUnchangedHiddenLayout(before.layout, reduceCommand(before, command, ctx, onRowMove), ctx.spec);
+    next = reopened ?? keepUnchangedHiddenLayout(before.layout, reduceCommand(before, command, ctx, onRowMove), ctx.spec);
   }
   if (next === state) return state;
   switch (cls) {
@@ -462,12 +460,8 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
         ? defaultArrangement(next, ctx, next.layout.mode)
         : stripArranged(next);
     case 'mode':
+    case 'keep':
       return next;
-    case 'membership':
-    case 'neutral':
-      return followsDefault(state) && !samePanelIdSet(freePanelIds(next, ctx.spec), freePanelIds(state, ctx.spec))
-        ? defaultArrangement(next, ctx, next.layout.mode)
-        : next;
   }
 }
 

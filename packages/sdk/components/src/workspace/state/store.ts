@@ -19,7 +19,6 @@ export type Scope = string | null;
 export type Declaration = Readonly<{
   identity: string;
   ids: readonly string[];
-  defaultLayoutRevision?: string;
 }>;
 
 export type Opening = Readonly<{
