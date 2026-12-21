@@ -506,3 +506,45 @@ it('is clean', () => {
   assert.equal(clean.status, 'passed', `expected b-clean.node.test.ts to pass\n${JSON.stringify(clean)}`);
   assert.ok(clean.assertionResults.every((assertion) => assertion.status === 'passed'));
 });
+
+test('vitest: splitNodeAndJsdomProjects rejects an include glob without literal .test. at config load', () => {
+  const dir = mkdtempSync(path.join(testDir, '.trap-vitest-'));
+  try {
+    const configPath = path.join(dir, 'vitest.config.mjs');
+    const badGlob = 'test/**/*.{test,spec}.{ts,tsx}';
+    writeFileSync(
+      configPath,
+      `
+import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
+export default {
+  test: {
+    projects: splitNodeAndJsdomProjects({
+      nodeIsolate: false,
+      include: [${JSON.stringify(badGlob)}],
+    }),
+  },
+};
+`,
+    );
+    mkdirSync(path.join(dir, 'test'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'test/sample.node.test.ts'),
+      `import { expect, it } from 'vitest';\nit('ok', () => expect(1).toBe(1));\n`,
+    );
+    const child = spawnSync(
+      process.execPath,
+      [vitestEntry, 'list', '--config', configPath, '--no-cache'],
+      {
+        cwd: dir,
+        env: { ...process.env, NODE_PATH: kernelNodeModules },
+        encoding: 'utf8',
+      },
+    );
+    const output = `${child.stdout}\n${child.stderr}`;
+    assert.notEqual(child.status, 0, `expected config load to fail for ${badGlob}\n${output}`);
+    assert.ok(output.includes(badGlob), `expected error to name ${badGlob}\n${output}`);
+    assert.match(output, /\.test\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

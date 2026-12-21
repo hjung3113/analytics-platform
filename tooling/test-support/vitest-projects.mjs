@@ -26,9 +26,9 @@ export const NODE_TEST_PATTERN = '**/*.node.test.{ts,tsx}';
  * @param {object} options
  * @param {boolean} [options.nodeIsolate=true] Whether the `node` project isolates each file (`false` shares a worker).
  * @param {string[]} [options.nodeSetupFiles=[]] Setup files for the `node` project, run after the runtime trap (defaults to none so jsdom setup is skipped).
- * @param {string[]} [options.include] Optional shared `include` globs applied to the `jsdom` project. The `node` project
- *   gets the same globs with `.test.` replaced by `.node.test.`, so a package whose include is narrower than the
- *   runner default gains no file through the `node` project.
+ * @param {string[]} [options.include] Optional shared `include` globs applied to the `jsdom` project. Every glob must
+ *   contain a literal `.test.` segment (otherwise config load throws) so the `node` project gets the same globs with
+ *   `.test.` replaced by `.node.test.` and a narrower include gains no file through the `node` project.
  * @param {string[]} [options.exclude] Optional extra `exclude` globs applied to both projects.
  * @param {Record<string, unknown>} [options.jsdom={}] Additional Vitest `test` options for the `jsdom` project.
  * @param {Record<string, unknown>} [options.node={}] Additional Vitest `test` options for the `node` project.
@@ -42,8 +42,17 @@ export function splitNodeAndJsdomProjects({
   node = {},
 }) {
   const baseExclude = [...DEFAULT_EXCLUDE, ...exclude];
+  if (include) {
+    for (const glob of include) {
+      if (!glob.includes('.test.')) {
+        throw new Error(
+          `splitNodeAndJsdomProjects: include glob "${glob}" must contain a literal ".test." segment so it can be mapped to ".node.test." for the node project.`,
+        );
+      }
+    }
+  }
   const nodeInclude = include
-    ? include.filter((glob) => glob.includes('.test.')).map((glob) => glob.replace('.test.', '.node.test.'))
+    ? include.map((glob) => glob.replace('.test.', '.node.test.'))
     : [NODE_TEST_PATTERN];
   return [
     {
