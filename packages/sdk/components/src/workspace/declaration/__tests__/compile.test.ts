@@ -365,6 +365,13 @@ describe('workspace', () => {
       const templateRoles: { main: WorkspaceRole } & Record<`chart-${string}`, WorkspaceRole> = { main: role('Main') };
       // @ts-expect-error template-literal index signatures in roles are rejected
       workspace({ key: 'bad', label: text('x'), roles: templateRoles, primary: 'chart-missing', layout: tabs('main', 'chart-missing') });
+      type FixedRoles = { main: WorkspaceRole; detail: WorkspaceRole };
+      type OpenRoles = { main: WorkspaceRole } & Record<`chart-${string}`, WorkspaceRole>;
+      const unionRoles = (roles: FixedRoles | OpenRoles) =>
+        // @ts-expect-error union members with template-literal index signatures in roles are rejected
+        workspace({ key: 'bad', label: text('x'), roles, primary: 'main', layout: tabs('main') });
+      void unionRoles;
+      workspace({ key: 'ok', label: text('x'), roles: { main: role('Main'), 'chart-a': role('Chart A') }, primary: 'main', layout: tabs('main', 'chart-a') });
       const optionalRoles: { a: WorkspaceRole; b?: WorkspaceRole } = { a: role('A') };
       // @ts-expect-error every key of roles must be required
       workspace({ key: 'bad', label: text('x'), roles: optionalRoles, primary: 'b', layout: tabs('a', 'b') });

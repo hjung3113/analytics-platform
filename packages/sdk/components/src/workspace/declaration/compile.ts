@@ -60,7 +60,7 @@ function compileTree(
 export function workspace<const R extends Record<string, WorkspaceRole>>(value: {
   readonly key: string;
   readonly label: Text;
-  readonly roles: R & FiniteKeysOnly<keyof R> & Required<R>;
+  readonly roles: R & FiniteKeysOnly<R extends unknown ? keyof R : never> & Required<R>;
   readonly primary: NoInfer<keyof R & string>;
   readonly layout: WorkspaceLayoutDeclaration<NoInfer<keyof R & string>>;
   readonly mode?: WorkspaceMode;
