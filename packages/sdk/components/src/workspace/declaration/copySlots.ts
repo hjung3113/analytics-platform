@@ -50,6 +50,7 @@ export type CopyFocusState = {
 
 export type CopyMachineState<T extends string = string> = {
   readonly owner: string;
+  readonly addressKey: string | null;
   readonly slots: LinkedCopySlotState;
   readonly lifetime: object;
   readonly graph: MenuViewPanels | null;
@@ -72,25 +73,31 @@ export type CopyProjection<T extends string = string> = {
 
 export type CopyReconcileInput<T extends string = string> = {
   readonly owner: string;
+  readonly addressKey?: string;
   readonly spec: LinkedCopyGraphSpec;
   readonly localPanelId: string;
   readonly originalPanelId: string;
   readonly localItem: T | null;
   readonly target: T | null;
   readonly originalReady: boolean;
+  readonly originalDenied?: boolean;
 };
 
 export type CopyMachineEvent<T extends string = string> =
-  | { readonly kind: 'openLocal'; readonly itemId: T; readonly linked: boolean; readonly isSameEffectiveItem: boolean }
-  | { readonly kind: 'closeLocal' }
-  | { readonly kind: 'closeOriginal'; readonly originalOpen: boolean }
-  | { readonly kind: 'closeComparison' }
-  | { readonly kind: 'passiveWritten' }
+  | { readonly kind: 'openLocal'; readonly itemId: T; readonly linked: boolean; readonly isSameEffectiveItem: boolean; readonly addressKey?: string }
+  | { readonly kind: 'closeLocal'; readonly addressKey?: string }
+  | { readonly kind: 'closeOriginal'; readonly originalOpen: boolean; readonly addressKey?: string }
+  | { readonly kind: 'closeComparison'; readonly addressKey?: string }
+  | { readonly kind: 'passiveWritten'; readonly addressKey?: string }
   | { readonly kind: 'follow' }
   | { readonly kind: 'hold'; readonly time: HeldAnalysisSelection; readonly originalReady: boolean; readonly hasPeriod: boolean; readonly itemId: T | null }
   | { readonly kind: 'revealPanel'; readonly panelId: string; readonly itemId: T }
   | { readonly kind: 'savedOpen'; readonly outcome: SavedViewPanelsOutcome }
   | { readonly kind: 'focusCompleted'; readonly actionId: number };
+
+export function ownedAddressKey(rawLocal: string | null, rawOverride: string | null): string {
+  return JSON.stringify([rawLocal, rawOverride]);
+}
 
 export const PAGE_PANELS: LinkedCopySlotState = { original: 'page', comparison: null };
 const FOLLOWING: LinkedCopyState = { mode: 'follow' };
@@ -194,6 +201,7 @@ function emptyReveal<T extends string>(seq: number): CopyRevealState<T> {
 export function createCopyMachineState<T extends string = string>(owner: string): CopyMachineState<T> {
   return {
     owner,
+    addressKey: null,
     slots: PAGE_PANELS,
     lifetime: {},
     graph: null,
@@ -364,12 +372,14 @@ export function reconcileCopyMachine<T extends string>(
   input: CopyReconcileInput<T>,
 ): CopyMachineState<T> {
   const ownerChanged = state.owner !== input.owner;
+  const addressChanged = state.addressKey !== null && input.addressKey !== undefined && state.addressKey !== input.addressKey;
+  const addressKey = input.addressKey !== undefined ? input.addressKey : state.addressKey;
   const slots = ownerChanged ? PAGE_PANELS : state.slots;
   let reveal = ownerChanged ? emptyReveal<T>(state.reveal.seq) : state.reveal;
   const focus = ownerChanged ? null : state.focus;
   const ownerEpoch = ownerChanged ? state.ownerEpoch + 1 : state.ownerEpoch;
   const slotSeq = ownerChanged ? state.slotSeq + 1 : state.slotSeq;
-  const actionSeq = ownerChanged ? state.actionSeq + 1 : state.actionSeq;
+  const actionSeq = (ownerChanged || addressChanged) ? state.actionSeq + 1 : state.actionSeq;
 
   const originalOpen = slots.original === 'open' || (slots.original === 'page' && input.target !== null);
   const originalItem = originalOpen ? input.target : null;
@@ -389,9 +399,9 @@ export function reconcileCopyMachine<T extends string>(
     }
   }
 
-  // Pending linked reveal retires on any target mismatch and promotes once when ready.
+  // Pending linked reveal retires on target mismatch or terminal denial and promotes once when ready.
   if (reveal.armedItem !== null) {
-    if (input.localItem !== reveal.armedItem || originalItem !== reveal.armedItem) {
+    if (input.localItem !== reveal.armedItem || originalItem !== reveal.armedItem || input.originalDenied) {
       reveal = { ...reveal, armedItem: null };
     } else if (input.originalReady) {
       const nextSeq = reveal.seq + 1;
@@ -407,12 +417,13 @@ export function reconcileCopyMachine<T extends string>(
   const { graph, graphKey } = projectGraph(input.spec, slots, input.target);
   const graphChanged = graphKey !== state.graphKey;
   const slotsChanged = slots !== state.slots;
-  if (!ownerChanged && !slotsChanged && !graphChanged && reveal === state.reveal && focus === state.focus) {
+  if (!ownerChanged && !addressChanged && addressKey === state.addressKey && !slotsChanged && !graphChanged && reveal === state.reveal && focus === state.focus) {
     return state;
   }
   return {
     ...state,
     owner: input.owner,
+    addressKey,
     slots,
     lifetime: (ownerChanged || slotsChanged || graphChanged) ? {} : state.lifetime,
     graph: graphChanged ? graph : state.graph,
@@ -450,6 +461,7 @@ export function transitionCopyMachine<T extends string>(
       };
       return {
         ...base,
+        addressKey: event.addressKey ?? base.addressKey,
         slots: nextSlots,
         lifetime: (slotsChanged || graphChanged) ? {} : base.lifetime,
         graph: graphChanged ? graph : base.graph,
@@ -464,6 +476,7 @@ export function transitionCopyMachine<T extends string>(
       const nextFocusSeq = base.focusSeq + 1;
       return {
         ...base,
+        addressKey: event.addressKey ?? base.addressKey,
         reveal: base.reveal.armedItem !== null ? { ...base.reveal, armedItem: null } : base.reveal,
         focus: { actionId: nextFocusSeq, slot: 'local' },
         focusSeq: nextFocusSeq,
@@ -479,6 +492,7 @@ export function transitionCopyMachine<T extends string>(
       const nextFocusSeq = base.focusSeq + 1;
       return {
         ...base,
+        addressKey: event.addressKey ?? base.addressKey,
         slots: nextSlots,
         lifetime: (slotsChanged || graphChanged) ? {} : base.lifetime,
         graph: graphChanged ? graph : base.graph,
@@ -496,6 +510,7 @@ export function transitionCopyMachine<T extends string>(
       const graphChanged = graphKey !== base.graphKey;
       return {
         ...base,
+        addressKey: event.addressKey ?? base.addressKey,
         slots: PAGE_PANELS,
         lifetime: {},
         graph: graphChanged ? graph : base.graph,
@@ -506,10 +521,12 @@ export function transitionCopyMachine<T extends string>(
       };
     }
     case 'passiveWritten': {
-      if (base.reveal.armedItem === null) return base;
+      const nextAddressKey = event.addressKey ?? base.addressKey;
+      if (base.reveal.armedItem === null && nextAddressKey === base.addressKey) return base;
       return {
         ...base,
-        reveal: { ...base.reveal, armedItem: null },
+        addressKey: nextAddressKey,
+        reveal: base.reveal.armedItem !== null ? { ...base.reveal, armedItem: null } : base.reveal,
       };
     }
     case 'follow': {

@@ -209,7 +209,8 @@ function Comparison({ params, treeParams, setWindow, tree, pivot: equipmentView,
 } & TrendActions) {
   const swapped = axis === 'equipment';
   const { lang } = useI18n();
-  const { setPage } = usePlatform();
+  const { setPage, pageParam } = usePlatform();
+  const ownedAddress = JSON.stringify([pageParam(TREND_ITEM_KEY), pageParam(HW_TREND_ITEM_KEY)]);
   const { grouped, setGrouped, hidden, setHidden } = itemTools;
   const query = useMountedTree(tree);
   // A matrix starts at the top: its scroll position does not outlive it. The page keeps the window an unmounted matrix left
@@ -230,6 +231,20 @@ function Comparison({ params, treeParams, setWindow, tree, pivot: equipmentView,
   const [exportError, setExportError] = useState(false);
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => request.current?.abort(), [params.q, swapped]);
+  const [navAddress, setNavAddress] = useState({ address: ownedAddress, seq: 0 });
+  if (navAddress.address !== ownedAddress) {
+    setNavAddress({ address: ownedAddress, seq: navAddress.seq + 1 });
+    setNav(current => current.kind === 'loading' ? { ...current, kind: 'idle' } : current);
+  }
+  const navAddressSeqRef = useRef(navAddress.seq);
+  useLayoutEffect(() => {
+    const changed = navAddressSeqRef.current !== navAddress.seq;
+    navAddressSeqRef.current = navAddress.seq;
+    if (changed) {
+      request.current?.abort();
+      request.current = null;
+    }
+  }, [navAddress.seq]);
   // Search keeps the toolbar mounted, while clearing the same transient state as a remount.
   const [searchGeneration, setSearchGeneration] = useState(params.q);
   if (searchGeneration !== params.q) {
@@ -286,15 +301,16 @@ function Comparison({ params, treeParams, setWindow, tree, pivot: equipmentView,
   const navigate = async (direction: 'previous' | 'next') => {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;
+    const startSeq = navAddressSeqRef.current;
     setNav(current => ({ ...current, kind: 'loading' }));
     try {
       const navResponse = await navigation.fetch({ ...treeParams, focus: selectedId, direction }, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || navAddressSeqRef.current !== startSeq) return;
       if (navResponse.outcome !== 'ok' && navResponse.outcome !== 'empty') throw new Error('navigation');
       const target = navResponse.data;
       if (target) { setEmphasis([]); setOnlyMatching(false); setWindow({ expanded: target.expanded, offset: target.offset }); setReveal({ row: target.focus, column: eq }); setSelection({ row: target.focus, column: eq }); followSelection(target.focus, target.linkedMotion); }
       setNav(current => ({ kind: 'idle', ordinal: target?.ordinal ?? current.ordinal }));
-    } catch { if (!controller.signal.aborted) setNav(current => ({ ...current, kind: 'error' })); } // Failure is visible; no empty destination is substituted.
+    } catch { if (!controller.signal.aborted && navAddressSeqRef.current === startSeq) setNav(current => ({ ...current, kind: 'error' })); } // Failure is visible; no empty destination is substituted.
   };
   const renderCell = (row: TreeRow, column: MatrixColumn) => {
     if (column.id === STRUCTURAL_COLUMN.identity) return <><span className="min-w-0 truncate" title={row.label}>{row.label}</span>{row.item?.coreKnown && <PrimaryChip>CORE</PrimaryChip>}{row.item && <span className="ml-auto truncate text-xs text-text-muted" title={row.item.filename}>{row.item.filename}</span>}{!row.item && <span className="ml-auto text-xs text-text-muted">{m('groupDifferences', { count: row.differences })}</span>}</>;

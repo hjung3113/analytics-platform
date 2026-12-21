@@ -150,7 +150,15 @@ function useLending(mappingItem: string | null, state: TargetState) {
   const comparisonReason = state.kind === 'ok'
     ? mappingReason ?? (mappingItem === null || (mapping && !values) ? m('hwTimeComparisonNeedsMotion') : null)
     : null;
-  return { values, verdict, reason, comparisonReason, waiting: enabled && mapping === null };
+  const waiting = enabled && mapping === null;
+  const denied = !waiting && !gate.switching && (
+    mappingFailed
+    || (mapping !== null && !values)
+    || verdict.reason?.kind === 'permission'
+    || (state.kind === 'ok' && !registry.has('hw-time'))
+    || (mapping !== null && !verdict.allowed)
+  );
+  return { values, verdict, reason, comparisonReason, waiting, denied };
 }
 
 export function ConfigurationWorkspace({ itemId, params, state, retryTarget, children }: {
@@ -197,6 +205,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
     addPeriod: historyPeriod(context),
     useFacts: useConfigurationLending,
     isReady: ({ values, verdict }) => verdict.allowed && values !== undefined,
+    isDenied: ({ denied }) => denied,
   });
 
   const { originalItem, comparison } = linked;

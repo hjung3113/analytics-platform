@@ -342,6 +342,14 @@ describe('copySlots machine invariants', () => {
     expect(promoted.reveal.armedItem).toBeNull();
     const dropped = reconcileCopyMachine(promoted, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: false }));
     expect(dropped.reveal.active).toBe(promoted.reveal.active);
+
+    // Terminal denial clears armedItem while pending keeps it armed.
+    const pendingDenied = reconcileCopyMachine(s, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: false, originalDenied: false }));
+    expect(pendingDenied.reveal.armedItem).toBe('A');
+    const denied = reconcileCopyMachine(pendingDenied, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: false, originalDenied: true }));
+    expect(denied.reveal.armedItem).toBeNull();
+    const afterDenial = reconcileCopyMachine(denied, inputFor({ owner: 'A', localItem: 'A', target: 'A', originalReady: true, originalDenied: false }));
+    expect(afterDenial.reveal.active?.panelId).toBe('local-panel');
   });
 
   it('rejects invalid transitions by returning the exact previous state reference and handles focusCompleted', () => {
@@ -378,6 +386,14 @@ describe('copySlots machine invariants', () => {
     expect(nextOwner.slotSeq).toBe(armed.slotSeq + 1);
     expect(nextOwner.actionSeq).toBe(armed.actionSeq + 1);
     expect(nextOwner.ownerEpoch).toBe(armed.ownerEpoch + 1);
+
+    // Owned address away-and-back advances actionSeq without rotating Save lifetime.
+    const addr0 = reconcileCopyMachine(createCopyMachineState<string>('A'), inputFor({ owner: 'A', addressKey: '["A","B"]' }));
+    const addr1 = reconcileCopyMachine(addr0, inputFor({ owner: 'A', addressKey: '["A","C"]' }));
+    const addr2 = reconcileCopyMachine(addr1, inputFor({ owner: 'A', addressKey: '["A","B"]' }));
+    expect(addr1.actionSeq).toBe(addr0.actionSeq + 1);
+    expect(addr2.actionSeq).toBe(addr1.actionSeq + 1);
+    expect(addr2.lifetime).toBe(addr0.lifetime);
 
     // closeLocal clears armedItem.
     const afterCloseLocal = transitionCopyMachine(armed, { kind: 'closeLocal' }, inp);

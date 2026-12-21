@@ -327,9 +327,10 @@ let focusCalls: number;
 let focusFollowId: string | null;
 let localCloseCalls: number;
 
-function Harness({ owner, ready, addPeriod, withLocalClose = true, dirty = false }: {
+function Harness({ owner, ready, denied = false, addPeriod, withLocalClose = true, dirty = false }: {
   owner: string;
   ready: boolean;
+  denied?: boolean;
   addPeriod: { from: string; to: string } | null;
   withLocalClose?: boolean;
   dirty?: boolean;
@@ -364,6 +365,7 @@ function Harness({ owner, ready, addPeriod, withLocalClose = true, dirty = false
     addPeriod,
     useFacts: useReadyFact,
     isReady: value => value,
+    isDenied: () => denied,
   });
   return <button type="button" data-tick onClick={() => tick(n => n + 1)}>{String(latest.originalItem)}</button>;
 }
@@ -371,6 +373,7 @@ function Harness({ owner, ready, addPeriod, withLocalClose = true, dirty = false
 async function mount(url: string, {
   owner = 'u1:1:MEM',
   ready = true,
+  denied = false,
   addPeriod = { from: RANGE.from, to: RANGE.to } as { from: string; to: string } | null,
   savedViews = createFakeSavedViewStore(),
   withLocalClose = true,
@@ -382,7 +385,7 @@ async function mount(url: string, {
   await act(async () => root.render(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews}>
-        <Harness owner={owner} ready={ready} addPeriod={addPeriod} withLocalClose={withLocalClose} dirty={dirty} />
+        <Harness owner={owner} ready={ready} denied={denied} addPeriod={addPeriod} withLocalClose={withLocalClose} dirty={dirty} />
       </PlatformProvider>
     </I18nProvider>,
   ));
@@ -390,6 +393,7 @@ async function mount(url: string, {
     rerender: async (next: {
       owner?: string;
       ready?: boolean;
+      denied?: boolean;
       addPeriod?: { from: string; to: string } | null;
       withLocalClose?: boolean;
       dirty?: boolean;
@@ -400,6 +404,7 @@ async function mount(url: string, {
             <Harness
               owner={next.owner ?? owner}
               ready={next.ready ?? ready}
+              denied={next.denied ?? denied}
               addPeriod={'addPeriod' in next ? next.addPeriod ?? null : addPeriod}
               withLocalClose={next.withLocalClose ?? withLocalClose}
               dirty={next.dirty ?? dirty}
@@ -1353,5 +1358,53 @@ describe('useLinkedCopies', () => {
     root = createRoot(host);
     detachedFollow('item-b', true);
     expect(new URLSearchParams(window.location.search).get('ovr')).toBeNull();
+  });
+
+  it('rejects a retained followSelection callback after an address change including away-and-back restoring the same bytes', async () => {
+    await mount(`${BASE}&local=item-a&ovr=item-b`, { ready: true });
+    const staleFollow = latest.followSelection;
+
+    // External address transition to item-c invalidates the retained callback.
+    await act(async () => latestSetPage({ ovr: 'item-c' }));
+    expect(latestPage('ovr')).toBe('item-c');
+    await act(async () => staleFollow('item-a', true));
+    expect(latestPage('ovr')).toBe('item-c');
+
+    // Return to exact original bytes (local=item-a, ovr=item-b); callback must stay invalidated.
+    await act(async () => latestSetPage({ ovr: 'item-b' }));
+    expect(latestPage('ovr')).toBe('item-b');
+    await act(async () => staleFollow('item-a', true));
+    expect(latestPage('ovr')).toBe('item-b');
+
+    // Rapid passive selections from the same render continue to work.
+    await act(async () => {
+      latest.followSelection('item-c', true);
+      latest.followSelection('item-d', true);
+    });
+    expect(latestPage('ovr')).toBe('item-d');
+  });
+
+  it('clears pending linked reveal on terminal denial while keeping it armed while pending', async () => {
+    const { rerender } = await mount(`${BASE}&local=item-a`, { ready: false, denied: false });
+    await act(async () => latest.openLocal('item-a', true));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+
+    // Terminal denial retires armed reveal so later readiness does not promote it.
+    await rerender({ ready: false, denied: true });
+    await rerender({ ready: true, denied: false });
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+
+    // Explicit reopen while already denied also clears immediately.
+    await rerender({ ready: false, denied: true });
+    await act(async () => latest.openLocal('item-a', true));
+    await rerender({ ready: true, denied: false });
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+
+    // Pending (ready=false, denied=false) stays armed and promotes when ready arrives.
+    await rerender({ ready: false, denied: false });
+    await act(async () => latest.openLocal('item-a', true));
+    expect(latest.revealRequest?.panelId).toBe('local-panel');
+    await rerender({ ready: true, denied: false });
+    expect(latest.revealRequest?.panelId).toBe('orig');
   });
 });

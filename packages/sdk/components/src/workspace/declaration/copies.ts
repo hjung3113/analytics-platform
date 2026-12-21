@@ -5,6 +5,7 @@ import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import {
   createCopyMachineState,
+  ownedAddressKey,
   planCloseComparison,
   planCloseLocal,
   planCloseOriginal,
@@ -58,6 +59,7 @@ export type LinkedCopiesOptions<T extends string = string, F = unknown> = {
   readonly addPeriod: { readonly from: string; readonly to: string } | null;
   readonly useFacts: (mappingItem: T | null) => F;
   readonly isReady: (facts: F) => boolean;
+  readonly isDenied?: (facts: F) => boolean;
 };
 
 type PlanToken = {
@@ -71,6 +73,9 @@ type LiveSnapshot<T extends string> = {
   alive: boolean;
   state: CopyMachineState<T>;
   owner: string;
+  rawLocal: string | null;
+  rawOverride: string | null;
+  addressKey: string;
   spec: LinkedCopyGraphSpec;
   localPanelId: string;
   originalPanelId: string;
@@ -78,6 +83,7 @@ type LiveSnapshot<T extends string> = {
   target: T | null;
   originalOpen: boolean;
   originalReady: boolean;
+  originalDenied: boolean;
   mappingItem: T | null;
   addPeriod: { readonly from: string; readonly to: string } | null;
   returning: boolean;
@@ -99,7 +105,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
   config: LinkedCopiesConfig<T>,
   options: LinkedCopiesOptions<T, F>,
 ) {
-  const { localItem, addPeriod: rawAddPeriod, useFacts, isReady } = options;
+  const { localItem, addPeriod: rawAddPeriod, useFacts, isReady, isDenied } = options;
   const { pageParam, setPage } = usePlatform();
 
   const spec = useMemo<LinkedCopyGraphSpec>(
@@ -115,19 +121,25 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
 
   const [state, setState] = useState<CopyMachineState<T>>(() => createCopyMachineState<T>(config.owner));
   const workingSlots = state.owner === config.owner ? state.slots : createCopyMachineState<T>(config.owner).slots;
-  const override = config.address.decode(pageParam(config.address.overrideKey));
+  const rawLocal = pageParam(config.address.localKey);
+  const rawOverride = pageParam(config.address.overrideKey);
+  const addressKey = ownedAddressKey(rawLocal, rawOverride);
+  const override = config.address.decode(rawOverride);
   const { target, originalOpen, originalItem, mappingItem } = projectCopySlots(workingSlots, localItem, override);
   const facts = useFacts(mappingItem);
   const originalReady = originalItem !== null && isReady(facts);
+  const originalDenied = originalItem !== null && Boolean(isDenied?.(facts));
 
   const reconcileInput: CopyReconcileInput<T> = {
     owner: config.owner,
+    addressKey,
     spec,
     localPanelId: config.local,
     originalPanelId: config.original,
     localItem,
     target,
     originalReady,
+    originalDenied,
   };
   const reconciled = reconcileCopyMachine(state, reconcileInput);
   if (reconciled !== state) {
@@ -141,6 +153,9 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     alive: true,
     state: reconciled,
     owner: config.owner,
+    rawLocal,
+    rawOverride,
+    addressKey,
     spec,
     localPanelId: config.local,
     originalPanelId: config.original,
@@ -148,6 +163,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     target,
     originalOpen,
     originalReady,
+    originalDenied,
     mappingItem,
     addPeriod: rawAddPeriod,
     returning: false,
@@ -160,6 +176,9 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       alive: true,
       state: reconciled,
       owner: config.owner,
+      rawLocal,
+      rawOverride,
+      addressKey,
       spec,
       localPanelId: config.local,
       originalPanelId: config.original,
@@ -167,6 +186,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       target,
       originalOpen,
       originalReady,
+      originalDenied,
       mappingItem,
       addPeriod: rawAddPeriod,
       returning: returningRef.current,
@@ -183,12 +203,14 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     const live = liveRef.current;
     const input: CopyReconcileInput<T> = {
       owner: live.owner,
+      addressKey: live.addressKey,
       spec: live.spec,
       localPanelId: live.localPanelId,
       originalPanelId: live.originalPanelId,
       localItem: live.localItem,
       target: live.target,
       originalReady: live.originalReady,
+      originalDenied: live.originalDenied,
       ...overrideInput,
     };
     const next = transitionCopyMachine(live.state, event, input);
@@ -264,37 +286,45 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
 
   function openLocal(id: T, linked: boolean) {
     if (!matchesPlan(plan, liveRef.current)) return;
-    const rawLocal = pageParam(config.address.localKey);
-    const rawOverride = pageParam(config.address.overrideKey);
-    const planned = planOpenLocal(reconciled.slots, rawLocal, rawOverride, id, originalItem);
-    const apply = () => {
+    const curLocal = pageParam(config.address.localKey);
+    const curOverride = pageParam(config.address.overrideKey);
+    const planned = planOpenLocal(reconciled.slots, curLocal, curOverride, id, originalItem);
+    const apply = (nextAddressKey?: string) => {
       commitEvent({
         kind: 'openLocal',
         itemId: id,
         linked,
         isSameEffectiveItem: planned.isSameEffectiveItem,
+        addressKey: nextAddressKey,
       });
     };
     if (planned.patch === null) {
       apply();
       return;
     }
+    const { local: nextLocal, override: nextOverride } = planned.patch;
+    const nextAddressKey = ownedAddressKey(nextLocal, nextOverride);
     runWrite(
-      { [config.address.localKey]: planned.patch.local, [config.address.overrideKey]: planned.patch.override },
+      { [config.address.localKey]: nextLocal, [config.address.overrideKey]: nextOverride },
       () => true,
-      apply,
+      () => {
+        liveRef.current.rawLocal = nextLocal;
+        liveRef.current.rawOverride = nextOverride;
+        liveRef.current.addressKey = nextAddressKey;
+        apply(nextAddressKey);
+      },
     );
   }
 
   function closeLocal(purge?: (onRemove: () => void) => void) {
     if (!matchesPlan(plan, liveRef.current)) return;
-    const rawLocal = pageParam(config.address.localKey);
-    const rawOverride = pageParam(config.address.overrideKey);
+    const curLocal = pageParam(config.address.localKey);
+    const curOverride = pageParam(config.address.overrideKey);
     const hasComparison = reconciled.slots.comparison !== null;
     const keepTarget = hasComparison || originalReady;
     const planned = planCloseLocal(
-      rawLocal,
-      rawOverride,
+      curLocal,
+      curOverride,
       localItem,
       mappingItem,
       hasComparison,
@@ -302,26 +332,31 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       config.address.encode,
     );
     if (planned.kind === 'reject') return;
-    const finish = () => {
+    const finish = (nextAddressKey?: string) => {
       onLocalCloseRef.current?.();
-      commitEvent({ kind: 'closeLocal' });
-    };
-    const apply = () => {
-      if (purge) purge(finish);
-      else finish();
+      commitEvent({ kind: 'closeLocal', addressKey: nextAddressKey });
     };
     if (planned.patch === null) {
-      apply();
+      if (purge) purge(() => finish());
+      else finish();
       return;
     }
+    const { local: nextLocal, override: nextOverride } = planned.patch;
+    const nextAddressKey = ownedAddressKey(nextLocal, nextOverride);
     runWrite(
-      { [config.address.localKey]: planned.patch.local, [config.address.overrideKey]: planned.patch.override },
+      { [config.address.localKey]: nextLocal, [config.address.overrideKey]: nextOverride },
       () => {
         const live = liveRef.current;
         const liveKeep = live.state.slots.comparison !== null || live.originalReady;
         return liveKeep === keepTarget && live.mappingItem === mappingItem;
       },
-      apply,
+      () => {
+        liveRef.current.rawLocal = nextLocal;
+        liveRef.current.rawOverride = nextOverride;
+        liveRef.current.addressKey = nextAddressKey;
+        if (purge) purge(() => finish(nextAddressKey));
+        else finish(nextAddressKey);
+      },
     );
   }
 
@@ -340,72 +375,84 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       config.address.encode,
     );
     if (planned.kind === 'reject') return;
-    setPage({ [config.address.overrideKey]: planned.override }, {
+    const nextOverride = planned.override;
+    setPage({ [config.address.overrideKey]: nextOverride }, {
       replace: true,
       canWrite: () => matchesPlan(plan, liveRef.current),
       onWritten: () => {
         if (!matchesPlan(plan, liveRef.current)) return;
-        commitEvent({ kind: 'passiveWritten' });
+        const nextAddressKey = ownedAddressKey(liveRef.current.rawLocal, nextOverride);
+        liveRef.current.rawOverride = nextOverride;
+        liveRef.current.addressKey = nextAddressKey;
+        commitEvent({ kind: 'passiveWritten', addressKey: nextAddressKey });
       },
     });
   }
 
   function closeOriginal(purge?: (onRemove: () => void) => void) {
     if (!matchesPlan(plan, liveRef.current)) return;
-    const rawOverride = pageParam(config.address.overrideKey);
+    const curOverride = pageParam(config.address.overrideKey);
     const planned = planCloseOriginal(
       reconciled.slots,
-      rawOverride,
+      curOverride,
       originalOpen,
       target,
       localItem,
       config.address.encode,
     );
     if (planned.kind === 'reject') return;
-    const retire = () => {
-      commitEvent({ kind: 'closeOriginal', originalOpen });
-    };
-    const apply = () => {
-      if (purge) purge(retire);
-      else retire();
+    const retire = (nextAddressKey?: string) => {
+      commitEvent({ kind: 'closeOriginal', originalOpen, addressKey: nextAddressKey });
     };
     if (planned.patch === null) {
-      apply();
+      if (purge) purge(() => retire());
+      else retire();
       return;
     }
+    const { override: nextOverride } = planned.patch;
     runWrite(
-      { [config.address.overrideKey]: planned.patch.override },
+      { [config.address.overrideKey]: nextOverride },
       () => liveRef.current.originalOpen === originalOpen,
-      apply,
+      () => {
+        const nextAddressKey = ownedAddressKey(liveRef.current.rawLocal, nextOverride);
+        liveRef.current.rawOverride = nextOverride;
+        liveRef.current.addressKey = nextAddressKey;
+        if (purge) purge(() => retire(nextAddressKey));
+        else retire(nextAddressKey);
+      },
     );
   }
 
   function closeComparison(purge?: (onRemove: () => void) => void) {
     if (!matchesPlan(plan, liveRef.current)) return;
-    const rawOverride = pageParam(config.address.overrideKey);
+    const curOverride = pageParam(config.address.overrideKey);
     const planned = planCloseComparison(
       reconciled.slots,
-      rawOverride,
+      curOverride,
       originalOpen,
       localItem,
       config.address.encode,
     );
     if (planned.kind === 'reject') return;
-    const retire = () => {
-      commitEvent({ kind: 'closeComparison' });
-    };
-    const apply = () => {
-      if (purge) purge(retire);
-      else retire();
+    const retire = (nextAddressKey?: string) => {
+      commitEvent({ kind: 'closeComparison', addressKey: nextAddressKey });
     };
     if (planned.patch === null) {
-      apply();
+      if (purge) purge(() => retire());
+      else retire();
       return;
     }
+    const { override: nextOverride } = planned.patch;
     runWrite(
-      { [config.address.overrideKey]: planned.patch.override },
+      { [config.address.overrideKey]: nextOverride },
       () => liveRef.current.originalOpen === originalOpen,
-      apply,
+      () => {
+        const nextAddressKey = ownedAddressKey(liveRef.current.rawLocal, nextOverride);
+        liveRef.current.rawOverride = nextOverride;
+        liveRef.current.addressKey = nextAddressKey;
+        if (purge) purge(() => retire(nextAddressKey));
+        else retire(nextAddressKey);
+      },
     );
   }
 

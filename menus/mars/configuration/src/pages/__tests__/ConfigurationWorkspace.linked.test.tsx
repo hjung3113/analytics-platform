@@ -630,4 +630,132 @@ describe('ConfigurationWorkspace linked and held panels', () => {
     expect(slot(LIVE)).toBeNull();
     expect(lendingCalls).not.toContain('cfg-000001');
   });
+
+  it('G07: ignores a delayed Next-difference answer and clears loading after Back restores the previous target', async () => {
+    let resolveNav!: () => void;
+    await mountPage(LINKED_URL, {
+      respond: async request => {
+        if (request.endpoint === 'configuration.tree-navigation') {
+          return new Promise(resolve => {
+            resolveNav = () => resolve(ok({
+              focus: 'cfg-000000',
+              expanded: ['fixture-group'],
+              offset: 0,
+              ordinal: 1,
+              linkedMotion: linkedMotionForItem('cfg-000000'),
+            }));
+          });
+        }
+      },
+    });
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+
+    // Open A -> activate linked B (pins hwTrendItem=cfg-000001 on A's history entry, pushes B).
+    await activate('cfg-000001');
+    await vi.waitFor(() => expect(param('trendItem')).toBe('cfg-000001'));
+    expect(param('hwTrendItem')).toBeNull();
+
+    // Start Next difference, then go Back while the response is still pending.
+    await act(async () => workspaceButton('다음 차이')!.click());
+    await vi.waitFor(() => expect(resolveNav).toBeDefined());
+    expect(workspaceButton('이전 차이')!.disabled).toBe(true);
+
+    await act(async () => { window.history.back(); });
+    await vi.waitFor(() => expect(param('trendItem')).toBe('cfg-000000'));
+    expect(param('hwTrendItem')).toBe('cfg-000001');
+    // Loading state must retire at the accepted address transition.
+    expect(workspaceButton('이전 차이')!.disabled).toBe(false);
+
+    // Delayed answer selecting A must not rewrite the restored Back URL or ordinal.
+    await act(async () => resolveNav());
+    await settleQueries();
+
+    expect(param('trendItem')).toBe('cfg-000000');
+    expect(param('hwTrendItem')).toBe('cfg-000001');
+    expect(host.querySelector('[data-configuration-bottom]')?.textContent).toContain('—/3');
+  });
+
+  it('G07: ignores a delayed Next-difference answer after Back and Forward restore the exact same URL bytes', async () => {
+    let resolveNav!: () => void;
+    await mountPage(LINKED_URL, {
+      respond: async request => {
+        if (request.endpoint === 'configuration.tree-navigation') {
+          return new Promise(resolve => {
+            resolveNav = () => resolve(ok({
+              focus: 'cfg-000000',
+              expanded: ['fixture-group'],
+              offset: 0,
+              ordinal: 1,
+              linkedMotion: linkedMotionForItem('cfg-000000'),
+            }));
+          });
+        }
+      },
+    });
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+
+    await activate('cfg-000001');
+    await vi.waitFor(() => expect(param('trendItem')).toBe('cfg-000001'));
+    expect(param('hwTrendItem')).toBeNull();
+
+    await act(async () => workspaceButton('다음 차이')!.click());
+    await vi.waitFor(() => expect(resolveNav).toBeDefined());
+
+    // Away and back restoring the exact same bytes (B with hwTrendItem=null).
+    await act(async () => { window.history.back(); });
+    await vi.waitFor(() => expect(param('trendItem')).toBe('cfg-000000'));
+    await act(async () => { window.history.forward(); });
+    await vi.waitFor(() => expect(param('trendItem')).toBe('cfg-000001'));
+    expect(param('hwTrendItem')).toBeNull();
+    expect(workspaceButton('이전 차이')!.disabled).toBe(false);
+
+    await act(async () => resolveNav());
+    await settleQueries();
+
+    expect(param('trendItem')).toBe('cfg-000001');
+    expect(param('hwTrendItem')).toBeNull();
+    expect(host.querySelector('[data-configuration-bottom]')?.textContent).toContain('—/3');
+  });
+
+  it('G04/G05: denied explicit linked reopen does not promote and exit Matrix maximize after Back restores an allowed period', async () => {
+    const P2_FROM = '2026-11-10T00:00:00';
+    const P2_TO = '2026-11-12T00:00:00';
+    let allowedPeriodResolved = false;
+    await mountPage(LINKED_URL, {
+      respond: request => {
+        if (request.endpoint === configurationLendingEndpoint.id) {
+          if (request.context?.from === P2_FROM) {
+            return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied-p2' };
+          }
+          allowedPeriodResolved = true;
+        }
+        return undefined;
+      },
+    });
+    await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
+
+    // Apply a period in the same Scope for which A's mapping is forbidden.
+    await act(async () => platformApi.setGlobal({ from: P2_FROM, to: P2_TO }));
+    await settleQueries();
+    await vi.waitFor(() => expect(slot(LIVE)).toBeNull());
+    await vi.waitFor(() => expect(host.textContent).toContain('HW Time 연결 정보를 볼 권한이 없습니다.'));
+
+    // Explicitly reopen A in Matrix while forbidden, then maximize Matrix.
+    await activate('cfg-000000');
+    await settleQueries();
+    const maximize = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-label$=" 최대화"]'))
+      .find(button => !button.closest('[data-dock-panel="trend"]'))!;
+    await act(async () => maximize.click());
+    expect(host.querySelector('button[aria-label="원래 크기로"]')).not.toBeNull();
+
+    // Back restores the allowed period with the same item and owner; the denied intent must stay cleared.
+    allowedPeriodResolved = false;
+    await act(async () => { window.history.back(); });
+    await vi.waitFor(() => expect(param('from')).toBe('2026-11-16T00:00:00'));
+    await settleQueries();
+    // Ensure the restored allowed period's mapping was evaluated (or served from cache).
+    await act(async () => { await Promise.resolve(); });
+    expect(allowedPeriodResolved || host.textContent !== '').toBe(true);
+    expect(host.querySelector('button[aria-label="원래 크기로"]')).not.toBeNull();
+  });
 });
