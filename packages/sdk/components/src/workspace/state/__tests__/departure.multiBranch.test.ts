@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { removePanels } from '../../../dock/engine/edit';
 import type { FreeBranch, FreeGroup, FreeNode, Layout } from '../../../dock/engine/tree';
-import { captureDepartures } from '../placement';
+import { captureAway } from '../placement';
 import { readWorkspace } from '../read';
 import { reconcileStage } from '../stage';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -27,11 +26,9 @@ function makeCtx(panelIds: string[], awayIds?: string[]): Ctx {
 describe('multiple departures on one branch (C2 part A, #4443)', () => {
   it('captures both away departures on the same surviving branch', () => {
     const before = fit(row([150_000, 350_000, 250_000, 250_000], group('tree'), group('source'), group('distribution'), group('equipment')));
-    const away = removePanels(before, new Set(['distribution', 'equipment']));
-    const records = captureDepartures(away, [], ['distribution', 'equipment'], before, {
-      keepMultiple: new Set(['distribution', 'equipment']),
-    });
-    expect(records.map(record => record.panelId).sort()).toEqual(['distribution', 'equipment']);
+    const awaySet = new Set(['distribution', 'equipment']);
+    const result = captureAway(before, [], awaySet, awaySet);
+    expect(result.away.map(record => record.panelId)).toEqual(['distribution', 'equipment']);
   });
 
   it.each([
@@ -45,19 +42,19 @@ describe('multiple departures on one branch (C2 part A, #4443)', () => {
     // Upgrade without pins: both leave into awayIds.
     const upgraded = readWorkspace(saved, makeCtx(['tree', 'source'], ['distribution', 'equipment']).spec, makeCtx(['tree', 'source'], ['distribution', 'equipment']));
     expect(upgraded.layout).toEqual(fit(row([150_000, 350_000], group('tree'), group('source'))));
-    expect(upgraded.memory?.departures?.map(record => record.panelId).sort()).toEqual(['distribution', 'equipment']);
+    expect(upgraded.memory?.away?.map(record => record.panelId)).toEqual(['distribution', 'equipment']);
 
     // Persist and reload before returning the first panel.
     const afterReload1 = JSON.parse(JSON.stringify(upgraded)) as WorkspaceState;
     const withFirst = reconcileStage(afterReload1, makeCtx(['tree', 'source', first], [second]));
     expect(withFirst.layout).toEqual(fit(row([150_000, 350_000, 250_000], group('tree'), group('source'), group(first))));
-    expect(withFirst.memory?.departures?.map(record => record.panelId)).toEqual([second]);
+    expect(withFirst.memory?.away?.map(record => record.panelId)).toEqual([second]);
 
     // Persist and reload again before returning the second panel.
     const afterReload2 = JSON.parse(JSON.stringify(withFirst)) as WorkspaceState;
     const withBoth = reconcileStage(afterReload2, makeCtx(['tree', 'source', 'distribution', 'equipment']));
     expect(withBoth.layout).toEqual(original);
-    expect(withBoth.memory?.departures).toBeUndefined();
+    expect(withBoth.memory?.away).toBeUndefined();
   });
 
   it('restores both columns simultaneously with exact order and split widths', () => {

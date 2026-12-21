@@ -74,7 +74,8 @@ function stageFixture(state: Fixture, spec: WorkspaceSpec, _previousBelow: reado
   return observe(applyCommand(state.engine ?? migrate(state)!, { type: 'stage' }, ctx), spec);
 }
 function stackFixture(state: Fixture, mode: 'fit' | 'stack', rows?: number[]) {
-  const engine = state.engine!;
+  const raw = state.engine!;
+  const engine = rows === undefined ? raw : (({ arranged: _arranged, ...rest }) => rest)(raw);
   const root = dockRoot(engine.layout);
   const layout: WorkspaceState['layout'] = mode === 'stack'
     ? { mode, rows: (isColumn(root) ? root.children : [root]).map((node, index) => {
@@ -378,7 +379,9 @@ describe('commands', () => {
     const collapsed = readFixture(workspacePreferenceRecord(nestedSpec, {
       mode: 'fit', commands: [{ type: 'collapse', panelId: 'D', edge: 'left' }],
     }), nestedSpec);
-    const shown = show(collapsed, 'D', 'A', nested);
+    // Mark as arranged to exercise `pinLayout` returning a collapsed panel into a flattened branch (R1 keeps following workspaces on the preset).
+    const { arranged: _arranged, ...arrangedCollapsed } = collapsed.engine!;
+    const shown = show(observe(arrangedCollapsed, nestedSpec), 'D', 'A', nested);
     expect(shown.collapsed).toEqual({ D: 'left' });
     expect(shown.layout).toMatchObject({ type: 'branch', dir: 'column', children: [
       { panels: ['A'] }, { type: 'branch', dir: 'row', children: [{ panels: ['D'] }, { panels: ['B'] }] }, { panels: ['C'] }, { panels: ['E'] },

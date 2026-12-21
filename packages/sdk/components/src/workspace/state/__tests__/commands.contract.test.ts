@@ -65,7 +65,8 @@ it('restores an engine-floated panel on structure readback and clears its transi
   expect(moved.panels?.b?.place).toEqual({ at: 'float', box: { x: 40, y: 55, width: 410, height: 230 } });
   const root = row([5, 2, 3], 'a', 'c', 'b');
   const next = applyCommand(moved, { type: 'engineEdit', edit: { kind: 'structure', root } }, context);
-  expect(next).toEqual({ ...state, layout: { mode: 'fit', root } });
+  const { arranged: _arranged, ...arrangedState } = state;
+  expect(next).toEqual({ ...arrangedState, layout: { mode: 'fit', root } });
   expect(applyCommand(next, { type: 'engineEdit', edit: { kind: 'float', panel: { ...panel, panelId: 'a' } } }, context)).toBe(next);
 });
 

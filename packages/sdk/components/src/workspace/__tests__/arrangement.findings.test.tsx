@@ -293,9 +293,10 @@ it('finding 6: reverting an edit before the debounce writes nothing and does not
   const persistKey = 'finding-6-reverted-edit';
   const keys = workspaceStorageKeys('u1', 'home', persistKey, registry);
   const indexKey = `${keys.current}:scopes`;
+  const { arranged: _arranged, ...initialBase } = fit();
   const initialIndex: [string, string][] = [
     ['T', JSON.stringify(editedFit())],
-    ['S', JSON.stringify(fit())],
+    ['S', JSON.stringify(initialBase)],
     ['U', JSON.stringify(editedFit())],
   ];
   const initialBytes = JSON.stringify(initialIndex);

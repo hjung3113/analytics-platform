@@ -308,7 +308,6 @@ describe('PanelWorkspace: default-following vs arranged (#4443)', () => {
     const resizedOld: WorkspaceState = {
       version: 2,
       preset: 'fit-step',
-      arranged: true,
       layout: {
         mode: 'fit',
         root: {
