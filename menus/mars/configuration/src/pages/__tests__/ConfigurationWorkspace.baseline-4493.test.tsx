@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #4493 baseline: what main does today in the Configuration panel workspace. Rows G01, G03, G04 (released one-slot behavior), G07, G11, G12, G13 of W-4493-DESIGN-2 §3.
+// #4493 baseline: what main does today in the Configuration panel workspace. Rows G01 (mode/primary/panel presence; row alignment and heights in 4493-baseline-hosts.spec.ts), G03, G04 (released one-slot behavior), G07, G11, G12, G13 of W-4493-DESIGN-2 §3.
 // G14 (drawer History reopen and body remount identity) is not covered here.
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -173,9 +173,6 @@ async function addHeldTrend() {
   await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
   await vi.waitFor(() => expect(slot(COPY)).not.toBeNull());
 }
-const groupStyle = (id: string) => slot(id)?.closest('.dv-groupview')?.getAttribute('style') ?? '';
-const groupTop = (id: string) => /--dock-group-top: ([^;]+)/.exec(groupStyle(id))?.[1];
-const groupHeight = (id: string) => /--dock-group-height: ([^;]+)/.exec(groupStyle(id))?.[1];
 const panelIds = () => [...host.querySelectorAll<HTMLElement>('[data-dock-panel]')].map(node => node.getAttribute('data-dock-panel'));
 async function openPanelMenu(id: string) {
   const trigger = await vi.waitFor(() => {
@@ -197,7 +194,7 @@ async function pickMenuItem(text: string) {
 }
 
 describe('G01 Configuration workspace constraints', () => {
-  it('G01 the matrix is primary in Stack mode; the Configuration trend and the linked HW Time trend share one lower row that fills the rest', async () => {
+  it('G01 the matrix is primary in Stack mode with matrix, trend and linked HW Time trend tabs', async () => {
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     const workspace = host.querySelector('[data-panel-workspace]')!;
@@ -206,12 +203,6 @@ describe('G01 Configuration workspace constraints', () => {
     expect([...host.querySelectorAll('[role="radiogroup"]')].map(node => node.getAttribute('aria-label'))).not.toContain('높이 방식');
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['matrix']);
     expect(panelIds()).toEqual(['matrix', 'trend', LIVE]);
-    const rowOf = (id: string) => slot(id)!.closest('.dv-groupview')!.parentElement;
-    expect(rowOf('trend')).toBe(rowOf(LIVE));
-    expect(rowOf('trend')).not.toBe(rowOf('matrix'));
-    // Two panels in one Stack row have no single preferred height: the row fills what is left. A lone held copy takes 420 + its 40 px tab strip.
-    expect(groupHeight('trend')).toBe('100%');
-    expect(groupHeight(LIVE)).toBe('100%');
     expect(host.querySelectorAll('[role="tab"]').length).toBe(3);
   });
 
@@ -226,17 +217,14 @@ describe('G01 Configuration workspace constraints', () => {
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   });
 
-  it('G01 a held copy gets its own 460 px row below the two trends; the original slot alone still takes the lower row', async () => {
+  it('G01 adding a held copy keeps matrix primary and closing the Configuration trend keeps both HW Time panels', async () => {
     await mountPage(LINKED_URL);
     await vi.waitFor(() => expect(slot(LIVE)).not.toBeNull());
     await addHeldTrend();
     expect(panelIds()).toEqual(['matrix', 'trend', LIVE, COPY]);
-    expect(slot(COPY)!.closest('.dv-groupview')!.parentElement).not.toBe(slot(LIVE)!.closest('.dv-groupview')!.parentElement);
-    expect(groupHeight(COPY)).toBe('460px');
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['matrix']);
     await clickButton('추세 닫기');
     expect(panelIds()).toEqual(['matrix', LIVE, COPY]);
-    expect(groupTop(LIVE)).not.toBe(groupTop(COPY));
   });
 });
 

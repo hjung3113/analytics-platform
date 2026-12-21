@@ -27,11 +27,11 @@ const expectChosen = async (page: Page, ...names: string[]) => {
   await page.keyboard.press('Escape');
   await layoutMenuClosed(page);
 };
-const dragBy = async (page: Page, name: string, dx: number) => {
+const dragBy = async (page: Page, name: string, dx: number, dy = 0) => {
   const box = (await page.getByRole('separator', { name, exact: true }).boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 8 });
   await page.mouse.up();
 };
 
@@ -47,8 +47,14 @@ test.describe('4493 baseline hosts', () => {
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     const rows = async () => Promise.all(['trend', 'summary', 'distribution', 'slow'].map(async id => (await groupBox(page, id)).height));
     await expect.poll(rows).toEqual([460, 480, 480, 460]);
+    const stackTrend = await groupBox(page, 'trend');
     const stackSummary = await groupBox(page, 'summary');
     const stackDist = await groupBox(page, 'distribution');
+    const stackSlow = await groupBox(page, 'slow');
+    expect(stackTrend.y).toBeLessThan(stackSummary.y);
+    expect(Math.abs(stackSummary.y - stackDist.y)).toBeLessThanOrEqual(1);
+    expect(stackSummary.x + stackSummary.width).toBeLessThanOrEqual(stackDist.x + 1);
+    expect(stackSummary.y).toBeLessThan(stackSlow.y);
     expect(Math.abs(stackSummary.width - 0.4 * (stackSummary.width + stackDist.width))).toBeLessThanOrEqual(3);
     await expectChosen(page, '세로', '아래로 쌓기');
     await evidence(page, testInfo, 'c03-stack-1440');
@@ -93,6 +99,21 @@ test.describe('4493 baseline hosts', () => {
     const focusRight = await groupBox(page, 'summary');
     expect(focusTrend.width).toBeGreaterThanOrEqual(480);
     expect(Math.abs(focusTrend.width - 0.7 * (focusTrend.width + focusRight.width))).toBeLessThanOrEqual(3);
+
+    // Exercise both Fit floors directly with separator drags that would cross them without the clamps.
+    await choose(page, '기본');
+    await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(755);
+    await expect.poll(async () => (await groupBox(page, 'summary')).height).toBe(293);
+    await dragBy(page, '사이클타임 추세 · 사이클타임 요약 사이 너비', -400);
+    // The 8px dock gap deducts 4px from each side, so the 480px and 160px floors stop at 476px and 156px group boxes.
+    await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(476);
+    const horizontalSep = page.locator('[data-panel-workspace] [role="separator"][aria-orientation="horizontal"]').first();
+    const hBox = (await horizontalSep.boundingBox())!;
+    await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2 - 250, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await groupBox(page, 'summary')).height).toBe(156);
   });
 
   test('C12 Cycle Time: a Fit edit survives the switch to Stack as hidden panels only; 기본 배치 restores them across reload', async ({ page }, testInfo) => {
@@ -138,13 +159,20 @@ test.describe('4493 baseline hosts', () => {
     await expect(panel(page, 'matrix')).toHaveAttribute('data-workspace-primary');
     // Two rows split the viewport until a third one overflows it.
     await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height]).toEqual([388, 387, 387]);
-    expect((await groupBox(page, 'trend')).y).toBe((await groupBox(page, 'hw-time-trend')).y);
+    const g01Matrix = await groupBox(page, 'matrix');
+    const g01Trend = await groupBox(page, 'trend');
+    const g01Live = await groupBox(page, 'hw-time-trend');
+    expect(g01Matrix.y + g01Matrix.height).toBeLessThanOrEqual(g01Trend.y + 1);
+    expect(Math.abs(g01Trend.y - g01Live.y)).toBeLessThanOrEqual(1);
+    expect(g01Trend.x + g01Trend.width).toBeLessThanOrEqual(g01Live.x + 1);
 
     await page.getByRole('button', { name: '새 패널', exact: true }).dispatchEvent('keydown', { key: 'ArrowDown' });
     await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height, (await groupBox(page, 'hw-time-trend-comparison')).height]).toEqual([360, 460, 460, 460]);
-    expect((await groupBox(page, 'hw-time-trend-comparison')).width).toBe(1116);
+    const g01Copy = await groupBox(page, 'hw-time-trend-comparison');
+    expect(g01Copy.y).toBeGreaterThanOrEqual((await groupBox(page, 'hw-time-trend')).y + (await groupBox(page, 'hw-time-trend')).height - 1);
+    expect(g01Copy.width).toBe(1116);
     await evidence(page, testInfo, 'g01-wide');
 
     await page.setViewportSize({ width: 1000, height: 900 });
@@ -153,6 +181,17 @@ test.describe('4493 baseline hosts', () => {
     expect((await groupBox(page, 'trend')).y).toBe((await groupBox(page, 'hw-time-trend')).y);
     expect((await groupBox(page, 'trend')).width).toBe(334);
     await evidence(page, testInfo, 'g01-narrow');
+
+    // Closing the Configuration trend keeps the original HW Time slot in its own row above the held copy.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(async () => (await groupBox(page, 'hw-time-trend-comparison')).width).toBe(1116);
+    await page.getByRole('button', { name: '추세 닫기', exact: true }).click();
+    await expect(panel(page, 'trend')).toHaveCount(0);
+    const liveAfter = await groupBox(page, 'hw-time-trend');
+    const copyAfter = await groupBox(page, 'hw-time-trend-comparison');
+    const matrixAfter = await groupBox(page, 'matrix');
+    expect(liveAfter.y).toBeGreaterThanOrEqual(matrixAfter.y + matrixAfter.height - 1);
+    expect(copyAfter.y).toBeGreaterThanOrEqual(liveAfter.y + liveAfter.height - 1);
   });
 
   test('G12 Configuration: hovering the HW Time days chip outlines the original trend only, never the held copy', async ({ page }, testInfo) => {
@@ -226,5 +265,52 @@ test.describe('4493 baseline hosts', () => {
     await expect(page).toHaveURL(/structure=B/);
     for (const key of ['unit', 'layer', 'step', 'equipment', 'baseline']) expect(new URL(page.url()).searchParams.get(key)).toBeNull();
     await evidence(page, testInfo, 'r05-structure-baseline');
+  });
+
+  test('R02 RCC: row alignment at depths 0–2, Stack→Fit 50:50 vs «기본 배치» 55:45 at depth 1, and Step/matrix 38:62 widths at depth 2', async ({ page }) => {
+    await page.goto(RCC);
+    await expect(panel(page, 'totals')).toBeVisible();
+    const d0Tree = await groupBox(page, 'tree');
+    const d0Totals = await groupBox(page, 'totals');
+    expect(Math.abs(d0Tree.y - d0Totals.y)).toBeLessThanOrEqual(1);
+    expect(d0Tree.x + d0Tree.width).toBeLessThanOrEqual(d0Totals.x + 1);
+
+    await page.goto(`${RCC}&unit=204-2-042`);
+    await expect(panel(page, 'layers')).toBeVisible();
+    const d1Tree = await groupBox(page, 'tree');
+    const d1Layers = await groupBox(page, 'layers');
+    const d1Totals = await groupBox(page, 'totals');
+    expect(Math.abs(d1Tree.y - d1Layers.y)).toBeLessThanOrEqual(1);
+    expect(d1Tree.x + d1Tree.width).toBeLessThanOrEqual(d1Layers.x + 1);
+    expect(d1Totals.y).toBeGreaterThanOrEqual(d1Layers.y + d1Layers.height - 1);
+
+    // On `main`, RccDrillPanels wraps PanelWorkspace in a grid with no explicit height, so Fit mode collapses to wsHeight=0
+    // and the 320px two-row floor clamps both Stack→Fit (50:50) and «기본 배치» (authored 55:45) to 156px : 156px.
+    await choose(page, '화면 맞춤');
+    await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
+    const fitLayers = await groupBox(page, 'layers');
+    const fitTotals = await groupBox(page, 'totals');
+    expect([fitLayers.height, fitTotals.height]).toEqual([156, 156]);
+    await openLayoutMenu(page);
+    await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
+    await layoutMenuClosed(page);
+    await expect.poll(async () => [(await groupBox(page, 'layers')).height, (await groupBox(page, 'totals')).height]).toEqual([156, 156]);
+
+    // Depth 2 at 1680×900: 18% of the ~1356px workspace exceeds tree's 240px floor, so steps/matrix render their exact 38:62 split.
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${RCC}&unit=204-2-042&layer=204-2-042`);
+    await expect(panel(page, 'matrix')).toBeVisible();
+    const d2Tree = await groupBox(page, 'tree');
+    const d2Steps = await groupBox(page, 'steps');
+    const d2Matrix = await groupBox(page, 'matrix');
+    const d2Layers = await groupBox(page, 'layers');
+    expect(Math.abs(d2Tree.y - d2Steps.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(d2Steps.y - d2Matrix.y)).toBeLessThanOrEqual(1);
+    expect(d2Tree.x + d2Tree.width).toBeLessThanOrEqual(d2Steps.x + 1);
+    expect(d2Steps.x + d2Steps.width).toBeLessThanOrEqual(d2Matrix.x + 1);
+    expect(d2Layers.y).toBeGreaterThanOrEqual(d2Steps.y + d2Steps.height - 1);
+    const d2Shared = d2Steps.width + d2Matrix.width;
+    expect(Math.abs(d2Steps.width - 0.38 * d2Shared)).toBeLessThanOrEqual(3);
+    expect(Math.abs(d2Matrix.width - 0.62 * d2Shared)).toBeLessThanOrEqual(3);
   });
 });

@@ -161,20 +161,47 @@ it('T10 drops the detach flag when the drill target changes and keeps the valid 
   expect(search().get('trendRange')).toBe('09-20/09-20');
 });
 
-it('T05 keeps an edited dock arrangement and every linked answer mounted while the range changes and the equipment comparison opens and closes outside the dock', async () => {
+it('T05 keeps an edited dock arrangement, active tabs, splitter and mounted answer content while the range changes and the equipment comparison opens and closes outside the dock', async () => {
   await renderOverview(step4 + '&trendRange=09-20/09-20', respond, { realWorkspace: true });
   const dock = () => document.querySelector('[data-panel-workspace]')!;
   const dockPane = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
   const tabs = () => [...dock().querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
-  await waitFor(() => expect(dockPane('motion-equipment')).not.toBeNull());
-  // Edit the real dock arrangement by hiding a non-answer panel so any dock reset would restore it.
+  const groupTabs = () => [...dock().querySelectorAll('.dv-groupview')].map(group =>
+    [...group.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id')));
+  const activeTabs = () => [...dock().querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  const separators = () => [...dock().querySelectorAll('[role="separator"]')].map(sep => [sep.getAttribute('aria-label'), sep.getAttribute('aria-valuenow')]);
+  const content = () => ({
+    breakdown: dockPane('motion-breakdown')?.querySelector('[data-testid="hw-motion-breakdown"]') ?? null,
+    distribution: dockPane('motion-distribution')?.querySelector('[data-testid="hw-motion-distribution"]') ?? null,
+    equipment: dockPane('motion-equipment')?.querySelector('table') ?? null,
+    tree: dockPane('tree')?.querySelector('[role="tree"]') ?? null,
+    trendPane: dockPane('default-trend'),
+    trend: dockPane('default-trend')?.querySelector('[data-testid="hw-overview-trend"]') ?? null,
+  });
+  await waitFor(() => {
+    const nodes = content();
+    expect(nodes.breakdown).not.toBeNull();
+    expect(nodes.distribution).not.toBeNull();
+    expect(nodes.equipment).not.toBeNull();
+    expect(nodes.tree).not.toBeNull();
+    expect(nodes.trendPane).not.toBeNull();
+    expect(nodes.trend).not.toBeNull();
+  });
+  // Capture the mounted answer content BEFORE the first gesture.
+  const mounted = content();
+  // Edit the real dock arrangement: hide a non-answer panel and resize a surviving separator so any dock reset is caught.
   fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="previous"]')!, { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
   await waitFor(() => expect(dockPane('previous')).toBeNull());
+  const firstVerticalSep = [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')][0]!;
+  const sepBefore = firstVerticalSep.getAttribute('aria-valuenow');
+  // ArrowLeft shrinks `tree` (minWidth 200) rather than `current` (already at minWidth 320 at 1280px).
+  fireEvent.keyDown(firstVerticalSep, { key: 'ArrowLeft' });
+  await waitFor(() => expect(firstVerticalSep.getAttribute('aria-valuenow')).not.toBe(sepBefore));
   const editedTabs = tabs();
+  const editedGroups = groupTabs();
+  const editedSeparators = separators();
   expect(editedTabs).not.toContain('previous');
-  const ids = ['motion-breakdown', 'motion-distribution', 'motion-equipment', 'tree', 'default-trend'];
-  const nodes = ids.map(id => dockPane(id));
   const address = () => JSON.stringify([search().getAll('compareSource'), search().get('compareActive'), search().get('motionEquipment')]);
   const subject = JSON.stringify([[`${first}/PM/PM1/Chuck`], `${first}/PM/PM1/Chuck`, null]);
 
@@ -182,22 +209,39 @@ it('T05 keeps an edited dock arrangement and every linked answer mounted while t
   const currentTab = dock().querySelector('[role="tab"][data-tab-panel-id="current"]')!;
   fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="motion-breakdown"]')!, { key: 'ArrowRight' });
   await waitFor(() => expect(currentTab.getAttribute('aria-selected')).toBe('true'));
+  const expectedActive = activeTabs();
+  expect(expectedActive).toContain('current');
+  // Hide, resize and tab switch keep every captured content node including `hw-overview-trend`.
+  expect(content().trend).toBe(mounted.trend);
+  const assertIntact = () => {
+    expect(dockPane('previous')).toBeNull();
+    expect(tabs()).toEqual(editedTabs);
+    expect(groupTabs()).toEqual(editedGroups);
+    expect(activeTabs()).toEqual(expectedActive);
+    expect(separators()).toEqual(editedSeparators);
+    const now = content();
+    expect(now.breakdown).toBe(mounted.breakdown);
+    expect(now.distribution).toBe(mounted.distribution);
+    expect(now.equipment).toBe(mounted.equipment);
+    expect(now.tree).toBe(mounted.tree);
+    expect(now.trendPane).toBe(mounted.trendPane);
+    // On `main`, RunPanel keys on `${target}/${query.completedAt}` so an `hwTime.runs` refetch remounts its section inside the retained pane.
+    expect(now.trend).not.toBeNull();
+  };
   await waitFor(() => expect(screen.getAllByRole('button').some(button => /^point action hw-current .*equipment-comparison$/.test(button.textContent!))).toBe(true));
   fireEvent.click(screen.getAllByRole('button').find(button => /^point action hw-current .*equipment-comparison$/.test(button.textContent!))!);
   await settle();
   expect(address()).toBe(subject);
   const comparison = screen.getByRole('tablist', { name: '다른 설비와 비교' });
   expect(dock().contains(comparison)).toBe(false);
-  expect(dockPane('previous')).toBeNull();
-  expect(tabs()).toEqual(editedTabs);
+  assertIntact();
 
   fireEvent.click(trend().getByRole('button', { name: '구간 지우기' }));
   await waitFor(() => expect(summary().getByText(/9회차/)).toBeTruthy());
   expect(screen.getByRole('tablist', { name: '다른 설비와 비교' })).toBe(comparison);
   expect(dock().contains(comparison)).toBe(false);
   expect(address()).toBe(subject);
-  expect(dockPane('previous')).toBeNull();
-  expect(tabs()).toEqual(editedTabs);
+  assertIntact();
 
   const close = document.querySelector('button[aria-label="설비 비교 닫기"]')!;
   expect(close).toBeTruthy();
@@ -205,12 +249,10 @@ it('T05 keeps an edited dock arrangement and every linked answer mounted while t
   await settle();
   expect(screen.queryByRole('tablist', { name: '다른 설비와 비교' })).toBeNull();
   expect(address()).toBe(JSON.stringify([[], null, null]));
-  expect(dockPane('previous')).toBeNull();
-  expect(tabs()).toEqual(editedTabs);
-  ids.forEach((id, index) => expect(dockPane(id), id).toBe(nodes[index]));
+  assertIntact();
 });
 
-it('T08 preserves the trend-radio round trip and surviving dock arrangement across a live drill out of the linked step and back in', async () => {
+it('T08 preserves the trend-radio round trip and surviving dock edits across a live drill out of the linked step and back in', async () => {
   // T28 raw-membership mode expectation is recorded as an owner delta in apps/platform-e2e/tests/hw-time-motion-range.spec.ts:793.
   await renderOverview(step4, respond, { realWorkspace: true });
   const dock = () => document.querySelector('[data-panel-workspace]')!;
@@ -219,19 +261,26 @@ it('T08 preserves the trend-radio round trip and surviving dock arrangement acro
   const groupOf = (id: string) => [...dock().querySelectorAll('.dv-groupview')].find(group =>
     group.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`))!;
   const groupTabs = (id: string) => [...groupOf(id).querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id'));
+  const treeSep = () => [...dock().querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="vertical"]')][0]!;
   const linked = ['tree', 'previous', 'motion-breakdown', 'current', 'motion-distribution', 'motion-equipment', 'default-trend'];
   expect([dock().getAttribute('data-workspace-mode'), dock().hasAttribute('data-workspace-compact'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
     .toEqual(['fit', false, 'true', 'PM1', linked]);
-  // Edit a surviving panel group (hide `previous`, which belongs to both step 4 and step 3).
+  // Edit surviving panels: hide `previous` (belongs to both step 4 and step 3) and resize the surviving `tree` split.
   fireEvent.keyDown(dock().querySelector('[role="tab"][data-tab-panel-id="previous"]')!, { key: 'F10', shiftKey: true });
   fireEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
   await waitFor(() => expect(dockPane('previous')).toBeNull());
+  const defaultTreeShare = treeSep().getAttribute('aria-valuenow');
+  // ArrowLeft shrinks `tree` (minWidth 200) rather than `current` (already at minWidth 320 at 1280px).
+  fireEvent.keyDown(treeSep(), { key: 'ArrowLeft' });
+  await waitFor(() => expect(treeSep().getAttribute('aria-valuenow')).not.toBe(defaultTreeShare));
+  const editedTreeShare = treeSep().getAttribute('aria-valuenow');
   const editedLinked = linked.filter(id => id !== 'previous');
   expect(groupTabs('tree')).toEqual(['tree']);
 
   fireEvent.click(screen.getByRole('radio', { name: '나눠 보기' }));
   await settle();
   expect([stack().getAttribute('aria-checked'), tabs()]).toEqual(['false', editedLinked]);
+  expect(treeSep().getAttribute('aria-valuenow')).toBe(editedTreeShare);
 
   fireEvent.click(within(tree()).getAllByText('Chuck', { exact: true })[0]!);
   await settle();
@@ -239,16 +288,18 @@ it('T08 preserves the trend-radio round trip and surviving dock arrangement acro
     .toEqual(['fit', null, false, ['tree', 'current']]);
   expect(dockPane('previous')).toBeNull();
   expect(groupTabs('tree')).toEqual(['tree']);
+  expect(treeSep().getAttribute('aria-valuenow')).toBe(editedTreeShare);
 
   fireEvent.click(within(tree()).getAllByText('PM1', { exact: true })[0]!);
   await screen.findByTestId('hw-motion-breakdown', {}, { timeout: 5000 });
   await settle();
-  // Main today: the surviving hidden edit is preserved (`previous` stays hidden and `tree` stays alone),
+  // Main today: the surviving hidden edit and `tree` split are preserved (`previous` stays hidden and `tree` stays alone),
   // while the split radio resets and `default-trend` precedes the re-added answer tabs.
   expect([dock().getAttribute('data-workspace-mode'), stack().getAttribute('aria-checked'), search().get('drillModule'), tabs()])
     .toEqual(['fit', 'true', 'PM1', ['tree', 'current', 'default-trend', 'motion-breakdown', 'motion-distribution', 'motion-equipment']]);
   expect(dockPane('previous')).toBeNull();
   expect(groupTabs('tree')).toEqual(['tree']);
+  expect(treeSep().getAttribute('aria-valuenow')).toBe(editedTreeShare);
 });
 
 it('T30 «기본 배치» brings a hidden answer back in the current Stack layout', async () => {

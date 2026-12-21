@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #4493 baseline: what main does today in the Cycle Time panel workspace. Rows C03 (groups/mode/heights; measured ratios in 4493-baseline-hosts.spec.ts), C04 (KPI population caption), C07, C10, C12 of W-4493-DESIGN-2 §3.
+// #4493 baseline: what main does today in the Cycle Time panel workspace. Rows C03 (groups/mode; row alignment, heights, ratios and floors in 4493-baseline-hosts.spec.ts), C04 (KPI population caption), C07, C10, C12 of W-4493-DESIGN-2 §3.
 // C13 (metric/version/trust/assessments path) and C14 (conditionSet/saved-view v2/returnTo) are not covered here.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,34 +125,16 @@ const balancedGroups = [[TREND_TAB], [SUMMARY_TAB], [DIST_TAB, SLOW_TAB]];
 const radios = () => [...workspace().querySelectorAll('[role="radio"]')].map(node => `${node.textContent}=${node.getAttribute('aria-checked')}`).join(',');
 
 describe('C03 Cycle Time panel groups, mode and the below-900 fallback', () => {
-  it('C03 starts on the 세로 Stack preset: trend, then summary beside distribution, then slow; trend is the one primary', async () => {
+  it('C03 starts on the 세로 Stack preset with four tab groups and trend as the one primary', async () => {
     mount();
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
     for (const name of [TREND_TAB, SUMMARY_TAB, DIST_TAB, SLOW_TAB]) await screen.findByRole('tab', { name });
     expect(workspace().getAttribute('data-workspace-mode')).toBe('stack');
     expect(workspace().hasAttribute('data-workspace-compact')).toBe(false);
     expect(radios()).toBe('기본=false,집중=false,세로=true');
-    // Four groups in DOM order; summary and distribution share one row container while trend and slow each have their own.
     expect(groups().map(group => tabNamesOf(group))).toEqual(stackGroups);
-    expect(groupOf(SUMMARY_TAB).parentElement).toBe(groupOf(DIST_TAB).parentElement);
-    expect(groupOf(TREND_TAB).parentElement).not.toBe(groupOf(SUMMARY_TAB).parentElement);
-    expect(groupOf(SLOW_TAB).parentElement).not.toBe(groupOf(SUMMARY_TAB).parentElement);
     expect([...document.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['trend']);
     await screen.findByRole('figure', { name: TREND_TAB });
-  });
-
-  it('C03 Stack rows preserve each panel preferredHeight plus the 40 px tab strip', async () => {
-    mount();
-    await screen.findByRole('region', { name: '사이클타임 분석 영역' });
-    for (const name of [TREND_TAB, SUMMARY_TAB, DIST_TAB, SLOW_TAB]) await screen.findByRole('tab', { name });
-    const rowStyle = (tabName: string) => groupOf(tabName).getAttribute('style') ?? '';
-    const heightOf = (tabName: string) => /--dock-group-height: ([^;]+)/.exec(rowStyle(tabName))?.[1];
-    // trend 420 + 40, slow 420 + 40; summary and distribution share a row whose dock wrapper fills 100 % of the 480 px row height (taller 440 + 40).
-    expect(heightOf(TREND_TAB)).toBe('460px');
-    expect(heightOf(SUMMARY_TAB)).toBe('100%');
-    expect(heightOf(DIST_TAB)).toBe('100%');
-    expect(groupOf(SUMMARY_TAB).closest('[data-dock-row], [style*="480px"]')).not.toBeNull();
-    expect(heightOf(SLOW_TAB)).toBe('460px');
   });
 
   it('C03 화면 맞춤 from Stack shows the 기본 Fit groups: trend beside summary over distribution and slow', async () => {

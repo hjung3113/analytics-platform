@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // #4493 baseline: what main does today in the RCC drill panels. Rows R01–R05, R09 and R12 (evidence clear) of W-4493-DESIGN-2 §3.
+// Geometry, row alignment and split ratios (50:50 vs 55:45, 38:62) are measured in apps/platform-e2e/tests/4493-baseline-hosts.spec.ts.
 // R11 (enclosing-page gates and scope/revision remount) is not covered here because RccDrillPanels is mounted directly.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -130,55 +131,45 @@ async function dblclick(element: HTMLElement | null) {
   expect(element).not.toBeNull();
   await act(async () => { element!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
 }
-const ratioFactors = () => [...host.querySelectorAll<HTMLElement>('[data-panel-workspace] [style]')]
-  .flatMap(node => [...(node.getAttribute('style') ?? '').matchAll(/\* (0\.\d+)/g)].map(match => Number(match[1])));
 const usageOf = unit.usages[0]!;
 const stepA = STRUCTURES.A[2]!;
+const stepB = STRUCTURES.A[3]!;
 
 describe('R02 RCC ordered stages', () => {
-  it('R02 depth 0: tree beside the primary L1 totals, two panels in one row', async () => {
+  it('R02 depth 0: tree and primary L1 totals tab groups without step evidence', async () => {
     await mount({ depth: 0 });
     expect(host.querySelector('[data-panel-workspace]')!.getAttribute('data-workspace-mode')).toBe('stack');
     expect(panelIds()).toEqual(['tree', 'totals']);
     expect(tabNames()).toEqual(['비교 묶음', '설비별 L1 총시간']);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['totals']);
     expect(groups()).toEqual([['비교 묶음'], ['설비별 L1 총시간']]);
-    expect(slot('tree')!.closest('.dv-groupview')!.parentElement).toBe(slot('totals')!.closest('.dv-groupview')!.parentElement);
     expect(host.querySelector('[data-testid="rcc-step-evidence"]')).toBeNull();
   });
 
-  it('R02 depth 1: Layer times over previous totals; Stack→Fit converts to 50:50 and «기본 배치» restores the authored 55:45 split', async () => {
+  it('R02 depth 1: Layer times and previous totals tab groups; Stack→Fit switch and «기본 배치» preserve tabs and primary', async () => {
     await mount({ depth: 1 });
     expect(panelIds()).toEqual(['tree', 'layers', 'totals']);
     expect(tabNames()).toEqual(['Layer', '설비별 Layer 시간', '이전 단계 · 설비별 L1 총시간']);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['layers']);
     expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]);
-    expect(slot('tree')!.closest('.dv-groupview')!.parentElement).toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
-    expect(slot('totals')!.closest('.dv-groupview')!.parentElement).not.toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
-    // In Stack mode the column split becomes stacked rows sized by equal preferredHeight; switching to Fit keeps 50:50.
     const modeMenu = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === '높이 방식')!;
     await act(async () => { modeMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
     await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent === '화면 맞춤')!.click(); });
     await vi.waitFor(() => expect(host.querySelector('[data-panel-workspace]')!.getAttribute('data-workspace-mode')).toBe('fit'));
-    expect(ratioFactors()).toContain(0.5);
-    expect(ratioFactors()).not.toContain(0.55);
-    // Invoking «기본 배치» in Fit mode reapplies the authored tree with the 55:45 column split.
+    expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]);
     const reset = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === '기본 배치')!;
     await act(async () => reset.click());
-    await vi.waitFor(() => expect(ratioFactors()).toContain(0.55));
-    expect(ratioFactors()).not.toContain(0.5);
+    await vi.waitFor(() => expect(groups()).toEqual([['Layer'], ['설비별 Layer 시간'], ['이전 단계 · 설비별 L1 총시간']]));
+    expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['layers']);
   });
 
-  it('R02 depth 2: Step bars and the Step × equipment matrix share a row over the previous Layer times', async () => {
+  it('R02 depth 2: Step bars, Step × equipment matrix and previous Layer times tab groups without step evidence', async () => {
     await mount({ depth: 2, usage: usageOf });
     expect(panelIds()).toEqual(['tree', 'steps', 'matrix', 'layers']);
     expect(tabNames()).toEqual(['Step', '설비별 Step 시간', 'Step × 설비', '이전 단계 · 설비별 Layer 시간']);
     expect([...host.querySelectorAll('[data-workspace-primary]')].map(node => node.getAttribute('data-dock-panel'))).toEqual(['steps']);
-    // The Step bars and the matrix are two groups of one row, over the previous Layer times row.
     expect(groups()).toEqual([['Step'], ['설비별 Step 시간'], ['Step × 설비'], ['이전 단계 · 설비별 Layer 시간']]);
-    expect(slot('steps')!.closest('.dv-groupview')!.parentElement).toBe(slot('matrix')!.closest('.dv-groupview')!.parentElement);
-    expect(slot('steps')!.closest('.dv-groupview')!.parentElement).not.toBe(slot('layers')!.closest('.dv-groupview')!.parentElement);
     expect(host.querySelector('[data-testid="rcc-step-evidence"]')).toBeNull();
   });
 
@@ -242,9 +233,11 @@ describe('R03 RCC drilling from the current charts', () => {
 });
 
 describe('R04 RCC Step drilling', () => {
-  it('R04 a Step bar double-click (not click) and a heatmap cell click (not double-click) choose Step and equipment; a held column is blocked in both', async () => {
+  it('R04 Step bar declares dblclick and heatmap cell declares click to choose Step and equipment; held column is blocked in both', async () => {
     await mount({ depth: 2, usage: usageOf });
     const stepId = stepA.id;
+    const otherStepId = stepB.id;
+    expect(otherStepId).not.toBe(stepId);
     const bar = host.querySelector<HTMLButtonElement>(`[data-dock-panel="steps"] [data-point="rcc-steps|${stepId}|EQ003"]`)!;
     expect(bar.disabled).toBe(false);
     const pushesBefore = pushes.length;
@@ -264,13 +257,15 @@ describe('R04 RCC Step drilling', () => {
     await click(heldCell);
     expect(pushes.length).toBe(pushesAfterBar);
     expect(param('equipment')).toBe('EQ003');
-    // Double-click on an eligible cell does nothing; click on a different equipment (EQ004) writes both keys and pushes once.
-    const eligibleCell = cell('rcc-step-matrix', '004', stepLabel(stepA));
+    // The mock runs cellActivation only on the declared event, so dispatching an isolated dblclick checks that the declaration is `click`.
+    // Target a different eligible Step (stepB) and a different equipment (EQ004) so both URL keys must change in one push.
+    const eligibleCell = cell('rcc-step-matrix', '004', stepLabel(stepB));
     await dblclick(eligibleCell);
     expect(pushes.length).toBe(pushesAfterBar);
+    expect(param('step')).toBe(stepId);
     expect(param('equipment')).toBe('EQ003');
     await click(eligibleCell);
-    expect(param('step')).toBe(stepId);
+    expect(param('step')).toBe(otherStepId);
     expect(param('equipment')).toBe('EQ004');
     expect(pushes.length).toBe(pushesAfterBar + 1);
   });
