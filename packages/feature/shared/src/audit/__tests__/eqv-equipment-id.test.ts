@@ -1,6 +1,9 @@
+import { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId } from '@ap/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
+  EQV_AUDIT_EQUIPMENT_ID_MAX,
+  EQV_AUDIT_EQUIPMENT_ID_PATTERN,
   eqvAliasRulesDetailSchema,
   eqvEquipmentRegisteredDetailSchema,
   eqvMappingPublishedDetailSchema,
@@ -34,5 +37,21 @@ describe('eqv audit detail schemas equipment ID rule (#3448)', () => {
     expect(eqvSampleWindowReplacedDetailSchema.safeParse({ equipmentId, activeHash: HASH, replacedHash: HASH }).success).toBe(accepted);
     expect(eqvSampleWindowRetiredDetailSchema.safeParse({ equipmentId, windowHash: HASH }).success).toBe(accepted);
     expect(eqvEquipmentRegisteredDetailSchema.safeParse({ equipmentId, vendorId: UUID, modelId: UUID }).success).toBe(accepted);
+  });
+
+  it('pins EQV audit equipment ID constants to @ap/contracts', () => {
+    expect(EQV_AUDIT_EQUIPMENT_ID_MAX).toBe(EQUIPMENT_ID_MAX);
+    expect(EQV_AUDIT_EQUIPMENT_ID_PATTERN.source).toBe(EQUIPMENT_ID_PATTERN.source);
+    expect(EQV_AUDIT_EQUIPMENT_ID_PATTERN.flags).toBe(EQUIPMENT_ID_PATTERN.flags);
+  });
+
+  it.each(CASES)('agrees with @ap/contracts isEquipmentId(%j) across all eqv audit schemas', (equipmentId) => {
+    const expected = isEquipmentId(equipmentId);
+    expect(eqvAliasRulesDetailSchema.safeParse({ level: 'equipment', equipmentId, version: 1 }).success).toBe(expected);
+    expect(eqvMappingPublishedDetailSchema.safeParse({ equipmentId, mappingHash: HASH, layoutRevision: HASH, effectiveFrom: '2026-01-02T03:04:05.678' }).success).toBe(expected);
+    expect(eqvSampleWindowImportedDetailSchema.safeParse({ equipmentId, windowHash: HASH, state: 'active' }).success).toBe(expected);
+    expect(eqvSampleWindowReplacedDetailSchema.safeParse({ equipmentId, activeHash: HASH, replacedHash: HASH }).success).toBe(expected);
+    expect(eqvSampleWindowRetiredDetailSchema.safeParse({ equipmentId, windowHash: HASH }).success).toBe(expected);
+    expect(eqvEquipmentRegisteredDetailSchema.safeParse({ equipmentId, vendorId: UUID, modelId: UUID }).success).toBe(expected);
   });
 });

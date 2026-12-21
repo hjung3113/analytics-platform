@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+  EQUIPMENT_ID_MAX,
   EQUIPMENT_ID_PATTERN,
   aliasMetadataFileSchema,
   aliasRulesFileSchema,
@@ -181,5 +182,45 @@ describe('@eqv/core mapping, occurrence and scene equipment IDs (#3468)', () => 
   ])('keeps the equipment ID pattern in %s.schema.json', (name) => {
     const snapshot = readFileSync(new URL(`../schema/${name}.schema.json`, import.meta.url), 'utf8');
     expect(snapshot).toContain(`"pattern": "${EQUIPMENT_ID_PATTERN.source}"`);
+  });
+
+  const collectEquipmentIdNodes = (node: unknown, path = '$', out: [string, unknown][] = []): [string, unknown][] => {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => collectEquipmentIdNodes(item, `${path}[${index}]`, out));
+    } else if (node !== null && typeof node === 'object') {
+      const record = node as Record<string, unknown>;
+      const props = record['properties'];
+      if (props !== null && typeof props === 'object' && !Array.isArray(props) && 'equipmentId' in props) {
+        out.push([`${path}.properties.equipmentId`, (props as Record<string, unknown>)['equipmentId']]);
+      }
+      for (const [key, value] of Object.entries(record)) {
+        collectEquipmentIdNodes(value, `${path}.${key}`, out);
+      }
+    }
+    return out;
+  };
+
+  it.each([
+    ['alias-metadata', 1],
+    ['alias-rules', 1],
+    ['bindings', 1],
+    ['layout', 0],
+    ['mapping-version', 2],
+    ['observed-inventory', 1],
+    ['occurrence-batch', 3],
+    ['scene-state', 1],
+    ['type-dictionary', 1],
+  ] as const)('enforces equipment ID type, minLength, maxLength and pattern on every node in %s.schema.json', (name, expectedCount) => {
+    const schema: unknown = JSON.parse(readFileSync(new URL(`../schema/${name}.schema.json`, import.meta.url), 'utf8'));
+    const nodes = collectEquipmentIdNodes(schema);
+    expect(nodes).toHaveLength(expectedCount);
+    for (const [path, value] of nodes) {
+      expect(value, path).toEqual({
+        type: 'string',
+        minLength: 1,
+        maxLength: EQUIPMENT_ID_MAX,
+        pattern: EQUIPMENT_ID_PATTERN.source,
+      });
+    }
   });
 });
