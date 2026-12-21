@@ -198,11 +198,23 @@ export async function discoverStrykerFaults({
   const pinnedBaseCommit = manifest ? manifest.baseCommit : headCommit;
   const bin = executeRunner ? 'stryker' : checkPinnedStryker(resolved.canonicalRoot);
 
+  const pkgDepth = resolved.normPkg === '.' ? 0 : resolved.normPkg.split('/').length;
+  requireThat(pkgDepth >= 2,
+    `Cannot place a gitignored Stryker sandbox at package depth ${pkgDepth} for ${resolved.normPkg}`);
+
   const attemptDir = mkdtempSync(join(tmpdir(), 'test-faults-stryker-'));
   const reviewDir = join(resolved.canonicalRoot, '.review');
   const createdReviewDir = !existsSync(reviewDir);
   mkdirSync(reviewDir, { recursive: true });
-  const sandboxDir = mkdtempSync(join(reviewDir, 'stryker-sandbox-'));
+  // Stryker creates `<tempDirName>/sandbox-*`, so `tempDirName` must sit one level above the package depth.
+  // Depth-2 packages reuse `.review` directly (Stryker removes its own `sandbox-*` via `cleanTempDir: true`);
+  // depth >= 3 packages get a unique `stryker-sandbox-*` dir (nested further when depth > 3) removed in `finally`.
+  const ownedSandboxDir = pkgDepth === 2 ? null : mkdtempSync(join(reviewDir, 'stryker-sandbox-'));
+  const extraLevels = pkgDepth > 3 ? Array.from({ length: pkgDepth - 3 }, (_, i) => `d${i + 1}`) : [];
+  const tempDirName = ownedSandboxDir
+    ? (extraLevels.length > 0 ? join(ownedSandboxDir, ...extraLevels) : ownedSandboxDir)
+    : reviewDir;
+  const sandboxDir = ownedSandboxDir ?? tempDirName;
   const strykerConfigPath = join(attemptDir, 'stryker.json');
   const reportFile = join(attemptDir, 'report.json');
 
@@ -221,8 +233,8 @@ export async function discoverStrykerFaults({
     dryRunTimeoutMinutes: 5,
     reporters: ['json', 'progress-append-only'],
     jsonReporter: { fileName: reportFile },
-    tempDirName: sandboxDir,
-    cleanTempDir: false,
+    tempDirName,
+    cleanTempDir: ownedSandboxDir === null,
     ignoreStatic: false, // Static mutants are always included for discovery.
     ignorePatterns: DEFAULT_IGNORE_PATTERNS,
   };
@@ -274,7 +286,7 @@ export async function discoverStrykerFaults({
     return { manifest: nextManifest, added, skipped: discovered.skipped, targets: resolved.targets, excluded: resolved.excluded };
   } finally {
     rmSync(attemptDir, { recursive: true, force: true });
-    rmSync(sandboxDir, { recursive: true, force: true });
+    if (ownedSandboxDir) rmSync(ownedSandboxDir, { recursive: true, force: true });
     if (createdReviewDir) {
       try { rmdirSync(reviewDir); } catch { /* leave if non-empty */ }
     }

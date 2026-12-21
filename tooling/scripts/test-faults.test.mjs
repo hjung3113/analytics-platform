@@ -7,7 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { discover } from './test-proof-sources.mjs';
 import {
@@ -659,6 +659,60 @@ test('Stryker discovery includes static mutants, keeps killed + hit-limit edits 
   assert.equal(added, 1);
   assert.equal(manifest.faults.length, 1);
   assert.equal(existsSync(seenSandbox), false);
+});
+
+test('C9: Stryker sandbox sits at the target package depth so depth-2 and depth-3 split configs load', async () => {
+  const cases = [
+    {
+      pkg: 'platform/admin',
+      testFiles: ['src/audit-filters.node.test.ts'],
+      mutate: ['src/audit-filters.ts'],
+      expectedDepth: 2,
+    },
+    {
+      pkg: 'packages/sdk/kernel',
+      testFiles: ['src/notation/__tests__/size.node.test.ts'],
+      mutate: ['src/notation/size.ts'],
+      expectedDepth: 3,
+    },
+  ];
+  for (const item of cases) {
+    const pkgDir = join(repoRoot, item.pkg);
+    const realConfig = readFileSync(join(pkgDir, 'vitest.config.ts'), 'utf8');
+    let tempDirName = null;
+    let configLoaded = false;
+    await discoverStrykerFaults({
+      root: repoRoot,
+      pkg: item.pkg,
+      group: 'c9-depth-probe',
+      testFiles: item.testFiles,
+      mutate: item.mutate,
+      executeRunner: async ({ config }) => {
+        tempDirName = config.tempDirName;
+        const probeDir = mkdtempSync(join(tempDirName, 'sandbox-'));
+        try {
+          const probeRel = probeDir.slice(realpathSync(repoRoot).length + 1).replaceAll('\\', '/');
+          const ignoreCheck = spawnSync('git', ['check-ignore', '-q', probeRel], { cwd: repoRoot });
+          assert.equal(ignoreCheck.status, 0, `sandbox path ${probeRel} must be gitignored`);
+          symlinkSync(join(pkgDir, 'node_modules'), join(probeDir, 'node_modules'), 'dir');
+          const cfgPath = join(probeDir, 'vitest.config.ts');
+          writeFileSync(cfgPath, realConfig);
+          const loaded = await import(pathToFileURL(cfgPath).href);
+          assert.ok(Array.isArray(loaded.default?.test?.projects), `expected projects array for ${item.pkg}`);
+          const depth = probeRel.split('/').length;
+          assert.equal(depth, item.expectedDepth, `expected sandbox depth ${item.expectedDepth} for ${item.pkg}, got ${depth} (${probeRel})`);
+          configLoaded = true;
+        } finally {
+          rmSync(probeDir, { recursive: true, force: true });
+        }
+        return { code: 1, signal: null, stdout: '', stderr: 'C9_PROBE_DONE' };
+      },
+    }).catch((err) => {
+      if (!String(err?.message).includes('C9_PROBE_DONE')) throw err;
+    });
+    assert.ok(tempDirName, `expected tempDirName for ${item.pkg}`);
+    assert.equal(configLoaded, true, `expected config load probe to complete for ${item.pkg}`);
+  }
 });
 
 test('advisory matrix reads paired evidence and CLI usage prints cleanly', (t) => {

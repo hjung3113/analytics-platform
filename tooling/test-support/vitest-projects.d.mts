@@ -17,7 +17,7 @@ export interface SplitNodeAndJsdomProjectsOptions {
   nodeIsolate?: boolean;
   /** Setup files for the `node` project, run after `tooling/test-support/node-project-setup.mjs`. Defaults to `[]` so jsdom setup is not loaded. */
   nodeSetupFiles?: string[];
-  /** Optional shared `include` globs applied to the `jsdom` project. Every glob must contain a literal `.test.` segment (otherwise config load throws) so the `node` project can replace `.test.` with `.node.test.`. */
+  /** Optional shared `include` globs applied unchanged to both projects. Both projects partition matched `*.{test,spec}.?(c|m)[jt]s?(x)` files by complementary `exclude` globs. */
   include?: string[];
   /** Optional extra `exclude` globs applied to both projects. */
   exclude?: string[];

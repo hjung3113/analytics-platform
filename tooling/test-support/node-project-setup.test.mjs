@@ -507,43 +507,99 @@ it('is clean', () => {
   assert.ok(clean.assertionResults.every((assertion) => assertion.status === 'passed'));
 });
 
-test('vitest: splitNodeAndJsdomProjects rejects an include glob without literal .test. at config load', () => {
+test('vitest: splitNodeAndJsdomProjects assigns every matched file to exactly one project across include glob shapes', () => {
+  const fixtureFiles = [
+    'test/contract.test.ts',
+    'test/view.test.tsx',
+    'test/replay-load.node.test.ts',
+    'test/view.node.test.tsx',
+    'test/plain.spec.ts',
+    'test/plain.node.spec.ts',
+    'test/node.test.ts',
+    'test/a.node1.test.ts',
+    'test/a.node.other.test.ts',
+    'test/a.node.test.b.test.ts',
+    'test/a.test.b.node.test.ts',
+    'test/sub.js/nested.node.test.ts',
+    'test/outside.test.mjs',
+  ];
+  const includeShapes = [
+    ['test/**/*.test.{ts,tsx}'],
+    ['test/**/{*.test.tsx,*.test.ts}'],
+    ['test/**/*.{test,spec}.{ts,tsx}'],
+    ['test/**/{*.test.tsx,contract.test.ts}'],
+    ['test/**/{*.test.tsx,*.node.test.ts}'],
+    undefined,
+  ];
   const dir = mkdtempSync(path.join(testDir, '.trap-vitest-'));
   try {
-    const configPath = path.join(dir, 'vitest.config.mjs');
-    const badGlob = 'test/**/*.{test,spec}.{ts,tsx}';
-    writeFileSync(
-      configPath,
-      `
+    for (const file of fixtureFiles) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), `import { expect, it } from 'vitest';\nit('ok', () => expect(1).toBe(1));\n`);
+    }
+    const env = { ...process.env, NODE_PATH: kernelNodeModules };
+    for (const include of includeShapes) {
+      const label = include ? JSON.stringify(include) : 'default include';
+      const baseConfigPath = path.join(dir, 'vitest.base.config.mjs');
+      writeFileSync(
+        baseConfigPath,
+        `export default { test: { ${include ? `include: ${JSON.stringify(include)},` : ''} } };\n`,
+      );
+      const baseList = spawnSync(
+        process.execPath,
+        [vitestEntry, 'list', '--config', baseConfigPath, '--no-cache', '--filesOnly'],
+        { cwd: dir, env, encoding: 'utf8' },
+      );
+      assert.equal(baseList.status, 0, `ground-truth list failed for ${label}\n${baseList.stderr}`);
+      const expectedFiles = baseList.stdout.trim().split('\n').filter(Boolean).sort();
+      assert.ok(expectedFiles.length > 0, `expected matched files for ${label}`);
+
+      const configPath = path.join(dir, 'vitest.config.mjs');
+      writeFileSync(
+        configPath,
+        `
 import { splitNodeAndJsdomProjects } from ${JSON.stringify(splitterUrl)};
 export default {
   test: {
     projects: splitNodeAndJsdomProjects({
       nodeIsolate: false,
-      include: [${JSON.stringify(badGlob)}],
+      ${include ? `include: ${JSON.stringify(include)},` : ''}
     }),
   },
 };
 `,
-    );
-    mkdirSync(path.join(dir, 'test'), { recursive: true });
-    writeFileSync(
-      path.join(dir, 'test/sample.node.test.ts'),
-      `import { expect, it } from 'vitest';\nit('ok', () => expect(1).toBe(1));\n`,
-    );
-    const child = spawnSync(
-      process.execPath,
-      [vitestEntry, 'list', '--config', configPath, '--no-cache'],
-      {
-        cwd: dir,
-        env: { ...process.env, NODE_PATH: kernelNodeModules },
-        encoding: 'utf8',
-      },
-    );
-    const output = `${child.stdout}\n${child.stderr}`;
-    assert.notEqual(child.status, 0, `expected config load to fail for ${badGlob}\n${output}`);
-    assert.ok(output.includes(badGlob), `expected error to name ${badGlob}\n${output}`);
-    assert.match(output, /\.test\./);
+      );
+      const child = spawnSync(
+        process.execPath,
+        [vitestEntry, 'list', '--config', configPath, '--no-cache', '--filesOnly'],
+        { cwd: dir, env, encoding: 'utf8' },
+      );
+      const output = `${child.stdout}\n${child.stderr}`;
+      assert.equal(child.status, 0, `split list failed for ${label}\n${output}`);
+
+      const seen = new Map();
+      for (const line of child.stdout.trim().split('\n').filter(Boolean)) {
+        const match = line.match(/^\[([^\]]+)\]\s+(.+)$/);
+        assert.ok(match, `unexpected vitest list line for ${label}: ${line}`);
+        const [, project, file] = match;
+        const list = seen.get(file) ?? [];
+        list.push(project);
+        seen.set(file, list);
+      }
+
+      const expectedSet = new Set(expectedFiles);
+      const extras = [...seen.keys()].filter((file) => !expectedSet.has(file));
+      const dropped = expectedFiles.filter((file) => !seen.has(file));
+      const duplicates = [...seen.entries()].filter(([, projects]) => projects.length !== 1);
+      assert.deepEqual(extras, [], `unexpected files collected for ${label}`);
+      assert.deepEqual(dropped, [], `dropped files for ${label}`);
+      assert.deepEqual(duplicates, [], `duplicate project assignments for ${label}`);
+
+      for (const file of expectedFiles) {
+        const expectedProject = /\.node\.(test|spec)\.(c|m)?[jt]sx?$/.test(file) ? 'node' : 'jsdom';
+        assert.deepEqual(seen.get(file), [expectedProject], `wrong project for ${file} under ${label}`);
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
