@@ -21,17 +21,16 @@ import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { findWorkspaceActorDisplay } from '../auth/index.js';
 import { latestPermissionRequestDecision, latestPermissionRequestQuestion } from '../core/audit/index.js';
-import { permissionTaskSourceSummary } from '../tasks/index.js';
-import { permissionVocSourceSummary } from '../voc/index.js';
 import { getResolvedWorkspaceSettings } from '../workspace-settings/index.js';
 import { type ActorContext, type CheckService, applyAdminModuleBypass, capabilitiesOf } from './check-service.js';
 import { isSupportedScope, supportedScopeCandidates } from './supported-scope-policy.js';
 import { permissionGroupOrigin } from './group-service.js';
+import type { PermissionSourceSummaryRegistry } from './source-summary-provider.js';
 
 type RequestRow = typeof permissionRequests.$inferSelect;
 export type SelectedReadService = ReturnType<typeof createSelectedReadService>;
 
-export function createSelectedReadService(deps: { db: Db; checkService: CheckService; scopeCatalog?: ScopeCatalog | undefined }) {
+function createAdminTargetLabelHelper(deps: { db: Db; checkService: CheckService }) {
   const { db, checkService } = deps;
 
   async function findSelected(tx: Tx, actor: ActorContext, id: string, { owner }: { owner: boolean }) {
@@ -46,12 +45,6 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
         ),
       )
       .limit(1);
-    return row;
-  }
-
-  async function selected(tx: Tx, actor: ActorContext, id: string, options: { owner: boolean }) {
-    const row = await findSelected(tx, actor, id, options);
-    if (!row) throw new HttpError('not_found.record', 'permission request not found');
     return row;
   }
 
@@ -76,6 +69,31 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
   }
+
+  return { adminTargetLabel, capabilities, findSelected, reviewAuthority };
+}
+
+/** Narrow audit-label factory with no source-summary provider dependency. */
+export function createPermissionAdminTargetLabelReader(deps: { db: Db; checkService: CheckService }) {
+  const { adminTargetLabel } = createAdminTargetLabelHelper(deps);
+  return { adminTargetLabel };
+}
+
+export function createSelectedReadService(deps: {
+  db: Db;
+  checkService: CheckService;
+  scopeCatalog?: ScopeCatalog | undefined;
+  sourceSummaryProviders: PermissionSourceSummaryRegistry;
+}) {
+  const { db, checkService, sourceSummaryProviders } = deps;
+  const { adminTargetLabel, capabilities, findSelected, reviewAuthority } =
+    createAdminTargetLabelHelper(deps);
+
+  async function selected(tx: Tx, actor: ActorContext, id: string, options: { owner: boolean }) {
+    const row = await findSelected(tx, actor, id, options);
+    if (!row) throw new HttpError('not_found.record', 'permission request not found');
+    return row;
+  }
   /** ADR-0157 decision 7: a request for a declared-prefix name this server no longer declares (only withdraw/reject remain). */
   const isOrphan = (row: RequestRow) =>
     isDeclaredCapabilityId(row.requestedCapability) && !capabilities.has(row.requestedCapability);
@@ -89,15 +107,15 @@ export function createSelectedReadService(deps: { db: Db; checkService: CheckSer
   }
 
   async function common(tx: Tx, actor: ActorContext, row: RequestRow) {
+    const sourceProvider =
+      row.sourceObjectId === null || row.sourceObjectType === null
+        ? undefined
+        : sourceSummaryProviders.get(row.sourceObjectType);
     const source_summary =
-      row.sourceObjectId === null
-        ? null
-        : row.sourceObjectType === 'task'
-          ? await permissionTaskSourceSummary(tx, checkService, actor, row.sourceObjectId)
-          : row.sourceObjectType === 'voc'
-            ? await permissionVocSourceSummary(tx, actor, row.sourceObjectId)
-            : null;
-    // Survey/response and unsupported source identities remain opaque. No raw candidate reads.
+      sourceProvider && row.sourceObjectId !== null
+        ? await sourceProvider.readSummary({ tx, checkService, actor }, row.sourceObjectId)
+        : null;
+    // Unregistered source identities remain opaque. No raw candidate reads.
     return {
       id: row.id,
       batch_id: row.batchId,

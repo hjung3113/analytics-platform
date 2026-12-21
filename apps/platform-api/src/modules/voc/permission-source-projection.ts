@@ -3,6 +3,7 @@ import type { PermissionSourceSummary } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
 import type { ActorContext } from '../permissions/check-service.js';
+import type { PermissionSourceSummaryProvider } from '../permissions/source-summary-provider.js';
 import { actorReadScope, isVocVisibleToActor } from './authorization.js';
 
 /** VOC-owned metadata allowlist using the canonical scope-or-reporter rule. */
@@ -37,3 +38,8 @@ export async function permissionVocSourceSummary(
     status: row.reporter_facing_status,
   };
 }
+
+export const vocSourceSummaryProvider: PermissionSourceSummaryProvider = {
+  sourceType: 'voc',
+  readSummary: ({ tx, actor }, id) => permissionVocSourceSummary(tx, actor, id),
+};

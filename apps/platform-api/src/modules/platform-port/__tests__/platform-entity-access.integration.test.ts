@@ -15,7 +15,10 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
-import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import {
+  grantCapability,
+  revokeCapabilityGrant,
+} from '../../../test-support/permissions-fixtures.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 
@@ -187,6 +190,7 @@ describe.skipIf(!runIntegration)('platform port entity + access reads (#623)', (
     await q('delete from voc.vocs where primary_managed_system_id = $1', [msId]);
     const allActorIds = [...actorIds, ...isolatedActorIds];
     if (allActorIds.length > 0) {
+      await q('delete from core.audit_log where actor_id = any($1::uuid[])', [allActorIds]);
       await q('delete from permission.permission_grants where actor_id = any($1::uuid[])', [
         allActorIds,
       ]);
@@ -344,6 +348,22 @@ describe.skipIf(!runIntegration)('platform port entity + access reads (#623)', (
       expect(res.statusCode).toBe(200);
       expect(res.json<Envelope>().outcome).toBe('error');
     });
+
+    it('non-null scopeId takes precedence over unknown entity type', async () => {
+      expect(
+        await call('/entity', { type: 'equipment', id: randomUUID(), scopeId: 'x' }, admin),
+      ).toMatchObject({ outcome: 'error', data: null, message: 'Entity has no scope' });
+    });
+
+    it.each([
+      ['voc', ['type', 'id', 'displayId', 'title', 'status']],
+      ['finding', ['type', 'id', 'displayId', 'title', 'status', 'severity', 'managedSystemId']],
+      ['task', ['type', 'id', 'displayId', 'title', 'status', 'priority', 'managedSystemId', 'dueDate']],
+    ] as const)('%s: preserves exact response key set and order', async (kind, expectedKeys) => {
+      const body = await call('/entity', entityOf()[kind].ref(), admin);
+      expect(body.outcome).toBe('ok');
+      expect(Object.keys(body.data ?? {})).toEqual(expectedKeys);
+    });
   });
 
   describe('entityAudit shares the gate', () => {
@@ -370,6 +390,303 @@ describe.skipIf(!runIntegration)('platform port entity + access reads (#623)', (
         ).toBe('error');
       },
     );
+
+    it.each(KINDS)(
+      '%s: missing uuid and non-uuid id answer one forbidden body on entityAudit',
+      async (kind) => {
+        const missing = await call(
+          '/entity/audit',
+          { type: kind, id: randomUUID(), scopeId: null },
+          admin,
+        );
+        const malformed = await call(
+          '/entity/audit',
+          { type: kind, id: 'not-a-uuid', scopeId: null },
+          admin,
+        );
+        for (const body of [missing, malformed]) {
+          expect(body).toMatchObject({ outcome: 'forbidden', data: null, message: 'Not readable' });
+        }
+        expect({ ...missing, correlationId: '' }).toEqual({ ...malformed, correlationId: '' });
+      },
+    );
+
+    it('voc: reporter reads entityAudit (empty) and plain user is forbidden', async () => {
+      expect(await call('/entity/audit', entityOf().voc.ref(), reporter)).toMatchObject({
+        outcome: 'empty',
+        data: null,
+      });
+      expect(await call('/entity/audit', entityOf().voc.ref(), plainUser)).toMatchObject({
+        outcome: 'forbidden',
+        data: null,
+        message: 'Not readable',
+      });
+    });
+
+    it('unknown type on entityAudit → error envelope', async () => {
+      expect(
+        await call('/entity/audit', { type: 'equipment', id: randomUUID(), scopeId: null }, admin),
+      ).toMatchObject({ outcome: 'error', data: null, message: 'Unknown entity type' });
+    });
+
+    it('readable entityAudit returns recorded events and auditTrail includeLabels resolves titles only for registered readable kinds', async () => {
+      const eventTypes: Record<(typeof KINDS)[number], string> = {
+        voc: 'voc_created',
+        finding: 'finding_created_from_voc',
+        task: 'task_created_from_request',
+      };
+      // Dedicated entities keep shared fixtures eventless for order-independent runs.
+      const voc = await insertVocDirectly(
+        migrateHandle,
+        WORKSPACE_ID,
+        msId,
+        reporter.id,
+        'Labeled audit VOC',
+      );
+      const finding = await insertFindingRow(migrateHandle, {
+        workspaceId: WORKSPACE_ID,
+        primaryManagedSystemId: msId,
+        title: 'Labeled audit Finding',
+        sourceId: voc.id,
+        severity: 'high',
+        status: 'active',
+        createdBy: admin.id,
+      });
+      const task = await insertTaskRow(migrateHandle, {
+        workspaceId: WORKSPACE_ID,
+        primaryManagedSystemId: msId,
+        title: 'Labeled audit Task',
+        status: 'todo',
+        priority: 'high',
+        dueDate: '2026-12-31',
+        createdBy: admin.id,
+      });
+      const dedicated: Record<(typeof KINDS)[number], { id: string; title: string }> = {
+        voc: { id: voc.id, title: 'Labeled audit VOC' },
+        finding: { id: finding.id, title: 'Labeled audit Finding' },
+        task: { id: task.id, title: 'Labeled audit Task' },
+      };
+
+      const consoleViewer = await newPerson('user', `${PREFIX} N8 console-audit`);
+      actorIds.splice(actorIds.indexOf(consoleViewer.id), 1);
+      isolatedActorIds.push(consoleViewer.id);
+      await grantCapability(
+        migrateHandle,
+        WORKSPACE_ID,
+        consoleViewer.id,
+        'workspace.admin',
+        null,
+        admin.id,
+      );
+
+      for (const kind of KINDS) {
+        const ref = { type: kind, id: dedicated[kind].id, scopeId: null };
+        const inserted = await migrateHandle.pool.query<{ id: string }>(
+          `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+           values ($1, $2, $3, $4, $5, 'entity access characterization')
+           returning id`,
+          [WORKSPACE_ID, admin.id, eventTypes[kind], kind, ref.id],
+        );
+        const eventId = inserted.rows[0]?.id as string;
+
+        const auditRes = await call('/entity/audit', ref, admin);
+        expect(auditRes.outcome).toBe('ok');
+        const events = auditRes.data?.events as Array<{
+          id: string;
+          action: string;
+          target: { type: string; id: string; scopeId: null };
+        }>;
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+          id: eventId,
+          action: 'create',
+          target: { type: kind, id: ref.id, scopeId: null },
+        });
+
+        const deniedWho = kind === 'voc' ? plainUser : grantedUser;
+        expect(await call('/entity/audit', ref, deniedWho)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+
+        const trail = await call(
+          '/audit-trail/search',
+          { type: kind, targetId: ref.id, includeLabels: true },
+          admin,
+        );
+        expect(trail.outcome).toBe('ok');
+        const items = trail.data?.items as Array<{ target: { label?: string } }>;
+        expect(items[0]?.target.label).toBe(dedicated[kind].title);
+
+        if (kind === 'finding' || kind === 'task') {
+          const viewerTrail = await call(
+            '/audit-trail/search',
+            { type: kind, targetId: ref.id, includeLabels: true },
+            consoleViewer,
+          );
+          expect(viewerTrail.outcome).toBe('ok');
+          const viewerItems = viewerTrail.data?.items as Array<{
+            id: string;
+            action: string;
+            target: { type: string; id: string; scopeId: null; label?: string };
+          }>;
+          expect(viewerItems).toHaveLength(1);
+          expect(viewerItems[0]).toMatchObject({
+            id: eventId,
+            action: 'create',
+            target: { type: kind, id: ref.id, scopeId: null },
+          });
+          expect(viewerItems[0]?.target).not.toHaveProperty('label');
+          expect(JSON.stringify(viewerTrail.data)).not.toContain(dedicated[kind].title);
+        }
+      }
+
+      const unknownId = randomUUID();
+      const unknownInserted = await migrateHandle.pool.query<{ id: string }>(
+        `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+         values ($1, $2, 'milestone_created', 'milestone', $3, 'unregistered label kind')
+         returning id`,
+        [WORKSPACE_ID, admin.id, unknownId],
+      );
+      const unknownEventId = unknownInserted.rows[0]?.id as string;
+      const unknownTrail = await call(
+        '/audit-trail/search',
+        { type: 'milestone', targetId: unknownId, includeLabels: true },
+        admin,
+      );
+      expect(unknownTrail.outcome).toBe('ok');
+      const unknownItems = unknownTrail.data?.items as Array<{
+        id: string;
+        action: string;
+        target: { type: string; id: string; scopeId: null; label?: string };
+      }>;
+      expect(unknownItems).toHaveLength(1);
+      expect(unknownItems[0]).toMatchObject({
+        id: unknownEventId,
+        action: 'create',
+        target: { type: 'milestone', id: unknownId, scopeId: null },
+      });
+      expect(unknownItems[0]?.target).not.toHaveProperty('label');
+    });
+
+    it('scope revocation closes getEntity and entityAudit immediately for finding and task', async () => {
+      const scopedDev = await newPerson('developer', `${PREFIX} N7 scoped`);
+      actorIds.splice(actorIds.indexOf(scopedDev.id), 1);
+      isolatedActorIds.push(scopedDev.id);
+
+      // Seed dedicated entities and audit rows so this case passes standalone (`-t`).
+      const finding = await insertFindingRow(migrateHandle, {
+        workspaceId: WORKSPACE_ID,
+        primaryManagedSystemId: msId,
+        title: 'Revocation finding',
+        sourceId: vocId,
+        severity: 'high',
+        status: 'active',
+        createdBy: admin.id,
+      });
+      const task = await insertTaskRow(migrateHandle, {
+        workspaceId: WORKSPACE_ID,
+        primaryManagedSystemId: msId,
+        title: 'Revocation task',
+        status: 'todo',
+        priority: 'high',
+        dueDate: '2026-12-31',
+        createdBy: admin.id,
+      });
+      const findingEvent = await migrateHandle.pool.query<{ id: string }>(
+        `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+         values ($1, $2, 'finding_created_from_voc', 'finding', $3, 'revocation finding audit')
+         returning id`,
+        [WORKSPACE_ID, admin.id, finding.id],
+      );
+      const taskEvent = await migrateHandle.pool.query<{ id: string }>(
+        `insert into core.audit_log (workspace_id, actor_id, event_type, subject_type, subject_id, summary)
+         values ($1, $2, 'task_created_from_request', 'task', $3, 'revocation task audit')
+         returning id`,
+        [WORKSPACE_ID, admin.id, task.id],
+      );
+      const targets = [
+        {
+          kind: 'finding' as const,
+          ref: { type: 'finding', id: finding.id, scopeId: null },
+          data: {
+            type: 'finding',
+            id: finding.id,
+            displayId: finding.display_id,
+            title: 'Revocation finding',
+            status: 'active',
+            severity: 'high',
+            managedSystemId: msId,
+          },
+          eventId: findingEvent.rows[0]?.id as string,
+        },
+        {
+          kind: 'task' as const,
+          ref: { type: 'task', id: task.id, scopeId: null },
+          data: {
+            type: 'task',
+            id: task.id,
+            displayId: task.display_id,
+            title: 'Revocation task',
+            status: 'todo',
+            priority: 'high',
+            managedSystemId: msId,
+            dueDate: '2026-12-31',
+          },
+          eventId: taskEvent.rows[0]?.id as string,
+        },
+      ];
+
+      const readGrant = await grantCapability(
+        migrateHandle,
+        WORKSPACE_ID,
+        scopedDev.id,
+        'finding.read',
+        msId,
+        admin.id,
+      );
+      const manageGrant = await grantCapability(
+        migrateHandle,
+        WORKSPACE_ID,
+        scopedDev.id,
+        'finding.manage',
+        msId,
+        admin.id,
+      );
+      try {
+        for (const t of targets) {
+          expect(await call('/entity', t.ref, scopedDev)).toMatchObject({
+            outcome: 'ok',
+            data: t.data,
+          });
+          const auditRes = await call('/entity/audit', t.ref, scopedDev);
+          expect(auditRes.outcome).toBe('ok');
+          expect(auditRes.data?.events).toEqual([
+            expect.objectContaining({
+              id: t.eventId,
+              action: 'create',
+              target: { type: t.kind, id: t.ref.id, scopeId: null },
+            }),
+          ]);
+        }
+      } finally {
+        await revokeCapabilityGrant(migrateHandle, readGrant, admin.id);
+        await revokeCapabilityGrant(migrateHandle, manageGrant, admin.id);
+      }
+      for (const t of targets) {
+        expect(await call('/entity', t.ref, scopedDev)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+        expect(await call('/entity/audit', t.ref, scopedDev)).toMatchObject({
+          outcome: 'forbidden',
+          data: null,
+          message: 'Not readable',
+        });
+      }
+    });
   });
 
   describe('console access is independent of entity reads', () => {

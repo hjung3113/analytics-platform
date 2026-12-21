@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
 import { checkFindingManage } from '../findings/authorization.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
+import type { PermissionSourceSummaryProvider } from '../permissions/source-summary-provider.js';
 
 /** Task-owned, workspace-scoped metadata projection with the shipped Task read gate. */
 export async function permissionTaskSourceSummary(
@@ -41,3 +42,9 @@ export async function permissionTaskSourceSummary(
   if (!access.allow) return null;
   return { type: 'task', id: row.id, display_id: row.display_id, status: row.status };
 }
+
+export const taskSourceSummaryProvider: PermissionSourceSummaryProvider = {
+  sourceType: 'task',
+  readSummary: ({ tx, checkService, actor }, id) =>
+    permissionTaskSourceSummary(tx, checkService, actor, id),
+};
