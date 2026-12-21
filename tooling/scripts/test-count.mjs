@@ -119,13 +119,18 @@ function classifyRunnerCall(root, mods, args) {
   }
   // parseCallee passes registration modifiers only; hooks, `describe`, `step` never reach here.
   if (RUN_GLOBALS.has(root)) return 'site';
-  const hasTitle = args.length > 0 && !isFunctionBody(args[0]);
+  const hasTitle = args.length > 0 && isStringOrTemplate(args[0]);
   return hasTitle && args.slice(1).some((arg) => !isLiteralArg(arg)) ? 'site' : 'zero';
 }
 
-/** Grammar rule 4: `<identifier>.test(title literal, ..., body)` with at least two arguments. */
+/**
+ * Grammar rule 4: `<identifier>.test(...)` with at least two arguments, a first argument that is not a
+ * function, and either a later inline function, or a literal title and a later non-literal argument.
+ */
 function isSubtestCall(args) {
-  return args.length >= 2 && isStringOrTemplate(args[0]) && args.slice(1).some(isFunctionBody);
+  const [first, ...rest] = args;
+  if (rest.length === 0 || isFunctionBody(first)) return false;
+  return rest.some(isFunctionBody) || (isStringOrTemplate(first) && rest.some((arg) => !isLiteralArg(arg)));
 }
 
 /** True for `it.each(rows)`, `it.skipIf(cond)`: the head of a modifier chain, which a following call completes. */

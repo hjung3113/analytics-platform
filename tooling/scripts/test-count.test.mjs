@@ -769,18 +769,22 @@ test('grammar 1: a call of it/test through a registration modifier is one site w
   assert.deepEqual(parsed.namingViolations, []);
 });
 
-test('grammar 2: an itX/testX call counts only with a title and a later non-literal argument', () => {
+test('grammar 2: an itX/testX call counts only with a literal title and a later non-literal argument', () => {
   const source = [
     'import { itVerified, testSmoke } from "./verified-runners";',
     'const CASES = [1, 2];',
     'itVerified("inline body", () => {});',
     'itVerified("named body", verifyProbe);',
+    'itVerified(`template ${CASES.length}`, () => {});',
     'testSmoke("options", { tag: "x" }, () => {});',
     'itVerified(CASES, "title after a table", () => {});',
+    'itVerified(titleFor(CASES), () => {});',
     'itVerified("title only");',
     'itVerified();',
     'itVerified(() => {});',
     'itVerified("all literals", { timeout: 1 }, "x", 3, true, null, [1]);',
+    'testView(scope, null, ids, at, 0);',
+    'testScript(entry, platform, run);',
     'itVerified.describe("group", () => {});',
     'itVerified.beforeEach(() => {});',
     'it_bad("underscore after it", () => {});',
@@ -788,7 +792,7 @@ test('grammar 2: an itX/testX call counts only with a title and a later non-lite
   ].join('\n');
   const parsed = findDeclarationSites('grammar2.test.ts', source);
   assert.deepEqual(parsed.sites.map((s) => s.title), [
-    'inline body', 'named body', 'options', 'CASES',
+    'inline body', 'named body', '`template ${CASES.length}`', 'options',
   ]);
   assert.deepEqual(parsed.namingViolations, []);
 });
@@ -845,17 +849,23 @@ test('grammar 3: skip, fixme and fail are a registration, an annotation, or a vi
   }
 });
 
-test('grammar 4 and 5: subtests need a literal title and a body; helpers and tables count once, the rest zero', () => {
+test('grammar 4 and 5: a subtest needs a non-function title and an inline body, or a literal title and a later non-literal; helpers and tables count once, the rest zero', () => {
   const source = [
     'import test from "node:test";',
     'const names = ["a", "b"];',
     'test("parent", async (t) => {',
     '  for (const name of names) { await t.test(name, () => {}); }',
     '  await t.test("literal title", () => {});',
+    '  await t.test("title", { timeout: 1000 }, () => {});',
     '  await t.test("one argument");',
     '  await t.test("no body", "ignored");',
+    '  await t.test("all literals", "ignored", 1);',
+    '  await t.test(() => {}, "body first");',
+    '  await t.test(name, "computed title, no body");',
     '  await t.test.skip("skipped subtest", () => {});',
     '});',
+    'const re = /abc/;',
+    're.test(names[0]);',
     'it.each([1, 2, 3])("table %i", () => {});',
     'const itSaved = it.each([1, 2]);',
     'const itVerified = it.skipIf(true);',
@@ -872,7 +882,7 @@ test('grammar 4 and 5: subtests need a literal title and a body; helpers and tab
   ].join('\n');
   const parsed = findDeclarationSites('grammar45.test.ts', source);
   assert.deepEqual(parsed.sites.map((s) => s.title), [
-    'parent', 'literal title', 'skipped subtest', 'table %i', 'saved %i', 'conditional', 'saved table', 'helper declaration',
+    'parent', 'name', 'literal title', 'title', 'skipped subtest', 'table %i', 'saved %i', 'conditional', 'saved table', 'helper declaration',
   ]);
   assert.deepEqual(parsed.namingViolations, []);
 });
