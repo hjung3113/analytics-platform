@@ -289,10 +289,10 @@ describe('paneRoundTrip property (C11, #4443)', () => {
 
               // Verify physically flushed disk bytes right after a timer flush.
               if (verifyDiskBytes) {
-                const diskRaw = readDiskRecord(keys, disk.data, scope) as WorkspaceState | null;
+                const diskRaw = readDiskRecord(keys, disk.data, scope);
                 expect(diskRaw, `${label}: flushed disk bytes exist`).not.toBeNull();
-                expect(typeof diskRaw?.arranged, `${label}: flushed disk arranged boolean`).toBe('boolean');
-                expect(diskRaw, `${label}: flushed disk matches store readback`).toEqual(raw);
+                expect(typeof (diskRaw as WorkspaceState | null)?.arranged, `${label}: flushed disk arranged boolean`).toBe('boolean');
+                expect(diskRaw, `${label}: flushed disk matches owed readback`).toEqual(raw);
               }
 
               // Opening the same bytes twice gives the same state and writes nothing.
@@ -358,7 +358,16 @@ describe('paneRoundTrip property (C11, #4443)', () => {
               }
               siblingHandle.present(siblingView, { spec, viewport: siblingViewport, keys, writable: true });
             } else if (step.kind === 'flush') {
+              // Owed snapshot before the deadline: the store's readback overlays pending bytes over disk.
+              const owedBefore = readWorkspaceRecord(keys, disk.storage, scope).input;
+              const physicalBefore = readDiskRecord(keys, disk.data, scope);
               vi.advanceTimersByTime(300);
+              // Physical boundary: once the timer has fired, disk holds exactly the owed bytes, read before
+              // any present or release can flush them. A byte-identical snapshot needs no write.
+              const physicalAfter = readDiskRecord(keys, disk.data, scope);
+              if (owedBefore !== null && JSON.stringify(owedBefore) !== JSON.stringify(physicalBefore)) {
+                expect(physicalAfter, `${label}: disk bytes at the write deadline`).toEqual(owedBefore);
+              }
               authorHandle.present(authorView, { spec, viewport: authorViewport, keys, writable: true });
               siblingHandle.present(siblingView, { spec, viewport: siblingViewport, keys, writable: true });
               flushedNow = disk.getWrites() > writesBeforeStep;

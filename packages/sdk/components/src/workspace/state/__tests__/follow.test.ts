@@ -335,10 +335,20 @@ describe('default-following owner (#4443)', () => {
         if (ts.isShorthandPropertyAssignment(node) && FORBIDDEN_MARKERS.has(node.name.text)) {
           markerHit = true;
         }
-        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-          if (node.expression.text === 'parseStoredWorkspace') parseHit = true;
-          if (node.expression.text === 'normalizeWorkspace') {
-            const third = node.arguments[2];
+        // Aliased destructuring: `const { arranged: hasArrangement } = state` renames a forbidden property.
+        const destructured = ts.isBindingElement(node) ? node.propertyName ?? node.name : null;
+        if (destructured && ts.isIdentifier(destructured) && FORBIDDEN_MARKERS.has(destructured.text)) {
+          markerHit = true;
+        }
+        // Identifier or qualified callee (`stateRead.parseStoredWorkspace(...)`): ownership follows the callee name.
+        const callee = ts.isCallExpression(node)
+          ? (ts.isIdentifier(node.expression) ? node.expression.text
+            : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : null)
+          : null;
+        if (callee !== null) {
+          if (callee === 'parseStoredWorkspace') parseHit = true;
+          if (callee === 'normalizeWorkspace') {
+            const third = (node as ts.CallExpression).arguments[2];
             if (third && ts.isStringLiteral(third) && third.text === 'stored') storedNormalizeHit = true;
           }
         }
@@ -355,6 +365,15 @@ describe('default-following owner (#4443)', () => {
     expect(scanFile('control.ts', '// state.arranged;\n/* state.defaultRevision */').markerHit).toBe(false);
     expect(scanFile('control.ts', "const origin = 'https://example.test'; const marker = state.arranged;").markerHit).toBe(true);
     expect(scanFile('control.ts', "const glob = 'a/*b'; const rev = state.defaultRevision;").markerHit).toBe(true);
+    // Aliased destructuring and qualified reader calls stay inside their owning modules (C17).
+    expect(scanFile('control.ts', 'const { arranged: hasArrangement } = state;').markerHit).toBe(true);
+    expect(scanFile('control.ts', 'const { defaultRevision: rev } = state;').markerHit).toBe(true);
+    expect(scanFile('control.ts', 'const { arranged } = state;').markerHit).toBe(true);
+    expect(scanFile('control.ts', 'const { other: arranged } = state;').markerHit).toBe(false);
+    expect(scanFile('control.ts', 'const parsed = stateRead.parseStoredWorkspace(input, ctx);').parseHit).toBe(true);
+    expect(scanFile('control.ts', 'const parsed = parseStoredWorkspace(input, ctx);').parseHit).toBe(true);
+    expect(scanFile('control.ts', "const next = stateRead.normalizeWorkspace(state, ctx, 'stored');").storedNormalizeHit).toBe(true);
+    expect(scanFile('control.ts', "const next = normalizeWorkspace(state, ctx, 'live');").storedNormalizeHit).toBe(false);
 
     const files = listSourceFiles(WORKSPACE_ROOT);
     const markerOffenders: string[] = [];

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
-import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import type { WorkspaceState } from '../state/types';
 
@@ -307,13 +307,49 @@ describe('PanelWorkspace: default-following vs arranged (#4443)', () => {
     await screen.findByRole('tab', { name: 'Raw' });
     expect(fitMode()).toBe('fit');
     expect(savedTreeSizes(flush())).toEqual([250_000, 750_000]);
+    // The rendered arrangement keeps the stored split and nested branches; Raw joins Source's group, Source stays active.
+    expect(groupsOnScreen()).toEqual([['tree'], ['source', 'raw'], ['average'], ['trend']]);
+    expect(activeTabs()).toEqual(['tree', 'source', 'average', 'trend']);
 
     // Switching to Stack converts the stored arrangement instead of replacing it with stackPreset.
     await switchMode('stack');
     await waitFor(() => expect(fitMode()).toBe('stack'));
+    expect(groupsOnScreen()).toEqual([['tree'], ['source', 'raw'], ['average'], ['trend']]);
+    expect(activeTabs()).toEqual(['tree', 'source', 'average', 'trend']);
     const stacked = flush();
     expect(stacked?.preset).toBe('fit-step');
     expect(stacked?.arranged).toBe(true);
+    // One Stack row carries the converted tree: 250/750 split, 450/550 column, 50/50 row, Raw in Source's group.
+    expect(stacked?.layout).toEqual({
+      mode: 'stack',
+      rows: [{
+        node: {
+          type: 'branch',
+          dir: 'row',
+          sizes: [250_000, 750_000],
+          children: [
+            { type: 'group', panels: ['tree'], active: 'tree' },
+            {
+              type: 'branch',
+              dir: 'column',
+              sizes: [450_000, 550_000],
+              children: [
+                {
+                  type: 'branch',
+                  dir: 'row',
+                  sizes: [500_000, 500_000],
+                  children: [
+                    { type: 'group', panels: ['source', 'raw'], active: 'source' },
+                    { type: 'group', panels: ['average'], active: 'average' },
+                  ],
+                },
+                { type: 'group', panels: ['trend'], active: 'trend' },
+              ],
+            },
+          ],
+        },
+      }],
+    });
   });
 
   it('restores default-following on reset when already on the mode default preset, while keeping the height mode', async () => {
