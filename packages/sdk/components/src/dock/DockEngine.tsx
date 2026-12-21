@@ -51,6 +51,10 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   floating?: DockFloating;
 };
 
+/** Focus belongs to a dock only when the nearest dock layout around it is that dock's; a nested dock owns its own focus. */
+function ownsDockFocus(target: EventTarget | null, root: HTMLElement | null): boolean {
+  return target instanceof Element && target.closest('[data-dock-layout]') === root;
+}
 const directions = {
   left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
 } as const;
@@ -65,6 +69,16 @@ export default function DockEngine(props: DockEngineProps) {
   const slots = useRef(new Map<string, HTMLElement>());
   const committedSources = useRef(new Map<HTMLElement, SeparatorDescriptor>());
   const [focusedGroup, setFocusedGroup] = useState<string>();
+  useEffect(() => {
+    const element = surface.current;
+    if (focusedGroup === undefined || !element) return;
+    // A disabled control drops focus to the body without leaving the group; clear once focus lands outside.
+    const onFocusIn = (event: FocusEvent) => {
+      if (!ownsDockFocus(event.target, containerRef.current)) setFocusedGroup(undefined);
+    };
+    element.ownerDocument.addEventListener('focusin', onFocusIn, true);
+    return () => { element.ownerDocument.removeEventListener('focusin', onFocusIn, true); };
+  }, [focusedGroup, containerRef]);
   const beforeGroupRemove = useDockGroupFocus(containerRef);
   const panelMap = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   const geometry = useMemo(() => dockGeometry(drawing, panelMap, minPanelSize), [drawing, panelMap, minPanelSize]);
@@ -169,12 +183,14 @@ export default function DockEngine(props: DockEngineProps) {
       style={{ '--dock-rows-height': total === undefined ? undefined : `${total}px`, '--dock-rows-box': height === undefined ? undefined : `${height}px` } as CSSProperties}
       {...native.events}
       onFocus={event => {
-        const target = event.target;
-        if (target.closest('[data-dock-layout]') !== containerRef.current) return;
-        setFocusedGroup(target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
+        if (!ownsDockFocus(event.target, containerRef.current)) return;
+        setFocusedGroup(event.target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
       }}
       onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocusedGroup(undefined);
+        if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;
+        // Disabling the focused control fires focusout with no target after the commit; keep the group active.
+        if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
+        setFocusedGroup(undefined);
       }}>
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
