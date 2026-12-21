@@ -2,8 +2,9 @@
 // Counts test declaration sites (TypeScript AST), optional collected cases
 // (runner JSON reports) and optional wall seconds per package, and emits a Markdown CI summary.
 //
-// Files counted: test/spec files, CI-named `node --test` files, and any other tracked JS/TS file
-// with a runtime import/re-export/require of `vitest`, `node:test`, or `@playwright/test`.
+// Every tracked JS/TS file is scanned (a text prefilter skips files that never spell `it` or `test`
+// as a word). The `files` column counts `.(test|spec).*` files plus any other file holding at least
+// one declaration. Nothing is excluded by name or import.
 //
 // Declaration sites are recognized syntactically by runner name `^(it|test)([A-Z]\w*)?$` (or
 // `<ctx>.test(...)` inside a test body for `node:test` subtests) through runner modifiers only,
@@ -20,7 +21,7 @@
 // Lowering is automatic because the next base commit is lower. No stored budget file is used.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, matchesGlob, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
@@ -31,8 +32,8 @@ export const TEST_FILE_PATTERN = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
 const JS_TS_PATTERN = /\.[cm]?[jt]sx?$/;
 const FRAMEWORK_MODULES = new Set(['vitest', 'node:test', '@playwright/test']);
-const FRAMEWORK_GREP = 'vitest|node:test|@playwright/test';
-const FRAMEWORK_HINT_PATTERN = /vitest|node:test|@playwright\/test/;
+// A declaration site or naming-rule event always spells `it` or `test` as a whole word.
+const DECLARATION_HINT_PATTERN = /(?<![\w$])(it|test)(?![\w$])/;
 const RUNNER_NAME_PATTERN = /^(it|test)([A-Z]\w*)?$/;
 const RUN_GLOBALS = new Set(['it', 'test']);
 const PLAIN_MODIFIERS = new Set([
@@ -41,12 +42,6 @@ const PLAIN_MODIFIERS = new Set([
 const ARG_MODIFIERS = new Set(['skipIf', 'runIf', 'each', 'for']);
 const TEMPLATE_MODIFIERS = new Set(['each', 'for']);
 const ALL_MODIFIERS = new Set([...PLAIN_MODIFIERS, ...ARG_MODIFIERS]);
-const CI_CONFIG_FILES = [
-  '.github/workflows/ci.yml',
-  'ops/platform-api/scripts/ci/gate.sh',
-  'ops/platform-api/paths.sh',
-  'package.json',
-];
 
 function scriptKindFor(filePath) {
   if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
@@ -102,40 +97,6 @@ function requireSpecifier(expr) {
     return node.arguments[0].text;
   }
   return null;
-}
-
-/** Returns true when a JS/TS file has a runtime import, re-export, or require of a test framework. */
-export function hasFrameworkImport(filePath, source) {
-  if (!FRAMEWORK_HINT_PATTERN.test(source)) return false;
-  const sf = parseSource(filePath, source);
-  let found = false;
-  function walk(node) {
-    if (found) return;
-    if (ts.isImportDeclaration(node)
-      && ts.isStringLiteral(node.moduleSpecifier)
-      && FRAMEWORK_MODULES.has(node.moduleSpecifier.text)
-      && node.importClause
-      && !node.importClause.isTypeOnly) {
-      found = true;
-      return;
-    }
-    if (ts.isExportDeclaration(node)
-      && node.moduleSpecifier
-      && ts.isStringLiteral(node.moduleSpecifier)
-      && FRAMEWORK_MODULES.has(node.moduleSpecifier.text)
-      && !node.isTypeOnly) {
-      found = true;
-      return;
-    }
-    const reqSpec = requireSpecifier(node);
-    if (reqSpec && FRAMEWORK_MODULES.has(reqSpec)) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(node, walk);
-  }
-  walk(sf);
-  return found;
 }
 
 /**
@@ -428,82 +389,6 @@ export function findDeclarationSites(filePath, source) {
   };
 }
 
-/** Extracts file/glob patterns named in CI `node --test` invocations. */
-function extractCiNamedTests(readOptional) {
-  const ciYml = readOptional('.github/workflows/ci.yml') ?? '';
-  const gateSh = readOptional('ops/platform-api/scripts/ci/gate.sh') ?? '';
-  const pathsSh = readOptional('ops/platform-api/paths.sh') ?? '';
-  const pkgJson = readOptional('package.json');
-  const featureOps = /^FEATURE_OPS=(\S+)$/m.exec(pathsSh)?.[1] ?? '';
-  const uncomment = (text) => text.replace(/^\s*#.*$/gm, '');
-  const direct = [ciYml, featureOps ? gateSh.replaceAll('$FEATURE_OPS', featureOps) : gateSh].map(uncomment).join('\n');
-
-  const lines = [direct];
-  if (pkgJson) {
-    try {
-      const scripts = JSON.parse(pkgJson).scripts ?? {};
-      for (const [name, cmd] of Object.entries(scripts)) {
-        const re = new RegExp(`\\bpnpm (?:run )?${name.replace(/[.:]/g, '\\$&')}(?![\\w:-])`);
-        if (re.test(direct) && typeof cmd === 'string') lines.push(cmd);
-      }
-    } catch {
-      // Ignore malformed package.json during CI list discovery.
-    }
-  }
-
-  const patterns = new Set();
-  for (const line of lines.join('\n').split(/\r?\n/)) {
-    const match = /\bnode\s+--test\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const argsText = match[1].replace(/[;&|].*$/, '').trim();
-    for (const raw of argsText.split(/\s+/)) {
-      const token = raw.replace(/^['"]|['"]$/g, '');
-      if (!token || token.startsWith('-') || token.includes('$')) continue;
-      patterns.add(token);
-    }
-  }
-  return [...patterns];
-}
-
-function grepFrameworkCandidates(root, ref = null) {
-  const args = ['--no-optional-locks', 'grep', '-l', '-z', '-E', FRAMEWORK_GREP];
-  const prefix = ref ? `${ref}:` : '';
-  if (ref) args.push(ref);
-  try {
-    return execFileSync('git', args, {
-      cwd: root,
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-      .split('\0')
-      .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f))
-      .filter((f) => f && JS_TS_PATTERN.test(f));
-  } catch (error) {
-    if (error.status === 1) return [];
-    throw error;
-  }
-}
-
-function selectTestFiles(allFiles, readOptional, candidateFiles) {
-  const ciPatterns = extractCiNamedTests(readOptional);
-  const selected = new Set();
-  for (const file of allFiles) {
-    if (TEST_FILE_PATTERN.test(file)
-      || ciPatterns.some((pattern) => file === pattern || matchesGlob(file, pattern))) {
-      selected.add(file);
-    }
-  }
-  for (const file of candidateFiles) {
-    if (selected.has(file) || !JS_TS_PATTERN.test(file)) continue;
-    const text = readOptional(file);
-    if (text !== null && hasFrameworkImport(file, text)) {
-      selected.add(file);
-    }
-  }
-  return [...selected].sort();
-}
-
 function packageDirFromSet(packageJsonDirs, file) {
   let dir = posix.dirname(file);
   while (dir !== '.' && !packageJsonDirs.has(dir)) {
@@ -632,10 +517,13 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, w
   for (const file of testFiles) {
     const text = readOptional(file);
     if (text === null) continue;
-    const info = findDeclarationSites(file, text);
+    const info = DECLARATION_HINT_PATTERN.test(text)
+      ? findDeclarationSites(file, text)
+      : { sites: [], namingViolations: [] };
     for (const item of info.namingViolations) {
       namingViolations.push({ file, ...item });
     }
+    if (!TEST_FILE_PATTERN.test(file) && info.sites.length === 0) continue;
     const pkg = packageDirFromSet(packageJsonDirs, file);
     const row = map.get(pkg) ?? {
       files: 0,
@@ -684,9 +572,7 @@ function aggregateCounts(testFiles, readOptional, packageJsonDirs, casesByPkg, w
 /** Counts declaration sites from git objects at `ref` (single ls-tree + cat-file --batch). */
 export function countRef(root, ref, { reports, timingsPath, timingEntries } = {}) {
   const tree = readTreeBlobs(root, ref);
-  const candidates = grepFrameworkCandidates(root, tree.ref).filter((f) => tree.fileSet.has(f));
-  tree.prefetch([...CI_CONFIG_FILES.filter((f) => tree.fileSet.has(f)), ...candidates]);
-  const testFiles = selectTestFiles(tree.allFiles, tree.readOptional, candidates);
+  const testFiles = tree.allFiles.filter((f) => JS_TS_PATTERN.test(f)).sort();
   tree.prefetch(testFiles);
   const packageJsonDirs = new Set(
     tree.allFiles.filter((f) => f === 'package.json' || f.endsWith('/package.json')).map((f) => posix.dirname(f)),
@@ -707,7 +593,7 @@ export function countRepo(root, { files, reports, timingsPath, timingEntries } =
     const full = join(root, rel);
     return existsSync(full) ? readFileSync(full, 'utf8') : null;
   };
-  const testFiles = files ?? selectTestFiles(allFiles, readOptional, grepFrameworkCandidates(root));
+  const testFiles = files ?? allFiles.filter((f) => JS_TS_PATTERN.test(f)).sort();
   const packageJsonDirs = new Set(
     allFiles.filter((f) => f === 'package.json' || f.endsWith('/package.json')).map((f) => posix.dirname(f)),
   );

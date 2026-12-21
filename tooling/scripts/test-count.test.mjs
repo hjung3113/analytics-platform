@@ -13,7 +13,6 @@ import {
   countRepo,
   findDeclarationSites,
   formatSummaryMarkdown,
-  hasFrameworkImport,
   parseBudgetRaises,
 } from './test-count.mjs';
 
@@ -149,7 +148,7 @@ test('findDeclarationSites ignores describe, hooks, comments, strings, and regex
   assert.deepEqual(result.namingViolations, []);
 });
 
-test('discovery matches .(test|spec).[cm]?[jt]sx?, CI-named files, and runtime framework importers', (t) => {
+test('every tracked JS/TS file is scanned: test-named files plus other files holding a declaration', (t) => {
   const root = makeRepoFixture(t, {
     'package.json': '{"name":"root","private":true}\n',
     'packages/alpha/package.json': '{"name":"@ap/alpha"}\n',
@@ -160,36 +159,32 @@ test('discovery matches .(test|spec).[cm]?[jt]sx?, CI-named files, and runtime f
     'packages/alpha/e.spec.jsx': 'import { it } from "vitest"; it("jsx", () => {});\n',
     'packages/alpha/tests/origin-guard.ts': 'import { test as base } from "@playwright/test"; export const test = base.extend({});\n',
     'packages/alpha/tests/pw.spec.ts': 'import { test } from "./origin-guard"; test("guarded", () => {});\n',
-    'packages/alpha/suite-helper.ts': 'import { it } from "vitest"; export function run() { it("helper decl", () => {}); }\n',
+    'packages/alpha/suite-helper.ts': '// No framework import: the test API arrives as an argument.\nexport function run({ it }) { it("helper decl", () => {}); }\n',
+    'packages/alpha/no-hint.ts': 'export const split = "a-b"; export const latest = 1;\n',
     'packages/alpha/type-only.ts': 'import type { Page } from "@playwright/test"; export const x = 1;\n',
     'packages/alpha/no-framework.ts': 'export function run(it) { it("not imported", () => {}); }\n',
     'packages/alpha/custom-check.mjs': 'import test from "node:test"; test("ci named", () => {});\n',
-    '.github/workflows/ci.yml': 'jobs:\n  t:\n    steps:\n      - run: node --test packages/alpha/custom-check.mjs\n',
   });
   const baseSha = commitAll(root, 'base');
+  // Untracked files are not counted by either the working-tree or the --ref path.
+  writeFiles(root, { 'packages/alpha/untracked.ts': 'export function run({ it }) { it("untracked", () => {}); }\n' });
 
   const working = countRepo(root);
-  // 7 test/spec/CI files + origin-guard.ts (imports @playwright/test, 0 decl) + suite-helper.ts (imports vitest, 1 decl) = 9 files, 8 decl.
+  // 6 test/spec files (6 decl) + custom-check.mjs (1), suite-helper.ts (1, no framework import) and
+  // no-framework.ts (1) = 9 files, 9 decl. origin-guard.ts and type-only.ts hold no declaration.
   assert.equal(working.packages['packages/alpha'].files, 9);
-  assert.equal(working.packages['packages/alpha'].declarations, 8);
+  assert.equal(working.packages['packages/alpha'].declarations, 9);
   assert.deepEqual(working.namingViolations, []);
 
   const fromRef = countRef(root, baseSha);
   assert.equal(fromRef.packages['packages/alpha'].files, 9);
-  assert.equal(fromRef.packages['packages/alpha'].declarations, 8);
+  assert.equal(fromRef.packages['packages/alpha'].declarations, 9);
 
   const cliRef = runCli(['--root', root, '--ref', baseSha, '--json']);
   assert.equal(cliRef.status, 0, cliRef.stderr);
   const parsed = JSON.parse(cliRef.stdout);
   assert.equal(parsed.packages['packages/alpha'].files, 9);
-  assert.equal(parsed.packages['packages/alpha'].declarations, 8);
-
-  assert.equal(hasFrameworkImport('a.ts', 'import { it } from "vitest";'), true);
-  assert.equal(hasFrameworkImport('a.ts', 'export { test } from "node:test";'), true);
-  assert.equal(hasFrameworkImport('a.mjs', 'const pw = require("@playwright/test");'), true);
-  assert.equal(hasFrameworkImport('a.ts', 'import type { Page } from "@playwright/test";'), false);
-  assert.equal(hasFrameworkImport('a.ts', 'export type { TestInfo } from "@playwright/test";'), false);
-  assert.equal(hasFrameworkImport('a.ts', 'import { it } from "./local";'), false);
+  assert.equal(parsed.packages['packages/alpha'].declarations, 9);
 });
 
 test('growth fails without raise line and passes with same-line reason', (t) => {
