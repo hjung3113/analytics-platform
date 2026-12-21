@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { panelOutputRef, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
 import {
   holdInput,
@@ -185,12 +185,37 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     [config.publisher, config.original, config.copy, config.source, config.time.key, panels, originalOpen],
   );
 
-  // Rotate the saved-view lifetime token only when owner or working graph state changes,
-  // so a late Save response cannot bind onto a changed graph or new owner.
-  const lifetimeRef = useRef<{ owner: string; panels: LinkedCopySlotState; token: object } | null>(null);
-  if (!lifetimeRef.current || lifetimeRef.current.owner !== config.owner || lifetimeRef.current.panels !== panels) {
-    lifetimeRef.current = { owner: config.owner, panels, token: {} };
-  }
+  // Advance the saved-view lifetime token monotonically on committed owner, slot,
+  // graph projection, or explicit Open delivery changes so a late Save cannot bind
+  // across an A -> unlinked -> A projection cycle or an Open, while a same-item
+  // reveal that leaves the slot and graph unchanged keeps its token.
+  const [openSeq, setOpenSeq] = useState(0);
+  const committedLifetimeRef = useRef<{
+    owner: string;
+    panels: LinkedCopySlotState;
+    value: MenuViewPanels | null;
+    openSeq: number;
+    token: object;
+  } | null>(null);
+  const pendingTokenRef = useRef<object | null>(null);
+  const lifetime = useMemo(() => {
+    const committedLifetime = committedLifetimeRef.current;
+    if (
+      committedLifetime
+      && committedLifetime.owner === config.owner
+      && committedLifetime.panels === panels
+      && committedLifetime.value === value
+      && committedLifetime.openSeq === openSeq
+    ) {
+      return committedLifetime.token;
+    }
+    pendingTokenRef.current ??= {};
+    return pendingTokenRef.current;
+  }, [config.owner, panels, value, openSeq]);
+  useLayoutEffect(() => {
+    committedLifetimeRef.current = { owner: config.owner, panels, value, openSeq, token: lifetime };
+    pendingTokenRef.current = null;
+  }, [config.owner, panels, value, openSeq, lifetime]);
 
   function update(edit: (current: LinkedCopySlotState) => LinkedCopySlotState) {
     setState(current => {
@@ -202,8 +227,11 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
 
   useSavedViewPanels({
     value,
-    lifetime: lifetimeRef.current.token,
-    onOpen: outcome => update(() => restoreLinkedCopyGraph(config, outcome)),
+    lifetime,
+    onOpen: outcome => {
+      setOpenSeq(seq => seq + 1);
+      update(() => restoreLinkedCopyGraph(config, outcome));
+    },
   });
 
   const [reveal, setReveal] = useState<RevealState<T> | null>(null);
@@ -217,6 +245,7 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
 
   const linkedReveal: RevealState<T> | null = reveal?.restoreLinked
     && localItem === reveal.itemId
+    && originalItem === reveal.itemId
     && originalReady
     ? { panelId: config.original, seq: reveal.seq + 1, itemId: localItem, restoreHidden: true }
     : null;
@@ -252,8 +281,13 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
     returningFrom.current = null;
   }, [originalItem, localItem]);
 
+  const liveRef = useRef({ owner: config.owner, panels, originalOpen });
+  liveRef.current = { owner: config.owner, panels, originalOpen };
+
   function openLocal(id: T, linked: boolean) {
-    update(current => current.comparison ? { ...current, original: 'open' } : PAGE_PANELS);
+    update(current => current.comparison
+      ? (current.original === 'open' ? current : { ...current, original: 'open' })
+      : PAGE_PANELS);
     setPage({ [config.address.localKey]: id, [config.address.overrideKey]: null });
     setReveal(current => ({
       panelId: config.local,
@@ -292,18 +326,37 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
       [config.address.overrideKey]: linked
         ? config.address.encode({ kind: 'target', value: id })
         : unlinked,
-    }, { replace: true });
+    }, {
+      replace: true,
+      onWritten: () => {
+        setReveal(current => current?.restoreLinked ? { ...current, restoreLinked: false } : current);
+      },
+    });
   }
 
-  function closeOriginal() {
-    returningFrom.current = 'original';
-    update(current => current.comparison ? { ...current, original: 'closed' } : PAGE_PANELS);
+  function closeOriginal(purge?: (onRemove: () => void) => void) {
+    const currentOverride = pageParam(config.address.overrideKey);
     const nextOverride = panels.comparison
       ? (target === null ? null : config.address.encode({ kind: 'target', value: target }))
       : localItem !== null
         ? config.address.encode({ kind: 'off' })
         : null;
-    setPage({ [config.address.overrideKey]: nextOverride });
+    const snapshot = { owner: config.owner, panels, originalOpen };
+    const commit = () => {
+      const live = liveRef.current;
+      if (live.owner !== snapshot.owner || live.panels !== snapshot.panels || live.originalOpen !== snapshot.originalOpen) {
+        return;
+      }
+      returningFrom.current = 'original';
+      const retire = () => update(current => current.comparison ? { ...current, original: 'closed' } : PAGE_PANELS);
+      if (purge) purge(retire);
+      else retire();
+    };
+    if (nextOverride === currentOverride) {
+      commit();
+      return;
+    }
+    setPage({ [config.address.overrideKey]: nextOverride }, { onWritten: commit });
   }
 
   function closeComparison() {

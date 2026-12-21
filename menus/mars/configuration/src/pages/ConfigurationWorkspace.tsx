@@ -40,6 +40,17 @@ export function ClosePanelButton({ label, onClose }: { label: string; onClose: (
   </>;
 }
 
+function DeferredClosePanelButton({ label, onClose }: { label: string; onClose: (purge: (onRemove: () => void) => void) => void }) {
+  const { tx } = useI18n();
+  const { remove, blocked } = useWorkspacePanelRemove();
+  const reasonId = useId();
+  const disabled = blocked !== null;
+  return <>
+    <Button variant="ghost" size="icon-sm" aria-label={label} disabled={disabled} aria-describedby={disabled ? reasonId : undefined} onClick={() => onClose(remove)}><X className="size-4" aria-hidden /></Button>
+    {blocked !== null && <span id={reasonId} className="text-xs text-text-muted">{tx(blocked)}</span>}
+  </>;
+}
+
 function HwTimeComparison({ values, time, badge, waiting, reason, state, retryTarget, follow, close }: {
   values: LinkedMotion | undefined;
   time?: HeldAnalysisSelection;
@@ -201,7 +212,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
       case 'too_large':
         return <div data-configuration-lent-hwtime className="flex h-full min-h-0 min-w-0 flex-col break-keep">
           <div className="flex shrink-0 justify-end border-b border-border-subtle px-4 py-2">
-            <ClosePanelButton label={m('closeHwTime')} onClose={linked.closeOriginal} />
+            <DeferredClosePanelButton label={m('closeHwTime')} onClose={linked.closeOriginal} />
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>
         </div>;
@@ -214,7 +225,7 @@ export function ConfigurationWorkspace({ itemId, params, state, retryTarget, chi
         return <div data-configuration-lent-hwtime className="h-full min-h-0 min-w-0 break-keep">
           <LentPanel key={state.identity} source={HW_TIME_TREND} values={values} actions={<>
             <OpenHwTimeLink link={link} />
-            <ClosePanelButton label={m('closeHwTime')} onClose={linked.closeOriginal} />
+            <DeferredClosePanelButton label={m('closeHwTime')} onClose={linked.closeOriginal} />
           </>} />
         </div>;
       }
