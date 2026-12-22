@@ -276,9 +276,8 @@ describe('a cut group column (#3470)', () => {
 
 describe('the lines follow the visible run, so Zoom keeps them inside it (#3470)', () => {
   // No row pitch: the rows share the chart's height, so a Zoom window changes their pitch. A 160px chart holds 12 rows (three four-row groups) in a 100px plot.
-  // The totals are of these rows: a total outside the window takes no room.
   const zoomed = (zoom: readonly [number, number]) => {
-    const option = build({ ...withWideTotals(243), zoom, rowPitch: undefined }, wideGroups, [bar(wideCategories.slice(0, 12))], wideCategories.slice(0, 12));
+    const option = build({ ...withTotals(243), zoom, rowPitch: undefined }, wideGroups, [bar(wideCategories.slice(0, 12))], wideCategories.slice(0, 12));
     return { option, drawn: draw(option, 243, 160) };
   };
   it('a run that Zoom enlarges shows its whole name', () => {

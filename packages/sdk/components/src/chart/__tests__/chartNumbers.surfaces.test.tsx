@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import * as echarts from 'echarts';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -63,6 +64,17 @@ const attributes = () => [...document.querySelectorAll('[aria-label], [title]')]
 const tables = () => [...document.querySelectorAll('table')].map(table => table.textContent).join(' | ');
 const page = () => { const copy = document.body.cloneNode(true) as HTMLElement; copy.querySelectorAll('table').forEach(table => { table.remove(); }); return copy.textContent ?? ''; };
 const zoom = (start: number, end: number) => { act(() => plot.onEvents?.datazoom?.({}, { getOption: () => ({ dataZoom: [{ start, end }] }) } as never)); };
+
+/** The plot rectangle the real engine lays out from the option the Frame sends. */
+function plotRect() {
+  const engine = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 550, height: 320 });
+  try {
+    engine.setOption({ ...plot.option, animation: false });
+    const model = (engine as unknown as { getModel: () => { getComponent: (name: string) => { coordinateSystem: { getRect: () => { x: number; y: number; width: number; height: number } } } } }).getModel();
+    const { x, y, width, height } = model.getComponent('grid').coordinateSystem.getRect();
+    return { x, y, width, height };
+  } finally { engine.dispose(); }
+}
 
 type Surface = 'table' | 'tooltip' | 'labels' | 'page' | 'names';
 const surfaces = (tip: () => string): Record<Surface, string> => ({ table: tables(), tooltip: tip(), labels: labels(), page: page(), names: attributes() });
@@ -159,5 +171,53 @@ describe('a text is written only where it is seen (#4578)', () => {
     // Once for the line under the plot that names the chosen point, and not for the plot.
     expect(screen.getByText(/R3 · B · 722/)).toBeVisible();
     expect(valueFormat.mock.calls.filter(([value]) => value === 722)).toHaveLength(1);
+  });
+
+  it.each([undefined, true])('a zoomed stack keeps its plot rectangle and writes no unseen total (totalUnit %s)', async totalUnit => {
+    const write = (value: number) => value > 1000 ? `${value} and a long tail` : String(value);
+    const valueFormat = vi.fn(write);
+    const more = { valueFormat, horizontal: { valueLabels: 'total', totalUnit } } satisfies Partial<AnalysisChartFrameProps>;
+    const view = await mount(stacked(more));
+    const full = plotRect();
+    valueFormat.mockClear();
+    for (const [start, end] of [[0, 70], [0, 35], [10, 45], [0, 20]] as const) {
+      zoom(start, end);
+      view.update(stacked(more));
+      expect(labels()).not.toContain('1336');
+      expect(plotRect(), `${start}-${end}`).toEqual(full);
+    }
+    const written = new Set(valueFormat.mock.calls.map(([value]) => value));
+    expect(written).toContain(35);
+    expect(written).not.toContain(1336);
+    // Still zoomed: a new function and new data each find a new width.
+    const longer = (value: number) => `${write(value)}${value > 1000 ? ' that goes on' : ''}`;
+    view.update(stacked({ ...more, valueFormat: longer }));
+    const wider = plotRect();
+    expect(wider.width).toBeLessThan(full.width);
+    // A hidden series changes the totals and not the digits.
+    view.update(stacked({ ...more, valueFormat: longer, visibleSeriesIds: ['a'] }));
+    expect(plotRect().width).toBeGreaterThan(full.width);
+    view.update(stacked({ ...more, valueFormat: longer }));
+    expect(plotRect()).toEqual(wider);
+    view.update(stacked({ ...more, valueFormat: longer, series: [bar('a', [12, 15, 61, 64]), bar('b', [23, 25, 72, 73])] }));
+    expect(plotRect().width).toBeGreaterThan(full.width);
+  });
+
+  it('a selected point outside the window of a time axis writes no label', async () => {
+    const days = [1, 2, 3, 4].map(day => `2026-07-0${day}T00:00:00`);
+    const valueFormat = vi.fn(String);
+    const series = [bar('a', [], { kind: 'line', points: days.map((day, i) => [day, 700 + i]) })];
+    const selected = { xType: 'time', series, valueFormat, onPointClick: () => {}, markSelection: picked('a', '2026-07-04T00:00:00') } as Partial<AnalysisChartFrameProps>;
+    const view = await mount(frame(selected));
+    expect(labels()).toContain('703');
+    zoom(0, 67);
+    valueFormat.mockClear();
+    view.update(frame(selected));
+    expect(labels()).not.toContain('703');
+    // Once for the line under the plot that names the chosen point, and not for the plot.
+    expect(valueFormat.mock.calls.filter(([value]) => value === 703)).toHaveLength(1);
+    // The window's last bucket is still drawn.
+    zoom(33, 100);
+    expect(labels()).toContain('703 s');
   });
 });
