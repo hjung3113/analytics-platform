@@ -2,7 +2,7 @@
 //
 //   e2e            'all'            every spec (non-PR events and PR fail-safes below)
 //                  'none'           no main-config or base-path specs (Storybook can still select one shard)
-//                  'base-path-only' only the base-path run (its spec changed); the main-config run is skipped
+//                  'base-path-only' only the base-path run (its spec or a source it guards changed); the main-config run is skipped
 //                  '<a.spec.ts> …'  space-separated spec file names under apps/platform-e2e/tests/ (all exist; never base-path.spec.ts)
 //   e2e_base_path  'true' | 'false'  whether the base-path run (`pnpm e2e:base-path`) runs
 //   e2e_storybook  'true' | 'false'  whether shard 1 runs the Storybook browser suite
@@ -20,7 +20,10 @@
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
 //   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
-//     (neither rule counts __tests__/, __fixtures__/, *.test.* or *.md)
+//   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
+//     downloads from a built app, and this code decides that (#4443)
+//     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
+//     (the base-path rule also skips src/test-setup.* and src/test-support.* of these three, and src/dev/fixtures/)
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
@@ -55,7 +58,10 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 // #4044: main went red after chart, dock and drawer merges, because a PR that changes only product code ran no spec.
 // A PR that changes this SDK code also runs these specs. Tests, fixtures and documents beside the code cannot change what a browser shows.
-const sdkSource = (folders) => new RegExp(`^packages/sdk/(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
+const source = (folders) => new RegExp(`^(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
+const sdkSource = (folders) => source(`packages/sdk/(?:${folders})`);
+// Unit-test support at a source root and the standalone fixture pages: no cold open downloads them (#4443).
+const COLD_OPEN_TEST_ONLY = /\/src\/(?:test-(?:setup|support)\.[cm]?[jt]sx?$|dev\/fixtures\/)/;
 const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
@@ -65,6 +71,8 @@ const WATCHED = [
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
+  // #4443: the cold-open check. `base-path.spec.ts` sets `e2e_base_path`, it is never a main-config filter.
+  { path: source('packages/sdk/shell/src|packages/host/app-host/src|apps/platform-web'), except: COLD_OPEN_TEST_ONLY, specs: [BASE_PATH_SPEC] },
 ];
 // The Storybook suite checks table, detail and form rendering with the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
@@ -154,7 +162,6 @@ export function select({ event, files, fullInput, exists, estimate }) {
   const list = files.filter(Boolean);
   if (list.length === 0) return { ...ALL };
   const specs = new Set();
-  let basePath = false;
   for (const f of list) {
     // Git quotes paths with special characters. Recognize quoted spec paths for the fail-safe only.
     const quoted = f.startsWith('"') && f.endsWith('"');
@@ -164,13 +171,14 @@ export function select({ event, files, fullInput, exists, estimate }) {
       const [, name] = spec;
       if (quoted || !SAFE_NAME.test(name)) return { ...ALL };
       if (!exists(name)) continue;
-      if (name === BASE_PATH_SPEC) basePath = true;
-      else specs.add(name);
+      specs.add(name);
       continue;
     }
     if (E2E_TEST_FILE.test(path)) return { ...ALL };
-    for (const rule of WATCHED) if (rule.path.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
+    for (const rule of WATCHED) if (rule.path.test(path) && !rule.except?.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
   }
+  // The base-path spec has its own run and config; the rest are main-config filters.
+  const basePath = specs.delete(BASE_PATH_SPEC);
   const names = [...specs].sort();
   const base = String(basePath);
   if (names.length > 0) {
@@ -262,7 +270,7 @@ function selfTest() {
   // Product code outside the watched SDK folders, helpers and config alone run no E2E on a PR; main push runs every spec after the merge (#3355).
   for (const f of [
     'packages/sdk/ui/src/a.tsx', 'packages/sdk/kernel/src/a.ts', 'packages/host/mock-server/src/a.ts', 'packages/feature/screens/src/a.ts',
-    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'menus/mars/hw-time/src/a.ts', 'platform/access/src/a.tsx',
+    'menus/mars/hw-time/src/a.ts', 'platform/access/src/a.tsx',
     'apps/platform-api/src/a.ts', 'ops/platform-api/tsconfig.base.json', 'tooling/storybook/stories/Button.stories.tsx', 'tooling/x.mjs',
     'package.json', 'pnpm-lock.yaml', 'turbo.json', '.github/workflows/ci.yml', '.github/scripts/select-e2e.mjs', 'unknown/file.bin',
     `${T}support.ts`, `${T}contract-helpers.ts`, `${T}fixture.json`, 'apps/platform-e2e/playwright.config.ts', 'apps/platform-e2e/package.json',
@@ -293,10 +301,10 @@ function selfTest() {
   check('watch: every held-surfaces import selects its spec', [missingSurfaces.length, ...missingSurfaces.slice(0, 10)], [0]);
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec only`, pr([f], all), sub('contract-board.spec.ts'));
+  for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
     `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/BoardDock.test.tsx`, `${B}__fixtures__/a.ts`,
-    `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts', 'packages/sdk/shell/src/frame/AppFrame.tsx']) {
+    `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
   check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${C}chart/EChartImpl.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
@@ -304,6 +312,32 @@ function selfTest() {
   check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('contract-board.spec.ts'));
   check('watch: every watched spec exists in this repository',
     WATCHED.flatMap((rule) => rule.specs).filter((n) => !existsSync(fileURLToPath(new URL(`../../${SPEC_DIR}/${n}`, import.meta.url)))), []);
+  // #4443: code that decides what a cold open downloads runs the base-path run, and no main-config spec for that reason.
+  const BASE_ONLY = out('base-path-only', 'true', '[1]', '1');
+  for (const f of [
+    'packages/sdk/shell/src/routing/RouteOutlet.tsx', 'packages/sdk/shell/src/frame/AppFrame.tsx', 'packages/host/app-host/src/start.tsx',
+    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'apps/platform-web/index.html', '"apps/platform-web/src/a b.tsx"',
+  ]) check(`cold open: PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
+  for (const f of [
+    'packages/sdk/shell/src/routing/__tests__/RouteOutlet.test.tsx', 'packages/sdk/shell/src/routing/__tests__/helpers.ts',
+    'packages/host/app-host/src/__fixtures__/a.ts', 'packages/host/app-host/src/start.test.tsx', 'packages/sdk/shell/src/AGENTS.md',
+    'apps/platform-web/README.md', 'packages/sdk/shell/package.json', 'packages/host/mock-server/src/start.ts',
+  ]) check(`cold open: none for PR ${f}`, pr([f]), NONEV);
+  // Test-only paths under the watched prefixes start no base-path run; the fixture folders keep their geometry spec.
+  for (const [f, want] of [
+    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(HELD_SURFACES_SPEC)],
+    [`${HELD_TABLE_FIXTURE}/main.tsx`, sub(HELD_TABLE_SPEC)],
+    ['packages/host/app-host/src/test-setup.ts', NONEV],
+    ['packages/sdk/shell/src/test-setup.ts', NONEV],
+    ['apps/platform-web/src/test-setup.ts', NONEV],
+    ['packages/host/app-host/src/test-support.tsx', NONEV],
+  ]) check(`cold open: no base-path for test-only PR ${f}`, pr([f], all), want);
+  for (const f of [
+    'apps/platform-web/src/test-setup-panel.tsx', 'packages/sdk/shell/src/test-supportive.ts', 'packages/host/app-host/src/routing/test-setup.ts',
+    'apps/platform-web/src/dev/button-loading-fixture.tsx', 'apps/platform-web/src/dev/fixtures.ts',
+  ]) check(`cold open: production PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
+  check('cold open: shell source + spec change → both', pr(['packages/sdk/shell/src/routing/RouteOutlet.tsx', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts', 'true'));
+
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
   check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
@@ -386,7 +420,7 @@ function selfTest() {
     };
     const weights = 'apps/platform-e2e/shard-weights.json';
     const WEIGHTS = JSON.stringify({ default: 3, files: { 'counted.spec.ts': 7.1 } });
-    const base = commit('base', ['README.md', 'packages/sdk/kernel/src/a.ts', weights, `${T}hw-time.spec.ts`, `${T}eqv.spec.ts`], [], { [weights]: WEIGHTS });
+    const base = commit('base', ['README.md', 'packages/sdk/kernel/src/a.ts', weights, `${T}hw-time.spec.ts`, `${T}eqv.spec.ts`, `${T}${BASE_PATH_SPEC}`], [], { [weights]: WEIGHTS });
     const docs = commit('docs', ['docs/a.md']);
     const spec = commit('spec', [`${T}hw-time.spec.ts`]);
     const code = commit('code', ['packages/sdk/kernel/src/a.ts']);
@@ -611,6 +645,11 @@ function selfTest() {
         [`e2e=${HELD_TABLE_SPEC}`, 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
       producerBase = producerCommit;
     }
+    // #4443: last, so these commits are in no other case's range.
+    const route = commit('shell route', ['packages/sdk/shell/src/routing/RouteOutlet.tsx']);
+    check('git pr: shell routing range → base-path-only', r({ EVENT: 'pull_request', BASE: producerBase, HEAD: route }), out('base-path-only', 'true', '[1]', '1'));
+    const hostStart = commit('app host start', ['packages/host/app-host/src/start.tsx']);
+    check('git pr: app-host start range → base-path-only', r({ EVENT: 'pull_request', BASE: route, HEAD: hostStart }), out('base-path-only', 'true', '[1]', '1'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

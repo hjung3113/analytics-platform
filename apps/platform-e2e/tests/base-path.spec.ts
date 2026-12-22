@@ -1,3 +1,17 @@
+/*
+ * Built-app checks: the base-path deployment (06 §6.4) and the scripts a cold open requests (#4443).
+ * They share this file because this run is the only E2E one that serves a production build (the others use the Vite dev server).
+ *
+ * Cold-open rule: a fresh context opening a path requests no script outside the allowed set, read from the build's Vite manifest
+ * (no chunk count, hash or file name is written here). Allowed:
+ *  1. the entry chunk and its static imports: the app cannot start without them, so vendor and runtime chunks shared by all screens are here;
+ *  2. the opened page's chunk with everything it imports, statically or dynamically: its own lazy sub-chunks may run on open.
+ * The walk stops at part 1 and never follows the entry's dynamic imports: they hold every screen and every shell part, so a screen
+ * the user did not open, or a shell part this screen does not draw, contributes nothing. Neither path draws the module page frame or
+ * the condition bar (#4436 downloaded both on every route). A path added here that draws one, or that loads a shell part on open,
+ * must list it as a further root beside its page.
+ */
+import { readFileSync } from 'node:fs';
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions } from './contract-helpers';
@@ -5,6 +19,49 @@ import { evidence, queryBar, signInAs } from './support';
 
 const BASE = '/analytics-platform/demo';
 const DETAIL = `${BASE}/bravo/metric-detail/cycle_time?v=1&version=3`;
+
+type Manifest = Record<string, { file: string; isEntry?: boolean; imports?: string[]; dynamicImports?: string[] }>;
+
+/** The files of the allowed set: parts 1 and 2 of the rule above. `page` is the page module's source path. */
+function coldOpenScripts(manifest: Manifest, page: string): { allowed: Set<string>; pageFile: string } {
+  const walk = (roots: string[], seen: Set<string>, dynamic: boolean) => {
+    for (const key of roots) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const chunk = manifest[key]!;
+      walk([...(chunk.imports ?? []), ...(dynamic ? chunk.dynamicImports ?? [] : [])], seen, dynamic);
+    }
+    return seen;
+  };
+  const entry = walk(Object.keys(manifest).filter(key => manifest[key]!.isEntry), new Set(), false);
+  const pageKey = Object.keys(manifest).find(key => key.endsWith(`/${page}`));
+  if (!pageKey) throw new Error(`the build manifest has no chunk for ${page}`);
+  // Seeding `seen` with the entry closure is what stops the walk there.
+  const all = walk([pageKey], new Set(entry), true);
+  return { allowed: new Set([...all].map(key => manifest[key]!.file)), pageFile: manifest[pageKey]!.file };
+}
+
+for (const { path, heading, page: source } of [
+  { path: '/home', heading: '플랫폼 홈', page: 'platform/home/src/pages/OperationsHome.tsx' },
+  { path: '/survey', heading: '설문', page: 'platform/my-activity/src/pages/Surveys.tsx' },
+]) {
+  test(`a cold open of ${path} requests only the scripts it imports (#4443)`, async ({ page }) => {
+    const manifest = JSON.parse(readFileSync(new URL('../../platform-web/dist/base-path/.vite/manifest.json', import.meta.url), 'utf8')) as Manifest;
+    const { allowed, pageFile } = coldOpenScripts(manifest, source);
+    const requested: string[] = [];
+    page.on('request', request => {
+      const { pathname } = new URL(request.url());
+      if (pathname.endsWith('.js')) requested.push(pathname.replace(`${BASE}/`, ''));
+    });
+    await signInAs(page, 'engineer');
+    await page.goto(BASE + path);
+    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    // Without this the check would pass on a listener that saw nothing.
+    expect(requested).toContain(pageFile);
+    expect(requested.filter(file => !allowed.has(file)), 'scripts outside the opened screen\'s imports').toEqual([]);
+  });
+}
 
 async function headerMore(page: Page) {
   const header = page.getByRole('main').locator('header').filter({ has: page.getByRole('heading', { level: 1 }) });
