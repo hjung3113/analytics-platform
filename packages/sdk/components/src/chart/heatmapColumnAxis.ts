@@ -3,6 +3,7 @@ import { reportChartUnavailable } from './ChartUnavailable';
 import { sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
 import { repaintText } from './chartMotion';
+import { closeEngine } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
@@ -18,7 +19,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
     frame.style.removeProperty('margin-bottom');
     host.hidden = true;
     try {
-      engine.dispose();
+      closeEngine(engine);
     } catch (cause) {
       reportChartUnavailable(cause);
     } finally {

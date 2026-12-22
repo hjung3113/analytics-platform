@@ -19,6 +19,7 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { keepsMarks, setOptionMode } from './optionMerge';
+import { closeEngine } from './engineClose';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 import { observe, observing } from '../observation';
@@ -773,10 +774,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       unobserveDock?.();
       columnAxis.current?.clear();
       observer?.disconnect();
-      const zr = instance.getZr?.();
-      // Disposing an engine whose canvas context was never acquired throws inside zrender, after it has stopped its loop but before
-      // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
-      try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
+      try { closeEngine(instance); } catch { /* the engine is already unusable, and its failed draw is reported */ }
     };
     const unsubscribe = subscribeMotion(() => {
       if (latest.current.visible) refreshReducedPaint(instance);
@@ -812,7 +810,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
-        if (!instance.isDisposed?.()) instance.dispose();
+        closeEngine(instance);
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;
