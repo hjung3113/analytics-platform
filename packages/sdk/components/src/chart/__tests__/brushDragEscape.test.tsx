@@ -32,7 +32,7 @@ function loseCapture(pointerId: number) {
 
 const initialEnv = { ...echarts.env };
 beforeEach(() => {
-  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; pointerType: string; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; } });
   engineHears('mouse');
   captured.clear();
   Object.assign(Element.prototype, {
@@ -72,14 +72,23 @@ async function mount(node: React.ReactNode) {
   });
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
   const box = { x: 420, y: 260 };
-  /** One native input of one pointer, as the browser routes it: the pointer event, then its mouse event. Places are fractions of the canvas, beyond 0 to 1 outside it. */
+  /** The buttons each pointer holds, as `buttons` reports them. */
+  const pressed = new Map<number, number>();
+  /** One native input of one mouse, as the browser routes it: the pointer event, then its mouse event. Places are fractions of the canvas, beyond 0 to 1 outside it. */
   const input = (kind: 'down' | 'move' | 'up' | 'cancel', x: number, y: number, { pointerId = 1, button = 0 } = {}) => act(() => {
-    const init = { bubbles: true, cancelable: true, button, clientX: box.x * x, clientY: box.y * y };
+    const bit = [1, 4, 2][button]!;
+    const before = pressed.get(pointerId) ?? 0;
+    // A press of a button that is already down means its release was never seen.
+    const others = before & ~bit;
+    const buttons = { down: others | bit, move: before, up: others, cancel: 0 }[kind];
+    pressed.set(pointerId, buttons);
+    const init = { bubbles: true, cancelable: true, button: kind === 'move' ? 0 : button, buttons, clientX: box.x * x, clientY: box.y * y };
     const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
     const target = captured.get(pointerId) ?? (inside ? image.querySelector('svg')! : document.body);
-    // Only the first button down and the last button up are pointer events.
-    if (button === 0) target.dispatchEvent(new PointerEvent(`pointer${kind}`, { ...init, pointerId }));
-    if ((kind === 'up' && button === 0) || kind === 'cancel') loseCapture(pointerId);
+    // Only the first button down and the last button up are a pointerdown and a pointerup. A change between them is a pointermove.
+    const type = (kind === 'down' || kind === 'up') && others ? 'move' : kind;
+    target.dispatchEvent(new PointerEvent(`pointer${type}`, { ...init, button: kind === 'move' ? -1 : button, pointerId, pointerType: 'mouse' }));
+    if (type === 'up' || type === 'cancel') loseCapture(pointerId);
     if (kind !== 'cancel') target.dispatchEvent(new MouseEvent(`mouse${kind}`, init));
   });
   const at = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => input(type.slice(5) as 'down' | 'move' | 'up', x, y);
@@ -262,6 +271,38 @@ it.each(INPUTS)('lets no other pointer or button move, end or replace the drag, 
   // A pointer that is new after the drag drags as usual.
   input('down', 0.2, 0.5, { pointerId: 3 }); input('move', 0.4, 0.5, { pointerId: 3 }); input('up', 0.4, 0.5, { pointerId: 3 });
   expect(summary()).toContain('선택 구간: A – B');
+});
+
+it.each(INPUTS)('keeps the drag when the other button is released first, with %s events (#4531)', async hears => {
+  engineHears(hears);
+  const { input, at, covers } = await mount(vertical);
+  const empty = summary();
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.3, 0.5);
+  input('down', 0.3, 0.5, { button: 2 }); at('mousemove', 0.4, 0.5); input('up', 0.4, 0.5, { button: 2 });
+  expect(covers()).toBe(1);
+  expect(summary(), 'nothing is selected yet').toBe(empty);
+  at('mousemove', 0.9, 0.5); at('mouseup', 0.9, 0.5);
+  expect(summary(), 'the range at the release of the button that pressed').toContain('선택 구간: A – D');
+});
+
+it.each(INPUTS)('cancels the drag when its own button is released before the other, with %s events (#4531)', async hears => {
+  engineHears(hears);
+  const { input, at, covers, escape } = await mount(vertical);
+  const empty = summary();
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.4, 0.5);
+  input('down', 0.4, 0.5, { button: 2 });
+  expect(covers()).toBe(1);
+  at('mouseup', 0.4, 0.5);
+  expect(covers(), 'the dragged band is gone').toBe(0);
+  expect(summary()).toBe(empty);
+  expect(escapeIsHeard(escape), 'Escape is not swallowed').toBe(true);
+  at('mousemove', 0.9, 0.5);
+  expect(covers(), 'moving on starts nothing').toBe(0);
+  input('up', 0.9, 0.5, { button: 2 });
+  expect(summary(), 'the other release selects nothing').toBe(empty);
+
+  at('mousedown', 0.7, 0.5); at('mousemove', 0.9, 0.5); at('mouseup', 0.9, 0.5);
+  expect(summary(), 'the next drag selects').toContain('선택 구간: C – D');
 });
 
 it.each(INPUTS)('starts over at a second press when the release was never seen, with %s events (#4531)', async hears => {

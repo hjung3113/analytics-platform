@@ -48,6 +48,8 @@ function ownInput(own: globalThis.PointerEvent, root: HTMLElement) {
   };
 }
 
+const isMouseWithoutPrimary = ({ pointerType, buttons }: globalThis.PointerEvent) => pointerType === 'mouse' && (buttons & 1) === 0;
+
 /** `held` until the pointer is released, `released` until the engine has heard that release. No gesture otherwise. */
 type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; chart: ECharts; model: unknown; stop: () => void };
 
@@ -119,6 +121,8 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
           if (type === 'pointerup' && intact(held)) held.state = 'released';
           // Another press of this pointer means its release was never seen.
           else if (type === 'pointerup' || type === 'pointerdown') drop();
+          // While another mouse button is down, the release of the one that pressed is only a move without it.
+          else if (type === 'pointermove' && isMouseWithoutPrimary(event as globalThis.PointerEvent)) drop();
         }, on);
         // Follows every release as well, when the drag is no longer held.
         view.addEventListener('lostpointercapture', event => { if (event.pointerId === pointerId) cancel(); }, on);
