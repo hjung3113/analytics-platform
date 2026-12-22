@@ -8,6 +8,7 @@ import { EQUIPMENT_SELECTION_DIMENSION, type MenuQuery, type MenuViewPanels, typ
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
 import { HELD_SOURCE_ID, heldOutput } from './heldPanels';
 import { answer, chartRenders, fixtureMatrix, openPanelPicker, renderOverview, requests, settle } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -111,7 +112,7 @@ it('warns on an oversized shared filter and holds table reads until recovery', a
   expect(screen.getByText('필터 값이 올바르지 않습니다')).toBeTruthy();
   expect(tableReads()).toEqual([]);
   fireEvent.click(screen.getByRole('button', { name: '초기화' }));
-  await waitFor(() => expect(tableReads().length).toBeGreaterThan(0));
+  await drawn(() => expect(tableReads().length).toBeGreaterThan(0));
   expect(filter()).toEqual([]);
   expect(table()).toBeTruthy();
   expect(await screen.findByTestId('hw-module-motions')).toBeTruthy();
@@ -177,7 +178,7 @@ it('leaves the table unfiltered when every Motion is unchecked', async () => {
 // instead of asking for unfiltered rows on the previous (empty) report.
 it('never reads the table unfiltered while re-checking a Motion waits for the new availability', async () => {
   await renderOverview(workspace + '&motion=~none' + selection(['PHOTO0105']), answer, { waitForData: false });
-  await waitFor(() => expect(tableReads()).toHaveLength(2));
+  await drawn(() => expect(tableReads()).toHaveLength(2));
   await settle();
   // The unfiltered read is cached, so the adapter sees no request: watch what the table asks for on every render.
   const realQuery = kernel.useMenuQuery;
@@ -257,7 +258,7 @@ it('restores a filtered step 3 table after visiting an unpinned step 4 source', 
   fireEvent.click(tree.getByRole('button', { name: 'PM1 단계로 이동' }));
   expect(url().get('drillModule')).toBe('PM1');
   expect(screen.queryByRole('tab', { name: 'moduleMotions' })).toBeNull();
-  await screen.findByTestId('hw-overview-trend');
+  await drawn(() => screen.getByTestId('hw-overview-trend'));
   await settle();
   expect(matrixReads()).toHaveLength(1);
 

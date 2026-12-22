@@ -7,6 +7,7 @@ import { usePlatform, useQueryDraft } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY, hwTime, type HwTimeTableData, type HwTimeTableParams } from '../../endpoints';
 import { answer, openPanelPicker, renderOverview } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -145,7 +146,7 @@ it('shows the applied aggregation period beside the raw table count despite a he
 
   fireEvent.click(screen.getByRole('button', { name: 'Draft one day' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-  await screen.findByText(caption('조회 기간 2026-01-01 → 2026-01-01 (1일) 집계'));
+  await drawn(() => screen.getByText(caption('조회 기간 2026-01-01 → 2026-01-01 (1일) 집계')));
 });
 
 it('reserves room for a carried trend when adding a panel after drilling down (#2999 C1)', async () => {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HwTimeRunRow, HwTimeRunSelection, HwTimeRuns } from '../../../endpoints';
 import { createMotionRangeSelection, useMotionRangeSelection, useTrendRangeDates } from '../motionRangeSelection';
 import { answer, chartRenders, renderOverview, requests, settle } from '../test-support';
+import { drawn } from '../../../shared/test-support';
 
 const step = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const start = '2026-09-19';
@@ -278,7 +279,7 @@ it('restores the complete unfiltered Motion entry after drilling and dragging un
   await renderOverview(motionStep, respond, { strict: true });
   const motion = historyPairs();
   chooseModule('PM1');
-  await waitFor(() => expect(line().getByText(/82회차/)).toBeTruthy());
+  await drawn(() => expect(line().getByText(/82회차/)).toBeTruthy());
   const module = historyPairs();
   act(() => frames.mock.calls.filter(([props]) => props.chartId === 'hw-overview-runs-trend')
     .at(-1)?.[0].directRange?.onChange({ from: '09-20', to: '09-20' }));
@@ -308,7 +309,7 @@ it('keeps the same path chip focused on Back to a cached Context with the same d
   const firstAddress = location.href;
   const currentChart = screen.getByTestId('hw-current');
   fireEvent.click(screen.getByRole('button', { name: 'Apply another period' }));
-  await waitFor(() => expect(screen.getByTestId('hw-current')).not.toBe(currentChart));
+  await drawn(() => expect(screen.getByTestId('hw-current')).not.toBe(currentChart));
   expect(location.href).not.toBe(firstAddress);
   await settle();
   const chip = screen.getByRole('button', { name: 'Motion: Chuck' });
@@ -456,9 +457,9 @@ it('shows the explicit range-drop notice once and clears it for both history arr
   chooseModule('PM2');
   expect(await line().findByText(/추세 대상이 바뀌어/)).toBeTruthy();
   act(() => history.back());
-  await screen.findByRole('button', { name: 'Module: PM1' });
+  await drawn(() => screen.getByRole('button', { name: 'Module: PM1' }));
   expect(line().queryByText(/추세 대상이 바뀌어/)).toBeNull();
   act(() => history.forward());
-  await screen.findByRole('button', { name: 'Module: PM2' });
+  await drawn(() => screen.getByRole('button', { name: 'Module: PM2' }));
   expect(line().queryByText(/추세 대상이 바뀌어/)).toBeNull();
 });

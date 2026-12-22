@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MenuQuery, PanelInstance } from '@ap/contracts';
 import { MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview } from '../../../endpoints';
 import { answer, openPanelPicker, renderOverview, requests, settle } from '../test-support';
+import { drawn } from '../../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -208,7 +209,7 @@ it.each(['bad.id', 'PHOTO0103.H1'])('warns and releases invalid equipment focus 
   remaining.delete('focus');
   fireEvent.click(screen.getByRole('button', { name: '초기화' }));
 
-  await screen.findByTestId('hw-current');
+  await drawn(() => screen.getByTestId('hw-current'));
   expect(page().get('focus')).toBeNull();
   // Recovery writes the page again and `view` lands last, so compare the entries as a set.
   expect([...page()].sort()).toEqual([...remaining].sort());
