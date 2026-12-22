@@ -14,6 +14,4 @@ runAbilities(sharedResource, {
   'add-panel': 'missing',
   'make-chart': { missing: 'add-panel' },
   'stack-parts': { missing: 'add-panel' },
-  'panel-options': 'missing',
-  'explain-panel': 'missing',
 }, canvas);

@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import type { Text } from '@ap/contracts';
 import { layoutOfPanels } from '../state/arrangement';
 import type { PanelWorkspaceLayout, PanelWorkspacePanel, PanelWorkspacePreset, PanelWorkspaceProps, WorkspacePanelSplit } from '../PanelWorkspace';
 import type {
+  OptionsRender,
   WorkspaceAddedRole,
   WorkspaceCompactDeclaration,
   WorkspaceConditionalRole,
@@ -99,6 +101,41 @@ function openLayout(tree: WorkspaceTree, named: ReadonlySet<string>, { openIds, 
   return layoutOfPanels(declared(tree), openIds);
 }
 
+/** What a declaration says beside its roles and their layout. */
+export type WorkspaceSettings<F extends OptionsRender = () => ReactNode> = {
+  readonly key: string;
+  readonly label: Text;
+  /** Panels whose ids come from data, after `roles` in `panels`. They open where a tree says `'*'`. */
+  readonly added?: readonly WorkspaceAddedRole<F>[];
+  readonly mode?: WorkspaceMode;
+  /** Names this declaration among several on one `key`. An untouched layout follows a change of it or of `mode`; compiles to `defaultLayoutRevision`. */
+  readonly form?: string;
+  readonly reveal?: PanelWorkspaceProps['revealRequest'];
+  readonly addition?: PanelWorkspaceProps['analysisPanelAddition'];
+  readonly away?: PanelWorkspaceProps['awayPanels'];
+  readonly removed?: PanelWorkspaceProps['removedPanels'];
+  readonly scope?: PanelWorkspaceProps['persistenceScope'];
+  readonly toolbar?: PanelWorkspaceProps['toolbarActions'];
+};
+
+/** The roles of a declaration and the trees that name them, checked against each other. */
+export type WorkspaceRoles<R> = {
+  readonly roles: R & FixedRoleKeys<R> & Required<R>;
+  readonly primary: NoInfer<StaticRoleKeys<R>>;
+  readonly layout: WorkspaceLayoutDeclaration<NoInfer<(keyof R & string) | '*'>>;
+  readonly compact?: WorkspaceCompactDeclaration<NoInfer<(keyof R & string) | '*'>>;
+};
+
+/** The same roles once their names are checked. */
+export type CheckedWorkspaceRoles<F extends OptionsRender = () => ReactNode> = {
+  readonly roles: Readonly<Record<string, WorkspaceRoleEntry<F>>>;
+  readonly primary: string;
+  readonly layout: WorkspaceLayoutDeclaration;
+  readonly compact?: WorkspaceCompactDeclaration;
+};
+
+type WorkspaceRecipe = { readonly recipe?: PanelWorkspaceProps['panelRecipe'] };
+
 /**
  * Compiles a declarative panel workspace directly into `PanelWorkspaceProps`.
  * Preserves JavaScript own-key role and preset order (integer-like IDs ascending first, then insertion order),
@@ -106,26 +143,12 @@ function openLayout(tree: WorkspaceTree, named: ReadonlySet<string>, { openIds, 
  * Validates every reference at runtime (primary, tree roles, duplicate/omitted fixed roles per tree,
  * and named layout defaults); types catch common mistakes earlier.
  */
-export function workspace<const R extends Record<string, WorkspaceRoleEntry>>(value: {
-  readonly key: string;
-  readonly label: Text;
-  readonly roles: R & FixedRoleKeys<R> & Required<R>;
-  /** Panels whose ids come from data, after `roles` in `panels`. They open where a tree says `'*'`. */
-  readonly added?: readonly WorkspaceAddedRole[];
-  readonly primary: NoInfer<StaticRoleKeys<R>>;
-  readonly layout: WorkspaceLayoutDeclaration<NoInfer<(keyof R & string) | '*'>>;
-  readonly mode?: WorkspaceMode;
-  /** Names this declaration among several on one `key`. An untouched layout follows a change of it or of `mode`; compiles to `defaultLayoutRevision`. */
-  readonly form?: string;
-  readonly compact?: WorkspaceCompactDeclaration<NoInfer<(keyof R & string) | '*'>>;
-  readonly reveal?: PanelWorkspaceProps['revealRequest'];
-  readonly addition?: PanelWorkspaceProps['analysisPanelAddition'];
-  readonly away?: PanelWorkspaceProps['awayPanels'];
-  readonly removed?: PanelWorkspaceProps['removedPanels'];
-  readonly scope?: PanelWorkspaceProps['persistenceScope'];
-  readonly recipe?: PanelWorkspaceProps['panelRecipe'];
-  readonly toolbar?: PanelWorkspaceProps['toolbarActions'];
-}): PanelWorkspaceProps {
+export function workspace<const R extends Record<string, WorkspaceRoleEntry>>(value: WorkspaceSettings & WorkspaceRoles<R> & WorkspaceRecipe): PanelWorkspaceProps {
+  return compileWorkspace(value);
+}
+
+/** `workspace()` for a declaration whose role names were checked where it was written. */
+export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRoles & WorkspaceRecipe): PanelWorkspaceProps {
   const { layout, added = [] } = value;
   const roleEntries = Object.entries(value.roles) as [string, WorkspaceRoleEntry][];
   const requiredRoleIds = roleEntries.filter(([, role]) => !isConditionalRole(role)).map(([id]) => id);

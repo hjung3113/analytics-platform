@@ -37,6 +37,9 @@ const valueOfRaw = (option: PanelOption, raw: string | null): string | boolean =
   return option.kind === 'choice' ? raw : true;
 };
 
+/** The page-key value of an option; the default is the key's absence. */
+const rawOf = (option: PanelOption, value: string | boolean) => value === defaultOf(option) ? null : option.kind === 'toggle' ? TOGGLE_ON : String(value);
+
 /** Options whose current value differs from the default and that are not hidden, in declaration order. */
 export function changedPanelOptions(options: readonly PanelOption[], values: PanelOptionValues): PanelOption[] {
   return options.filter(option => !option.hidden && option.id in values && values[option.id] !== defaultOf(option));
@@ -50,6 +53,8 @@ export function changedPanelOptions(options: readonly PanelOption[], values: Pan
 export function usePanelOptions(options: readonly PanelOption[]): {
   values: PanelOptionValues;
   setValue: (id: string, value: string | boolean) => void;
+  /** Writes the given values together, in one history entry. */
+  setValues: (next: PanelOptionValues) => void;
   reset: (id: string) => void;
   rules: PageKeyRule[];
 } {
@@ -61,15 +66,20 @@ export function usePanelOptions(options: readonly PanelOption[]): {
   const setValue = useCallback((id: string, value: string | boolean) => {
     const option = options.find(item => item.id === id);
     if (!option) return;
-    const encoded = value === defaultOf(option) ? null : option.kind === 'toggle' ? (value ? TOGGLE_ON : null) : String(value);
-    setPage({ [option.pageKey]: encoded });
+    setPage({ [option.pageKey]: rawOf(option, value) });
+  }, [options, setPage]);
+  const setValues = useCallback((next: PanelOptionValues) => {
+    setPage(Object.fromEntries(options.flatMap(option => {
+      const value = next[option.id];
+      return value === undefined ? [] : [[option.pageKey, rawOf(option, value)]];
+    })));
   }, [options, setPage]);
   const reset = useCallback((id: string) => {
     const option = options.find(item => item.id === id);
     if (option) setPage({ [option.pageKey]: null });
   }, [options, setPage]);
   const rules = useMemo(() => options.map(option => ({ key: option.pageKey, label: option.label, valid: (raw: string) => isValidRaw(option, raw) })), [options]);
-  return { values, setValue, reset, rules };
+  return { values, setValue, setValues, reset, rules };
 }
 
 /** Default width (px) of the surrounding panel below which the options fold into one «보기 ▾» menu. */
