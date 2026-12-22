@@ -1,4 +1,5 @@
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,7 +36,7 @@ describe.skipIf(!runIntegration)('finding display_id assignment (#142)', () => {
   beforeAll(async () => {
     dbHandle = createDb(APP_URL);
     migrateHandle = createDb(MIGRATE_URL);
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const checkService = createCheckService({ db: dbHandle.db });
     findingsService = createFindingsService({
       db: dbHandle.db,

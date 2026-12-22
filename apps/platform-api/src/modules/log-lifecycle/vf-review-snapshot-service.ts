@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { parseVfReviewSnapshot, vfSnapshotPayloadDigest, type VfReviewSnapshotReceipt } from './domain/vf-review-snapshot.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
@@ -19,7 +20,7 @@ const MAX_STORED_ATTEMPT_NO = 2_147_483_647;
 const revisionConflict = () => new HttpError('conflict.stale_write', 'this revision already holds a different VF snapshot');
 
 export function createVfReviewSnapshotService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   // The transaction ends with the token judgment as its last statement (#3431); see `createWorkerWrite`.
   const workerWrite = createWorkerWrite(deps);
 

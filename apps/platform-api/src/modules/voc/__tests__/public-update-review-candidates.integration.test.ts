@@ -24,6 +24,7 @@ import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { createAuditService } from '../../core/audit/index.js';
+import { VOC_AUDIT_EVENTS } from '../audit-events.js';
 import { createPublicUpdateReviewCandidatesService } from '../public-update-review-candidates/service.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -178,7 +179,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate routes (#180)',
     );
     const service = createPublicUpdateReviewCandidatesService({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(VOC_AUDIT_EVENTS),
       notify: async () => {},
     });
     const linkId = link.rows[0]?.id;

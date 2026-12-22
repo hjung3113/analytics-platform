@@ -26,6 +26,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { GATE_INPUT_KEYS, parseGateInput, validateGateInput } from './domain/gate-input.js';
 import { buildBasis, decisiveAttempt, isSelfApproved, judgeDecision, judgeTarget, movesStage } from './domain/gate-rules.js';
 import { isOpenStage } from './domain/stage-transitions.js';
@@ -61,7 +62,7 @@ export interface GateActionDeps {
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 export function gateActions(deps: GateActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx): Promise<boolean> => {
     // The capability check goes first: for a token it refuses as `session_required` AND notes the denied high-risk

@@ -14,7 +14,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../domain/code-key.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -292,7 +292,7 @@ describe.skipIf(!runIntegration)('SW change rows (#1196 c)', () => {
       const id = await add(f.model, f.sw1);
       const { rows } = await appSql(
         `select event_type, subject_type from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = $3`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), id],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), id],
       );
       expect(rows).toEqual([]);
       expect((await sql('select event_type, subject_type from core.audit_log where workspace_id = $1 and subject_id = $2', [WORKSPACE_ID, id])).rows).toEqual([{ event_type: 'knowledge.spec.change_added', subject_type: 'knowledge_model_spec' }]);

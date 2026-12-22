@@ -17,7 +17,7 @@ import { initBoss, shutdownBoss } from '../../../lib/jobs.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { createFailAfterEnqueueNotificationDispatcher } from '../../../test-support/fail-after-enqueue-dispatcher.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { type AuditService, CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import {
   NOTIFICATION_DISPATCH_QUEUE,
@@ -617,11 +617,11 @@ describe.skipIf(!runIntegration)('POST /permission-requests', () => {
     // Poisoned audit service: insert (would-be) THEN throw, but because we
     // run inside the same transaction, the actual row will roll back when
     // the outer tx aborts. The test asserts that neither table grew.
-    const realAudit = createAuditService();
+    const realAudit = createAuditService(CORE_AUDIT_EVENTS);
     const poisonedAudit = {
       record: async (
         tx: unknown,
-        input: Parameters<ReturnType<typeof createAuditService>['record']>[1],
+        input: Parameters<AuditService['record']>[1],
       ) => {
         await realAudit.record(tx as never, input);
         throw new Error('poisoned audit');

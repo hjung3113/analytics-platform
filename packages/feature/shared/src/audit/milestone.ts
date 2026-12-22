@@ -1,8 +1,7 @@
 // Milestone audit detail schemas (#514 A3).
 // `milestone_created` records a create; `milestone_updated` records a field
 // update. `from_status` / `to_status` stay optional so A-status can populate
-// them once the G-status ADR lands. Imported by audit-events.ts to register
-// into AUDIT_EVENT_DETAIL_SCHEMAS.
+// them once the G-status ADR lands.
 
 import { z } from 'zod';
 

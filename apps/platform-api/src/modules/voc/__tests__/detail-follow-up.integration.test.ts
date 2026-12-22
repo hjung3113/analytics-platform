@@ -19,6 +19,7 @@ import {
   insertVocClusterRow,
 } from '../../../test-support/voc-cluster-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLink, createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
@@ -418,7 +419,7 @@ describe.skipIf(!runIntegration)('VOC detail follow-up provenance (#1225)', () =
     const entityLinksService = createEntityLinksService({
       db: db.db,
       checkService,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
       vocFollowUp: vocFollowUpReader,
     });

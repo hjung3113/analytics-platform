@@ -16,6 +16,7 @@ import {
   insertVocClusterRow,
 } from './_seed-helpers.js';
 import { defined } from '../../../test-support/defined.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -46,7 +47,7 @@ describe.skipIf(!runIntegration)('VOC cluster linked findings contract (#130)', 
     migrateHandle = createDb(MIGRATE_URL);
     vocClustersService = createVocClustersService({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       checkService: createCheckService({ db: dbHandle.db }),
       idempotencyService: createIdempotencyService(),
     });
@@ -279,7 +280,7 @@ describe.skipIf(!runIntegration)('VOC cluster linked findings contract (#130)', 
       }) as Db;
       const countingService = createVocClustersService({
         db: countingDb,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         checkService: createCheckService({ db: countingDb }),
         idempotencyService: createIdempotencyService(),
       });

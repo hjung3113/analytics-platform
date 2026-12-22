@@ -5,7 +5,6 @@ import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
   type DirectPermissionGrant,
   type DirectPermissionGrantBatch,
@@ -30,7 +29,7 @@ import {
 import type { Tx } from '../../db/tx.js';
 import { HttpError, batchItemDetail } from '../../lib/errors.js';
 import { findWorkspaceActorDisplay, lockWorkspaceActor } from '../auth/index.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
@@ -583,7 +582,7 @@ export function createGrantAdminService(deps: GrantAdminServiceDeps) {
           throw new HttpError('internal.unexpected', 'permission deny revoke returned no row');
         }
 
-        const eventType: AuditEventType = 'permission_deny_revoked';
+        const eventType: CoreAuditEvent = 'permission_deny_revoked';
         await deps.auditService.record(tx, {
           workspace_id: actor.workspace_id,
           actor_id: actor.actor_id,

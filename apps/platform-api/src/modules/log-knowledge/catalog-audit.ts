@@ -4,6 +4,7 @@
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import type { CatalogKind, CatalogRow } from './repositories/catalog-write.js';
 
 export const SUBJECT = {
@@ -21,7 +22,7 @@ export interface ImportSource {
   rowNo: number;
 }
 
-const audit = createAuditService();
+const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
 export function recordCatalogAudit(
   tx: Tx,

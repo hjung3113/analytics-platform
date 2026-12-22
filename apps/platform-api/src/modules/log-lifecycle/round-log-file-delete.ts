@@ -8,15 +8,19 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { uuid } from '../../lib/input/fields.js';
 import { deleteParentFile } from '../attachments/index.js';
+import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { markTypedHandler, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import { lockRoundProject, projectIdOfRound } from './repositories/gate.js';
 import { insertEvent } from './repositories/lifecycle-write.js';
 import { fieldErrors } from './validation-issue-actions.js';
+
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
 const inputSchema: z.ZodType<RoundLogFileDeleteInput> = z.object({ attachmentId: uuid, reason: projectMaterialDeleteReason });
 
@@ -64,7 +68,7 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps) {
       const actorId = actor.actor_id;
       const deleted = await deleteParentFile(tx, {
         attachmentId, parentKind: 'validation_round_log', parentId: roundId, workspaceId, actorId, reason,
-      }, async (id) => {
+      }, { service: audit, event: 'lifecycle.round.log_file_deleted', summary: 'received Round log archive deleted' }, async (id) => {
         const [tombstone] = await tx.insert(roundLogFileDeletions).values({ workspaceId, roundId, attachmentId: id, actorId, reason })
           .returning({ id: roundLogFileDeletions.id });
         if (!tombstone) throw new Error('Round log deletion did not return its tombstone id');

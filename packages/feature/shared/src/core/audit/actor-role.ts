@@ -1,7 +1,6 @@
 // Actor role change audit detail schema (#1266 b2).
 // `actor_role_changed` records an operator-run role change of one Actor
-// (the `set-actor-role` CLI). Imported by audit-events.ts to register into
-// AUDIT_EVENT_DETAIL_SCHEMAS. Ids and roles only: no email or display name.
+// (the `set-actor-role` CLI). Ids and roles only: no email or display name.
 
 import { z } from 'zod';
 import { ROLE_LEVEL_VALUES } from '../enums/actors.js';

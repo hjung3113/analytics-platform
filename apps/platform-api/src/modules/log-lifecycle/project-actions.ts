@@ -19,6 +19,7 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import {
   LIFECYCLE_INPUT_KEYS,
   type LifecycleInput,
@@ -65,7 +66,7 @@ const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const openProjectExists = (path: string) => () => invalid({ path: [path], code: 'open_project_exists' });
 
 export function projectActions(deps: ProjectActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

@@ -10,6 +10,7 @@ import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import type { AuditService } from '../../core/audit/audit-service.js';
+import type { VocAuditEvent } from '../audit-events.js';
 import { unionScopes } from '../../permissions/scope-service.js';
 import type { VocClustersService } from '../../voc-clusters/service.js';
 import { type Scope, actorReadScope, actorTriageScope, inReporterArm } from '../authorization.js';
@@ -67,7 +68,7 @@ export type VocRecommendationsResult =
 
 export interface VocRecommendationsServiceDeps {
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   embeddingVersion: number;
   embeddingEnabled: boolean;
   /**

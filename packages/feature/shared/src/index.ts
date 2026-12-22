@@ -4,11 +4,10 @@
 export * from './enums/index.js';
 export * from './core/enums/capabilities.js';
 export { CAPABILITY_LABELS, CAPABILITY_LABELS_EN } from './core/enums/capability-labels.js';
-export * from './enums/audit-events.js';
 export * from './core/errors/codes.js';
 export * from './core/entity-links.js';
 export * from './core/permissions/index.js';
-export { isClosedProjectStage, VALIDATION_ISSUE_STATES } from './audit/log-lifecycle.js';
+export { isClosedProjectStage, LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS, VALIDATION_ISSUE_STATES } from './audit/log-lifecycle.js';
 export type {
   DiagnosticBodyState, DiagnosticIdentity, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable,
   EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
@@ -32,6 +31,14 @@ export * from './core/audit/platform-saved-view.js';
 export * from './core/audit/platform-share-snapshot.js';
 export * from './audit/log-explorer.js';
 export * from './audit/eqv.js';
+export { IMPROVEMENT_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/improvement-items.js';
+export { LOG_DATASETS_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-datasets.js';
+export { LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-explorer-investigation.js';
+export { LOG_KNOWLEDGE_ACCESS_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-knowledge-access.js';
+export { LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-knowledge-draft.js';
+export { LOG_KNOWLEDGE_ITEM_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-knowledge-item.js';
+export { LOG_KNOWLEDGE_SPEC_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-knowledge-spec.js';
+export { LOG_RULES_AUDIT_EVENT_DETAIL_SCHEMAS } from './audit/log-rules.js';
 export * from './core/entity-links.js';
 export * from './core/platform-systems.js';
 export {

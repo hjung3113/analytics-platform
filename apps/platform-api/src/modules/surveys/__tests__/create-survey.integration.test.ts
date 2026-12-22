@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
 import {
-  AUDIT_EVENT_DETAIL_SCHEMAS,
+  SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS,
   surveyDetailDtoSchema,
   surveyDtoSchema,
   surveyTemplatesResponseSchema,
@@ -850,8 +850,8 @@ describe.skipIf(!runIntegration)('Survey built-in starting points (#1073)', () =
       for (const row of audit.rows) {
         const schema =
           row.event_type === 'survey_created'
-            ? AUDIT_EVENT_DETAIL_SCHEMAS.survey_created
-            : AUDIT_EVENT_DETAIL_SCHEMAS.survey_question_created;
+            ? SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS.survey_created
+            : SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS.survey_question_created;
         expect(schema.parse(row.detail)).toEqual(row.detail);
         expect(JSON.stringify(row.detail)).not.toContain(starter.questions[0]?.prompt);
       }

@@ -1,6 +1,6 @@
-// PLAN-22 C9 — drift assertion between backend SURFACE_ALLOWLISTS and the
-// shared @ap/feature-shared SHARED_ALLOWLISTS. If this test fails, someone changed
-// one side without the other; align them before merging.
+// The maps of the test helper `_surfaces.ts` against their owners: the feature rules of `@ap/feature-shared` and the SDK's
+// `comment` rule. The other tests of this folder run the engine with the helper, so a gap here means they test a rule no
+// product uses. This says nothing about the server, which takes the allowlist its caller passes.
 
 import { COMMENT_ALLOWLIST, COMMENT_EXTENSION_CAPABILITIES } from '@ap/contract-schemas/rich-content';
 import {
@@ -18,11 +18,11 @@ import {
   SURFACE_EXTENSION_CAPABILITIES,
 } from './_surfaces.js';
 
-// The sources the backend composes: the feature surfaces plus the SDK comment surface.
+// What the helper composes: the feature surfaces plus the SDK comment surface.
 const SHARED_SURFACES = [...FEATURE_SURFACES, 'comment'] as const;
 const SHARED_CAPABILITIES = { ...SHARED_SURFACE_EXTENSION_CAPABILITIES, comment: COMMENT_EXTENSION_CAPABILITIES };
 
-describe('backend ↔ shared allowlist drift', () => {
+describe('_surfaces test helper ↔ owners\' allowlists', () => {
   it('SURFACES tuple matches SHARED_SURFACES (set equality)', () => {
     expect(new Set(SURFACES)).toEqual(new Set(SHARED_SURFACES));
   });

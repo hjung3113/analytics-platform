@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_DETAIL_SCHEMAS } from '../log-explorer-investigation.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 
@@ -15,7 +15,7 @@ describe('log explorer audit detail schemas (#1468 b)', () => {
     ['explorer.evidence_handed_off', { targetKind: 'round', targetId: ID, refCount: 2, resolvedCount: 1, unresolvedCount: 1, attached: 2, alreadyAttached: 0, match: 1, hashMismatch: 0, unresolved: 1 }],
     ['explorer.evidence_handed_off', { targetKind: 'knowledgeDraft', targetId: ID, refCount: 1, resolvedCount: 1, unresolvedCount: 0, hashMismatchCount: 1 }],
   ] as const)('%s accepts its detail', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -29,6 +29,6 @@ describe('log explorer audit detail schemas (#1468 b)', () => {
     ['explorer.evidence_handed_off', 'a defect target', { targetKind: 'defect', targetId: ID, refCount: 1, resolvedCount: 1, unresolvedCount: 0 }],
     ['explorer.evidence.added', 'a hash', { evidenceCount: 1, noteLength: 0, fileSha256: 'x' }],
   ] as const)('%s rejects %s', (type, _label, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });

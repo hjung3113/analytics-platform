@@ -13,7 +13,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { buildTargetKey } from '../domain/spec-target-key.js';
 import { findEquivalents } from '../repositories/concept.js';
@@ -254,7 +254,7 @@ describe.skipIf(!runIntegration)('concept mapping (#1196 e)', () => {
       expect(JSON.stringify(trail)).not.toContain(eventKey('prop'));
       const { rows } = await appSql(
         `select event_type, subject_type from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = $3`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), out.mappingId],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), out.mappingId],
       );
       expect(rows).toEqual([]); // 0119: source event is asserted in `trail` above; no caller-aware Admin projection yet.
     });

@@ -22,6 +22,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from './audit-events.js';
 import type { HandoffDeps, InvestigationDeps } from './deps.js';
 import { addEvidence, type EvidenceRef, storedEvidence } from './domain/evidence.js';
 import {
@@ -52,7 +53,7 @@ export interface HandoffShared {
 }
 
 export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffDeps, shared: HandoffShared): MenuActionDeclaration {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_EXPLORER_AUDIT_EVENTS);
 
   const sampleSetOf = async (tx: Tx, row: InvestigationRow, actor: PlatformActor): Promise<SampleLike> => {
     const set =

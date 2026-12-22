@@ -12,7 +12,7 @@ import type { RoleLevel } from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
-import { createAuditService } from '../core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../core/audit/index.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { projectInternalPeople } from '../core/person-display.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -119,7 +119,7 @@ function projectGroupMember(
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
-  const audit = createAuditService();
+  const audit = createAuditService(CORE_AUDIT_EVENTS);
   const idempotency = createIdempotencyService();
 
   async function actorOf(session: SavedViewSession, tx: Tx): Promise<ActorContext> {

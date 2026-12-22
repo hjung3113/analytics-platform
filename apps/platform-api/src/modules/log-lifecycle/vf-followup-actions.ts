@@ -4,6 +4,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { markTypedHandler, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { canonicalJson } from '../platform-port/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS, type LogLifecycleAuditEvent } from './audit-events.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate, vfDecisionSetDigest,
   VF_FOLLOWUP_CANCEL_INPUT_KEYS, VF_FOLLOWUP_CREATE_INPUT_KEYS, type VfFollowupKind, type VfFrozenDecision,
@@ -49,7 +50,7 @@ function creationData(row: VfFollowupRow): VfFollowupCreateResult['data'] {
   };
 }
 
-function followupAudit(row: VfFollowupRow, actorId: string, event: 'requested' | 'cancelled'): Parameters<AuditService['record']>[1] {
+function followupAudit(row: VfFollowupRow, actorId: string, event: 'requested' | 'cancelled'): Parameters<AuditService<LogLifecycleAuditEvent>['record']>[1] {
   return {
     workspace_id: row.workspaceId,
     actor_id: actorId,
@@ -65,7 +66,7 @@ function followupAudit(row: VfFollowupRow, actorId: string, event: 'requested' |
 }
 
 export function vfFollowupActions({ checkService }: { checkService: CheckService }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   const permission = VF_FOLLOWUP_REQUEST_PERMISSION;
   const createAccess = vfHumanAccess(checkService, permission.capability, { idKey: 'requestId', visible: vfRequestVisible });
   const cancelAccess = vfHumanAccess(checkService, permission.capability, { idKey: 'followupId', visible: vfFollowupVisible });

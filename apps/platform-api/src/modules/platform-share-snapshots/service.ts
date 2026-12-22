@@ -11,7 +11,7 @@ import type { output } from 'zod/v4';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
-import { createAuditService } from '../core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import * as repository from './repository.js';
@@ -33,7 +33,7 @@ function auditSubjectId(id: string): string {
 }
 
 export function createShareSnapshotService({ db, checkService, now = Date.now }: ShareSnapshotServiceDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(CORE_AUDIT_EVENTS);
 
   function record(tx: Tx, actor: PlatformActor, event: 'issued' | 'revoked', id: string, menuId: string) {
     return audit.record(tx, {

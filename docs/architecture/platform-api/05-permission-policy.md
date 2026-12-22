@@ -376,7 +376,7 @@ returns permission.denied; allowed requires the same strict self_approval envelo
 and records self_grant: true plus the envelope. Another-Actor grant rejects that
 envelope. This is capability authority, not a Role Level promotion.
 
-The canonical event values (`AUDIT_EVENT_TYPES`), Zod enum (`auditEventTypeSchema`), and per-event detail schemas (`AUDIT_EVENT_DETAIL_SCHEMAS`) are aggregated in `packages/feature/shared/src/enums/audit-events.ts`. The event literals and detail schemas are owned per domain in `packages/feature/shared/src/audit/*.ts` (products) and `packages/feature/shared/src/core/audit/*.ts` (platform).
+Each owner declares its audit events in one table: event type, detail schema and platform action. The core's table is `apps/platform-api/src/modules/core/audit/core-events.ts`; a product module's is its `audit-events.ts`. The audit service accepts only the events of the table it was created with, and the shipped server joins every table for the audit screen (`ServerContributions.auditEvents`); an event type declared twice stops the boot. The event literals and detail schemas are owned per domain in `packages/feature/shared/src/audit/*.ts` (products) and `packages/feature/shared/src/core/audit/*.ts` (platform).
 
 Audit events (the permission and task-request subset; the full vocabulary is in code):
 

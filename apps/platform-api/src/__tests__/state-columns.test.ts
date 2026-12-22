@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, apiTokenItemSchema, VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES } from '@ap/feature-shared';
+import { apiTokenItemSchema, VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES } from '@ap/feature-shared';
+import { API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS } from '@ap/feature-shared/core';
 import { apiTokenKindSchema } from '@ap/contract-schemas';
 import { is } from 'drizzle-orm';
 import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core';
@@ -246,8 +247,8 @@ it('keeps the response and audit token kinds in SDK order', () => {
   const sdkKinds = apiTokenKindSchema.options;
   expect(schema.apiTokens.kind.enumValues).toEqual(sdkKinds);
   expect(apiTokenItemSchema.shape.kind.options).toEqual(sdkKinds);
-  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
-  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
+  expect(API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
+  expect(API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
 });
 
 it('matches VF storage enum metadata to the existing domain contracts', () => {

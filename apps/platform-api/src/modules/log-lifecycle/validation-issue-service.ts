@@ -10,6 +10,7 @@ import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { type Viewer, viewerOf } from '../log-knowledge/index.js';
 import { validationIssues, validationIssueEvidenceRefs, validationIssueComments, roundComments, validationIssueEvents, validationIssueTransitions } from '../../db/schema/log-lifecycle.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
 import { VALIDATION_ISSUE_LIMITS as L } from '@ap/feature-shared';
 import { sampleSetMisses, evidenceRefTripleKey } from './domain/evidence-ref-intake.js';
@@ -19,7 +20,7 @@ import { assertCorrection, invalid, issueCommentExists, issueOwner, lastTransiti
 import { attachIssueFiles, deleteIssueFile } from './repositories/validation-issue-attachments.js';
 import { assertCitableFiles, insertCommentReferences } from './repositories/validation-issue-references.js';
 
-const audit = createAuditService();
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 const idempotency = createIdempotencyService();
 type Caller = { workspace_id: string; actor_id: string };
 export interface ValidationIssueWriteResult { id: string; issueId?: string; added?: boolean; count?: number; seq?: number; state?: string }

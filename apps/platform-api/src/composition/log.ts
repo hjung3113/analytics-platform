@@ -2,9 +2,13 @@
 // assembly (`../server.ts`, `../entrypoints/run-server.ts`, `../menu-contributions.ts`) imports this file.
 
 import { attachPoolErrorListener } from '../db/client.js';
+import { createAuditService } from '../modules/core/audit/index.js';
 import type { EntityLinkProvider } from '../modules/entity-links/provider-types.js';
+import { IMPROVEMENT_AUDIT_EVENTS } from '../modules/improvement-items/audit-events.js';
 import { IMPROVEMENT_STATUS_LABELS, getItemReference, improvementItemsContribution } from '../modules/improvement-items/index.js';
+import { LOG_DATASETS_AUDIT_EVENTS } from '../modules/log-datasets/audit-events.js';
 import { type DatasetSourceRead, logDatasetsContribution } from '../modules/log-datasets/index.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from '../modules/log-explorer/audit-events.js';
 import {
   type LogExplorerExportDeps,
   type LogExplorerReadDeps,
@@ -18,6 +22,7 @@ import {
   logExplorerContribution,
   logExplorerExportRoutes,
 } from '../modules/log-explorer/index.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from '../modules/log-knowledge/audit-events.js';
 import {
   type ImportApplyHooks,
   IMPORT_APPLY_BUDGET_MS,
@@ -32,6 +37,7 @@ import {
   logKnowledgeContribution,
   registerSearchIndexJobs,
 } from '../modules/log-knowledge/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from '../modules/log-lifecycle/audit-events.js';
 import { validationRoundEntityLinkProvider } from '../modules/log-lifecycle/entity-link-provider.js';
 import {
   EXCERPT_PURGE_QUEUE,
@@ -54,6 +60,7 @@ import {
   roundLogAttachmentParent,
   workerRoutes,
 } from '../modules/log-lifecycle/index.js';
+import { LOG_RULES_AUDIT_EVENTS } from '../modules/log-rules/audit-events.js';
 import { catalogReportRoutes, createRuleCoveragePort, logRulesContribution } from '../modules/log-rules/index.js';
 import type { MenuDispatchContribution } from '../modules/menu-dispatch/index.js';
 import { holdsPlatformPermission } from '../modules/platform-port/permissions.js';
@@ -93,14 +100,23 @@ export interface LogServerOptions {
   logKnowledgeImport?: { applyBudgetMs?: number; hooks?: ImportApplyHooks & { afterApply?(): Promise<void> } };
 }
 
+export const logAuditEvents = [
+  LOG_KNOWLEDGE_AUDIT_EVENTS,
+  IMPROVEMENT_AUDIT_EVENTS,
+  LOG_LIFECYCLE_AUDIT_EVENTS,
+  LOG_EXPLORER_AUDIT_EVENTS,
+  LOG_RULES_AUDIT_EVENTS,
+  LOG_DATASETS_AUDIT_EVENTS,
+] as const;
+
 function logExplorerReadDeps(
   { logExplorer }: LogServerOptions,
-  { db, checkService, auditService }: Pick<MenuContributionDeps, 'db' | 'checkService' | 'auditService'>,
+  { db, checkService }: Pick<MenuContributionDeps, 'db' | 'checkService'>,
 ) {
   return {
     db,
     checkService,
-    audit: auditService,
+    audit: createAuditService(LOG_EXPLORER_AUDIT_EVENTS),
     clock: logExplorer?.clock ?? (() => new Date()),
     sourceReadPort: logExplorer?.sourceReadPort ?? null,
     sourceOwnerAccess: logExplorer?.sourceOwnerAccess ?? denyAllSourceOwners,
@@ -122,7 +138,7 @@ export function logRoutePlugins(opts: LogServerOptions): readonly RoutePluginCon
         await app.register(catalogReportRoutes, {
           db: deps.db,
           checkService: deps.checkService,
-          auditService: deps.auditService,
+          auditService: createAuditService(LOG_RULES_AUDIT_EVENTS),
           tokenIsActive: deps.tokenIsActive,
           sessionService: deps.sessionService,
           workspaceId: deps.workspaceId,

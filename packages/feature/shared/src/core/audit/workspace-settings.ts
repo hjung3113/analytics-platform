@@ -1,7 +1,6 @@
 // Workspace settings audit detail schemas (Slice 9 #195).
 // `workspace_settings_updated` records a workspace-level policy singleton
-// mutation as a change diff. Imported by audit-events.ts to register into
-// AUDIT_EVENT_DETAIL_SCHEMAS.
+// mutation as a change diff.
 
 import { z } from 'zod';
 import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';

@@ -13,7 +13,7 @@
 - Core is platform vocabulary, even when a closed list names a product: capabilities, entity-link types and pairs, notification types, attachment parent kinds and intake profiles, actor and role values, permission and registry wire shapes, error codes, usage names, coverage thresholds.
 - Not core: the wire shapes, statuses, rules and audit detail schemas of a VOC, VOC cluster, Finding, Survey, Task Request, Task, Milestone, Log or EQV record. Split a mixed file by definition: the core part moves, the old file re-exports it.
 - The rich-content rules of a product surface (`src/rich-content/allowlist.ts`) stay with the products. The server's sanitizer takes the allowlist its caller passes; the generic `comment` rule is the SDK's.
-- `@ap/feature-shared/audit-events` (`src/enums/audit-events.ts`) joins every product's audit details for the audit service. It is the one recorded way from the core server to product files.
+- Audit detail schemas stay here, one file per owner: `src/core/audit/` for the platform, `src/audit/` for the products. No file joins them; the owning server module declares its event table (`apps/platform-api/src/modules/<module>/audit-events.ts`).
 
 ## Forbidden Content
 

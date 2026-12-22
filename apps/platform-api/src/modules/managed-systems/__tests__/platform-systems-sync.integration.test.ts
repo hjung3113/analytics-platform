@@ -18,7 +18,7 @@ import { type DbHandle, createDb } from '../../../db/client.js';
 import type { JobLog } from '../../../lib/job-log.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
-import { createAuditService } from '../../core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createPlatformSystemsSync } from '../platform-systems-sync.js';
 import { platformManagedSystemId } from '../read-projections.js';
 import { loginAs } from '../../../test-support/auth.js';
@@ -94,7 +94,7 @@ describe.skipIf(!runIntegration)('platform systems startup sync', () => {
     const rec = recordingLog();
     const sync = createPlatformSystemsSync({
       db: appHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
       log: rec.log,
       workspaceId,
       filePath,

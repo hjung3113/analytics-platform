@@ -30,7 +30,7 @@ import { PgBoss } from 'pg-boss';
 import { type DbHandle, createDb } from '../db/client.js';
 import { actors } from '../db/schema/core.js';
 import { permissionGrants } from '../db/schema/permission.js';
-import { createAuditService } from '../modules/core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../modules/core/audit/index.js';
 import {
   type NotificationNotifier,
   createNotificationNotifier,
@@ -87,7 +87,7 @@ export async function setActorRole(
   hooks: SetActorRoleHooks = {},
   deps: SetActorRoleDeps = {},
 ): Promise<SetActorRoleResult> {
-  const audit = createAuditService();
+  const audit = createAuditService(CORE_AUDIT_EVENTS);
   return handle.db.transaction(async (tx) => {
     // Serialize role changes per workspace before counting admins, so two
     // concurrent demotions cannot both pass the last-admin check.

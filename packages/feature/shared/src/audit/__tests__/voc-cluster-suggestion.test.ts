@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../index.js';
+import { VOC_CLUSTER_SUGGESTION_AUDIT_EVENT_DETAIL_SCHEMAS } from '../../index.js';
 
 const detail = {
   voc_a_id: '00000000-0000-4000-8000-000000000001',
@@ -21,7 +21,7 @@ const events = [
 
 describe('Cluster suggestion human audit details', () => {
   it.each(events)('registers a metadata-only strict %s schema', (event) => {
-    const schema = AUDIT_EVENT_DETAIL_SCHEMAS[event];
+    const schema = VOC_CLUSTER_SUGGESTION_AUDIT_EVENT_DETAIL_SCHEMAS[event];
     const value =
       event === 'voc_cluster_suggestion_confirmed'
         ? { ...detail, voc_cluster_id: '00000000-0000-4000-8000-000000000004' }
@@ -36,7 +36,7 @@ describe('Cluster suggestion human audit details', () => {
     expect(schema.safeParse({ ...value, score: 2 }).success).toBe(false);
   });
   it('requires the resulting Cluster only on confirmation', () => {
-    const schema = AUDIT_EVENT_DETAIL_SCHEMAS.voc_cluster_suggestion_confirmed;
+    const schema = VOC_CLUSTER_SUGGESTION_AUDIT_EVENT_DETAIL_SCHEMAS.voc_cluster_suggestion_confirmed;
     expect(schema.safeParse(detail).success).toBe(false);
   });
 });

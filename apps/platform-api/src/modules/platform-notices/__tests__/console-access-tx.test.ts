@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../../../db/client.js';
 import type { Tx } from '../../../db/tx.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { createPlatformNoticeService } from '../service.js';
 
@@ -30,7 +30,7 @@ const setup = (allow: (tx: unknown) => boolean) => {
   return {
     tx,
     checkCapability,
-    service: createPlatformNoticeService({ db, checkService, audit: createAuditService() }),
+    service: createPlatformNoticeService({ db, checkService, audit: createAuditService(CORE_AUDIT_EVENTS) }),
   };
 };
 

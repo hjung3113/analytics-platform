@@ -15,7 +15,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { specContentHash } from '../domain/spec-hash.js';
 
@@ -725,7 +725,7 @@ describe.skipIf(!runIntegration)('model spec write actions (#1196 b1)', () => {
       );
       const { rows } = await dbHandle.pool.query(
         `select event_type, subject_type, subject_id from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = any($3)`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), [draft.id, grantRow]],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), [draft.id, grantRow]],
       );
       const spec = rows.filter((r) => r.subject_id === draft.id);
       expect(spec).toEqual([]);
@@ -743,7 +743,7 @@ describe.skipIf(!runIntegration)('model spec write actions (#1196 b1)', () => {
       );
       const { rows } = await dbHandle.pool.query(
         `select event_type from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = $3`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), subject],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), subject],
       );
       expect(rows).toHaveLength(1);
     });

@@ -14,7 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../domain/code-key.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -453,7 +453,7 @@ describe.skipIf(!runIntegration)('log knowledge catalog write actions (#1194 a)'
       const { rows } = await dbHandle.pool.query(
         `select event_type, subject_type, subject_id from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0)
           where subject_id = any($3)`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), [ids.va, ids.pe, ids.m1, ids.sw]],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), [ids.va, ids.pe, ids.m1, ids.sw]],
       );
       expect(rows).toEqual([]);
       const source = await sql('select event_type, subject_type from core.audit_log where workspace_id = $1 and subject_id = any($2)', [WORKSPACE_ID, [ids.va, ids.pe, ids.m1, ids.sw]]);

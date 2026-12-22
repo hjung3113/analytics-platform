@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { currentAuthContext, runAsToken } from '../../../lib/auth-context.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from '../audit-events.js';
 import type { EndpointHandlerArgs, UntypedEndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import { createSyntheticScenario, createSyntheticSourceReadPort, sampleSetOf, syntheticFixture, type SyntheticLine } from '../adapters/synthetic/index.js';
 import type { LogExplorerReadDeps } from '../deps.js';
@@ -48,7 +49,7 @@ function world(over: { lines?: SyntheticLine[] } = {}) {
         return state.caps.has(capability) ? { allow: true, via: 'direct_grant' } : { allow: false, reason: 'no_grant', requestable: null };
       },
     } as never,
-    audit: createAuditService(),
+    audit: createAuditService(LOG_EXPLORER_AUDIT_EVENTS),
     clock: () => new Date(state.now),
     sourceReadPort: port,
     sourceOwnerAccess: { allows: async () => true },

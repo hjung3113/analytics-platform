@@ -1,4 +1,5 @@
 import { deleteRecoveryFixtureParents } from '../../../../test-support/recovery-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../../test-support/shipped-audit-events.js';
 // #168 step 4 — recommendation read model, dismissal state and confirmation
 // path (FO ADR-0034 D3/D4/D5/D6) against the real database.
 //
@@ -83,7 +84,7 @@ describe.skipIf(!runIntegration)('voc recommendations (#168)', () => {
   });
 
   function buildService(overrides?: { embeddingVersion?: number; limit?: number }) {
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const checkService = createCheckService({ db: appHandle.db });
     const idempotencyService = createIdempotencyService();
     return createVocRecommendationsService({
@@ -568,13 +569,13 @@ describe.skipIf(!runIntegration)('voc recommendations (#168)', () => {
 
     const disabled = createVocRecommendationsService({
       db: appHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       embeddingVersion: ACTIVE_VERSION,
       embeddingEnabled: false,
       createClustersService: (db) =>
         createVocClustersService({
           db,
-          auditService: createAuditService(),
+          auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
           checkService: createCheckService({ db: appHandle.db }),
           idempotencyService: createIdempotencyService(),
         }),

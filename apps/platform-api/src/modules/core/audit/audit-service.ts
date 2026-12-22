@@ -6,42 +6,42 @@
 //     row in the SAME transaction as the underlying mutation. To enforce
 //     this at compile time, the only public API takes a Drizzle transaction
 //     handle as its first parameter. There is no `record-without-tx` variant.
-//   * `event_type` is constrained to the AUDIT_EVENT_TYPES enum (FO ADR-0008:53).
-//     Unknown event_type → thrown error; this is a programmer error, not a
-//     user-facing 422.
-//   * `detail` is validated against the per-event-type schema in
-//     AUDIT_EVENT_DETAIL_SCHEMAS. A malformed detail throws; the application
-//     service that emitted the audit is responsible for shaping it correctly.
-
-import {
-  AUDIT_EVENT_DETAIL_SCHEMAS,
-  type AuditEventType,
-  auditEventTypeSchema,
-} from '@ap/feature-shared/audit-events';
+//   * A service records only the events of the table it was created with
+//     (FO ADR-0008:53): others do not compile, and one that gets past the types
+//     throws. This is a programmer error, not a user-facing 422.
+//   * `detail` is validated against that event's schema in the table. A malformed
+//     detail throws; the application service that emitted the audit is responsible
+//     for shaping it correctly.
 
 import { auditLog } from '../../../db/schema/core.js';
 import { currentAuthContext } from '../../../lib/auth-context.js';
 import type { Tx } from '../../../db/tx.js';
+import type { CoreAuditEvent } from './core-events.js';
+import type { AuditEventTable } from './event-table.js';
 
 export type { Tx };
 
-export interface AuditRecordInput {
+export interface AuditRecordInput<E extends string = CoreAuditEvent> {
   workspace_id: string;
   actor_id: string;
-  event_type: AuditEventType;
+  event_type: E;
   subject_type: string;
   subject_id: string;
   summary: string;
   detail: Record<string, unknown>;
 }
 
-export function createAuditService() {
-  async function record(tx: Tx, input: AuditRecordInput): Promise<void> {
-    // Validate event_type against the closed enum. Throws on unknown.
-    const eventType = auditEventTypeSchema.parse(input.event_type);
+/** Records the events `E`. A service of more events fits where fewer are asked for; the default is the core's own. */
+export interface AuditService<E extends string = CoreAuditEvent> {
+  readonly record: (tx: Tx, input: AuditRecordInput<E>) => Promise<void>;
+}
+
+export function createAuditService<E extends string>(events: AuditEventTable<E>): AuditService<E> {
+  async function record(tx: Tx, input: AuditRecordInput<E>): Promise<void> {
+    const eventType = input.event_type;
+    if (!Object.hasOwn(events, eventType)) throw new Error(`audit event '${eventType}' is not in this service's table`);
     // Validate detail against the per-event schema. Throws on shape error.
-    const schema = AUDIT_EVENT_DETAIL_SCHEMAS[eventType];
-    const parsed = schema.parse(input.detail);
+    const parsed: unknown = events[eventType].detail.parse(input.detail);
     // ADR-0116: every write made by a token call carries the token id. Added here, once, from the request's
     // auth context, after the per-event schema has validated the module's own detail.
     const auth = currentAuthContext();
@@ -63,5 +63,3 @@ export function createAuditService() {
 
   return { record };
 }
-
-export type AuditService = ReturnType<typeof createAuditService>;

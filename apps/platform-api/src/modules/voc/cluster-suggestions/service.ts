@@ -10,6 +10,7 @@ import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import type { AuditService } from '../../core/audit/audit-service.js';
+import type { VocAuditEvent } from '../audit-events.js';
 import type { IdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import {
   actorFindingReadScope,
@@ -49,7 +50,7 @@ import {
 
 export interface SuggestionDeps {
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   idempotencyService: IdempotencyService;
   checkService: CheckService;
   embeddingVersion: number;

@@ -8,7 +8,7 @@ import { publicVocListResponseSchema } from '@ap/feature-shared';
 
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { type World, WORKSPACE_ID, createWorld, runIntegration } from '../../voc/public-read/__tests__/_world.js';
 
@@ -139,7 +139,7 @@ describe.skipIf(!runIntegration)('voc.read_public request → approve → public
       const { rows } = await w.appHandle.pool.query<{ event_type: string }>(
         `select event_type from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0)
           where subject_id = $3`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), subjectId],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), subjectId],
       );
       return rows.map((r) => r.event_type);
     }
