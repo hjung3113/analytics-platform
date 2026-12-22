@@ -81,15 +81,16 @@ type Drawing = {
 const lastDrawing = () => probe.options.at(-1) as Drawing;
 
 it.each([
-  { spec: heatmap, prefix: 'A · B: ', suffix: '' },
-  { spec: donut(), prefix: 'A: ', suffix: ' · 100%' },
-])('reads the live unit from the held $spec.kind tooltip', async ({ spec, prefix, suffix }) => {
+  { spec: heatmap, prefix: 'A · B: ', suffix: '', redraws: true },
+  { spec: donut(), prefix: 'A: ', suffix: ' · 100%', redraws: false },
+])('reads the live unit from the held $spec.kind tooltip', async ({ spec, prefix, suffix, redraws }) => {
   const { rerender, calls } = await mountDrawing(chart(spec));
   const { formatter } = lastDrawing().tooltip;
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 ms${suffix}`);
   rerender(chart({ ...spec }, { unit: 's' }));
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 s${suffix}`);
-  expect(probe.options).toHaveLength(calls);
+  // A heatmap paints the unit in its cells, as a Top N bar does; a donut paints no text.
+  expect(probe.options.length > calls).toBe(redraws);
 });
 
 it('updates the unit in a drawn Top N row label', async () => {

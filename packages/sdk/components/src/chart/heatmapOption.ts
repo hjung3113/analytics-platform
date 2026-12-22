@@ -9,10 +9,11 @@ import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
 import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
 import { sameDrawing } from './chartDrawing';
+import { ownDecimals } from './chartNumbers';
 import { type ChartTextFont } from './chartTextMeasure';
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
-import { dataDecimals, heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
+import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
 import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
@@ -171,8 +172,7 @@ export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSp
   if (!domain) {
     domain = values.length ? [Math.min(...values), Math.max(...values)] : [0, 0];
   }
-  // The decimals the data is written with stand in for the chart's shared precision until one module decides it (#4560).
-  const decimals = dataDecimals([...values, ...domain, ...(scale?.type === 'diverging' ? [scale.pivot] : [])]);
+  const decimals = ownDecimals([...values, ...domain, ...(scale?.type === 'diverging' ? [scale.pivot] : [])]);
   if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential, decimals);
   const [low, lowMiddle, middle, highMiddle, high] = diverging;
   return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
@@ -285,6 +285,8 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       };
       return {
         value,
+        // The text is data as well as the formatter's result: a declared panel holds an equal drawing, and functions compare equal.
+        labelText: label,
         itemStyle: { color: fill, borderWidth: 0 },
         label: {
           ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,

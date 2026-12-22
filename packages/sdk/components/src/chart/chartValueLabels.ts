@@ -1,5 +1,3 @@
-import { formatNumber } from '@ap/contracts';
-import type { Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
@@ -38,11 +36,6 @@ export function insideLabelStyle(text: { color: string; chip: boolean }, surface
   return { color: text.color, ...(text.chip ? { backgroundColor: surface, borderRadius: 2, padding: 0 } : {}) };
 }
 
-/** Segment label: grouped digits, no compact notation (1,234 / 12.3), so it reads like the uncompacted numbers beside it; the exact value stays in the tooltip. */
-export function shortNumber(v: number, lang: Lang): string {
-  return formatNumber(v, lang, { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 1 });
-}
-
 /** Average glyph advance of a bold total plus its padding; sizes the grid room for the widest total. */
 const GLYPH_PX = 6;
 const LABEL_PAD = 4;
@@ -70,12 +63,12 @@ export function resolveRowTotals(i: {
     for (const s of i.displayed) {
       const y = s.points.find(([label]) => label === x)?.[1] ?? null;
       if (isNotApplicable(s, x, y)) continue;
-      if (y === null) missing.push(s.name); else { sum += y; measured++; }
+      if (y === null || !Number.isFinite(y)) missing.push(s.name); else { sum += y; measured++; }
     }
     if (measured === 0) continue;
     if (i.mayClientSum) { out.set(x, { value: sum, partial: missing.length > 0, missing }); continue; }
     const server = i.allShown ? i.serverTotals?.get(x) : undefined;
-    if (server !== undefined && server !== null) out.set(x, { value: server, partial: missing.length > 0, missing });
+    if (server != null && Number.isFinite(server)) out.set(x, { value: server, partial: missing.length > 0, missing });
   }
   return out;
 }

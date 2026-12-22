@@ -74,6 +74,7 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
               "show": true,
               "textBorderWidth": 0,
             },
+            "labelText": "15 s",
             "value": [
               0,
               0,
@@ -92,6 +93,7 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
               "show": true,
               "textBorderWidth": 0,
             },
+            "labelText": "미측정",
             "value": [
               1,
               0,

@@ -153,7 +153,8 @@ describe('a segment label that does not fit is not drawn (F4)', () => {
     const narrow = draw(d, cats, { width: 420, height: 120 }, { valueLabels: 'segment', rowPitch: undefined }).segment;
     expect(roomy).toContain('120');
     expect(narrow).not.toContain('120');
-    expect(roomy).toContain('1,000');
+    // The fixture's own format, never a compact one.
+    expect(roomy).toContain('1000');
     expect(roomy).not.toContain('1천');
     expect(narrow).not.toContain('1천');
   });

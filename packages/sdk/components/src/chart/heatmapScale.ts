@@ -1,5 +1,6 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { itemAt, lastAt } from '../itemAt';
+import { decimalsBetween } from './chartNumbers';
 
 export type HeatmapRampScale = {
   steps: readonly { color: ThemeColorToken; from: number; to: number }[];
@@ -26,24 +27,15 @@ function decimalParts(value: number) {
   return { coefficient: BigInt(integer + fraction), exponent: Number(scientificExponent) - fraction.length };
 }
 
-/** The most decimals any of the values is written with. */
-export function dataDecimals(values: readonly number[]): number {
-  let decimals = 0;
-  for (const value of values) {
-    if (!Number.isInteger(value) && Number.isFinite(value)) decimals = Math.max(decimals, -decimalParts(value).exponent);
-  }
-  return decimals;
-}
-
 type Step = { step: bigint; rank: number };
 
-/** Steps of `STEP_TENTHS` x 10^k from the widest that fits in `span`. None is finer than `unit`; whole-number data keeps whole steps. The cuts count from `origin`. */
-function* readableSteps(span: bigint, unit: bigint, whole: boolean, origin = 0n): Generator<Step> {
+/** Steps of `STEP_TENTHS` x 10^k from the widest that fits in `span`. Each is a whole number of `unit`s, so a cut needs no more digits. The cuts count from `origin`. */
+function* readableSteps(span: bigint, unit: bigint, origin = 0n): Generator<Step> {
   const top = span.toString().length - 1;
   for (let power = top; power >= Math.max(0, top - STEP_DECADES); power--) {
     for (const tenths of STEP_TENTHS) {
       const step = tenths * 10n ** BigInt(power);
-      if (step >= unit && step < span * 10n && (!whole || step % unit === 0n) && (ROUND_TENTHS.includes(tenths) || origin % step === 0n)) {
+      if (step < span * 10n && step % unit === 0n && (ROUND_TENTHS.includes(tenths) || origin % step === 0n)) {
         yield { step, rank: ROUNDNESS.findIndex(group => group.includes(tenths)) };
       }
     }
@@ -55,12 +47,12 @@ function floorTo(value: bigint, step: bigint) {
   return value - (rest < 0n ? rest + step : rest);
 }
 
-/** Of the runs of up to four multiples of one step inside the range, the fullest one nearest to equal bands. */
-function sequentialCuts(low: bigint, high: bigint, unit: bigint, whole: boolean): bigint[] {
+/** Of the runs of up to four multiples of one step inside the range, the fullest one nearest to equal bands. None is within half a `unit` of an end, where both would read alike. */
+function sequentialCuts(low: bigint, high: bigint, unit: bigint): bigint[] {
   let best: { cuts: bigint[]; cost: bigint; rank: number } | undefined;
-  for (const { step, rank } of readableSteps(high - low, unit, whole)) {
-    const first = floorTo(low, step) + step;
-    const last = floorTo(high - 1n, step);
+  for (const { step, rank } of readableSteps(high - low, unit)) {
+    const first = floorTo(low + unit / 2n, step) + step;
+    const last = floorTo(high - unit / 2n - 1n, step);
     if (first > last) continue;
     const count = Math.min(MAX_CUTS, Number((last - first) / step) + 1);
     if (count < (best?.cuts.length ?? 0)) continue;
@@ -83,11 +75,11 @@ function sequentialCuts(low: bigint, high: bigint, unit: bigint, whole: boolean)
 }
 
 /** Cuts one and three readable units either side of the pivot, or one unit when three do not fit. Five equal bands win where a step gives them. */
-function divergingCuts(pivot: bigint, half: bigint, unit: bigint, whole: boolean): bigint[] {
+function divergingCuts(pivot: bigint, half: bigint, unit: bigint): bigint[] {
   for (const reach of [3n, 1n]) {
     let best: { offset: bigint; miss: bigint; rank: number } | undefined;
-    for (const { step: offset, rank } of readableSteps(half, unit, whole, pivot)) {
-      if (offset * reach >= half) continue;
+    for (const { step: offset, rank } of readableSteps(half, unit, pivot)) {
+      if (offset * reach + unit / 2n >= half) continue;
       const distance = offset * (reach + 1n) - half;
       const equalBands = offset * (reach + 2n) === half;
       const miss = equalBands ? -1n : distance < 0n ? -distance : distance;
@@ -107,8 +99,10 @@ type ReadableCuts = { ends: readonly [number, number]; cuts: Cut[]; labelled: bo
 /** All arithmetic is exact, on whole multiples of 10^exponent. With a `pivot` the range reaches as far on either side of it as the domain does on the longer one. */
 function readableCuts(min: number, max: number, decimals: number, pivot: number | undefined): ReadableCuts {
   const parts = [min, max, pivot ?? min].map(decimalParts);
-  // One digit below the finest value leaves room for a 2.5 step and for the middle of the range.
-  const exponent = Math.min(...parts.map(part => part.exponent), -decimals) - 1;
+  /** The most decimals of the ends, the pivot and the data. */
+  const finest = Math.max(...parts.map(part => -part.exponent), decimals);
+  // One digit below them leaves room for half a unit and for the middle of the range.
+  const exponent = -finest - 1;
   const exact = (value: number) => {
     const part = decimalParts(value);
     return part.coefficient * 10n ** BigInt(part.exponent - exponent);
@@ -116,17 +110,14 @@ function readableCuts(min: number, max: number, decimals: number, pivot: number 
   const toNumber = (value: bigint) => Number(`${value}e${exponent}`);
   const [start, end] = [exact(min), exact(max)];
   let [low, high] = start < end ? [start, end] : [end, start];
-  const unit = 10n ** BigInt(-decimals - exponent);
-  const whole = decimals === 0;
   let ends: ReadableCuts['ends'] = [min, max];
-  let values: bigint[];
-  if (pivot === undefined) values = sequentialCuts(low, high, unit, whole);
-  else {
+  let cutsAt = (unit: bigint) => sequentialCuts(low, high, unit);
+  if (pivot !== undefined) {
     const middle = exact(pivot);
     const half = middle - low > high - middle ? middle - low : high - middle;
     [low, high] = [middle - half, middle + half];
     ends = [toNumber(low), toNumber(high)];
-    values = divergingCuts(middle, half, unit, whole);
+    cutsAt = unit => divergingCuts(middle, half, unit);
   }
   const falling = ends[0] > ends[1];
 
@@ -143,8 +134,14 @@ function readableCuts(min: number, max: number, decimals: number, pivot: number 
     return falling ? cuts.reverse() : cuts;
   };
 
-  const readable = drawn(values);
-  if (readable.length) return { ends, cuts: readable, labelled: true };
+  const unitOf = (digits: number) => 10n ** BigInt(finest + 1 - digits);
+  // The chart's own digits come first. Only a range too narrow for a cut there takes finer ones, up to the data's own, and one narrower
+  // than those takes all the digits of its ends.
+  const most = high - low < unitOf(decimals) ? finest : decimals;
+  for (let digits = decimalsBetween(ends, decimals); digits <= most; digits++) {
+    const cuts = drawn(cutsAt(unitOf(digits)));
+    if (cuts.length) return { ends, cuts, labelled: true };
+  }
   // No readable number lies between the ends: still tell the ends (and the pivot) apart, without printing a value the data cannot have.
   const quarter = (high - low) / 4n;
   const between = drawn(pivot === undefined ? [low + (high - low) / 2n] : [low + quarter, high - quarter]);
@@ -158,7 +155,7 @@ function singleColor([min, max]: readonly [number, number], [, , color]: RampCol
   return { steps: [{ color, from: 0, to: 1 }], ticks: ends, colorFor: () => color };
 }
 
-/** `decimals` is the chart's precision: no step is finer. With a `pivot` the range and its cuts are even about it. */
+/** `decimals` are the data's own: the cuts take as many of them as the chart writes at the size of the range. With a `pivot` the range and its cuts are even about it. */
 export function heatmapRampScale(domain: readonly [number, number], colors: RampColors, decimals: number, pivot?: number): HeatmapRampScale {
   if (![...domain, pivot ?? 0].every(Number.isFinite) || (pivot === undefined ? domain[0] === domain[1] : domain.every(end => end === pivot))) return singleColor(domain, colors);
 

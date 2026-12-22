@@ -340,10 +340,13 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     ['items', m(stepped ? 'itemsTable' : 'itemsTablePlain'), [...(text.placeName === undefined ? [] : [{ label: text.placeName, nowrap: true }]), { label: m('columnItem') }]],
     ['flows', m('flowsTable'), [...(stepped ? [{ label: m('columnStep'), nowrap: true }] : []), { label: m('leaving') }, { label: m('arriving') }]],
   ] satisfies [TableKind, string, IntervalTableColumn[]][]).filter(([kind]) => rows[kind].length > 0);
-  const tableRow = (row: SankeyRow) => ({
-    key: row.key, selected: row.key === pinned,
-    cells: [...row.cells, row.pinnable && <Checkbox key="select" aria-label={c('chartSelectItem', { label: row.cells.join(' · ') })} checked={row.key === pinned} onCheckedChange={() => { press(row.key); }} />],
-  });
+  const tableRow = (row: SankeyRow) => {
+    const { cells } = row;
+    return {
+      key: row.key, selected: row.key === pinned,
+      cells: [...cells, row.pinnable && <Checkbox key="select" aria-label={c('chartSelectItem', { label: cells.join(' · ') })} checked={row.key === pinned} onCheckedChange={() => { press(row.key); }} />],
+    };
+  };
 
   const facts = [
     ...(graph.form === 'paths' && !empty ? [countsParts ? m('pathCountParts', { n: graph.paths.size, part: partLabel }) : m('pathCount', { n: graph.paths.size })] : []),
@@ -409,17 +412,17 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const hint = m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals');
   const splitHint = offersSplit && m('hintSplit', { part: partLabel });
   // The compact card shows two lines before it scrolls, so what the pointer alone does not reveal comes first.
-  const reading = pinned === null
+  const reading = () => pinned === null
     ? (compactChrome ? [splitHint, `${facts} · ${hint}`] : [hint, splitHint]).filter(Boolean).join(' ')
     : [
       ...text.describe(pinned),
       ...(pinnedNode?.parts === 'uneven' && spec.parts ? [m('uneven', { part: partLabel })] : []),
       ...(graph.form === 'totals' && pinnedNode ? [m('touching')] : []),
     ].join(' · ');
-  const region = <section tabIndex={compactChrome && pinned === null ? 0 : undefined} aria-label={c('chartSelectionSummaryRegion')} className={cn(
+  const region = () => <section tabIndex={compactChrome && pinned === null ? 0 : undefined} aria-label={c('chartSelectionSummaryRegion')} className={cn(
     'flex shrink-0 items-start overflow-y-auto scrollbar-panel text-xs text-text-secondary', compactChrome ? 'h-9 gap-x-2 px-2 py-0.5' : 'h-12 gap-x-3 px-4 py-1.5',
     !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
-    <span className={cn('min-w-0', compactChrome ? 'grow' : 'my-auto')}>{reading}</span>
+    <span className={cn('min-w-0', compactChrome ? 'grow' : 'my-auto')}>{reading()}</span>
     {pinned !== null && <div className={cn('sticky top-0 flex shrink-0 items-center gap-x-1', !compactChrome && 'my-auto')}>
       {canSplit && <Button type="button" size="toolbar" variant="ghost" onClick={() => { splitPinned(!isSplit); }}>{isSplit ? m('join') : m('split', { part: partLabel })}</Button>}
       <Button type="button" size={toolSize} variant="ghost" aria-label={m('clear')} title={m('clear')} onClick={clear}>{compactChrome ? <X className="size-3.5" aria-hidden /> : m('clear')}</Button>
@@ -483,7 +486,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
           </div>}
       </ChartLegendLayout>
       <span data-testid="sankey-reading" aria-live="polite" className="sr-only">{focusedReading}</span>
-      {!preview && !empty && region}
+      {!preview && !empty && region()}
       {table && tables.map(([kind, name, labels]) => <IntervalTable key={kind} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
         columns={[...labels, { label: p.unit, numeric: true, nowrap: true }, { label: m('columnShare'), numeric: true, nowrap: true }, { label: c('chartSelect') }]}
         count={rows[kind].length} rows={(from, to) => rows[kind].slice(from, to).map(tableRow)} />)}

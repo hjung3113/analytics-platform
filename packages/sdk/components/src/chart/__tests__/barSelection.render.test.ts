@@ -283,9 +283,9 @@ it.each(['segment', 'total', 'both'] as const)('bar-paint/stack-h-inner/$0/prese
   try {
     const box = atPoint(visibleText(drawn, printed(61)));
     expect(contains(boundsOf(rect(drawn, mark)), box)).toBe(true);
-    expect(drawn.svg().includes('>83</text>')).toBe(valueLabels !== 'total');
+    expect(drawn.svg().includes('>83.00</text>')).toBe(valueLabels !== 'total');
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
-    if (valueLabels !== 'total') expect(drawn.svg().match(/>61<\/text>/g) ?? []).toHaveLength(0);
+    if (valueLabels !== 'total') expect(drawn.svg().match(/>61\.00<\/text>/g) ?? []).toHaveLength(0);
     drawn.chart.resize({ width: 270, height: HEIGHT });
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
     const selectedText = drawn.display().find(el => el.style.text === printed(61) || el.style.text === `Series 0 ${printed(61)}`);
@@ -464,7 +464,7 @@ it.each(fallbackCases)('bar-paint/$name/clear-fallback', ({ mark, sign, room }) 
     else expect(chip.y).toBeGreaterThan(Math.max(...row.map(r => r.y + r.height)));
     visibleText(drawn, 'Beta');
     if (room === 'neighbor') {
-      if (mark.horizontal) expect(drawn.svg()).toContain(`>${28 * sign}</text>`);
+      if (mark.horizontal) expect(drawn.svg()).toContain(`>${(28 * sign).toFixed(2)}</text>`);
       else expect(overlaps(chip, atPoint(visibleText(drawn, printed(28 * sign))))).toBe(false);
     }
     for (const el of drawn.display().filter(el => el.type === 'tspan' && el.style.text !== selected!.style.text)) {

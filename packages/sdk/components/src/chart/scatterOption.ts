@@ -1,9 +1,10 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, type KindProjection } from './analysisChartShared';
+import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import type { ScatterSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './analysisChartData';
+import { chartPrecision, valueWriter } from './chartNumbers';
 import { chartTheme, token } from './EChart';
 import { selectionRing } from './chartMarks';
 import { itemAt } from '../itemAt';
@@ -42,8 +43,10 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   const groups = [...groupByKey.values()];
   if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
-  const xText = (v: number | null) => v === null ? unknown : `${v} ${spec.xUnit}`;
-  const yText = (v: number | null) => v === null ? unknown : `${spec.valueFormat?.(v) ?? v} ${unit}`;
+  const xNumber = valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
+  const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
+  const xText = (v: number | null) => v === null ? unknown : `${xNumber(v)} ${spec.xUnit}`;
+  const yText = (v: number | null) => v === null ? unknown : `${yNumber(v)} ${unit}`;
   const rows: ChartRow[] = points.map(({ point: p }) => ({
     key: rowKey('scatter', p.id),
     // Selection names must still identify a point when its display label is shared.
@@ -51,7 +54,11 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     value: p.y,
     drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined,
   }));
-  const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, xText(p.x), yText(p.y)]);
+  const tableRow = (index: number) => {
+    const { point: p, group } = itemAt(points, index);
+    return [p.id, p.label ?? p.id, group.label, xText(p.x), yText(p.y)];
+  };
+  const tableValues = writtenOnce(() => points.map((_, i) => tableRow(i)));
   const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
   const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
@@ -76,7 +83,8 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     }),
     csvValues: points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, p.x ?? unknown, p.y ?? unknown]),
     csvHeaders: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`],
-    headers: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`], tableValues, legend,
+    headers: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`], tableRow, legend,
+    get tableValues() { return tableValues(); },
     seriesKeys,
     option: active => {
       const theme = chartTheme();

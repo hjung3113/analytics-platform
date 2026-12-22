@@ -346,6 +346,7 @@ export const COMPONENTS_MESSAGES = {
   chartShownTotalVisibleNote: { ko: '표시 합계 · 보이는 시리즈 합', en: 'Shown total · visible series only' },
   chartNoTotalNonAdditive: { ko: '합계 없음 · 합산 제외 측정', en: 'No total · non-additive measure' },
   chartPartialTotalNote: { ko: '◇ ≥ 합계: 미측정 계열이 있는 행의 합계', en: '◇ ≥ total: total for a row with an unmeasured series' },
+  chartRoundingNote: { ko: '반올림해 합계와 다를 수 있음', en: 'Rounded, so parts may not add up' },
   chartAllValuesEqual: { ko: '모든 값이 같음', en: 'all values equal' },
   chartExportedVisibleCsv: {
     ko: '{chartId}.csv 내보냄 (보이는 시리즈, 현재 적용 Context 기준)',

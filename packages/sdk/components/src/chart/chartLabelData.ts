@@ -18,9 +18,6 @@ export function labelTooltip(hoverable: boolean) {
   return { trigger: 'item', formatter: (p: { data?: LabelDatum }) => (p.data ? escapeHtml(`${p.data.header}: ${p.data.name}`) : '') };
 }
 
-/** A datum that carries its plain tooltip text so `sameDrawing` sees text changes and the HTML tooltip reads the hovered datum. */
-export type TooltipTextDatum = { tooltipText: string };
-
 /**
  * The one line form of every chart kind's item tooltip: the segments joined with ` · `, and a segment with no value (undefined, empty or
  * whitespace) omitted, as the Chart Frame does (#2426, #3500).
@@ -31,10 +28,3 @@ export const tooltipLine = (segments: readonly (string | undefined)[]) =>
 /** Add a header only when the value contains text. */
 export const tooltipValueSegments = (headers: readonly string[], values: readonly string[]) =>
   values.map((value, column) => value.trim() ? `${headers[column]}: ${value}` : undefined);
-
-/**
- * Plain `header: value` tooltip text (` · `-joined) carried on a datum so `sameDrawing` sees renames and the kind's tooltip reads the
- * hovered datum. An item whose value is empty (a missing bound side, a point without a status) is omitted, as the Chart Frame does (#2426, #3500).
- */
-export const datumTooltipText = (headers: readonly string[], values: readonly string[]) =>
-  tooltipLine(tooltipValueSegments(headers, values));

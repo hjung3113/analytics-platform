@@ -1,12 +1,12 @@
-import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
-import { percent } from './analysisChartShared';
+import { chartPrecision, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
 
 type Key = keyof typeof SANKEY_MESSAGES;
-export type SankeyRow = { key: string; pinnable: boolean; cells: string[]; csv: (string | number)[] };
+/** `cells` and `csv` call the menu's format, so read them only for a row that is shown or exported. */
+export type SankeyRow = { key: string; pinnable: boolean; readonly cells: string[]; readonly csv: (string | number)[] };
 export type SankeyRows = { paths: SankeyRow[]; items: SankeyRow[]; flows: SankeyRow[] };
 
 const range = (min: number, max: number) => min === max ? `${max}` : `${min}~${max}`;
@@ -21,10 +21,19 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const m = (key: Key, params?: TextParams) => formatText(SANKEY_MESSAGES[key], lang, params);
   const labels = new Map([...spec.items].reverse().map(({ id, label }) => [id, label]));
   const item = (id: string | undefined) => labels.get(id ?? '') ?? id ?? '';
-  const number = (value: number) => spec.valueFormat?.(value) ?? formatNumber(value, lang);
+  // Every drawn or listed part, so folding a step does not change the digits.
+  const allNodes = [...graph.all.nodes, ...graph.nodes];
+  const values = [...allNodes, ...graph.all.links, ...graph.links, ...graph.paths.values()].map(({ value }) => value)
+    .concat(allNodes.flatMap(node => [node.ended, ...node.members.values(), ...node.visits.values()]));
+  const shareOf = (value: number) => graph.total ? value / graph.total * 100 : 0;
+  // The same units add up in another order in each column. What a part lacks is the whole of other parts, so a gap below the smallest part is no gap.
+  const least = values.reduce((min, value) => value > 0 ? Math.min(min, value) : min, Infinity);
+  const isWhole = (value: number) => value > 0 && graph.total - value < least / 2;
+  const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
+  const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
   const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
-  const share = (value: number) => percent(graph.total ? value / graph.total * 100 : 0);
+  const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });
   /** Empty when every unit is here for the first time. */
@@ -107,7 +116,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
 
-  /** One projection for the table view and the CSV, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
+  /** One projection for the table view and the CSV, each written when it is read, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
   function rows(): SankeyRows {
     const numbers = (value: number) => [number(value), share(value)];
     const raw = (value: number) => [value, graph.total ? Number((value / graph.total * 100).toFixed(1)) : 0];
@@ -116,20 +125,23 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     return {
       paths: sankeyPaths(graph).map(({ key, stops, value }) => {
         const label = pathName(stops);
-        return { key, pinnable: true, cells: [label, ...numbers(value)], csv: [m('rowPath'), ...placed(''), '', '', '', label, ...raw(value)] };
+        return { key, pinnable: true, get cells() { return [label, ...numbers(value)]; }, csv: [m('rowPath'), ...placed(''), '', '', '', label, ...raw(value)] };
       }),
       items: graph.all.nodes.map(node => {
-        const held = members(node);
-        const called = node.kind === 'end' ? endOf(node) : name(node);
-        const label = held.length ? `${called} (${held.join(', ')})` : called;
+        const label = () => {
+          const held = members(node);
+          const called = node.kind === 'end' ? endOf(node) : name(node);
+          return held.length ? `${called} (${held.join(', ')})` : called;
+        };
         const place = placed(rowPlace(node));
-        return { key: node.key, pinnable: drawn.has(node.key) && node.kind !== 'other' && node.part?.kind !== 'other', cells: [...place, label, ...numbers(node.value)], csv: [m('rowItem'), ...place, label, '', '', '', ...raw(node.value)] };
+        return { key: node.key, pinnable: drawn.has(node.key) && node.kind !== 'other' && node.part?.kind !== 'other',
+          get cells() { return [...place, label(), ...numbers(node.value)]; }, get csv() { return [m('rowItem'), ...place, label(), '', '', '', ...raw(node.value)]; } };
       }),
       flows: graph.all.links.map(link => ({ link, from: nodes.get(link.source) })).sort((a, b) => (a.from?.column ?? 0) - (b.from?.column ?? 0) || b.link.value - a.link.value).map(({ link, from }) => {
         // Without an order every flow leaves the first side, so only the items name a side.
         const place = placed(graph.arrangement === 'ends' ? '' : rowPlace(from));
         const ends = [nameOf(link.source), nameOf(link.target)];
-        return { key: link.key, pinnable: drawn.has(link.key), cells: [...(graph.arrangement === 'steps' ? place : []), ...ends, ...numbers(link.value)], csv: [m('rowFlow'), ...place, '', ...ends, '', ...raw(link.value)] };
+        return { key: link.key, pinnable: drawn.has(link.key), get cells() { return [...(graph.arrangement === 'steps' ? place : []), ...ends, ...numbers(link.value)]; }, csv: [m('rowFlow'), ...place, '', ...ends, '', ...raw(link.value)] };
       }),
     };
   }

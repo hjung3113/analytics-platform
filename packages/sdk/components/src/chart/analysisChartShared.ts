@@ -28,7 +28,11 @@ export function followedChartKey(spec: CategoryChartSpec): string | null | undef
   }
 }
 export type KindProjection = {
-  rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; tableValues: string[][]; csvHeaders: string[]; csvValues: (string | number)[][];
+  rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; csvHeaders: string[]; csvValues: (string | number)[][];
+  /** Read it only for an open table: it calls the menu's format for every row. */
+  readonly tableValues: string[][];
+  /** One row of `tableValues`, for a kind that builds on this one and shows a single row in its tooltip. */
+  tableRow?: (index: number) => string[];
   numericColumns?: readonly number[];
   /** Columns of unbounded free text (outlier lists, status reasons): the table view lets them wrap instead of widening the table. */
   wrapColumns?: readonly number[];
@@ -38,9 +42,15 @@ export type KindProjection = {
   option: (active: string[], fittedSplit?: FittedSplit) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
+  /** Rounding makes the parts, which only the table shows, miss the total. */
+  tableRounds?: boolean;
 };
+/** Text made when a surface first asks for it, then kept as long as the projection: a closed table writes none. */
+export function writtenOnce<T>(write: () => T): () => T {
+  let written: { value: T } | undefined;
+  return () => (written ??= { value: write() }).value;
+}
 export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
-export const percent = (value: number) => `${Number(value.toFixed(1))}%`;
 export const unknownLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartUnknown, lang);
 export const isBrushableKind = (kind: CategoryChartSpec['kind']) => kind === 'heatmap' || kind === 'scatter';
 export const isSingleSelectKind = (kind: CategoryChartSpec['kind']) => kind === 'donut' || kind === 'boxPlot' || kind === 'histogram';

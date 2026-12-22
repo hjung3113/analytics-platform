@@ -1,19 +1,20 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import { chartTheme, token } from './EChart';
-import { kindItemTooltip } from './kindItemTooltip';
-import { percent } from './analysisChartShared';
+import { kindItemTooltip, type TooltipSegments } from './kindItemTooltip';
 import { itemAt, lastAt } from '../itemAt';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './analysisChartData';
-import { statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
 import { selectionRing } from './chartMarks';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS } from './valueAxisTicks';
 
 /** Histogram numeric axis uses the same sparse tick budget as the frame. */
-export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey }: {
+export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey, tooltipLines }: {
   spec: HistogramSpec; bins: HistogramBin[]; rows: ChartRow[]; countLabel: string; selectedKey?: string;
+  /** The hovered bin's tooltip, in the texts its table row shows. */
+  tooltipLines?: (index: number) => TooltipSegments | undefined;
 }): EChartsCoreOption {
   const theme = chartTheme();
   const ids = new Set<string>();
@@ -57,9 +58,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     grid: { top: 32, bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
     tooltip: kindItemTooltip<{ dataIndex: number; seriesIndex?: number }>(p => {
       if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
-      const row = rows[p.dataIndex];
-      if (!row) return undefined;
-      return [`${row.label} ${spec.xUnit}`, `${countLabel}: ${row.value}`, percent(row.share ?? 0), row.status ? statusText(row.status) : undefined];
+      return tooltipLines?.(p.dataIndex);
     }),
     xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
