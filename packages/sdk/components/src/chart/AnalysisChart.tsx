@@ -25,7 +25,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
-import { buildHeatmapOption, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
+import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
@@ -289,8 +289,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
+  const columnTimes = useMemo(() => spec.kind === 'heatmap' ? heatmapColumnTimes(spec) : null, [spec]);
   // Time columns are fitted to their font, so an arrived font rebuilds the option as a new theme does (#4577).
-  const fontGeneration = useChartFontGeneration({ enabled: spec.kind === 'heatmap' && spec.xType === 'time' });
+  const fontGeneration = useChartFontGeneration({ enabled: columnTimes !== null });
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
   const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
   const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
@@ -466,7 +467,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const { builtOption, formatTooltip } = useMemo(() => {
     void themeRevision; void fontGeneration;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap'
-      ? buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
+      ? buildHeatmapOption({ spec, columnTimes, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
       : buildDonutOption({ rows, activeSet, valueText });
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
@@ -480,7 +481,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   /** The cell a hover last outlined, until the pointer leaves it. */
   const pointedCell = useRef<HeatmapCell>(undefined);

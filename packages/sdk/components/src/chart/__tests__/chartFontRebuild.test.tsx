@@ -182,6 +182,51 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     expect(viewport.scrollTop).toBe(40);
   });
 
+  it('paints the pinned axis once, with the new labels, when no pointer is on the chart', async () => {
+    const { container } = await mount(heatmap());
+    const strip = getInstanceByDom(container.querySelector<HTMLElement>('[data-heatmap-column-axis] canvas')!)!;
+    const fallback = texts(strip);
+    const paints: string[][] = [];
+    const { painter } = strip.getZr();
+    const refresh = painter.refresh;
+    painter.refresh = function (...args) { paints.push(texts(strip)); return refresh.apply(this, args); };
+    await arrive();
+    await frames();
+    expect(texts(strip)).not.toEqual(fallback);
+    expect(paints).toEqual([texts(strip)]);
+  });
+
+  // `Total` is no time, so every name is printed as given and nothing is fitted to a font.
+  it.each([{ name: 'pinned', rows: 28 }, { name: 'not pinned', rows: 2 }])('keeps the Brush and tooltip of a time heatmap drawn as categories: $name', async ({ rows }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const xLabels = [...times('2026-09-25T00:00:00', 12, HOUR), 'Total'];
+    const yLabels = Array.from({ length: rows }, (_, index) => `EQ${index + 1}`);
+    const { main, plot, container } = await mount(heatmap({ xLabels, cells: yLabels.flatMap(y => xLabels.map(x => ({ x, y, value: 1 }))) }, rows));
+    const canvas = container.querySelector<HTMLElement>('[data-heatmap-column-axis] canvas');
+    expect(canvas !== null).toBe(rows === 28);
+    act(() => main.dispatchAction({ type: 'brush', areas: [{ brushType: 'rect', xAxisIndex: 0, yAxisIndex: 0, coordRange: [[1, 3], [0, 1]] }] }));
+    const [clientX, clientY] = main.convertToPixel('grid', [xLabels[4]!, 'EQ2']) as [number, number];
+    fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX, clientY });
+    await frames();
+    type BrushAccess = { getModel(): { getComponent(name: 'brush'): { areas: { coordRange: unknown }[] } } };
+    const state = () => ({
+      areas: (main as unknown as BrushAccess).getModel().getComponent('brush').areas.map(area => area.coordRange),
+      tooltip: container.querySelector('[data-chart-tooltip]')!.textContent,
+    });
+    const before = state();
+    expect(before.areas).toEqual([[[1, 3], [0, 1]]]);
+    expect(before.tooltip).toContain('EQ2');
+    builds.count = 0;
+    const update = vi.spyOn(main, 'setOption');
+    const repaints = [main, ...(canvas ? [getInstanceByDom(canvas)!] : [])].map(engine => vi.spyOn(engine.getZr(), 'refreshImmediately'));
+    await arrive();
+    await frames();
+    expect(builds.count).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+    expect(state()).toEqual(before);
+    for (const repaint of repaints) expect(repaint).toHaveBeenCalled();
+  });
+
   it('fits a heatmap again when its plot keeps its width', async () => {
     const yLabels = ['Alpha', 'Beta'];
     const { main } = await mount(heatmap({ yLabels, cells: yLabels.flatMap(y => COLUMNS.map(x => ({ x, y, value: 1 }))) }));

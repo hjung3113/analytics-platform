@@ -76,6 +76,24 @@ function labelTime(label: string) {
   return wallClockEpochMs(text.length === MINUTE_LENGTH ? `${text}:00` : text);
 }
 
+/**
+ * The times of the columns when the axis fits labels to them, else null. The one answer for the axis and for whoever must know that the
+ * drawing depends on a font: a declared time heatmap whose names are not all ascending times is drawn, and behaves, as a category one.
+ */
+export function heatmapColumnTimes({ xType, xLabels }: Pick<HeatmapSpec, 'xType' | 'xLabels'>): number[] | null {
+  if (xType !== 'time' || xLabels.length === 0) return null;
+  const times: number[] = [];
+  for (const label of xLabels) {
+    const time = labelTime(label);
+    if (time === null || time <= (times.at(-1) ?? -Infinity)) {
+      diagnostic('heatmap time labels must be ascending wall-clock times; labels are printed as given');
+      return null;
+    }
+    times.push(time);
+  }
+  return times;
+}
+
 type FittedColumns = { every: number; texts: string[] };
 type TimeColumns = {
   /** Copied, so new contents in a reused array are new columns. */
@@ -114,17 +132,7 @@ export function fitTimeColumns(times: readonly number[], width: number | undefin
  * the same functions. Both read one fit, made for the plot width of the chart's engine and the font this option was built in. An arrived font
  * makes a new rule. `plotWidth` serves a plot no engine reports for.
  */
-function timeColumnAxis(labels: readonly string[], heatmapGrid: HeatmapGridSpec | null, plotWidth: number): TimeColumns | undefined {
-  const times: number[] = [];
-  for (const label of labels) {
-    const time = labelTime(label);
-    if (time === null || time <= (times.at(-1) ?? -Infinity)) {
-      diagnostic('heatmap time labels must be ascending wall-clock times; labels are printed as given');
-      return undefined;
-    }
-    times.push(time);
-  }
-  if (times.length === 0) return undefined;
+function timeColumnAxis(labels: readonly string[], times: readonly number[], heatmapGrid: HeatmapGridSpec | null, plotWidth: number): TimeColumns {
   const font = rowAxisFont();
   const fontKey = JSON.stringify(font);
   const owner = heatmapGrid ?? labels;
@@ -170,8 +178,8 @@ export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSp
   return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
 }
 
-export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
-  spec: HeatmapSpec; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
+export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
+  spec: HeatmapSpec; columnTimes?: readonly number[] | null; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
   scale: HeatmapSpec['scale']; validThreshold: boolean; ramp: HeatmapRampScale | undefined;
   plotSize: { width: number; height: number }; heatmapGrid: HeatmapGridSpec | null; rowFloor: number | undefined;
   effectiveControlledKey: string | null; isOutlinedKey: (key: string) => boolean; valueText: (value: number | null) => string;
@@ -293,7 +301,7 @@ export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, r
       ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
     ];
   };
-  const columns = spec.xType === 'time' ? timeColumnAxis(spec.xLabels, heatmapGrid, plotSize.width) : undefined;
+  const columns = columnTimes ? timeColumnAxis(spec.xLabels, columnTimes, heatmapGrid, plotSize.width) : undefined;
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];

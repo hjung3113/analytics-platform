@@ -520,10 +520,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (host && visible && axisViewport !== null) pendingLayout.current = () => columnAxis.current?.layout(instance, host, resolved);
     };
     // The pinned axis comes first: the main engine's render events follow its paint.
-    const takeLateText = (paintText: (chart: ECharts) => void) => {
+    const takeLateText = (paintText: (chart: ECharts) => void, { newOption = false } = {}) => {
       if (!lateText.current || !visible) return;
       lateText.current = false;
-      columnAxis.current?.repaintText();
+      // A new option names the arrived font, so the pinned axis paints it in its own layout. A repaint before that would show the old labels.
+      if (!newOption) columnAxis.current?.repaintText();
       paintText(instance);
     };
     let changed = false;
@@ -565,7 +566,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           // after the main painter succeeds and before ZRender sends that event.
           reportLayout(next);
           // Ahead of the option, so one paint covers both.
-          takeLateText(redrawText);
+          takeLateText(redrawText, { newOption: true });
           // Ahead of the engine call, whose own events can already ask for a `restore`.
           applied.current = { resolved: next, envKey, input: option, themeRevision, brushCursor };
           let drawn = false;

@@ -275,7 +275,7 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     expect(ticks(main).length).toBeLessThan(count);
     await frames();
     const arrived = state();
-    expect(arrived).toMatchObject({ outlines: 1, scroll: 40 });
+    expect(arrived).toEqual({ outlines: 1, areas: [], tooltip: '', scroll: 40 });
     point();
     expect(state()).toEqual(before);
     update(heatmap(THREE_HOURS, { rows: 28, value: 2 }));
