@@ -196,10 +196,13 @@ describe.skipIf(!runIntegration)('POST /api/v1/platform/files (live DB)', () => 
     expect(own.headers['x-content-type-options']).toBe('nosniff');
 
     const others = await dbHandle.pool.query<{ external_id: string }>(
-      `select external_id from core.actors where external_id <> 'mock-user-1' and actor_type <> 'system' and external_id is not null limit 1`,
+      `select external_id from core.actors
+       where workspace_id = $1 and external_id <> 'mock-user-1' and actor_type <> 'system'
+       order by external_id limit 1`,
+      [WORKSPACE_ID],
     );
     const other = others.rows[0]?.external_id;
-    if (!other) return; // no second seeded actor: the uploader-only rule is also pinned by get-attachments-download.
+    if (!other) throw new Error('the workspace has no second seeded actor to refuse');
     const stranger = await app.inject({
       method: 'GET',
       url: `/attachments/${id}/download`,
