@@ -38,14 +38,14 @@ function scriptImports(source) {
 
 const offered = (target) => typeof target === 'string' || (target !== null && typeof target === 'object' && Object.values(target).some(offered));
 
-/** Whether `exports` offers `subpath` ('.' or './x'): the exact key, else the pattern with the longest text before its `*`, as Node picks it. */
+/** Whether `exports` offers `subpath` ('.' or './x'): the exact key, else the pattern (one `*`) with the longest text before it, as Node picks it. */
 function isEntry(exports, subpath) {
   if (exports === undefined) return true;
   const keys = typeof exports === 'object' && exports !== null && Object.keys(exports).some((key) => key.startsWith('.')) ? exports : { '.': exports };
   if (Object.hasOwn(keys, subpath) && !subpath.includes('*')) return offered(keys[subpath]);
   const [pattern] = Object.keys(keys).filter((key) => {
-    const [before, after] = key.split('*');
-    return after !== undefined && subpath.length >= key.length && subpath.startsWith(before) && subpath.endsWith(after);
+    const [before, after, extra] = key.split('*');
+    return after !== undefined && extra === undefined && subpath.length >= key.length && subpath.startsWith(before) && subpath.endsWith(after);
   }).sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
   return pattern !== undefined && offered(keys[pattern]);
 }

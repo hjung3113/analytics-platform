@@ -21,6 +21,7 @@ const INSTALLED = {
   'node_modules/@ap/kernel/package.json': JSON.stringify({ name: '@ap/kernel', version: '0.0.0', type: 'module', exports: {
     '.': { types: './dist/index.d.ts', default: './dist/index.js' }, './styles.css': './dist/styles.css',
     './assets/*.css': './dist/*.css', './assets/private/*': null, './blocked': { import: null, default: null },
+    './wide/**.css': './dist/*.css', './themes/**.css': null, './themes/*.css': './dist/*.css',
   } }),
   'node_modules/@ap/kernel/dist/index.d.ts': 'export declare const index: number;\n',
   'node_modules/@ap/kernel/dist/index.js': 'export const index = 1;\n',
@@ -90,6 +91,7 @@ const SCRIPT_ROWS = [
   ['a declared style entry', '@ap/kernel/styles.css'],
   ['a declared entry with a query', '@ap/kernel/styles.css?inline'],
   ['an entry a pattern offers', '@ap/kernel/assets/table.css'],
+  ['an entry a pattern offers beside a null key with two stars', '@ap/kernel/themes/table.css'],
   ['a package that is not installed (tsc and the build answer)', '@ap/not-installed'],
   ['a package without an exports field', '@ap/open/dist/any.js'],
   ['a third-party package', 'some-package/deep/file.js'],
@@ -122,6 +124,7 @@ const SCRIPT_ROWS = [
   ['a subpath the pattern does not match', '@ap/kernel/assets/table.js', PRIVATE],
   ['a pattern with nothing in place of *', '@ap/kernel/assets/.css', PRIVATE],
   ['a subpath a longer null pattern blocks', '@ap/kernel/assets/private/table.css', PRIVATE],
+  ['a subpath only a key with two stars could match', '@ap/kernel/wide/table.js', PRIVATE],
   ['an entry whose every condition is null', '@ap/kernel/blocked', PRIVATE],
 ].map(([name, specifier, reason]) => [name, 'src/case.ts', `import '${specifier}';`, reason]);
 /** Whole scripts: every form that carries a module specifier, and what only looks like one. */
