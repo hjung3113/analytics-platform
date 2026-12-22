@@ -282,8 +282,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
 
   // A save holds the applied conditions only; with an unapplied draft the user is told the draft is lost, and cancelling saves nothing.
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
-  const [scopeAsk, setScopeAsk] = useState<((ok: boolean) => void) | null>(null);
-  const confirmScope = () => new Promise<boolean>(resolve => { setScopeAsk(() => resolve); });
+  const [overwriteAsk, setOverwriteAsk] = useState<((ok: boolean) => void) | null>(null);
+  // One question for everything an overwrite would lose: Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
+  const confirmOverwrite = (): Promise<boolean> => views.crossScopeSave || views.replacesUnreadablePanels()
+    ? new Promise(resolve => { setOverwriteAsk(() => resolve); }) : Promise.resolve(true);
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
   const panelText = (key: string) => { const label = selectionLabel(key); return label ? tx(label) : key; };
@@ -291,8 +293,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const saveCurrent = async (): Promise<boolean> => {
     if (saveBlock) return false;
     if (unapplied && !(await confirmDraft())) return false;
-    // Saving across Scopes drops the Site-bound values saved elsewhere: ask first, and point at 새 뷰로 저장 (#2175).
-    if (views.crossScopeSave && !(await confirmScope())) return false;
+    if (!(await confirmOverwrite())) return false;
     return report(await views.saveToSelected(), m('savedViewUpdated'));
   };
   const openSave = () => {
@@ -307,11 +308,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
-      if (views.crossScopeSave) {
-        const accepted = await confirmScope();
-        if (!isCurrentAttempt(attempt)) return done;
-        if (!accepted) return { ok: false, reason: 'unavailable' };
-      }
+      const accepted = await confirmOverwrite();
+      if (!isCurrentAttempt(attempt)) return done;
+      if (!accepted) return { ok: false, reason: 'unavailable' };
       result = await views.saveToSelected();
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
@@ -387,7 +386,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     let next: SavedView;
     try { next = diagnosis.migration.apply(); } catch { report({ ok: false, reason: 'unavailable' }, ''); return; }
     const done = m('savedViewMigrated', { name: item.view.name });
-    const patch = next.kind === 'menu-view' ? { menuSchemaVersion: support.menuSchemaVersion, context: next.context, page: next.page, chartOptions: next.chartOptions, layout: next.layout, panels: next.panels, ...(next.tables === undefined ? {} : { tables: next.tables }) } : { context: next.context };
+    // The migration reads unreadable panels as `null`, so they are left as stored (#4493).
+    const patch = next.kind === 'menu-view' ? { menuSchemaVersion: support.menuSchemaVersion, context: next.context, page: next.page, chartOptions: next.chartOptions, layout: next.layout, ...(item.view.kind === 'menu-view' && item.view.panelsUnreadable ? {} : { panels: next.panels }), ...(next.tables === undefined ? {} : { tables: next.tables }) } : { context: next.context };
     report(await views.update(id, patch, { expectedVersion: item.view.version }), done);
   };
 
@@ -456,6 +456,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       crossScope === null ? m('savedViewCrossScopeMessageOther', { keys: keyText(crossContext) }) : m('savedViewCrossScopeMessage', { scope: crossScope, keys: keyText(crossContext) }),
       crossPanels.length ? m('savedViewCrossScopePanels', { keys: crossPanels.map(panelText).join(', ') }) : '',
     ].filter(Boolean).join(' ');
+  const overwriteMessage = [crossScopeMessage, views.replacesUnreadablePanels() ? m('savedViewUnreadablePanelsReplaced') : '', cross ? '' : m('savedViewUnreadablePanelsKeep')].filter(Boolean).join(' ');
   const picker = external ? { open: external.active === 'view', onOpenChange: (open: boolean) => { if (!open) external.close(); }, anchorRef: external.anchorRef, note: noteText } : undefined;
 
   return <span ref={wrapper} className="inline-flex flex-wrap items-center gap-1">
@@ -521,10 +522,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       onMigrate={id => { void migrate(id); }}
     />
     <DirtyConfirmation
-      open={scopeAsk !== null} onCancel={() => { scopeAsk?.(false); setScopeAsk(null); }} onConfirm={() => { scopeAsk?.(true); setScopeAsk(null); }}
-      title={m('savedViewCrossScopeTitle')}
-      message={crossScopeMessage}
-      confirmLabel={m('savedViewCrossScopeConfirm')} cancelLabel={t('cancel')}
+      open={overwriteAsk !== null} onCancel={() => { overwriteAsk?.(false); setOverwriteAsk(null); }} onConfirm={() => { overwriteAsk?.(true); setOverwriteAsk(null); }}
+      title={m(cross ? 'savedViewCrossScopeTitle' : 'savedViewUnreadablePanelsTitle')}
+      message={overwriteMessage}
+      confirmLabel={m(cross ? 'savedViewCrossScopeConfirm' : 'savedViewUnreadablePanelsConfirm')} cancelLabel={t('cancel')}
       confirmBlock={saveBlock}
     />
     <DirtyConfirmation

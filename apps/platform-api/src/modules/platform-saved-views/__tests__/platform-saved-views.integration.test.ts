@@ -259,6 +259,19 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     expect(replaced.value.view).not.toHaveProperty('panelsUnreadable');
   });
 
+  it('keeps the stored bytes of unreadable panels when an overwrite leaves panels out', async () => {
+    const view = await save(alice, menuDraft('Unreadable'));
+    const stored = { version: 2, instances: [{ id: 'later', source: { kind: 'declared', panel: 'later' } }] };
+    await q("update platform.saved_views set content = jsonb_set(content, '{panels}', $2) where id = $1", [view.id, JSON.stringify(stored)]);
+    const bytes = async () => (await q("select (content -> 'panels')::text as panels from platform.saved_views where id = $1", [view.id])).rows[0]?.panels;
+    const before = await bytes();
+    // The body `saveToSelected` sends for unchanged panels: the applied conditions and no `panels` key.
+    const patch = { context: { relativePeriod: { hours: 48 } }, savedScopeId: 'S', page: [['grain', 'day']], tables: {} };
+    const saved = await call(alice, 'update', { id: view.id, expectedVersion: view.version, patch });
+    expect(saved).toMatchObject({ ok: true, value: { view: { context: patch.context, page: patch.page, panels: null, panelsUnreadable: true } } });
+    expect(await bytes()).toBe(before);
+  });
+
   it('saved-view lock timeout returns 503 without creating a group or audit', async () => {
     const runtime = createDb(APP_URL, {
       budgets: {

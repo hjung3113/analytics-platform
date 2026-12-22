@@ -54,6 +54,11 @@ export type SavedViews = {
    * an old view (no recorded Scope) and a view with nothing Scope-bound.
    */
   crossScopeSave: { savedScopeId: string; keys: readonly string[]; panelKeys?: readonly string[] } | null;
+  /**
+   * Whether `saveToSelected` would now replace stored panels this build cannot read with the changed panels on screen (#4493): the shell asks before saving.
+   * Read at call time from the selected view and the registered panels. While the panels are unchanged it is false and the save leaves the stored ones alone.
+   */
+  replacesUnreadablePanels: () => boolean;
   /** Reasons from the current screen's slots that prevent saving the applied conditions. */
   saveBlocked: readonly (string | Text)[];
   /** Reads the current slot reasons synchronously before a save or its sharing continuation. */
@@ -62,7 +67,7 @@ export type SavedViews = {
   clearSelection: () => void;
   /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it, unless `input.isCurrent` returns false when the save completes (the view is still stored and listed). */
   saveAs: (input: SaveInput) => Promise<SaveResult>;
-  /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support and an unchanged relative period (`overwritePatch`); a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. */
+  /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support, an unchanged relative period (`overwritePatch`) and unreadable panels the screen did not change; a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. */
   saveToSelected: () => Promise<SaveResult>;
   /** 저장본으로 되돌리기: re-applies the selected view's saved copy. */
   revertToSaved: () => Promise<SelectOutcome>;
@@ -364,6 +369,9 @@ function useSavedViewController(
     return keys.length === 0 ? null : { savedScopeId: selected.view.savedScopeId, keys: keys as readonly string[], ...(panelKeys.length ? { panelKeys } : {}) };
   }, [selected, currentScope]);
 
+  const replacesUnreadablePanels = useCallback(() => selectedMenuView?.panelsUnreadable === true
+    && (panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT).value ?? null) !== null, [selectedMenuView, panelSlots]);
+
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
   const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
@@ -613,7 +621,9 @@ function useSavedViewController(
     const startUrl = live.current.host.appliedUrl;
     const patch = overwritePatch(selected.view, captureApplied(applied, support), support, anchor, applied.global.scopeId, slots?.capture<TableViewState>('tables'));
     const panelCapture = panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT);
-    const panels = panelCapture?.value;
+    // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
+    const keepsUnreadable = selected.view.kind === 'menu-view' && selected.view.panelsUnreadable && panelCapture?.value === null;
+    const panels = keepsUnreadable ? undefined : panelCapture?.value;
     // With no screen panels to capture the stored panels stay, except held sets saved in another Scope: they are saved as following here (#2862 R2862C C2).
     const inScope = selected.view.kind === 'menu-view' && !selected.view.panelsUnreadable ? panelsInScope(selected.view, applied.global.scopeId) : null;
     const panelsPatch = selected.view.kind !== 'menu-view' ? {} : panels !== undefined ? { panels } : inScope?.keys.length ? { panels: inScope.panels } : {};
@@ -689,9 +699,9 @@ function useSavedViewController(
   const updateGroup = useCallback<SavedViewStore['updateGroup']>((...args) => write(s => s.updateGroup(...args)), [write]);
 
   return useMemo((): SavedViews => ({
-    status, support: support ?? null, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, saveBlocked, readSaveBlocks,
+    status, support: support ?? null, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, saveBlocked, readSaveBlocks,
     select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh,
-  }), [status, support, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, saveBlocked, readSaveBlocks, select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
+  }), [status, support, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, replacesUnreadablePanels, saveBlocked, readSaveBlocks, select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;
