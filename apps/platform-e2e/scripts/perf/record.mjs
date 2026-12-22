@@ -156,8 +156,18 @@ export class TraceSession {
     cdp.on('Tracing.dataCollected', this.onData);
   }
 
-  async init({ firstVisit }) {
+  /** Sets the run's CPU rate; in force until `park`. */
+  async throttle() {
     await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: this.cpu });
+  }
+
+  /** Lifts the throttle: a throttled renderer keeps a core busy even while its page is idle. */
+  async park() {
+    await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  }
+
+  async init({ firstVisit }) {
+    await this.throttle();
     if (firstVisit) {
       await this.cdp.send('Network.enable');
       await this.cdp.send('Network.emulateNetworkConditions', {
@@ -210,6 +220,16 @@ async function settle(page, maxWaitMs = 30_000) {
     const now = await page.evaluate(() => document.querySelector('main')?.innerHTML.length ?? 0);
     if (now !== previous) { previous = now; stableSince = Date.now(); }
     else if (Date.now() - stableSince >= QUIET_MS + 200) return;
+  }
+}
+
+/** Parks a warm page; `false` when the reset fails, so the caller does not keep a throttled context. */
+async function parkWarm(session) {
+  try {
+    await session.park();
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -304,6 +324,23 @@ export const ruleOf = action => ({
 /**
  * Records one action into an immutable `{ events, meta }` recording on the Chromium trace clock.
  * Uses plain `await` and Playwright native timeouts; supervisor enforces the hard attempt deadline.
+ *
+ * A warm context is throttled only while an action runs (N = the run's CPU rate):
+ *
+ * | state   | event                                                    | next    |
+ * |---------|----------------------------------------------------------|---------|
+ * | -       | created by `Site.context` (rate N)                       | created |
+ * | created | action start (set rate N)                                | running |
+ * | parked  | action start (set rate N, before navigation or setup)    | running |
+ * | running | action done or failed, trace stopped (set rate 1)        | parked  |
+ * | running | trace stop failed (eviction)                             | closed  |
+ * | running | action failed and the page no longer answers (eviction)  | closed  |
+ * | running | the rate 1 reset fails (eviction)                        | closed  |
+ * | parked  | `Site.close`                                             | closed  |
+ *
+ * A page that no longer answers is not parked: the rate command waits for its main thread and would hang
+ * the attempt past the supervisor's deadline, while closing the context still works.
+ * A fresh context is never parked: it closes when its action ends.
  */
 export async function recordAction(site, action, { round, repeat, attemptId, emitPhase = null }) {
   const reportPhase = (phase, lastStatus = null) => emitPhase?.({ attemptId, phase, lastStatus });
@@ -323,6 +360,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
   page.on('console', onConsole);
 
   let tracing = false;
+  let answers = true;
   let absentBefore = null;
   let recording = null;
   let error = null;
@@ -332,6 +370,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
 
   try {
     reportPhase('prep');
+    await session.throttle();
     let spec;
     if (action.nav) {
       spec = { done: 'settle', first: action.first, nav: true };
@@ -422,6 +461,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       pageText = text.slice(0, 200);
     } catch {
       pageText = null;
+      answers = false;
     }
     if (tracing) {
       reportPhase('tracing-end');
@@ -441,14 +481,12 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       screenshot = null;
     }
   } finally {
-    if (action.fresh) {
+    // A warm context is kept only when its trace stopped cleanly, its page answers and it is parked.
+    const keep = !action.fresh && !tracing && answers && await parkWarm(session);
+    if (!keep) {
       reportPhase('context-close');
+      if (!action.fresh) site.evictContext?.(context);
       // Fresh context closes before returning so teardown requests are included in the reply.
-      await context.close();
-    } else if (tracing) {
-      // A warm context is kept only when the trace was stopped cleanly.
-      reportPhase('context-close');
-      site.evictContext?.(context);
       await context.close();
     }
     page.off('pageerror', onError);

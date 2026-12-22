@@ -22,8 +22,10 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - Guard Playwright/Chromium bumps with `node apps/platform-e2e/scripts/perf/trace-contract.mjs` at CPU 1× and 6× (CPU 1× runs in the E2E CI job on shard 1), and run an A/A comparison with trace overhead measured whenever changing collection or analysis.
 
+- The CPU throttle is in force only while an action runs: `recordAction` sets the run's rate before the action's first step and parks a warm page at rate 1 when it ends, because Chromium keeps a throttled renderer busy (most of a core) even while its page is idle, and idle warm pages would add CPU contention to the measured action. A warm context that cannot be parked (the page no longer answers, or the reset fails) is closed instead.
+
 ## Files
 
 - `record.mjs` (`guardedLaunchOptions`, `defaultChromiumExecutable`), `launch-browser.sh`: guarded browser launch.
-- `launch.live.mjs`: C15 binary check (real browser). `record.test.mjs`: C18 resolver paths, no browser.
+- `launch.live.mjs`: C15 binary check (real browser). `record.test.mjs`: C18 resolver paths and the warm-context throttle, no browser.
 - `analyze.mjs`, `measure.mjs`, `trace-contract.mjs`, `supervise.mjs`, `origin.mjs`: analyzer, benchmark, trace contract, supervisor, ledger.
