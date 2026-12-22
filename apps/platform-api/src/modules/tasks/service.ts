@@ -15,6 +15,7 @@ import {
   type TaskDto,
   type TaskPriority,
   LIST_DEFAULT_LIMIT,
+  SHARED_ALLOWLISTS,
   registeredEntityLinkPairSchema,
   splitTaskListTokens,
 } from '@ap/feature-shared';
@@ -57,7 +58,6 @@ import {
   type EntityLinkRow,
   createEntityLink,
   selectActiveLinksForEndpoint,
-  selectEligibleVocLinksForReleasedTask,
 } from '../entity-links/commands.js';
 import { assertLinkManagedSystemCompatibility } from '../entity-links/service.js';
 import { checkFindingManage, findingRoleRequired, hasElevatedFindingRole } from '../findings/authorization.js';
@@ -75,6 +75,7 @@ import {
   type TaskReleasedReviewCandidatesPayload,
   type VocReferenceReader,
   canReadVocAsSource,
+  selectEligibleVocLinksForReleasedTask,
   selectVocForUpdate,
   enqueueReleasedTaskReviewCandidates,
 } from '../voc/index.js';
@@ -175,7 +176,7 @@ function taskCommentToDto(row: TaskCommentRow): TaskCommentDto {
 
 function sanitizeCommentBody(doc: unknown): unknown {
   return sanitizeRichContentOrThrow({
-    surface: 'internal-comment',
+    allowlist: SHARED_ALLOWLISTS['internal-comment'],
     doc,
     fieldPath: ['body_rich_content'],
   });

@@ -17,7 +17,7 @@ import { readFile } from 'node:fs/promises';
 import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 
-import { type PlatformSystem, platformSystemsFileSchema } from '@ap/feature-shared';
+import { type PlatformSystem, platformSystemsFileSchema } from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import { actors, managedSystems, workspaces } from '../../db/schema/core.js';

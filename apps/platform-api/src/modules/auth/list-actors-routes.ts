@@ -20,8 +20,7 @@
 //   - Response: { actors: Array<{ id, display_name, email, role_level, actor_type }> }
 //     ordered by display_name ASC, id ASC for stable iteration.
 
-import type { ActorListItem, RoleLevel } from '@ap/feature-shared';
-import { ACTOR_TYPE_VALUES } from '@ap/feature-shared/enums';
+import { type ActorListItem, type RoleLevel, ACTOR_TYPE_VALUES } from '@ap/feature-shared/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';

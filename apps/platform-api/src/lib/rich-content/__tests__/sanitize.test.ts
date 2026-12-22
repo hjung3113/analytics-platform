@@ -1,6 +1,6 @@
 import { invalidDocs, validDocs } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
-import { sanitizeTipTap } from '../sanitize.js';
+import { sanitizeTipTap } from './_surfaces.js';
 import type { RichContentFieldsCode } from '../sanitize.js';
 
 describe('sanitizeTipTap canonical rich-content fixtures', () => {

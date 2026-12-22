@@ -17,7 +17,7 @@ import {
   AUDIT_EVENT_DETAIL_SCHEMAS,
   type AuditEventType,
   auditEventTypeSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/audit-events';
 
 import { auditLog } from '../../../db/schema/core.js';
 import { currentAuthContext } from '../../../lib/auth-context.js';

@@ -15,7 +15,7 @@ import { stateLiteral } from '../../db/schema/check-values.js';
 import { actors, sessions } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
 import { isDeadlock, isUniqueViolation } from '../../lib/pg-unique-violation.js';
-import type { ActorType, RoleLevel } from '@ap/feature-shared';
+import type { ActorType, RoleLevel } from '@ap/feature-shared/core';
 import { hashToken } from '../../lib/token-hash.js';
 import type { DrizzleTx } from '../../db/tx.js';
 import type { AuthClaims } from './auth-provider.js';

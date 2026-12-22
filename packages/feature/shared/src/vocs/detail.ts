@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { entityLinkDtoSchema, entityLinkVocClusterSummarySchema } from '../entity-links.js';
+import { entityLinkDtoSchema, entityLinkVocClusterSummarySchema } from '../core/entity-links.js';
 import { LinkedAttachmentSchema } from './attachment.js';
 import { conversationEntrySchema } from './conversation.js';
 import { vocFollowUpStateSchema } from './follow-up-state.js';

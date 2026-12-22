@@ -28,7 +28,7 @@
 
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
-import { type CapabilityName, type RoleLevel, isCapability, roleLevelMayHold } from '@ap/feature-shared';
+import { type CapabilityName, type RoleLevel, isCapability, roleLevelMayHold } from '@ap/feature-shared/core';
 import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';

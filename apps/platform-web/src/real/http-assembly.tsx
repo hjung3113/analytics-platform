@@ -8,6 +8,7 @@ import { fetchSpaceLinks, retireFeatureSession, type FeatureApi } from '@ap/feat
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions, type SessionLossDetails } from '@ap/http-adapter';
 import { FEATURE_API_PREFIX } from '../../scripts/real-dev-proxy.ts';
 import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
+import { takeEarlySession } from './early-session';
 import { afterImport, runLocalImport, type LocalImportDeps } from './local-import';
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
 import { restoreLoginReturn, saveLoginReturn, supersedeLoginReturn } from './login-return';
@@ -213,6 +214,6 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
 const createSpaceSystemsSource = (featureApi: FeatureApi) =>
   (signal?: AbortSignal, identity?: readonly unknown[]) => fetchSpaceLinks(featureApi, signal, identity);
 
-export const createAssembly: CreateAssembly = createRealAssembly({ bootstrap: bootstrapHttpAdapter, where: () => window.location });
+export const createAssembly: CreateAssembly = createRealAssembly({ bootstrap: options => bootstrapHttpAdapter({ ...options, ...takeEarlySession() }), where: () => window.location });
 // The bootstrap waits on the backend (up to its 30 s timeout when nothing answers): show the waiting card in the failure screen's place (#3559).
 createAssembly.pendingScreen = <StartupPending />;

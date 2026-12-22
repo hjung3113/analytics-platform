@@ -141,7 +141,7 @@ describe('Feature bridge entry graph (ADR-0071)', () => {
   it('resolves every local import edge and walks past the package barrels', () => {
     expect(unresolved).toEqual([]);
     expect(files.size).toBeGreaterThan(60);
-    expect([...files.keys()].map(file => relative(screen, file))).toContain('packages/feature/shared/src/notifications.ts');
+    expect([...files.keys()].map(file => relative(screen, file))).toContain('packages/feature/shared/src/core/notifications.ts');
   });
 
   it('imports no router', () => {

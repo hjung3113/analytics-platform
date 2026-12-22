@@ -1,11 +1,16 @@
-import type { PermissionGroupKind } from '@ap/feature-shared/enums';
+import {
+  type PermissionGroupKind,
+  type ArchivePermissionGroup,
+  type CreatePermissionGroup,
+  type ListPermissionGroupsQuery,
+  type PermissionGroupItem,
+  type SharePermissionGroup,
+  type UpdatePermissionGroup,
+  canIncludeInPersonalPermissionGroup,
+  permissionGroupItemSchema,
+} from '@ap/feature-shared/core';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
-import {
-  type ArchivePermissionGroup, type CreatePermissionGroup, type ListPermissionGroupsQuery,
-  type PermissionGroupItem, type SharePermissionGroup, type UpdatePermissionGroup,
-  canIncludeInPersonalPermissionGroup, permissionGroupItemSchema,
-} from '@ap/feature-shared';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { permissionGroups, permissionGroupCapabilities, permissionGroupShares, permissionGrants } from '../../db/schema/permission.js';

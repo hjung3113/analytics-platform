@@ -1,4 +1,4 @@
-import type { CapabilityName } from '@ap/feature-shared';
+import type { CapabilityName } from '@ap/feature-shared/core';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { permissionRequests } from '../../db/schema/permission.js';

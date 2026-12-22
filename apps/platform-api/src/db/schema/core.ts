@@ -26,8 +26,8 @@ import {
   ROLE_LEVEL_VALUES,
   VOC_CREATE_MODES,
   type EntityLinkStatus,
-} from '@ap/feature-shared/enums';
-import type { CoverageThresholds } from '@ap/feature-shared';
+  type CoverageThresholds,
+} from '@ap/feature-shared/core';
 import { sql } from 'drizzle-orm';
 import {
   bigint,

@@ -4,7 +4,7 @@ import {
   RESPONSIBILITY_DEFAULT_ROLES,
   managedSystemDefaultDiagnosticsSchema,
   responsibilityDefaultFailureSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { managedSystems, responsibilityDefaultFailures } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';

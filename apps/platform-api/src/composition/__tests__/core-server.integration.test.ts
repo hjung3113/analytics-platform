@@ -124,10 +124,10 @@ describe.skipIf(!runIntegration)('core server without products', () => {
   it('answers a product link end as a record that does not exist', async () => {
     const list = async (app: FastifyInstance, id: string) => {
       const res = await get(app, `/entity-links?source_type=voc&source_id=${id}`);
-      return { status: res.statusCode, code: res.json<{ error?: { code: string } }>().error?.code };
+      return { status: res.statusCode, code: res.json<{ code?: string }>().code };
     };
     const missing = await list(core, randomUUID());
-    expect(missing.status).toBe(404);
+    expect(missing).toEqual({ status: 404, code: 'not_found.record' });
     expect(await list(core, vocId)).toEqual(missing);
     expect((await list(shipped, vocId)).status).toBe(200);
   });
@@ -155,11 +155,16 @@ describe.skipIf(!runIntegration)('core server without products', () => {
     expect((await get(core, actors)).statusCode).toBe(200);
   });
 
-  it('refuses routes for a mount point that has passed', async () => {
-    const register = async () => ({ 'after-api-tokens': async () => {} });
+  it.each([
+    ['a mount point that has passed', 'after-api-tokens', 'has passed'],
+    ["the plugin's own mount point", 'after-entity-links', 'has passed'],
+    ['a key that is no mount point', 'after-nothing', 'does not exist'],
+    ['an empty key', '', 'does not exist'],
+  ])('refuses routes for %s', async (_case, point, reason) => {
+    const register = async () => ({ [point]: async () => {} });
     await expect(
       buildCoreServer({ config: loadConfig(), dbHandle, routePlugins: [{ key: 'late', mount: 'after-entity-links', register }] }),
-    ).rejects.toThrow("route plugin 'late': mount point 'after-api-tokens' has passed");
+    ).rejects.toThrow(`route plugin 'late': mount point '${point}' ${reason}`);
   });
 
   it('still answers a platform menu operation', async () => {

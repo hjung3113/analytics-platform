@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 
-import { ACTOR_TYPE_VALUES, ROLE_LEVEL_VALUES } from '../enums/index.js';
+import { ACTOR_TYPE_VALUES, ROLE_LEVEL_VALUES } from '../enums/actors.js';
 
 export const actorListItemSchema = z.object({
   id: z.string().uuid(),

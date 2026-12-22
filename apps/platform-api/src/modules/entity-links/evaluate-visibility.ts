@@ -1,4 +1,4 @@
-import type { EntityLinkVisibility, EntityLinkVisibilityState, RoleLevel } from '@ap/feature-shared';
+import type { EntityLinkVisibility, EntityLinkVisibilityState, RoleLevel } from '@ap/feature-shared/core';
 
 export interface LinkVisibilityEvaluationInput {
   visibility: EntityLinkVisibility;

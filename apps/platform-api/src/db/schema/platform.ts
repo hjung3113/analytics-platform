@@ -1,4 +1,4 @@
-import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/enums';
+import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/core';
 import { sql } from 'drizzle-orm';
 import {
   bigint,

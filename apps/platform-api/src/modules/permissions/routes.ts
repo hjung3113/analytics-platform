@@ -3,11 +3,8 @@
 // jobs are: parse + validate query params, look up the actor's role_level,
 // call the service, and shape the response envelope.
 
-import { PERMISSION_REQUEST_STATUSES } from '@ap/feature-shared/enums';
-import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
-
 import {
+  PERMISSION_REQUEST_STATUSES,
   type ApprovePermissionRequest,
   type CapabilityName,
   type CreatePermissionRequest,
@@ -40,7 +37,10 @@ import {
   decidePermissionRequestBatchSchema,
   submitMoreInfoPermissionRequestBatchSchema,
   createDepartmentRuleSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+
 import { HttpError, fieldsFromZodIssues, sendError } from '../../lib/errors.js';
 import { optionalIdempotencyKey } from '../../lib/http-headers.js';
 import { requireSession } from '../../middleware/require-session.js';
