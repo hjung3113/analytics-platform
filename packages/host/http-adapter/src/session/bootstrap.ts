@@ -1,6 +1,7 @@
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { createHttpAdapter } from '../adapter.js';
 import { newRequestId } from '../calls/correlation.js';
+import { DEFAULT_TIMEOUT_MS } from '../calls/request-init.js';
 import { createSessionStore, readBootstrap, type SessionLossDetails } from './session.js';
 import { createTransport } from '../calls/transport.js';
 import { createHttpSavedViews, type ImportLocal } from '../saved-views/store.js';
@@ -43,7 +44,7 @@ export type BootstrapResult =
  * the screen from `kind` (contract §3).
  */
 export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Promise<BootstrapResult> {
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   try {
     const transport = createTransport({
       fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),

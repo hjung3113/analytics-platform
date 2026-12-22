@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry } from '@ap/kernel';
@@ -199,5 +201,106 @@ describe('a first call that is not the early request (#4550)', () => {
     expect((await adapterWith({ base: 'https://api.example' })).kind).toBe('ready');
     expect(sent.map(call => call.url)).toEqual([PATH, `https://api.example${PATH}`]);
     expect(sent[0]!.signal!.aborted).toBe(true);
+  });
+});
+
+describe('an early answer nobody takes ends with the adapter\'s own wait (#4550)', () => {
+  const WAIT = 30_000;
+  /** The answer arrives at once; its body ends `ms` later unless the request is aborted. */
+  const slowBody = (ms: number) => (signal: AbortSignal) => new Response(new ReadableStream({
+    start(controller) {
+      const timer = setTimeout(() => {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(body())));
+        controller.close();
+      }, ms);
+      signal.addEventListener('abort', () => { clearTimeout(timer); controller.error(aborted()); }, { once: true });
+    },
+  }));
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ['a complete answer', () => Response.json(body())],
+    ['no answer yet', hang],
+    ['a stalled body', hangBody],
+  ] as const)('%s: stopped and removed after the wait, and a later app asks normally, once', async (_name, answer) => {
+    page(answer, () => Response.json(body()));
+    askEarlySession();
+    await vi.advanceTimersByTimeAsync(WAIT - 1);
+    expect(sent[0]!.signal!.aborted).toBe(false);
+    expect(window.__platformEarlySession).toBeTypeOf('object');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent[0]!.signal!.aborted).toBe(true);
+    expect(window.__platformEarlySession).toBeUndefined();
+    expect((await adapterWith()).kind).toBe('ready');
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.id).not.toBe(sent[0]!.id);
+  });
+
+  it('taken just before the wait ends: a body that is still arriving is used', async () => {
+    page(slowBody(WAIT + 5_000));
+    askEarlySession();
+    await vi.advanceTimersByTimeAsync(WAIT - 1);
+    const result = adapterWith();
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await result).kind).toBe('ready');
+    expect(sent[0]!.signal!.aborted).toBe(false);
+    expect(window.__platformEarlySession).toBe('closed');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('taken just before the wait ends: only the adapter\'s own timeout stops a stalled body', async () => {
+    page(hangBody);
+    askEarlySession();
+    await vi.advanceTimersByTimeAsync(WAIT - 1);
+    const result = adapterWith();
+    await vi.advanceTimersByTimeAsync(WAIT - 1);
+    expect(sent[0]!.signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toEqual({ kind: 'unavailable', correlationId: sent[0]!.id });
+    expect(sent[0]!.signal!.aborted).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('the adapter keeps its fetch, not the early answer (#4550)', () => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  /** Uses the early request once and returns what outlives it: the fetch the adapter keeps, and weak views of the record and its answer. */
+  const used = async (url: string, signal?: AbortSignal) => {
+    askEarlySession();
+    const record = window.__platformEarlySession;
+    if (typeof record !== 'object') throw new Error('expected an early request');
+    const weak = [new WeakRef<object>(record), new WeakRef<object>(record.response)];
+    const response = await record.response.catch(() => undefined);
+    if (response) weak.push(new WeakRef(response));
+    const take = takeEarlySession().fetch!;
+    await take(url, { ...bootstrapRequest().init, signal }).then(answer => answer.text(), () => undefined);
+    return { take, weak };
+  };
+
+  it.each<[string, () => Response | Promise<Response>, string, AbortSignal | undefined]>([
+    ['a match', () => Response.json(body()), PATH, undefined],
+    ['a mismatch', () => Response.json(body()), '/api/v1/platform/session-state', undefined],
+    ['a network failure', offline, PATH, undefined],
+    ['an abort', () => Response.json(body()), PATH, AbortSignal.abort()],
+  ])('after %s', async (_name, answer, url, signal) => {
+    page(answer);
+    const { take, weak } = await used(url, signal);
+    await settle();
+    collect();
+    expect(weak.map(ref => ref.deref())).toEqual(weak.map(() => undefined));
+    expect(take).toBeTypeOf('function');
+  });
+
+  it('a failed early request leaves no listener on the caller\'s signal', async () => {
+    page(offline, () => Response.json(body()));
+    askEarlySession();
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, 'addEventListener');
+    const removed = vi.spyOn(signal, 'removeEventListener');
+    await takeEarlySession().fetch!(PATH, { ...bootstrapRequest().init, signal });
+    expect(added).toHaveBeenCalledTimes(1);
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1]);
   });
 });

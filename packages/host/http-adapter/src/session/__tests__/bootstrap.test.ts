@@ -114,6 +114,21 @@ describe('the first session read, sent by someone else (#4550)', () => {
     expect(early.init).toEqual({ ...sent, headers: { ...s.calls[0]!.headers, 'X-Correlation-Id': early.correlationId } });
   });
 
+  it('bootstrapRequest().timeoutMs is how long the adapter itself waits by default', async () => {
+    vi.useFakeTimers();
+    try {
+      const { s, result } = run(hang);
+      const { signal } = s.calls[0]!.init;
+      await vi.advanceTimersByTimeAsync(bootstrapRequest().timeoutMs - 1);
+      expect(signal!.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal!.aborted).toBe(true);
+      expect((await result).kind).toBe('unavailable');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('bootstrapCorrelationId names the first read only; a re-check uses a fresh id', async () => {
     const { s, result } = run((call) => (call.path.endsWith('/bootstrap') ? json(bootstrapBody()) : new Response('', { status: 401 })), { bootstrapCorrelationId: 'req-early' });
     const r = await result;
