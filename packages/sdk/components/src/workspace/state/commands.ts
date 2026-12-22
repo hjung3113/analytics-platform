@@ -3,9 +3,10 @@ import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { recordPlacement, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
-import { normalizeWorkspace, presetOf, presetRoot } from './read';
+import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
+import { normalizeWorkspace } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
-import { intentOf, layoutPanelOrder, singleGroup } from './stage';
+import { intentOf, layoutPanelOrder } from './stage';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceState } from './types';
 
@@ -30,14 +31,12 @@ function leave(state: WorkspaceState, id: string, intent: PanelIntent): Workspac
 function matchedShow(state: WorkspaceState, id: string, ctx: Ctx): Layout {
   const { spec } = ctx;
   const preset = presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId);
-  for (const sibling of locate(preset, id)?.group.panels ?? []) {
-    if (sibling === id) continue;
-    const match = locatePanel(state.layout, sibling);
-    if (!match) continue;
-    if (!sibling) break;
+  const neighbour = presetNeighbour(state.layout, preset, id);
+  const match = neighbour === undefined ? undefined : locatePanel(state.layout, neighbour);
+  if (neighbour !== undefined && match) {
     const { group } = match;
     const keepPrimary = group.panels.includes(spec.primaryId);
-    return insert(state.layout, singleGroup(id), { panelId: sibling, position: 'center' }, half,
+    return insert(state.layout, singleGroup(id), { panelId: neighbour, position: 'center' }, half,
       keepPrimary ? { tabIndex: group.panels.length } : undefined).layout;
   }
   const rows = layoutRows(state.layout);
@@ -109,7 +108,7 @@ function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boole
   const below = ctx.spec.below?.includes(id);
   const preset = below && state.layout.mode === 'fit'
     ? presetRoot(presetOf(ctx.spec, state.preset), ctx.spec.panelIds, ctx.spec.primaryId) : undefined;
-  const hasPresetPeer = preset && locate(preset, id)?.group.panels.some(peer => peer !== id && locatePanel(state.layout, peer));
+  const hasPresetPeer = preset && presetNeighbour(state.layout, preset, id) !== undefined;
   const showBelow = below && !hasPresetPeer;
   const pendingReturn = !intent.slot && state.memory?.marked?.includes(id);
   if (!pin && (pendingReturn || declaration || showBelow)) return next;

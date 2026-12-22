@@ -1,12 +1,12 @@
 import { flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
-import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
+import { isColumn, locate, locatePanel, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
+import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
 import type { Ctx, PanelIntent, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
-export const singleGroup = (id: string): FreeGroup => ({ type: 'group', panels: [id], active: id });
 const half: Share = { ofTarget: FULL / 2 };
 
 export function layoutPanelOrder(layout: Layout): string[] {
@@ -275,10 +275,14 @@ export function reconcileStage(
       ordinary.push(id);
     }
   }
+  const preset = ordinary.some(id => spec.presetIds?.includes(id))
+    ? presetRoot(presetOf(spec, state.preset), spec.panelIds, spec.primaryId) : undefined;
   for (const id of ordinary) {
-    const current = locatePanel(layout, spec.primaryId);
+    const neighbour = preset && spec.presetIds?.includes(id) ? presetNeighbour(layout, preset, id) : undefined;
+    const panelId = neighbour ?? spec.primaryId;
+    const current = locatePanel(layout, panelId);
     if (!current) break;
-    layout = insert(layout, singleGroup(id), { panelId: spec.primaryId, position: 'center' }, half, { tabIndex: current.group.panels.length }).layout;
+    layout = insert(layout, singleGroup(id), { panelId, position: 'center' }, half, { tabIndex: current.group.panels.length }).layout;
   }
   layout = carryRows(state.layout, layout, spec);
   let departed = false;

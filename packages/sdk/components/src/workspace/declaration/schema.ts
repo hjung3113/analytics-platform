@@ -11,7 +11,21 @@ export type WorkspaceMenuItem = {
   readonly onSelect: () => void;
 };
 
-export type WorkspaceRole = {
+/** Panel fields a role passes on under their `PanelWorkspacePanel` names. */
+type RolePassThrough = Pick<PanelWorkspacePanel, 'declarationId' | 'analysisSelectionDrop' | 'onOpenSettings'
+  | 'collapse' | 'float' | 'preserveStackRowHeight' | 'pin' | 'keep'>;
+
+/**
+ * Where a panel joins a layout that does not hold it yet: a new last row (`below: n` gives its starting Fit share), a row shared under one name,
+ * or `share` percent split off to the left of the role `before`. Omit it for a role that shares a tab group with a fixed role in the tree.
+ */
+export type WorkspacePlacement =
+  | 'below'
+  | { readonly row: string }
+  | { readonly below: number }
+  | { readonly before: string; readonly share: number };
+
+export type WorkspaceRole = RolePassThrough & {
   title: Text;
   render: () => ReactNode;
   icon?: LucideIcon;
@@ -20,8 +34,8 @@ export type WorkspaceRole = {
   /** Preferred body height in px (below the 40px tab strip); compiles to `preferredHeight`. */
   height?: number;
   badge?: PanelWorkspacePanel['badge'];
-  /** Where the panel joins when the layout does not hold it yet; compiles to `placement`. */
-  placement?: PanelWorkspacePanel['placement'];
+  /** Where the panel joins when the layout does not hold it yet; compiles to `placement` and `panelSplits`. */
+  placement?: WorkspacePlacement;
   /** Declared analysis selection source hosted in this slot; compiles to `analysisSelectionSourceId`. */
   selectionSourceId?: string;
   /** Removal handler for user-added or closable panels; compiles to `onRemove`. */
@@ -36,6 +50,9 @@ export type WorkspaceConditionalRole = WorkspaceRole & {
   readonly conditional: true;
   readonly enabled: boolean;
 };
+
+/** A panel whose id comes from data, such as one the user added. `'*'` in a tree stands for these. */
+export type WorkspaceAddedRole = WorkspaceRole & { readonly id: string };
 
 export type WorkspaceRoleEntry = WorkspaceRole | WorkspaceConditionalRole;
 
@@ -80,6 +97,7 @@ export function conditional(role: WorkspaceRole, enabled = true): WorkspaceCondi
   return { ...role, conditional: true, enabled };
 }
 
+/** A tab group. `'*'` is where the panels of `added` go, in order. */
 export function tabs<const K extends string>(...roles: NonEmptyRoles<K>): WorkspaceTree<K> {
   return { kind: 'tabs', roles };
 }

@@ -22,6 +22,7 @@
 | §12.6 | 12.6 pageType의 현재 계약과 레이아웃 슬롯 | [12-06-pagetype-contract-and-layout-slots.md](layout/12-06-pagetype-contract-and-layout-slots.md) |
 | §12.7 | 12.7 드릴다운 레이아웃 (Decided, ADR-0025) | [12-07-drilldown-layout.md](layout/12-07-drilldown-layout.md) |
 | §12.8 | 12.8 PanelWorkspace (Decided, ADR-0067 결정 3–9·18–22) | [12-08-panelworkspace.md](layout/12-08-panelworkspace.md) |
+|  | 12.8 PanelWorkspace — 패널 자리 | [12-08-panel-placement.md](layout/12-08-panel-placement.md) |
 |  | 12.8 PanelWorkspace — 도구줄 또는 호스트 명령 | [12-08-toolbar-and-panel-removal.md](layout/12-08-toolbar-and-panel-removal.md) |
 |  | 12.8 PanelWorkspace — 로컬 선호 | [12-08-layout-preferences.md](layout/12-08-layout-preferences.md) |
 |  | 12.8 PanelWorkspace — 높이 방식 | [12-08-height-mode.md](layout/12-08-height-mode.md) |

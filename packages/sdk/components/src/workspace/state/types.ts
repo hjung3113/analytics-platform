@@ -76,6 +76,8 @@ export type WorkspaceSpec = {
   initialMode?: 'fit' | 'stack';
   stackPreset?: string;
   below?: readonly string[];
+  /** Panels that arrive beside their neighbour in the current preset instead of the primary. */
+  presetIds?: readonly string[];
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   sharedRows?: readonly SharedRow[];
   features?: {
