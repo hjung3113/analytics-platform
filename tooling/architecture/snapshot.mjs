@@ -20,6 +20,71 @@ const fail = (code, msg) => {
   throw new GateIntakeError(code, msg);
 };
 
+function assertNoDuplicateJsonKeys(text, label) {
+  let i = 0;
+  const n = text.length;
+  const ws = () => {
+    while (i < n && ' \t\r\n'.includes(text[i])) i++;
+  };
+  const str = () => {
+    const start = i++;
+    while (i < n) {
+      if (text[i] === '\\') i += 2;
+      else if (text[i++] === '"') return JSON.parse(text.slice(start, i));
+    }
+    fail('invalid-json', `${label}: unterminated string`);
+  };
+  const val = () => {
+    ws();
+    const ch = text[i];
+    if (ch === '{' || ch === '[') {
+      const close = ch === '{' ? '}' : ']';
+      const seen = ch === '{' ? new Set() : null;
+      i++;
+      ws();
+      if (text[i] === close) return void i++;
+      while (i < n) {
+        ws();
+        if (seen) {
+          if (text[i] !== '"') fail('invalid-json', `${label}: expected key string`);
+          const k = str();
+          if (seen.has(k)) fail('invalid-json', `${label}: duplicate JSON key '${k}'`);
+          seen.add(k);
+          ws();
+          if (text[i++] !== ':') fail('invalid-json', `${label}: expected ':'`);
+        }
+        val();
+        ws();
+        if (text[i] === ',') i++;
+        else if (text[i] === close) return void i++;
+        else fail('invalid-json', `${label}: expected ',' or '${close}'`);
+      }
+      fail('invalid-json', `${label}: unterminated container`);
+    } else if (ch === '"') str();
+    else {
+      const start = i;
+      while (i < n && !' \t\r\n,]}'.includes(text[i])) i++;
+      if (i === start) fail('invalid-json', `${label}: unexpected token`);
+    }
+  };
+  val();
+  ws();
+  if (i !== n) fail('invalid-json', `${label}: trailing content`);
+}
+
+export function parseJsonObject(text, label) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    fail('invalid-json', `${label}: malformed JSON (${err.message})`);
+  }
+  assertNoDuplicateJsonKeys(text, label);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    fail('invalid-json', `${label}: expected JSON object`);
+  return parsed;
+}
+
 function decodeUtf8(buf, ctx) {
   try {
     return utf8.decode(buf);

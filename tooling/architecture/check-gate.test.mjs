@@ -30,13 +30,43 @@ const SURFACES = 'tooling/architecture/check-boundaries.surfaces.json';
 const BASELINE = 'tooling/architecture/check-boundaries.baseline.json';
 const SCHEMA_OWNERS = 'tooling/architecture/check-boundaries.schema-owners.json';
 const SCHEMA_BASELINE = 'tooling/architecture/check-boundaries.schema-baseline.json';
+const OWNERS = 'tooling/architecture/owners.json';
 const OLD_SURFACES = 'ops/platform-api/scripts/check-boundaries.surfaces.json';
 const OLD_BASELINE = 'ops/platform-api/scripts/check-boundaries.baseline.json';
 const OLD_SCHEMA_OWNERS = 'ops/platform-api/scripts/check-boundaries.schema-owners.json';
 const OLD_SCHEMA_BASELINE = 'ops/platform-api/scripts/check-boundaries.schema-baseline.json';
 const TRAILER_KEY = 'Architecture-Policy-Growth';
 const NODE_PIN = process.versions.node;
-const GATE_FILES = ['check-gate.mjs', 'snapshot.mjs', 'policy-approval.mjs'];
+const GATE_FILES = ['check-gate.mjs', 'snapshot.mjs', 'policy-approval.mjs', 'owners.mjs'];
+
+const BASE_OWNERS = {
+  schemaVersion: 1,
+  devToolRoles: [],
+  roles: {
+    web: {
+      description: 'Web.',
+      allow: [],
+      allowDev: [],
+      allowPeer: [],
+      allowedPeerExternals: [],
+      allowedEntryFields: [],
+      allowedExports: [],
+    },
+  },
+  ownerPublicEntries: {},
+  owners: { 'apps/web': 'web' },
+  supportedContexts: {},
+  nonWorkspaceManifestDispositions: {},
+  ignoredTopLevelDirs: ['ops', 'tooling'],
+  packageShapedPrefixes: ['apps/', 'menus/', 'packages/', 'platform/'],
+  devMockRoots: { directories: ['apps/web/src/dev'], menuMockSubdir: 'src/mock', reason: 'Dev.' },
+  allowedExternalAliases: [],
+  serverModules: {
+    root: 'apps/platform-api/src/modules',
+    roles: { 'server-platform': { description: 'Platform.', allow: ['server-platform'] } },
+    modules: {},
+  },
+};
 
 const BASE_SURFACES = {
   surfaces: [
@@ -228,10 +258,15 @@ before(() => {
   git(TPL, 'init', '-b', 'main');
   git(TPL, 'config', 'core.autocrlf', 'false');
   write(TPL, '.nvmrc', `${NODE_PIN}\n`);
+  write(TPL, 'package.json', { name: 'gate-test-root', private: true });
+  write(TPL, 'pnpm-workspace.yaml', 'packages:\n  - apps/*\n');
+  write(TPL, 'ops/platform-api/paths.mjs', "export const FEATURE_BACKEND = 'apps/platform-api';\n");
+  write(TPL, 'apps/web/package.json', { name: '@test/web', private: true });
   write(TPL, SURFACES, BASE_SURFACES);
   write(TPL, BASELINE, BASE_BASELINE);
   write(TPL, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
   write(TPL, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
+  write(TPL, OWNERS, BASE_OWNERS);
   write(TPL, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 1;\n');
   syncSources(TPL);
   commit(TPL, 'template');
@@ -425,13 +460,15 @@ test('partial base absence fails exit 2 and joint-absence bootstrap requires app
   assert.equal(pRes.runs.length, 1);
 
   const bRepo = clone();
-  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE]) unlinkSync(join(bRepo, f));
+  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE, OWNERS])
+    unlinkSync(join(bRepo, f));
   const bBase = commit(bRepo, 'empty base');
   git(bRepo, 'checkout', '-b', 'boot');
   write(bRepo, SURFACES, BASE_SURFACES);
   write(bRepo, BASELINE, BASE_BASELINE);
   write(bRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
   write(bRepo, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
+  write(bRepo, OWNERS, BASE_OWNERS);
   const bHead = commit(bRepo, 'bootstrap');
   const noTr = runPr(bRepo, bBase, bHead);
   assert.equal(noTr.status, 1);

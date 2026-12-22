@@ -1,7 +1,10 @@
-// Canonical policy/baseline decoding and v2 Architecture-Policy-Growth approval (#4464 PR 2).
-// Governs rule-12 (surfaces + baseline) and rule-13 (schema-owners + strict shrink-only schema-baseline).
+// Canonical policy/baseline decoding and v2 Architecture-Policy-Growth approval (#4464 PR 2–3).
+// Governs rule-12 (surfaces + baseline), rule-13 (schema-owners + strict shrink-only schema-baseline), and owners.
 import { createHash } from 'node:crypto';
-import { GateIntakeError } from './snapshot.mjs';
+import { OWNERS_REL, decodeOwnersPolicy, diffOwnersPolicy } from './owners.mjs';
+import { GateIntakeError, parseJsonObject } from './snapshot.mjs';
+
+export { OWNERS_REL, parseJsonObject };
 
 const ARCH_DIR = 'tooling/architecture';
 const OLD_ARCH_DIR = 'ops/platform-api/scripts';
@@ -14,6 +17,7 @@ export const GOVERNED_FILES = Object.freeze([
   BASELINE_REL,
   SCHEMA_OWNERS_REL,
   SCHEMA_BASELINE_REL,
+  OWNERS_REL,
 ]);
 export const TRAILER_KEY = 'Architecture-Policy-Growth';
 const TRAILER_VALUE_RE = /^#(\d+)[ \t]+v2[ \t]+([0-9a-f]{64})[ \t]+(\S.*)$/;
@@ -28,70 +32,6 @@ const checkKeys = (obj, allowed, label) => {
   for (const k of Object.keys(obj))
     if (!allowed.has(k)) bad('invalid-policy', `${label}: unknown key '${k}'`);
 };
-
-function assertNoDuplicateJsonKeys(text, label) {
-  let i = 0;
-  const n = text.length;
-  const ws = () => {
-    while (i < n && ' \t\r\n'.includes(text[i])) i++;
-  };
-  const str = () => {
-    const start = i++;
-    while (i < n) {
-      if (text[i] === '\\') i += 2;
-      else if (text[i++] === '"') return JSON.parse(text.slice(start, i));
-    }
-    bad('invalid-json', `${label}: unterminated string`);
-  };
-  const val = () => {
-    ws();
-    const ch = text[i];
-    if (ch === '{' || ch === '[') {
-      const close = ch === '{' ? '}' : ']';
-      const seen = ch === '{' ? new Set() : null;
-      i++;
-      ws();
-      if (text[i] === close) return void i++;
-      while (i < n) {
-        ws();
-        if (seen) {
-          if (text[i] !== '"') bad('invalid-json', `${label}: expected key string`);
-          const k = str();
-          if (seen.has(k)) bad('invalid-json', `${label}: duplicate JSON key '${k}'`);
-          seen.add(k);
-          ws();
-          if (text[i++] !== ':') bad('invalid-json', `${label}: expected ':'`);
-        }
-        val();
-        ws();
-        if (text[i] === ',') i++;
-        else if (text[i] === close) return void i++;
-        else bad('invalid-json', `${label}: expected ',' or '${close}'`);
-      }
-      bad('invalid-json', `${label}: unterminated container`);
-    } else if (ch === '"') str();
-    else {
-      const start = i;
-      while (i < n && !' \t\r\n,]}'.includes(text[i])) i++;
-      if (i === start) bad('invalid-json', `${label}: unexpected token`);
-    }
-  };
-  val();
-  ws();
-  if (i !== n) bad('invalid-json', `${label}: trailing content`);
-}
-
-export function parseJsonObject(text, label) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    bad('invalid-json', `${label}: malformed JSON (${err.message})`);
-  }
-  assertNoDuplicateJsonKeys(text, label);
-  if (!isRec(parsed)) bad('invalid-json', `${label}: expected JSON object`);
-  return parsed;
-}
 
 export const canonicalJson = (v) =>
   v === null || typeof v !== 'object'
@@ -267,19 +207,20 @@ export function verifyApprovalTrailer(rawText, expectedDigest, key = TRAILER_KEY
 }
 
 const SPECS = [
-  ['surfaces', SURFACES_REL, decodeSurfaces],
-  ['baseline', BASELINE_REL, decodePairBaseline],
-  ['schemaOwners', SCHEMA_OWNERS_REL, decodeSchemaOwners],
-  ['schemaBaseline', SCHEMA_BASELINE_REL, decodePairBaseline],
+  ['surfaces', SURFACES_REL, decodeSurfaces, true],
+  ['baseline', BASELINE_REL, decodePairBaseline, true],
+  ['schemaOwners', SCHEMA_OWNERS_REL, decodeSchemaOwners, true],
+  ['schemaBaseline', SCHEMA_BASELINE_REL, decodePairBaseline, true],
+  ['owners', OWNERS_REL, decodeOwnersPolicy, false],
 ];
 
 function readSide(snapshot, side) {
   const isHead = side === 'head';
   const ref = isHead ? snapshot.headSha : snapshot.mergeBase;
   const out = {};
-  for (const [key, rel, decode] of SPECS) {
+  for (const [key, rel, decode, allowOldFallback] of SPECS) {
     let blob = isHead ? snapshot.readHeadBlob(rel) : snapshot.readBaseBlob(rel);
-    if (!isHead && !blob.exists)
+    if (!isHead && allowOldFallback && !blob.exists)
       blob = snapshot.readBaseBlob(`${OLD_ARCH_DIR}/${rel.slice(ARCH_DIR.length + 1)}`);
     out[key] = { blob, decoded: blob.exists ? decode(blob.text, `${ref}:${blob.path}`) : null };
   }
@@ -331,6 +272,8 @@ export function evaluatePolicyApproval({ snapshot }) {
     if (!base[pk].blob.exists) bootstrap = true;
   }
 
+  if (!base.owners.blob.exists) bootstrap = true;
+
   for (const [k, rel] of SPECS)
     if (!head[k].blob.exists)
       errors.push({
@@ -360,12 +303,15 @@ export function evaluatePolicyApproval({ snapshot }) {
   }
 
   const hash = (d) => (d ? sha256Hex(canonicalJson(d)) : null);
-  const policyChanges = diffPolicy(
-    base.surfaces.decoded,
-    head.surfaces.decoded,
-    base.schemaOwners.decoded,
-    head.schemaOwners.decoded,
-  );
+  const policyChanges = [
+    ...diffPolicy(
+      base.surfaces.decoded,
+      head.surfaces.decoded,
+      base.schemaOwners.decoded,
+      head.schemaOwners.decoded,
+    ),
+    ...diffOwnersPolicy(base.owners.decoded, head.owners.decoded),
+  ].sort((a, b) => cmp(`${a.file}|${a.kind}|${a.key}`, `${b.file}|${b.kind}|${b.key}`));
   const addedExceptions = [];
   const baseR12 = new Set(base.baseline.decoded?.pairs ?? []);
   for (const item of head.baseline.decoded.pairs)
@@ -386,10 +332,12 @@ export function evaluatePolicyApproval({ snapshot }) {
       basePolicyHashes: {
         surfaces: hash(base.surfaces.decoded),
         schemaOwners: hash(base.schemaOwners.decoded),
+        owners: hash(base.owners.decoded),
       },
       headPolicyHashes: {
         surfaces: hash(head.surfaces.decoded),
         schemaOwners: hash(head.schemaOwners.decoded),
+        owners: hash(head.owners.decoded),
       },
       policyChanges,
       addedExceptions,
