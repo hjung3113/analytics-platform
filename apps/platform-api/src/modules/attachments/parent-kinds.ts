@@ -70,6 +70,21 @@ export interface AttachmentParentReader {
   recordRead?(input: AttachmentReadInput): Promise<void>;
 }
 
+/** What the `voc` parent reader asks of VOC: the operator or reporter rule on a VOC, or on one conversation entry. */
+export interface VocAttachmentReader {
+  /** `summary` = the actor may not read the VOC's files. Throws `not_found.record` when it is out of reach. */
+  getVocDetail(args: { actor: AttachmentActor; vocId: string }): Promise<{ kind: 'full' | 'summary' }>;
+  canReadConversationEntry(args: { actor: AttachmentActor; kind: string; entryId: string }): Promise<boolean>;
+}
+
+/** Public-read arm of the download entitlement (ADR-0110 decision 3); separate from `VocAttachmentReader`. */
+export interface VocPublicAttachmentReader {
+  canReadPublicAttachment(args: {
+    actor: AttachmentActor;
+    parent: { vocId: string } | { commentKind: string; commentId: string };
+  }): Promise<boolean>;
+}
+
 /**
  * The parent kind of a stored row: the `parent_kind` column, or `voc` for a linked row written before migration 0105
  * (parent_kind NULL with voc_id / comment_id set). `null` = unlinked (no link column set); a row that has a

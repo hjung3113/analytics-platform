@@ -32,6 +32,7 @@ import { createCheckService } from '../../permissions/check-service.js';
 import { type ConversationService, createConversationService } from '../conversation-service.js';
 import { createVocReadService } from '../read-service.js';
 import { type VocService, createVocService } from '../service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -142,6 +143,7 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
         checkService,
         auditService,
         providers: buildEntityLinkProviders(),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     vocService = createVocService({

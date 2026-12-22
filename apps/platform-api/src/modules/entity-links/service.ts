@@ -17,10 +17,7 @@ import {
   registeredEntityLinkPairs,
 } from '@ap/feature-shared';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import type { RecoveryRecorder, RecoverySubject } from '../dashboard/recorder.js';
-import { actorFindingReadScope, isFindingInReadScope } from '../findings/authorization.js';
-import type { FindingExecutionReconciler } from '../findings/execution-projection.js';
-import { readVocClusterMemberships } from '../voc-clusters/read-projections.js';
+import type { RecoveryRecorder, RecoverySubject } from '../../db/recovery-recorder.js';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -30,6 +27,7 @@ import type { AuditService } from '../core/audit/audit-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { decodeEntityLinksInventoryCursor, encodeEntityLinksInventoryCursor } from './cursor.js';
 import { type LinkVisibilityDecision, evaluateLinkVisibility } from './evaluate-visibility.js';
+import type { FindingExecutionReconciler, VocFollowUpReader } from './ports.js';
 import type {
   EntityLinkProvider,
   EntityLinkProviderRegistry,
@@ -47,7 +45,6 @@ import {
   selectEntityLinkById,
   selectLinkScanBatch,
   selectLinksByWorkspace,
-  selectVocFollowUpRoots,
 } from './repo.js';
 
 export type { EntityLinksActor, ReporterSummaryResult } from './provider-types.js';
@@ -59,6 +56,8 @@ export interface EntityLinksServiceDeps {
   checkService: CheckService;
   auditService: AuditService;
   providers: EntityLinkProviderRegistry;
+  /** Required, so a missing port is a type error and never an empty trail. */
+  vocFollowUp: VocFollowUpReader;
 }
 
 interface EndpointSummaries {
@@ -1043,7 +1042,7 @@ export function createEntityLinksService(deps: EntityLinksServiceDeps) {
       vocId,
     );
     if (!focus || !(await deps.providers.voc.canRead(readDeps, actor, focus))) return empty;
-    const roots = await selectVocFollowUpRoots(db, actor.workspace_id, vocId);
+    const roots = await deps.vocFollowUp.readRootLinks(db, actor.workspace_id, vocId);
     const resolved = new Map<string, LinkEndpointRow | null>([[`voc:${vocId}`, focus]]);
     const readability = new Map<string, boolean>();
     const trails: NonNullable<VocDetailEnvelope['linked_execution']['trails']> = [];
@@ -1112,7 +1111,11 @@ export function createEntityLinksService(deps: EntityLinksServiceDeps) {
       });
     }
     const representedClusters = new Set(trails.map((trail) => trail.cluster?.id));
-    for (const membership of await readVocClusterMemberships(db, actor.workspace_id, vocId)) {
+    for (const membership of await deps.vocFollowUp.readClusterMemberships(
+      db,
+      actor.workspace_id,
+      vocId,
+    )) {
       if (representedClusters.has(membership.id)) continue;
       const provider = deps.providers.voc_cluster;
       const subject = await provider.getPermissionSubject(
@@ -1122,10 +1125,11 @@ export function createEntityLinksService(deps: EntityLinksServiceDeps) {
       );
       if (
         !subject ||
-        !isFindingInReadScope(
-          await actorFindingReadScope(db, actor, { requireElevatedRole: true }),
+        !(await deps.vocFollowUp.canReadCluster(
+          db,
+          actor,
           requireEndpointManagedSystemId(subject),
-        )
+        ))
       )
         continue;
       const cluster = await provider.getInternalSummary(

@@ -40,7 +40,6 @@ import { StorageUnavailableError } from '../../lib/storage/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
-import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
   type AttachmentReadAdmission,
   type AttachmentReadRow,
@@ -49,6 +48,8 @@ import {
   type AttachmentLinkRow,
   type AttachmentParentKind,
   type AttachmentParentReader,
+  type VocAttachmentReader,
+  type VocPublicAttachmentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
 import { intakeLogArchive } from './log-archive.js';

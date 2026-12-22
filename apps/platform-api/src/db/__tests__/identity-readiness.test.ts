@@ -1,5 +1,5 @@
 // Unit tests for the 0076 readiness guard (#1100 a) against a fake pool, plus the boot-order pin:
-// index.ts must run the guard before pg-boss or HTTP can start.
+// entrypoints/run-core-server.ts must run the guard before pg-boss or HTTP can start.
 
 import { readFileSync } from 'node:fs';
 import type pg from 'pg';

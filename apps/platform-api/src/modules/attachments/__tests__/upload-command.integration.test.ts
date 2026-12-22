@@ -39,6 +39,7 @@ import { createEntityLinksService } from '../../entity-links/service.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../../voc/read-service.js';
 import { type AttachmentsService, createAttachmentsService } from '../service.js';
+import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -195,6 +196,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
         checkService,
         auditService,
         providers: buildEntityLinkProviders(),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     serviceDeps = {

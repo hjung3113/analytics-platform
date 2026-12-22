@@ -25,7 +25,4 @@ export { findingExecutionPredicate } from './execution-predicate.js';
 export { actorFindingListScope } from './list-scope.js';
 export { countGroupedFindingsForReport } from './repo-read.js';
 
-export {
-  reconcileFindingExecution,
-  type FindingExecutionReconciler,
-} from './execution-projection.js';
+export { reconcileFindingExecution } from './execution-projection.js';
