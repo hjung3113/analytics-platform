@@ -101,7 +101,7 @@ it.each([false, true])('reports a 401 before the bridge layout effect only for t
   expect(result.current.status).toBe(replace ? 'ready' : 'retired');
 });
 
-it.each([200, 401])('drops a %i that arrives after the next generation is ready: no handling, no cache write, no draft snapshot', async status => {
+it.each([200, 401])('drops a read %i that arrives after the next generation is ready: no handling, no cache write, no draft snapshot', async status => {
   const { result, onSessionLost, replaceSession } = mountHost();
   const read = vi.fn(() => ({ title: 'typed' }));
   const unregister = core.registerSessionDraft('voc-compose', read);

@@ -119,7 +119,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
       isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
-      // Only the next ready generation supersedes: after a loss alone a late save still reaches its caller, which discards its draft (#1887).
+      // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
       isSuperseded: () => lastReady !== ready,
     });
     setReady(ready);

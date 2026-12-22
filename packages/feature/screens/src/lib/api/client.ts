@@ -42,7 +42,7 @@ type Transport = Readonly<{
   basePath: string;
   onUnauthorized: (() => void) | undefined;
   isSessionCurrent: () => boolean;
-  /** A newer session generation took over: nothing that arrives for this one reaches its caller. */
+  /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
   isSuperseded: () => boolean;
 }>;
 
@@ -142,18 +142,20 @@ async function sendRequest(
     fetchInit.body = JSON.stringify(opts.body);
   }
   const transport = mounted;
-  // A superseded generation's request never settles, so no success, error or rollback handler of its caller runs
-  // against the next generation's cache. A request its caller aborted still rejects.
-  const isLate = () => transport.isSuperseded() && !signal?.aborted;
+  // A superseded generation's read never settles, so its result cannot reach the next generation's cache. A write
+  // always settles: the server may have committed it, and the caller's compensation, refetch and rollback hang on the
+  // result. Every POST here writes, so only the safe methods count as reads. A request its caller aborted still rejects.
+  const isRead = upper === 'GET' || upper === 'HEAD';
+  const isDropped = () => isRead && transport.isSuperseded() && !signal?.aborted;
   const never = () => new Promise<never>(() => {});
   let res: Response;
   try {
     res = await fetch(transport.basePath + path, fetchInit);
   } catch (error) {
-    if (isLate()) return never();
+    if (isDropped()) return never();
     throw error;
   }
-  if (isLate()) return never();
+  if (isDropped()) return never();
 
   const etag = res.headers.get('etag') ?? undefined;
   const requestId = res.headers.get('x-request-id') ?? undefined;
@@ -183,10 +185,10 @@ async function sendRequest(
   try {
     text = await res.text();
   } catch (error) {
-    if (isLate()) return never();
+    if (isDropped()) return never();
     throw error;
   }
-  if (isLate()) return never();
+  if (isDropped()) return never();
 
   if (!res.ok) {
     if (res.status === 401 && !signal?.aborted && transport.isSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
