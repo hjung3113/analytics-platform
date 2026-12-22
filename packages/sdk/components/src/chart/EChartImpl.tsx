@@ -19,7 +19,7 @@ import { createHeatmapColumnAxis } from './heatmapColumnAxis';
 import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { keepsMarks, setOptionMode } from './optionMerge';
-import { closeEngine } from './engineClose';
+import { createEngine } from './engineClose';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
 import { observe, observing } from '../observation';
@@ -675,7 +675,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!node || !stage) return;
     let instance: ECharts;
     try {
-      instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
+      instance = createEngine(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
       setUnavailable(true);
@@ -774,7 +774,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       unobserveDock?.();
       columnAxis.current?.clear();
       observer?.disconnect();
-      try { closeEngine(instance); } catch { /* the engine is already unusable, and its failed draw is reported */ }
+      try { instance.dispose(); } catch { /* the engine is already unusable, and its failed draw is reported */ }
     };
     const unsubscribe = subscribeMotion(() => {
       if (latest.current.visible) refreshReducedPaint(instance);
@@ -810,7 +810,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
-        closeEngine(instance);
+        instance.dispose();
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;

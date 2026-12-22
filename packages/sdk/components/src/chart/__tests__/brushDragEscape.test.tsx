@@ -521,6 +521,8 @@ it.each([
   { name: 'the page closes during a drag', cancelled: false, close: () => { cleanup(); } },
   { name: 'only the engine closes after a cancelled drag', cancelled: true, close: ({ rerender }: Mounted) => { rerender(emptied); } },
   { name: 'only the engine closes during a drag', cancelled: false, close: ({ rerender }: Mounted) => { rerender(emptied); } },
+  { name: 'a consumer closes the engine after a cancelled drag', cancelled: true, close: ({ chart }: Mounted) => { act(() => { chart.dispose(); }); } },
+  { name: 'a consumer closes the engine during a drag', cancelled: false, close: ({ chart }: Mounted) => { act(() => { chart.dispose(); }); } },
 ].flatMap(row => INPUTS.map(input => ({ ...row, input }))))('leaves no listener of the chart behind when $name, with $input events (#4573)', async ({ cancelled, close, input }) => {
   engineHears(input);
   // What a page adds once for all its charts.

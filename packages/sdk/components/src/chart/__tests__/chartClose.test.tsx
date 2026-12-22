@@ -1,9 +1,12 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { commitDockPanelGeometry, observeDockPanelGeometry } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
+import { EChart } from '../EChart';
 import EChartImpl from '../EChartImpl';
 import { createHeatmapColumnAxis } from '../heatmapColumnAxis';
 
@@ -147,4 +150,62 @@ it('draws every mark after an image was copied between two parts of one paint (#
   expectSplit();
   for (let at = 0; at < 20; at++) act(() => { frames.run(); });
   expect(painted).toBe(MARKS);
+});
+
+it('runs no queued paint after a chart whose scene was cleared between two parts is closed (#4573)', () => {
+  const { instance, unmount } = open();
+  expectSplit();
+  instance.getZr().clear();
+  unmount();
+  expect(() => { frames.run(); }).not.toThrow();
+});
+
+it('runs no queued paint after a hidden chart was cleared, copied at another pixel ratio and closed (#4573)', () => {
+  const { instance, show, unmount } = open();
+  expectSplit();
+  show(false);
+  instance.clear();
+  // The copy lays out the emptied scene, so the list of marks no longer tells that a part waits.
+  instance.renderToCanvas({ pixelRatio: instance.getDevicePixelRatio() + 1 });
+  unmount();
+  expect(() => { frames.run(); }).not.toThrow();
+});
+
+it.each([
+  { name: 'its own dispose', dispose: (chart: ECharts) => { chart.dispose(); } },
+  { name: 'echarts.dispose', dispose: (chart: ECharts) => { echarts.dispose(chart); } },
+])('runs no queued paint after a consumer closed the engine of onReady with $name (#4573)', async ({ dispose }) => {
+  let instance: ECharts | undefined;
+  const { unmount } = render(<I18nProvider><EChart option={option} ariaLabel="plot" onReady={chart => { instance = chart; }} /></I18nProvider>);
+  await waitFor(() => { expect(instance).toBeDefined(); });
+  expectSplit();
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  dispose(instance!);
+  expect(instance!.isDisposed()).toBe(true);
+  expect(() => { unmount(); }).not.toThrow();
+  expect(warned, 'ECharts warns when it is disposed twice').not.toHaveBeenCalled();
+  const before = painted;
+  expect(() => { frames.run(); }).not.toThrow();
+  expect(painted).toBe(before);
+});
+
+it('runs no queued paint after a chart mounted twice by StrictMode is closed (#4573)', () => {
+  const engines: ECharts[] = [];
+  const { unmount } = render(<StrictMode><I18nProvider><EChartImpl option={option} ariaLabel="plot" onInit={chart => { engines.push(chart); }} /></I18nProvider></StrictMode>);
+  expectSplit();
+  unmount();
+  expect(engines.map(engine => engine.isDisposed()), 'the engine starts one commit after the double mount, so there is one').toEqual([true]);
+  expect(() => { frames.run(); }).not.toThrow();
+});
+
+it('runs no queued paint after a chart is closed while a dock change holds its paint (#4573)', () => {
+  let instance!: ECharts;
+  const { container, unmount } = render(<I18nProvider><div data-dock-panel=""><EChartImpl option={option} ariaLabel="plot" onInit={chart => { instance = chart; }} /></div></I18nProvider>);
+  expectSplit();
+  const panel = container.querySelector('[data-dock-panel]')!;
+  const release = observeDockPanelGeometry(instance.getDom(), { fill: () => { unmount(); } });
+  act(() => { commitDockPanelGeometry([panel]); });
+  release?.();
+  expect(instance.isDisposed()).toBe(true);
+  expect(() => { frames.run(); }).not.toThrow();
 });

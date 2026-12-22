@@ -1,9 +1,9 @@
-import { init, type ECharts, type EChartsCoreOption } from 'echarts/core';
+import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
 import { sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
 import { repaintText } from './chartMotion';
-import { closeEngine } from './engineClose';
+import { createEngine } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
@@ -19,7 +19,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
     frame.style.removeProperty('margin-bottom');
     host.hidden = true;
     try {
-      closeEngine(engine);
+      engine.dispose();
     } catch (cause) {
       reportChartUnavailable(cause);
     } finally {
@@ -58,7 +58,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
         canvas.style.display = 'block';
         canvas.style.width = `${width}px`;
         canvas.style.height = `${gutter}px`;
-        const engine = init(canvas, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
+        const engine = createEngine(canvas, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
         strip = { host, canvas, engine };
       }
       const { engine } = strip;

@@ -1,6 +1,5 @@
 import { prefersReducedMotion } from '@ap/ui';
 import type { ECharts } from 'echarts/core';
-import { engineClosing } from './engineClose';
 
 type ZRender = ReturnType<ECharts['getZr']>;
 type SceneElement = ReturnType<ZRender['storage']['getRoots']>[number];
@@ -56,12 +55,9 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
   let sizing = false;
   let deferred = false;
   let supported = true;
-  const closing = engineClosing(instance);
   if (typeof refresh === 'function') {
     try {
       painter.refresh = function (...args) {
-        // The last paint, of the emptied scene, drops a queued one: a hidden chart needs it too, and nobody waits for it.
-        if (closing.aborted) { refresh.apply(this, args); return; }
         // CanvasPainter.resize refreshes the old scene unconditionally after a size change.
         // ECharts will paint the current scene after it lays out the new model and size.
         if (sizing) return;
