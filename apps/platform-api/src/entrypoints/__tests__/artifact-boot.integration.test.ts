@@ -9,37 +9,38 @@
 // enabled and once with JOBS_DISABLED=true — then asserts the shared DB's
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
 //
-// The second suite (#4466 slice 2a) boots the core entry from source on a clone emptied of seed, suite and product
-// rows (`emptyScratchDb`), and pins the product files its closure (`tsconfig.core.json`) still reaches. Nothing
-// ships a core build yet, so it lists the closure without emitting.
+// The second suite (#4466) emits the core entry with `tsconfig.core.json` into a directory of its own (`startCoreBuild`),
+// boots that output on a clone without seed, suite and product rows (`emptyScratchDb` keeps the reference rows a migration
+// writes), and classifies the files of three lists (`CORE_PRODUCT_REACH`): emitted, loaded by the boot, and found behind
+// the imports of emitted files. The build runs beside the full one; nothing ships it.
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { createRequire } from 'node:module';
-import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createRequire, isBuiltin } from 'node:module';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { is } from 'drizzle-orm';
 import { getTableConfig, getViewConfig, PgTable, PgView } from 'drizzle-orm/pg-core';
 import pg from 'pg';
+import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { truncateProductTables } from '../../test-support/reset-database.js';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const DIST_ENTRY = fileURLToPath(new URL('../../../dist/index.js', import.meta.url));
-const CORE_ENTRY = fileURLToPath(new URL('../core.ts', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../../../..', import.meta.url));
 const MIGRATIONS_DIR = join(PACKAGE_ROOT, 'migrations');
 const OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/owners.json');
 const SCHEMA_OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/check-boundaries.schema-owners.json');
 const SHARED_SOURCE = 'packages/feature/shared/src/';
 const SCHEMA_SOURCE = 'apps/platform-api/src/db/schema/';
-// The one schema file that defines no table: SQL text helpers every schema file uses.
+// SQL text helpers. The file exports no table or view, so the rule for schema files leaves it out.
 const SCHEMA_HELPERS = `${SCHEMA_SOURCE}check-values.ts`;
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -206,28 +207,140 @@ async function buildArtifact(): Promise<void> {
   }
 }
 
-/**
- * The source files the core entry reaches, as `/`-separated repository paths without installed dependencies. The
- * compiler resolves them from `tsconfig.core.json` and writes nothing.
- */
-async function listCoreClosure(): Promise<string[]> {
-  const stdout = await runPnpm(['exec', 'tsc', '-p', 'tsconfig.core.json', '--listFilesOnly']);
-  return stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => relative(REPO_ROOT, line).split(sep).join('/'))
-    .filter((file) => !file.split('/').includes('node_modules'));
+interface CoreBuild {
+  /** The compiler's output directory: `src/` as emitted, holding only what the core entry reaches. */
+  outDir: string;
+  /** Where the booted core leaves the record of the files it loaded (`loadedFiles`). Absent until then. */
+  loadRecordDir: string;
+  /** Settles when the compiler ends, with its error if it failed. It never rejects, so nothing has to await it early. */
+  finished: Promise<Error | undefined>;
+  remove: () => Promise<void>;
 }
 
-/** The modules that own the tables and views a schema file defines, from the reviewed table owner list. */
+/**
+ * Starts the core build. The directory is new for every run, so it holds no stale file. It lies inside the package,
+ * because Node looks for `node_modules` and the package's `"type": "module"` upwards from the emitted file. Its parent
+ * `build/` is generated output to Git, Docker, ESLint and the boundary check, so they skip it during a run and after a
+ * killed one. The parent stays: another run may be using it.
+ */
+function startCoreBuild(): CoreBuild {
+  const buildRoot = join(PACKAGE_ROOT, 'build');
+  mkdirSync(buildRoot, { recursive: true });
+  const runDir = mkdtempSync(join(buildRoot, 'core-boot-'));
+  const outDir = join(runDir, 'out');
+  const finished = runPnpm(['exec', 'tsc', '-p', 'tsconfig.core.json', '--noEmit', 'false', '--outDir', outDir]).then(
+    () => undefined,
+    (err: Error) => err,
+  );
+  return {
+    outDir,
+    loadRecordDir: join(runDir, 'loaded'),
+    finished,
+    remove: async () => {
+      await finished;
+      rmSync(runDir, { recursive: true, force: true });
+    },
+  };
+}
+
+const repoPath = (file: string): string => relative(REPO_ROOT, file).split(sep).join('/');
+
+/** The `.js` files in a build output. The compiler writes only those and their maps: any other file is an error. */
+function emittedModules(outDir: string): string[] {
+  const files = readdirSync(outDir, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => join(entry.parentPath, entry.name));
+  const foreign = files.filter((file) => !/\.js(\.map)?$/.test(file));
+  if (foreign.length > 0) throw new Error(`the core build did not emit ${foreign.join(', ')}`);
+  return files.filter((file) => file.endsWith('.js'));
+}
+
+/** The source an emitted file comes from: its source map must name the file at the same place under `src/`. */
+function sourceOf(outDir: string, emitted: string): string {
+  const source = join(PACKAGE_ROOT, 'src', relative(outDir, emitted).replace(/\.js$/, '.ts'));
+  const map = `${emitted}.map`;
+  if (!existsSync(map)) throw new Error(`${emitted} has no source map, so the core build did not emit it`);
+  const { sources } = JSON.parse(readFileSync(map, 'utf8')) as { sources: string[] };
+  const named = sources.map((entry) => resolve(dirname(map), entry));
+  if (named.length !== 1 || named[0] !== source || !existsSync(source)) {
+    throw new Error(`${emitted} maps to ${named.join(', ') || 'no source'}, not to an existing ${source}`);
+  }
+  return repoPath(source);
+}
+
+const isInstalled = (path: string): boolean => path.split(sep).includes('node_modules');
+
+/**
+ * The files named in the coverage records of `recordDir` (`NODE_V8_COVERAGE`): scripts V8 ran from a `file:` address, with
+ * installed dependencies left out. They are listed as the loader resolved them, so an escape by relative path, an
+ * `exports` condition, a computed `import()` and the imports inside workspace packages show in it. A directory without a
+ * record is an error; which process left a record is not checked.
+ */
+function loadedFiles(recordDir: string): string[] {
+  const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
+  if (records.length === 0) throw new Error(`the booted core left no record of the files it loaded in ${recordDir}`);
+  const loaded = new Set<string>();
+  for (const record of records) {
+    const { result } = JSON.parse(readFileSync(join(recordDir, record), 'utf8')) as { result: { url: string }[] };
+    for (const { url } of result) {
+      if (!url.startsWith('file:')) continue;
+      const file = fileURLToPath(url);
+      if (!isInstalled(file)) loaded.add(file);
+    }
+  }
+  return [...loaded].sort();
+}
+
+/** The sources of loaded files. Each must be a file of this run's core output or of another workspace package. */
+function loadedSources(outDir: string, loaded: readonly string[]): string[] {
+  const emitted = new Set(emittedModules(outDir));
+  const isOtherPackage = (file: string) => !file.startsWith(PACKAGE_ROOT) && !repoPath(file).startsWith('../');
+  const strays = loaded.filter((file) => !emitted.has(file) && !isOtherPackage(file));
+  if (strays.length > 0) {
+    throw new Error(`the booted core loaded files outside its own output and the workspace packages: ${strays.map(repoPath).join(', ')}`);
+  }
+  return loaded.map((file) => (emitted.has(file) ? sourceOf(outDir, file) : repoPath(file)));
+}
+
+/**
+ * The workspace package files behind the package names that emitted files import, also in a lazy `import()` that boot does
+ * not reach. TypeScript's preprocessor reports the names, a literal `require()` included; built-in and installed packages are
+ * left out. A name written as a path must be exactly an emitted file. A package name is resolved in a child with the
+ * boot's loader, from the importing file and under the conditions of an `import`.
+ */
+async function workspaceImports(emitted: readonly string[]): Promise<string[]> {
+  const output = new Set(emitted);
+  const edges: [specifier: string, importer: string][] = [];
+  for (const file of emitted) {
+    for (const { fileName: specifier } of ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles) {
+      if (isBuiltin(specifier)) continue;
+      const importer = pathToFileURL(file).href;
+      if (/^(\.|\/|file:)/.test(specifier)) {
+        const target = fileURLToPath(new URL(specifier, importer));
+        if (!output.has(target)) throw new Error(`${file} imports ${specifier}, which is not in the core output`);
+        continue;
+      }
+      const name = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
+      if (!isInstalled(realpathSync(join(PACKAGE_ROOT, 'node_modules', name)))) edges.push([specifier, importer]);
+    }
+  }
+  const script = 'console.log(JSON.stringify(JSON.parse(process.argv[1]).map((edge) => import.meta.resolve(...edge))))';
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    ['--import', TSX_LOADER, '--experimental-import-meta-resolve', '--input-type=module', '-e', script, JSON.stringify(edges)],
+    { cwd: PACKAGE_ROOT, timeout: 30_000 },
+  );
+  return [...new Set((JSON.parse(stdout) as string[]).map((url) => repoPath(fileURLToPath(url))))].sort();
+}
+
+/** The modules that own the tables and views a schema file exports, from the reviewed table owner list. */
 async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, string>): Promise<string[]> {
   const exported = Object.values((await import(join(REPO_ROOT, file))) as Record<string, unknown>);
   const relations: { schema: string | undefined; name: string }[] = [
     ...exported.filter((value) => is(value, PgTable)).map((table) => getTableConfig(table)),
     ...exported.filter((value) => is(value, PgView)).map((view) => getViewConfig(view)),
   ];
-  if (relations.length === 0) throw new Error(`${file} defines no table, so the owner list cannot say whose it is`);
+  if (relations.length === 0) throw new Error(`${file} exports no table or view, so the owner list cannot say whose it is`);
   return relations.map(({ schema, name }) => {
     const owner = tableOwners.get(`${schema ?? 'public'}.${name}`);
     if (!owner) throw new Error(`${file}: ${schema}.${name} has no owner in check-boundaries.schema-owners.json`);
@@ -236,9 +349,10 @@ async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, s
 }
 
 /**
- * What a file closure holds of the products: a module by name (its `serverModules` role), a shared definition outside
- * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file is a product's
- * when no server-platform module owns a table in it, as in boundary rule 14.
+ * What a list of source files holds of the products: a module by name (its `serverModules` role), a shared definition outside
+ * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file, except the
+ * helper `SCHEMA_HELPERS`, must export a table or view, each with a known owner; it is a product's when none of those owners
+ * is a server-platform module, as in boundary rule 14.
  */
 async function productReach(files: readonly string[]): Promise<string[]> {
   const { owners, serverModules } = JSON.parse(readFileSync(OWNERS_JSON, 'utf8')) as {
@@ -497,6 +611,17 @@ async function queueNames(config: ScratchDbConfig): Promise<string[]> {
   });
 }
 
+// Started before the first suite, so the core build runs beside the full one. Only the core suite reads its result.
+let coreBuild: CoreBuild | undefined;
+
+beforeAll(() => {
+  if (runIntegration) coreBuild = startCoreBuild();
+});
+
+afterAll(async () => {
+  await coreBuild?.remove();
+}, BUILD_HOOK_TIMEOUT_MS);
+
 describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 slice 1)', () => {
   let scratch: ScratchDbConfig | undefined;
   let sharedBefore: ManagedSystemCounts | undefined;
@@ -544,18 +669,29 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product files the core entry reaches: none, and a new one fails (#4466).
-// An empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
-// owns (`core.saved_views`) nor product behaviour inside mixed modules.
+// What the test classifies as a product's in the core: nothing, and a new entry fails (#4466). It is a tripwire, not proof
+// that the core holds no product code. `loadedFiles`, `workspaceImports` and `productReach` decide what it sees. Among what
+// it can miss:
+// - a file the boot loads that no coverage record names under a `file:` address outside `node_modules`, such as JSON;
+// - a type-only import of a product package, which the output no longer has;
+// - an import name the preprocessor does not report, such as a computed one, and a `require()` target that differs from the
+//   `import` one;
+// - what a package file imports, when the boot does not run it;
+// - product code in a file that counts as the platform's or the SDK's. Today: the log archive reader compiled into
+//   `@ap/contract-schemas/log-archive-inspector`, the table `core.saved_views`, and the mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
-describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice 2a)', () => {
+describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
   let scratch: ScratchDbConfig | undefined;
-  let closure: string[] = [];
+  let outDir = '';
+  let loadRecordDir = '';
 
   beforeAll(async () => {
     const config = resolveScratchDbConfig();
-    closure = await listCoreClosure();
+    if (!coreBuild) throw new Error('the core build was not started');
+    const buildError = await coreBuild.finished;
+    if (buildError) throw buildError;
+    ({ outDir, loadRecordDir } = coreBuild);
     await cloneScratchDb(config, () => {
       scratch = config;
     });
@@ -568,19 +704,33 @@ describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice
     await dropScratchDb(config);
   });
 
-  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200 and exits 0 on SIGTERM', async () => {
+  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed (migration reference rows stay), answers ready 200, exits 0 on SIGTERM and loads only the recorded product files', async () => {
     if (!scratch) throw new Error('scratch database was not initialized');
     const migrationQueues = migrationQueueNames();
     expect(migrationQueues).not.toEqual([]);
     expect(await queueNames(scratch)).toEqual(migrationQueues);
-    const { exited } = await bootAndStop(scratch.scratchAppUrl, { JOBS_DISABLED: 'false' }, CORE_ENTRY);
+    const { exited } = await bootAndStop(
+      scratch.scratchAppUrl,
+      { JOBS_DISABLED: 'false', NODE_V8_COVERAGE: loadRecordDir },
+      join(outDir, 'entrypoints/core.js'),
+    );
     expect(exited).toEqual({ code: 0, signal: null });
+    const loaded = loadedSources(outDir, loadedFiles(loadRecordDir));
+    // Shows that the record sees both kinds: an emitted file and a workspace package file.
+    expect(loaded).toContain('apps/platform-api/src/entrypoints/core.ts');
+    expect(loaded).toContain(`${SHARED_SOURCE}core/index.ts`);
+    expect(await productReach(loaded)).toEqual([...CORE_PRODUCT_REACH].sort());
   }, 65_000);
 
-  it('reaches exactly the recorded product files', async () => {
-    expect(closure).toContain('apps/platform-api/src/entrypoints/core.ts');
-    // An entry closure holds no test code. The whole package's file list does, and it is not this entry's.
-    expect(closure.filter((file) => /\/(__tests__|test-support)\//.test(file))).toEqual([]);
-    expect(await productReach(closure)).toEqual([...CORE_PRODUCT_REACH].sort());
+  it('holds and names in its imports exactly the recorded product files', async () => {
+    const emitted = emittedModules(outDir);
+    const sources = emitted.map((file) => sourceOf(outDir, file));
+    const imports = await workspaceImports(emitted);
+    expect(sources).toContain('apps/platform-api/src/entrypoints/core.ts');
+    // Shows that the import scan reads something: the core takes its shared definitions from this entry.
+    expect(imports).toContain(`${SHARED_SOURCE}core/index.ts`);
+    // An entry's build holds no test code. The whole package's does, and it is not this entry's.
+    expect(sources.filter((file) => /\/(__tests__|test-support)\//.test(file))).toEqual([]);
+    expect(await productReach([...sources, ...imports])).toEqual([...CORE_PRODUCT_REACH].sort());
   });
 });
