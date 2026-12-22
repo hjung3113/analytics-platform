@@ -209,6 +209,8 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
       const featureApi: FeatureApi = {
         basePath: FEATURE_API_PREFIX,
         onSessionLost: Object.assign(() => confirmSessionLoss(), { retiresFeatureSession: true } as const),
+        // The session store's own answer. It changes with the confirmed end, ahead of the teardown `onSessionLost` may defer (#4342).
+        isSessionOver: result.isSessionOver,
       };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
       return { adapter, topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };

@@ -45,8 +45,8 @@ type Transport = Readonly<{
   actorId: string | null;
   onUnauthorized: (() => void) | undefined;
   isSessionCurrent: () => boolean;
-  /** This session is over: nothing more is sent, and a call ends like one the server refused (#4342). */
-  isRetired: () => boolean;
+  /** Asked before each send. Once the session is over nothing is sent, and a call ends like one the server refused (#4342). */
+  isSessionOver: () => boolean;
   /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
   isSuperseded: () => boolean;
 }>;
@@ -56,7 +56,7 @@ function createTransport(config: {
   actorId?: string | null;
   onUnauthorized?: () => void;
   isSessionCurrent?: () => boolean;
-  isRetired?: () => boolean;
+  isSessionOver?: () => boolean;
   isSuperseded?: () => boolean;
 }): Transport {
   return {
@@ -64,7 +64,7 @@ function createTransport(config: {
     actorId: config.actorId ?? null,
     onUnauthorized: config.onUnauthorized,
     isSessionCurrent: config.isSessionCurrent ?? (() => true),
-    isRetired: config.isRetired ?? (() => false),
+    isSessionOver: config.isSessionOver ?? (() => false),
     isSuperseded: config.isSuperseded ?? (() => false),
   };
 }
@@ -125,7 +125,7 @@ async function sendRequest(
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
   const transport = mounted;
-  if (transport.isRetired()) {
+  if (transport.isSessionOver()) {
     opts.signal?.throwIfAborted();
     throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
   }

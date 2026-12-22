@@ -282,8 +282,8 @@ describe('the account a request belongs to (#4342)', () => {
     const fetchMock = mockFetch({ ok: false, status: 401, jsonBody: { code: 'auth.session_invalid', message: 'no session' } });
     global.fetch = fetchMock;
     const onUnauthorized = vi.fn();
-    let retired = false;
-    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first', onUnauthorized, isRetired: () => retired });
+    let over = false;
+    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first', onUnauthorized, isSessionOver: () => over });
     const calls = () => [
       apiClient('GET', '/notifications'),
       apiClient('POST', '/vocs', { body: {} }),
@@ -293,7 +293,7 @@ describe('the account a request belongs to (#4342)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(onUnauthorized).toHaveBeenCalledTimes(3);
 
-    retired = true;
+    over = true;
     expect(await Promise.all(calls())).toEqual(refused);
     const reason = new Error('Synthetic abort');
     await expect(apiClient('GET', '/notifications', { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);

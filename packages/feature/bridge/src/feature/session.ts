@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useHostPlatform, useHostPlatformSelector } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
 import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
-import { featureApi } from '../feature-api';
+import { featureApi, type FeatureApi } from '../feature-api';
 
 /** One feature QueryClient for the whole app (ADR-0071 decision 5); cleared whenever the session generation changes. */
 export const featureQueryClient = createFeatureQueryClient();
@@ -22,8 +22,13 @@ const subscribeRetired = (listener: () => void): (() => void) => {
 };
 const readRetired = (): number | null => retiredEpoch;
 
-/** Whether the session a request outside the configured client runs under is over: that identity's, or without one the mounted generation's. */
-export function isSessionRetired(identity?: SessionIdentity): boolean {
+/**
+ * Whether nothing may be sent any more; both transports ask at each send. The host's answer is the only one where it gives one: it changes with the
+ * confirmed end, before any teardown, and needs no mounted feature session (#4342). For a host without it the bridge ends the session itself, so its
+ * retired generation answers: the given identity's, or without one the mounted one's.
+ */
+export function isSessionOver(api: FeatureApi, identity?: SessionIdentity): boolean {
+  if (api.isSessionOver) return api.isSessionOver();
   if (lastReady === null || retiredEpoch !== lastReady.epoch) return false;
   return identity === undefined || sameIdentity(identity, [lastReady.adapter, lastReady.revision, lastReady.userId]);
 }
@@ -135,7 +140,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
       isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
-      isRetired: () => retiredEpoch === epoch,
+      isSessionOver: () => isSessionOver(api),
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
       isSuperseded: () => lastReady !== ready,
     });

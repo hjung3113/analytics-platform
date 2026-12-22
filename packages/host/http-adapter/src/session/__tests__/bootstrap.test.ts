@@ -190,6 +190,25 @@ describe('confirmSessionLoss asks the server first (#4342)', () => {
     stop();
   });
 
+  it.each([
+    { answer: 'a login is needed', boot: () => new Response('', { status: 401 }), ends: true },
+    { answer: 'another user', boot: () => { const other = bootstrapBody('v2', 't2'); other.session.user.id = 'u2'; return json(other); }, ends: true },
+    { answer: 'the same user', boot: () => json(bootstrapBody('v2', 't2')), ends: false },
+    { answer: 'a failure', boot: () => new Response('', { status: 503 }), ends: false },
+  ])('isSessionOver changes with the confirmed end, before onSessionLost runs: $answer', async ({ boot, ends }) => {
+    let answerCheck!: () => void;
+    const { s, r, onSessionLost } = await reported(() => new Promise<Response>(resolve => { answerCheck = () => resolve(boot()); }));
+    const atLoss: (boolean | undefined)[] = [];
+    onSessionLost.mockImplementation(() => { atLoss.push(r.isSessionOver?.()); });
+    r.confirmSessionLoss!();
+    expect(s.count('/platform/bootstrap')).toBe(2);
+    expect(r.isSessionOver?.()).toBe(false); // a check alone ends nothing
+    answerCheck();
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    expect(atLoss).toEqual(ends ? [true] : []);
+    expect(r.isSessionOver?.()).toBe(ends);
+  });
+
   it.each([429, 503])('a check that failed with %s while nothing listened is made up once a listener arrives', async (status) => {
     vi.useFakeTimers();
     try {

@@ -614,7 +614,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
    * The real assembly, session store and app host over one controlled server. `server.userId` is whom the cookie names. Like the server's
    * guard, a feature call that names another account is refused; a call `answerFeature` does not answer waits for the test.
    */
-  async function mountLiveApp({ Screen, draftLabel = 'Draft', userId = 'synthetic-first', answerFeature = () => undefined }: { Screen?: () => ReactNode; draftLabel?: string | RegExp; userId?: string; answerFeature?: (path: string, method: string, userId: string) => Response | undefined } = {}) {
+  async function mountLiveApp({ Screen, draftLabel = 'Draft', userId = 'synthetic-first', atEnd, answerFeature = () => undefined }: { Screen?: () => ReactNode; draftLabel?: string | RegExp; userId?: string; /** Runs in the call that reports the confirmed end, ahead of the host's own handling. */ atEnd?: () => void; answerFeature?: (path: string, method: string, userId: string) => Response | undefined } = {}) {
     const menu = testMenu({ id: 'report', path: '/report' });
     const space = testSpace({ homeMenuId: menu.id });
     const container = document.createElement('div');
@@ -653,10 +653,11 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     }));
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const reload = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
-    const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => ({ pathname: '/report', search: '' }), reload });
+    const bootstrap = (options: HttpAdapterOptions) => bootstrapHttpAdapter({ ...options, onSessionLost: details => { atEnd?.(); options.onSessionLost?.(details); } });
+    const create = createRealAssembly({ ...empty, bootstrap, where: () => ({ pathname: '/report', search: '' }), reload });
     let teardown: (() => void) | undefined;
     let adapter!: PlatformAdapter;
-    let assembled!: { featureApi?: bridge.FeatureApi };
+    let assembled!: { featureApi?: bridge.FeatureApi; spaceSystems?: (signal: AbortSignal, identity: readonly unknown[]) => Promise<unknown> };
     const cacheKey = ['protected fixture'];
     function DraftScreen() {
       return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
@@ -703,6 +704,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
         await new Promise(resolve => { setTimeout(resolve, 0); });
       }),
       featureApi: assembled.featureApi!,
+      spaceSystems: assembled.spaceSystems!,
       cleanUp() {
         vi.useRealTimers();
         if (teardown) act(teardown);
@@ -762,6 +764,74 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
   });
 
   const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 20); }); });
+
+  describe('requests between the confirmed end and the teardown', () => {
+    it.each(['login needed', 'upload-interrupted'] as const)('sends no feature request queued before the app is down (%s)', async reason => {
+      const mountedAtSend: boolean[] = [];
+      let late: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      const app = await mountLiveApp({
+        atEnd: () => queueMicrotask(() => {
+          mountedAtSend.push(app.container.hasChildNodes());
+          late = Promise.allSettled([
+            apiClient('PATCH', '/surveys/synthetic', { body: {} }),
+            bridge.fetchSpaceLinks(app.featureApi, undefined, [app.adapter, 0, 'synthetic-first']),
+            bridge.fetchAllManagedSystems(app.featureApi),
+          ]);
+        }),
+      });
+      try {
+        if (reason === 'upload-interrupted') {
+          // An upload still in flight when the end is confirmed.
+          vi.stubGlobal('XMLHttpRequest', class { upload = {}; open() {} setRequestHeader() {} send() {} abort() {} });
+          void app.adapter.uploadFile!({ file: new Blob(['x']), name: 'a.txt', idempotencyKey: 'key' } as never);
+        }
+        app.server.signIn = 'over';
+        app.server.checkHeld = true;
+        await act(async () => { app.featureApi.onSessionLost(); });
+        expect(late).toBeUndefined();
+        await app.releaseCheck();
+
+        expect(mountedAtSend).toEqual([true]);
+        expect(app.container).toBeEmptyDOMElement();
+        expect(app.featureCalls).toEqual([]);
+        expect((await late!).map(result => result.status === 'rejected' && result.reason)).toEqual([
+          expect.objectContaining({ status: 401, code: 'auth.session_invalid' }), expect.objectContaining({ status: 401 }), expect.objectContaining({ status: 401 }),
+        ]);
+        if (reason === 'upload-interrupted') await act(async () => { screen.getByRole('button', { name: '로그인 계속' }).click(); });
+        expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it.each(['login needed', 'account-changed'] as const)('sends no space-links request during or after the end when no feature screen was mounted (%s)', async reason => {
+      const asked: Promise<unknown>[] = [];
+      const ask = () => { asked.push(app.spaceSystems(new AbortController().signal, [app.adapter, 0, 'synthetic-first']).catch((error: unknown) => error)); };
+      const TeardownProbe = () => {
+        useLayoutEffect(() => () => { if (ended) ask(); }, []);
+        return <input aria-label="Draft" />;
+      };
+      let ended = false;
+      const app = await mountLiveApp({ Screen: TeardownProbe, atEnd: () => { ended = true; ask(); queueMicrotask(ask); } });
+      try {
+        ask();
+        expect(app.featureCalls).toEqual(['GET /api/features/managed-systems/space-links']);
+        app.server.userId = 'synthetic-second';
+        if (reason === 'login needed') app.server.signIn = 'over';
+        await act(async () => { app.featureApi.onSessionLost(); });
+        await settle();
+        ask();
+
+        expect(app.container).toBeEmptyDOMElement();
+        expect(asked).toHaveLength(5); // before; at the end, in a microtask, in the unmount; afterwards
+        expect(app.featureCalls).toHaveLength(1);
+        expect(await Promise.all(asked.slice(1))).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ status: 401 })));
+        expect(reason === 'login needed' ? app.navigate : app.reload).toHaveBeenCalledOnce();
+      } finally {
+        app.cleanUp();
+      }
+    });
+  });
 
   describe('permission request history after a refused withdrawal', () => {
     const REQUEST_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -1167,6 +1237,92 @@ describe('the address after the account changed (#4342)', () => {
     } finally {
       cleanup();
       localStorage.removeItem(ownKey);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  // The first account's page ends as above; the document opened next starts at the same address, with the first account's history copy still there.
+  it.each([
+    { answer: 'published', message: null, open: (href: string) => Response.json({ ok: true, value: { href } }) },
+    { answer: 'unavailable', message: '이 공유 링크는 열 수 없습니다.', open: () => Response.json({ ok: false, reason: 'unavailable' }) },
+    { answer: 'refused', message: '공유 링크를 불러오지 못했습니다.', open: () => new Response(null, { status: 403 }) },
+  ])('opens the short address in a new document under the second account’s session ($answer)', async ({ message, open }) => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const id = addressStateId(logical);
+    let userId = 'synthetic-first';
+    const commands: { op: string; id: string; token: string | null }[] = [];
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith('/platform/bootstrap')) return Response.json({ session: testSession(['platform:view'], { user: { id: userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${userId}`, csrfToken: `token-${userId}` });
+      if (!path.endsWith('/address-states/commands')) return new Response(null, { status: 404 });
+      const command = JSON.parse(String(init?.body)) as { op: string; id: string };
+      commands.push({ op: command.op, id: command.id, token: new Headers(init?.headers).get('X-CSRF-Token') });
+      return command.op === 'open' ? open(logical) : Response.json({ ok: true, value: { id: command.id } });
+    }));
+    const reload = vi.fn();
+    const shown: string[] = [];
+    const Shown = () => {
+      const { url } = useHostPlatform();
+      useLayoutEffect(() => { shown.push(url); }, [url]);
+      return null;
+    };
+    const teardowns: (() => void)[] = [];
+    const containers: HTMLElement[] = [];
+    const openDocument = async () => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      containers.push(container);
+      const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => window.location, reload });
+      let assembled!: Extract<Awaited<ReturnType<typeof create>>, { adapter: PlatformAdapter }>;
+      await act(() => startAppHost({
+        container,
+        createAssembly: async input => {
+          teardowns.push(input.retireApp!);
+          const outcome = await create(input);
+          if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+          assembled = outcome;
+          return outcome;
+        },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        equipmentAxes: [],
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        children: () => <Shown />,
+      }));
+      return { container, assembled };
+    };
+    try {
+      window.history.replaceState(null, '', logical);
+      const first = await openDocument();
+      await waitFor(() => expect(commands).toEqual([{ op: 'put', id, token: 'token-synthetic-first' }]));
+      expect(window.location.search).toBe('?s=' + id);
+      userId = 'synthetic-second';
+      await act(async () => { first.assembled.featureApi!.onSessionLost(); });
+      await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(first.container).toBeEmptyDOMElement();
+      expect(window.history.state).toMatchObject({ apAddr: { href: logical } });
+      commands.length = 0;
+      shown.length = 0;
+
+      const second = await openDocument();
+      await waitFor(() => expect(commands).toEqual([{ op: 'open', id, token: 'token-synthetic-second' }]));
+      expect(second.assembled.adapter.session().user.id).toBe('synthetic-second');
+      expect(shown[0]).toBe(route + '?s=' + id);
+      if (message === null) {
+        await waitFor(() => expect(shown.at(-1)).toBe(logical));
+      } else {
+        expect(await within(second.container).findByText(message)).toBeInTheDocument();
+        expect(shown.filter(url => url.includes('PHOTO'))).toEqual([]);
+        expect(second.container).not.toHaveTextContent('PHOTO');
+      }
+      expect(window.location.pathname + window.location.search).toBe(route + '?s=' + id);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      for (const teardown of teardowns) act(teardown);
+      for (const container of containers) container.remove();
+      vi.unstubAllGlobals();
+      localStorage.clear();
       window.history.replaceState(null, '', '/');
     }
   });

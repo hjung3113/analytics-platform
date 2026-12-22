@@ -1,6 +1,6 @@
 import { SESSION_ACTOR_HEADER } from '@ap/feature-screens/global-screens/core';
 import type { FeatureApi } from '../feature-api';
-import { isSessionRetired, sessionActorId, unauthorizedReporter, type SessionIdentity } from './session';
+import { isSessionOver, sessionActorId, unauthorizedReporter, type SessionIdentity } from './session';
 import { isUuid } from './uuid';
 
 /**
@@ -41,7 +41,7 @@ export function parseSpaceLinks(data: unknown): SpaceLinks {
 }
 
 async function getJson(api: FeatureApi, path: string, signal?: AbortSignal, identity?: SessionIdentity): Promise<unknown> {
-  if (isSessionRetired(identity)) {
+  if (isSessionOver(api, identity)) {
     signal?.throwIfAborted();
     throw new FeatureReadError(401, 'unauthorized');
   }

@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Suspense, use, type PropsWithChildren } from 'react';
 import { House } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
@@ -26,7 +26,7 @@ afterEach(() => {
   core.configureApiClient({ basePath: '' });
 });
 
-function mountHost(replacementCommit?: Promise<void>) {
+function mountHost(replacementCommit?: Promise<void>, isSessionOver?: () => boolean) {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   let session = testSession(['platform:view'], { user: { id: 'synthetic-first' } });
@@ -39,7 +39,7 @@ function mountHost(replacementCommit?: Promise<void>) {
     },
   });
   const onSessionLost = vi.fn(() => session.user.id);
-  setFeatureApi({ basePath: '/api/features', onSessionLost });
+  setFeatureApi({ basePath: '/api/features', onSessionLost, ...(isSessionOver ? { isSessionOver } : {}) });
   const wrapper = ({ children }: PropsWithChildren) => (
     <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Suspense>{children}</Suspense></PlatformProvider></I18nProvider>
   );
@@ -160,4 +160,44 @@ it('neither transport sends anything for a retired session, and the next generat
   act(() => replaceSession());
   await fetchAllManagedSystems(api);
   expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+describe('a host that says when its session is over (#4342)', () => {
+  const host = () => {
+    const state = { over: false };
+    const onSessionLost = vi.fn();
+    return { state, api: { basePath: '/api/features', onSessionLost, isSessionOver: () => state.over } };
+  };
+
+  it('is asked at each send by both transports, before the feature session is retired', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ items: [], total: 0 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { state, api } = host();
+    const { adapter, result } = mountHost(undefined, api.isSessionOver);
+    await Promise.allSettled([core.fetchNavCounts(), fetchAllManagedSystems(api)]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    state.over = true;
+    await expect(core.fetchNavCounts()).rejects.toThrow('unauthenticated');
+    await expect(fetchAllManagedSystems(api)).rejects.toMatchObject({ status: 401 });
+    await expect(fetchSpaceLinks(api, undefined, [adapter, 0, 'synthetic-first'])).rejects.toMatchObject({ status: 401 });
+    expect(result.current.status).toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(api.onSessionLost).not.toHaveBeenCalled();
+  });
+
+  it('stops space links with no feature session mounted, for any identity, and a page walk between two pages', async () => {
+    const { state, api } = host();
+    const row = { id: 'a', slug: 'a', name: 'A' };
+    const fetchMock = vi.fn<typeof fetch>(async () => { state.over = true; return Response.json({ items: [row], total: 2 }); });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchAllManagedSystems(api, undefined, 1)).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    await expect(fetchSpaceLinks(api, undefined, [{}, 7, 'synthetic-first'])).rejects.toMatchObject({ status: 401 });
+    const reason = new Error('Synthetic abort');
+    await expect(fetchSpaceLinks(api, AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(api.onSessionLost).not.toHaveBeenCalled();
+  });
 });

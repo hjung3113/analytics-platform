@@ -36,8 +36,10 @@ export type BootstrapResult =
    * `bootstrapHttpAdapter` provides `confirmSessionLoss` so the host can report an independent authentication failure,
    * which may belong to an earlier sign-in. It starts the store's shared re-check and returns at once: `onSessionLost`
    * follows only when the server answers that a login is needed or answers for another user. Other injected bootstrap implementations may omit it.
+   * `isSessionOver` reads the session store's own answer: true from the moment the end is confirmed, before `onSessionLost` runs, and for good.
+   * A host that sends requests of its own under this session asks it before each one. Other bootstrap implementations may omit it too.
    */
-  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void }
+  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void; isSessionOver?: () => boolean }
   | { kind: 'login' }
   | { kind: 'unavailable'; correlationId: string }
   /** 429: the rate limit is full. `retryAfterSeconds` is the server's `Retry-After` when it sent a parseable delay in seconds (#1179). */
@@ -71,6 +73,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
       shareSnapshots: createHttpShareSnapshots(context),
       addressStates: createHttpAddressStates(context),
       confirmSessionLoss: () => { void store.recheck(); },
+      isSessionOver: () => store.generation() === null,
     };
   } catch {
     return { kind: 'unavailable', correlationId: newRequestId() };
