@@ -58,3 +58,10 @@ it.each([
   expect(values.includes('bar')).toBe(expectBar);
   expect(downloads).toHaveLength((expectFrame ? 1 : 0) + (expectBar ? 1 : 0));
 });
+
+it('for a link rest, lists only parts that nothing has started', async () => {
+  const start = Reflect.get(RouteOutlet, Symbol.for('platform:shell-start-downloads')) as (menu?: MenuEntry, idleOnly?: boolean) => readonly Promise<unknown>[];
+  const planned = baseMenu({ component: undefined });
+  await Promise.all(start(planned));
+  expect(start(planned, true)).toEqual([]);
+});

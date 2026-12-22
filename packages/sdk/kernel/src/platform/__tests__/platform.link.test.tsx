@@ -1022,4 +1022,58 @@ describe('a rest on a menu link downloads that menu code ahead (#4380)', () => {
     expect(onFocus).toHaveBeenCalledOnce();
     expect(onBlur).toHaveBeenCalledOnce();
   });
+
+  /** What the Host puts on its runner to add the shell chunks a menu's route draws. */
+  const withShellParts = (host: Ahead) => {
+    const parts = vi.fn<(menu: { id: string }) => readonly Promise<unknown>[]>(() => [never()]);
+    Object.defineProperty(host, Symbol.for('platform:link-shell-downloads'), { value: parts });
+    return parts;
+  };
+
+  it('a rest on a link to a menu without code of its own starts the Host shell list for that menu once', () => {
+    const { host, link } = mountLink({ href: '/mars/plain' });
+    const parts = withShellParts(host);
+    rest(link);
+    act(() => { fireEvent.focus(link); });
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(parts).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'plain' }));
+  });
+
+  it('the shell list starts beside the menu download', () => {
+    const { host, download, link } = mountLink({ href: '/mars/analysis' });
+    const parts = withShellParts(host);
+    rest(link);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(download.analysis).toHaveBeenCalledOnce();
+    expect(parts).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['the menu already open', '/mars/source', false],
+    ['the person asking the browser to save data', '/mars/analysis', true],
+  ])('no shell list for %s', (_name, href, saveData) => {
+    if (saveData) Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true });
+    try {
+      const { host, link } = mountLink({ href });
+      const parts = withShellParts(host);
+      rest(link);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(parts).not.toHaveBeenCalled();
+    } finally { delete (navigator as { connection?: unknown }).connection; }
+  });
+
+  it('no shell list once the session is no longer the one the link was drawn for', () => {
+    const f = fixtureAhead();
+    const parts = withShellParts(f.host);
+    const adapter = fixture(ANALYST);
+    window.history.replaceState(null, '', '/mars/source');
+    render(<I18nProvider><PlatformProvider downloadAhead={f.host} adapter={adapter} registry={f.reg}><PlatformLink data-testid="link" href="/mars/analysis">link</PlatformLink></PlatformProvider></I18nProvider>);
+    const next = { ...adapter.session() };
+    rest(screen.getByTestId('link'));
+    vi.spyOn(adapter, 'session').mockReturnValue(next);
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(f.host).toHaveBeenCalledOnce();
+    expect(parts).not.toHaveBeenCalled();
+    expect(f.download.analysis).not.toHaveBeenCalled();
+  });
 });

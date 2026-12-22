@@ -53,10 +53,13 @@ const RouteOutletBody = memo(function RouteOutletBody() {
   </>;
 });
 
-declareStartDownloads(RouteOutlet, menu => [
-  ...(menu === undefined || Boolean(menu.moduleScreen) || !isImplementedMenu(menu) ? [pageFrameModule.load(true)] : []),
-  ...(menu === undefined || menuUsesContextBar(menu) ? [loadContextBar()] : []),
-]);
+declareStartDownloads(RouteOutlet, (menu, idleOnly) => {
+  const skip = (module: { status: () => { status: string } }) => idleOnly && module.status().status !== 'idle';
+  return [
+    ...((menu === undefined || Boolean(menu.moduleScreen) || !isImplementedMenu(menu)) && !skip(pageFrameModule) ? [pageFrameModule.load(true)] : []),
+    ...((menu === undefined || menuUsesContextBar(menu)) && !skip(contextBarModule) ? [loadContextBar()] : []),
+  ];
+});
 
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /

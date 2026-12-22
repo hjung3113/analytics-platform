@@ -2,19 +2,16 @@ import { createElement, StrictMode, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, createBrowserLocation, I18nProvider, type MenuEntry, type PlatformLocation, type PlatformSlots, type Registry } from '@ap/kernel';
 import { menuAccess, preloadScreenFile, screenModuleFor, startMenuPreload } from '@ap/kernel/host';
-import { GlobalContextBar, OpenInBoardAction, RouteOutlet } from '@ap/shell';
+import { GlobalContextBar, OpenInBoardAction } from '@ap/shell';
 import { AppRoot } from './app-root';
 import { buildRegistry } from './build-registry';
+import { shellStart } from './shell-downloads';
 import { downloadAhead, installStaleChunkNotice } from './stale-chunk-notice';
 import { StartupBoundary, startOrFail } from './startup-failure';
 import type { HostAssembly, StartAppHostOptions } from './types';
 
 /** How long a still-unsettled assembly leaves the root empty before `pendingScreen` shows: a normal start (a few hundred ms) never flashes it (#3559). */
 const STARTUP_PENDING_DELAY_MS = 1000;
-
-/** The shell's own chunks that nearly every screen draws: `@ap/shell` puts the function that starts them on `RouteOutlet` under this key (`frame/startDownloads.ts`), outside the SDK API. */
-const SHELL_START_DOWNLOADS = Symbol.for('platform:shell-start-downloads');
-type ShellStart = { [SHELL_START_DOWNLOADS]?: (menu?: MenuEntry) => readonly Promise<unknown>[] };
 
 /**
  * Builds the Registry from the injected declarations, asks `createAssembly` for the outcome and mounts it into `container`:
@@ -51,7 +48,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
         const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
         const menu = startMenu(registry, location);
         preloadStartScreen(menu);
-        const startDownloads = (RouteOutlet as ShellStart)[SHELL_START_DOWNLOADS];
+        const startDownloads = shellStart();
         // An unmatched start path renders the eager not-found page, which needs neither chunk.
         if (startDownloads && menu) downloadAhead(() => startDownloads(menu));
         return { registry, location, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };

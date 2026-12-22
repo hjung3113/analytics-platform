@@ -7,7 +7,7 @@ import type { HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
 import { AppContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
-import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type Timeout } from './link-preload';
+import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, linkShellDownloads, startMenuDownload, type Timeout } from './link-preload';
 import { useI18n } from '../i18n';
 import { useHostPlatformSelector, useHostPlatformSelectorOptional, usePanePresent, useReadHostPlatform, useScreenMetadata, useWholePlatform } from './subscriptions';
 
@@ -129,9 +129,11 @@ export function PlatformLink({ href, children, className, onNavigate, via, ...re
       // A rest that is not a link to another menu, or that the person asked the browser to spare, downloads nothing.
       const { enabled, href, readPlatform, downloadAhead } = latest.current;
       const platform = readPlatform();
-      const target = enabled && !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? linkPreloadTarget(href, platform) : null;
-      if (target) downloadAhead?.(() => {
-        if (platform.session === platform.adapter.session()) return startMenuDownload(target);
+      if (!downloadAhead || !enabled || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+      const shellDownloads = linkShellDownloads(downloadAhead);
+      const target = linkPreloadTarget(href, platform, shellDownloads !== undefined);
+      if (target) downloadAhead(() => {
+        if (platform.session === platform.adapter.session()) return [...(startMenuDownload(target) ?? []), ...(shellDownloads?.(target) ?? [])];
       });
     }, LINK_PRELOAD_DELAY_MS);
   };

@@ -11,14 +11,19 @@ export type DownloadAhead = (start: () => readonly Promise<unknown>[] | undefine
 /** A timer handle in the browser and in Node (tests). */
 export type Timeout = ReturnType<typeof setTimeout>;
 
+/** The shell chunks a menu's route draws. `@ap/app-host` puts it on its `downloadAhead` under this key: a kernel-Host link inside one release, not SDK API. */
+type ShellDownloads = (menu: MenuEntry) => readonly Promise<unknown>[];
+const LINK_SHELL_DOWNLOADS = Symbol.for('platform:link-shell-downloads');
+export const linkShellDownloads = (run: DownloadAhead): ShellDownloads | undefined => (run as { [LINK_SHELL_DOWNLOADS]?: ShellDownloads })[LINK_SHELL_DOWNLOADS];
+
 /** Menus whose declared `preload` is downloading or has downloaded. The first failed file takes the menu out, so a later rest tries again. */
 const downloaded = new WeakSet<MenuEntry>();
 
-/** The menu whose code a rest on `href` downloads ahead (06 §5), or null: no menu at the address, none the person can open, the menu already open, or no managed loader or preload callback. */
-export function linkPreloadTarget(href: string, platform: { registry: { matchRoute: (pathname: string) => RouteMatch | null }; canOpen: (menuId: string) => boolean; pathname: string }): MenuEntry | null {
+/** The menu whose code a rest on `href` downloads ahead (06 §5), or null: no menu at the address, none the person can open, the menu already open, or nothing to download (no shell list, managed loader or preload callback). */
+export function linkPreloadTarget(href: string, platform: { registry: { matchRoute: (pathname: string) => RouteMatch | null }; canOpen: (menuId: string) => boolean; pathname: string }, shellList: boolean): MenuEntry | null {
   const { registry, canOpen, pathname } = platform;
   const menu = registry.matchRoute(href.split(/[?#]/)[0] ?? '')?.menu;
-  if (!menu || (!menu.preload && !screenModuleFor(menu)) || !canOpen(menu.id) || registry.matchRoute(pathname)?.menu === menu) return null;
+  if (!menu || (!shellList && !menu.preload && !screenModuleFor(menu)) || !canOpen(menu.id) || registry.matchRoute(pathname)?.menu === menu) return null;
   return menu;
 }
 
