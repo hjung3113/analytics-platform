@@ -10,9 +10,9 @@
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
 //
 // The second suite (#4466) emits the core entry with `tsconfig.core.json` into a directory of its own (`startCoreBuild`),
-// boots that output on a clone emptied of seed, suite and product rows (`emptyScratchDb`), and judges three lists for
-// product files: the files in Node's coverage record of that boot, the sources of all emitted files, and the workspace
-// files the emitted files name in an import. The build runs beside the full one; nothing ships it.
+// boots that output on a clone without seed, suite and product rows (`emptyScratchDb` keeps the reference rows a migration
+// writes), and classifies the files of three lists (`CORE_PRODUCT_REACH`): emitted, loaded by the boot, and found behind
+// the imports of emitted files. The build runs beside the full one; nothing ships it.
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -271,9 +271,10 @@ function sourceOf(outDir: string, emitted: string): string {
 const isInstalled = (path: string): boolean => path.split(sep).includes('node_modules');
 
 /**
- * The files a booted child loaded, installed dependencies left out, from the coverage Node writes at exit
- * (`NODE_V8_COVERAGE`). It lists the scripts V8 ran, after the loader resolved them, so an escape by relative path, an
- * `exports` condition, a computed `import()` and the imports inside workspace packages show in it. No record is an error.
+ * The files a booted child loaded, from the coverage Node writes at exit (`NODE_V8_COVERAGE`): the scripts V8 ran from a
+ * `file:` address, installed dependencies left out. They are listed after the loader resolved them, so an escape by
+ * relative path, an `exports` condition, a computed `import()` and the imports inside workspace packages show in it. No
+ * record is an error.
  */
 function loadedFiles(recordDir: string): string[] {
   const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
@@ -302,10 +303,10 @@ function loadedSources(outDir: string, loaded: readonly string[]): string[] {
 }
 
 /**
- * The workspace package files that emitted files name in an import, also a lazy `import()` that boot does not reach,
- * which the load record cannot show. TypeScript's preprocessor reads the names; built-in and installed packages are left
- * out. A name written as a path must be an emitted file. A package name is resolved in a child with the boot's loader,
- * from the importing file and under the conditions of an `import`.
+ * The workspace package files behind the package names that emitted files import, also in a lazy `import()` that boot does
+ * not reach. TypeScript's preprocessor reads the names, a literal `require()` included; built-in and installed packages are
+ * left out. A name written as a path must be exactly an emitted file. A package name is resolved in a child with the
+ * boot's loader, from the importing file and under the conditions of an `import`.
  */
 async function workspaceImports(emitted: readonly string[]): Promise<string[]> {
   const output = new Set(emitted);
@@ -667,15 +668,17 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product files in the core: none, and a new one fails (#4466). Three lists are judged, and each misses something:
-// - loaded by the boot (`loadedFiles`): a JSON file, and a script that ran after the server cut its record short or in a
-//   worker or child process that left none; the records are not checked to come from the booted process alone.
+// What the test classifies as a product's in the core: nothing, and a new entry fails (#4466). It is a tripwire, not proof
+// that the core holds no product code. Known gaps:
+// - loaded by the boot (`loadedFiles`): only what ran between start and SIGTERM and stands in a record under a `file:`
+//   address outside `node_modules`. A JSON file is no script. A record the server cut short, or one a worker or child
+//   process never left, is not noticed, and the records are not checked to come from the booted process alone.
 // - emitted: a type-only import of a product package, which the output no longer has.
-// - named in an import (`workspaceImports`): a name the preprocessor does not report, such as a computed one, and what a
-//   named package file imports itself.
-// A workspace package's file is judged by its package and path, not by the sources compiled into it
-// (`@ap/contract-schemas`). An empty list does not prove the core free of product code: it counts neither a product table
-// in a schema file the core owns (`core.saved_views`) nor product behaviour inside mixed modules.
+// - behind an import (`workspaceImports`): a name the preprocessor does not report, such as a computed one; the CommonJS
+//   target of a `require()` where it differs from the `import` one; what the found file imports itself.
+// - classification (`productReach`): by module, package and path, never by content. Today the core loads the log archive
+//   reader compiled into `@ap/contract-schemas/log-archive-inspector`, which counts as SDK. Nor does it count a product
+//   table in a schema file the core owns (`core.saved_views`) or product behaviour inside mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
@@ -701,7 +704,7 @@ describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#44
     await dropScratchDb(config);
   });
 
-  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200, exits 0 on SIGTERM and loads only the recorded product files', async () => {
+  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed (migration reference rows stay), answers ready 200, exits 0 on SIGTERM and loads only the recorded product files', async () => {
     if (!scratch) throw new Error('scratch database was not initialized');
     const migrationQueues = migrationQueueNames();
     expect(migrationQueues).not.toEqual([]);
