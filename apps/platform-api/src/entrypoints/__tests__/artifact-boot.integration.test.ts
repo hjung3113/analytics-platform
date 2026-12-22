@@ -350,8 +350,9 @@ async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, s
 
 /**
  * What a list of source files holds of the products: a module by name (its `serverModules` role), a shared definition outside
- * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file is a product's
- * when no server-platform module owns a table or view in it, as in boundary rule 14; one without a known owner is an error.
+ * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file, except the
+ * helper `SCHEMA_HELPERS`, must define a table or view, each with a known owner; it is a product's when none of those owners
+ * is a server-platform module, as in boundary rule 14.
  */
 async function productReach(files: readonly string[]): Promise<string[]> {
   const { owners, serverModules } = JSON.parse(readFileSync(OWNERS_JSON, 'utf8')) as {
