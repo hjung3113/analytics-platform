@@ -1567,6 +1567,19 @@ const mixedHelper = (write) =>
     '}',
     'touch(db, actors);',
   ].join('\n');
+// The write site records only the owned table, under each expression form that is not the parameter as it is.
+// The caller passes the shared table.
+const assertedWrites = [
+  ['as', 'return tx.update(table as typeof records);'],
+  ['angle', 'return tx.update(<typeof records>table);'],
+  ['satisfies', 'if (table === records) return tx.update(table satisfies typeof records);'],
+  ['non-null', 'if (table === records) return tx.update(table!);'],
+  ['as-nested', 'return relay(table as typeof records, tx);'],
+  ['as-raw', 'return tx.execute(sql`update ${table as typeof records} set id = 1`);'],
+].map(([name, write]) => [
+  join(MODULES, `findings/asserted-${name}.ts`),
+  sqlImport + mixedHelper(write),
+]);
 const mixedSurface = { [SURFACES]: surfacesOf('tasks/shared-writer') };
 const authPair = `${authSession.slice(MODULES.length + 1)} -> write core.actors`;
 const authReason = 'Fixture first-login provisioning and claim refresh';
@@ -1590,6 +1603,9 @@ runCase(
     ...mixedSurface,
     [join(MODULES, 'findings/narrowed.ts')]: mixedHelper(
       'if (table === records) return tx.update(table);',
+    ),
+    [join(MODULES, 'findings/narrowed-parenthesized.ts')]: mixedHelper(
+      'if (table === records) return tx.update((table));',
     ),
     [join(MODULES, 'findings/narrowed-nested.ts')]: mixedHelper(
       'if (table === records) return relay(table, tx);',
@@ -1646,6 +1662,13 @@ runCase(
     ...mixedSurface,
     [join(MODULES, 'findings/unnarrowed.ts')]: mixedHelper('tx.update(table);'),
     [join(MODULES, 'findings/unnarrowed-nested.ts')]: mixedHelper('relay(table, tx);'),
+    ...Object.fromEntries(assertedWrites),
+    // A builder write records no view at its site, so the call that passes one is charged.
+    [taskFile('view-builder')]: [
+      `${dbImport}import { projection } from '../../db/schema/view.js';`,
+      'const touch = (tx: Db, table: typeof projection) => tx.update(table);',
+      'touch(db, projection);',
+    ].join('\n'),
     // The write site names only part of what it can receive.
     [taskFile('partly-named')]: [
       `${dbImport}${actorImport}import type { PgTable } from 'drizzle-orm/pg-core';`,
@@ -1676,6 +1699,8 @@ runCase(
   [
     `${join(MODULES, 'findings/unnarrowed.ts')}:6: off-owner table write for core.actors`,
     `${join(MODULES, 'findings/unnarrowed-nested.ts')}:6: off-owner table write for core.actors`,
+    ...assertedWrites.map(([file]) => `${file}:10: off-owner table write for core.actors`),
+    `${taskFile('view-builder')}:4: off-owner table write for finding.projection`,
     `${taskFile('partly-named')}:6: off-owner table write for core.actors`,
     `${taskFile('cast-claim')}:4: off-owner table write for core.actors`,
     `${taskFile('cast-hide')}:4: off-owner table write for core.actors`,

@@ -32,11 +32,18 @@ function identifier(text) {
   return text.startsWith('"') ? text.slice(1, -1) : text.toLowerCase();
 }
 
+function unparenthesized(node) {
+  let inner = node;
+  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+  return inner;
+}
+
 function unwrap(node) {
   let inner = node;
   while (
     ts.isParenthesizedExpression(inner) ||
     ts.isAsExpression(inner) ||
+    ts.isTypeAssertionExpression(inner) ||
     ts.isSatisfiesExpression(inner) ||
     ts.isNonNullExpression(inner)
   )
@@ -133,11 +140,14 @@ export function collectSchemaAccess({
     ownersByName.set(name, [...(ownersByName.get(name) ?? []), table]);
   }
 
-  function* identities(type) {
-    for (const part of type?.isUnion() ? type.types : [type]) {
+  const members = (type) => (type?.isUnion() ? type.types : [type]);
+
+  // The relations a type names. A Drizzle builder writes tables only, so `tablesOnly` leaves views out.
+  function* identities(type, { tablesOnly = false } = {}) {
+    for (const part of members(type)) {
       const meta = propertyType(part, '_');
       const brand = literal(propertyType(meta, 'brand'));
-      if (brand !== 'Table' && brand !== 'View') continue;
+      if (brand !== 'Table' && (brand !== 'View' || tablesOnly)) continue;
       const name = literal(propertyType(meta, 'name'));
       if (name === undefined) continue; // Generic PgTable has no relation identity.
       if (brand === 'View') {
@@ -151,14 +161,13 @@ export function collectSchemaAccess({
     }
   }
 
-  // True when a scanned write site names every table it can write, so the site itself is recorded. A cast must not
-  // hide the parameter's own type, and a site outside the modules is never visited.
-  function namesItsTables(expression) {
+  // True when `visit` records every member of the parameter's type at this write: the site is in a scanned module, the
+  // parameter is written as it is, and `identities` yields each member. The declared and narrowed types are trusted.
+  function isRecordedAtSite(expression, options) {
     if (!scanned.has(expression.getSourceFile())) return false;
-    return [expression, unwrap(expression)].every((node) => {
-      const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
-      return (type.isUnion() ? type.types : [type]).every((part) => !identities(part).next().done);
-    });
+    if (unparenthesized(expression) !== unwrap(expression)) return false;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(expression));
+    return members(type).every((part) => !identities(part, options).next().done);
   }
 
   // The function a call names, from its symbol: resolving every call's signature costs too much.
@@ -174,8 +183,8 @@ export function collectSchemaAccess({
     return undefined;
   }
 
-  // The expressions a node writes to. When a function writes a table it received and its own write site cannot name
-  // that table, the call that hands it the table is the write, charged to the caller.
+  // The expressions a node writes to, each with the `identities` options of its kind of write. When a function writes a
+  // table it received and that site does not record it, the call that hands it the table is the write.
   function* writeTargets(node, isCandidate, active) {
     if (ts.isTemplateExpression(node)) {
       for (const [, , , index] of templateText(node).matchAll(SQL_WRITE)) {
@@ -190,7 +199,7 @@ export function collectSchemaAccess({
       WRITE_METHODS.has(propertyName(node.expression)) &&
       fromDrizzle(checker.getResolvedSignature(node)?.declaration)
     ) {
-      yield { expression: node.arguments[0], tablesOnly: true };
+      yield { expression: node.arguments[0], options: { tablesOnly: true } };
       return;
     }
     if (!node.arguments.some(isCandidate)) return;
@@ -214,9 +223,10 @@ export function collectSchemaAccess({
       return declaration ? callee.parameters.indexOf(declaration) : -1;
     };
     const walk = (node) => {
-      for (const { expression } of writeTargets(node, (arg) => parameterIndex(arg) >= 0, nested)) {
+      const isParameter = (arg) => parameterIndex(arg) >= 0;
+      for (const { expression, options } of writeTargets(node, isParameter, nested)) {
         const index = parameterIndex(expression);
-        if (index >= 0 && !namesItsTables(expression)) written.add(index);
+        if (index >= 0 && !isRecordedAtSite(expression, options)) written.add(index);
       }
       ts.forEachChild(node, walk);
     };
@@ -263,9 +273,8 @@ export function collectSchemaAccess({
   for (const file of moduleFiles) {
     const source = sourceOf(file);
     const module = moduleOf(file);
-    const record = (node, kind, type, { tablesOnly = false } = {}) => {
-      for (const { brand, tables } of identities(type)) {
-        if (tablesOnly && brand !== 'Table') continue;
+    const record = (node, kind, type, options) => {
+      for (const { tables } of identities(type, options)) {
         for (const table of tables) note(node, kind, table);
       }
     };
@@ -325,8 +334,8 @@ export function collectSchemaAccess({
         }
       }
 
-      for (const { expression, tablesOnly } of writeTargets(node, () => true))
-        record(node, 'write', checker.getTypeAtLocation(expression), { tablesOnly });
+      for (const { expression, options } of writeTargets(node, () => true))
+        record(node, 'write', checker.getTypeAtLocation(expression), options);
 
       // I4: scan literal text for qualified names; writeTargets reads the interpolated relations.
       if (ts.isStringLiteralLike(node)) scanText(node, node.text);

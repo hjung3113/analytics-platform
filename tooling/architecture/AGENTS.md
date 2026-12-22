@@ -19,7 +19,7 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 - `pnpm --filter @ap/platform-api-ops check:boundaries` runs rules 1–17 (also run by that package's `lint`).
 - `node tooling/architecture/check-boundaries.test.mjs` runs the rule fixtures; run it when you change a rule or a helper.
 - `node --test tooling/architecture/owners.test.mjs tooling/architecture/check-gate.test.mjs tooling/architecture/gen-menu.test.mjs` runs the other self-tests.
-- When a rule starts charging writes through helper calls, add both an accepted shared-read fixture and a refused off-owner-write fixture.
+- When a rule starts charging writes through helper calls, add both an accepted shared-read fixture and a refused off-owner-write fixture. The refused fixtures cover each expression form whose attribution the rule changes.
 - Changing a rule: [docs](../../apps/platform-api/docs/02-domain-module-boundaries.md) describes how to add a surface entry and a fixture case.
 
 ## Invariants
