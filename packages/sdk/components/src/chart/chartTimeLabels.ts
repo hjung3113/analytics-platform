@@ -30,12 +30,15 @@ export function timeTickLabel(tick: number, previousTick: number | undefined, st
   return previous?.slice(0, previous.indexOf(' ')) === date ? clock : `${date.slice(-5)} ${clock}`;
 }
 
+/** The text of the ticks drawn. Seconds follow these ticks, not the data's step: only a tick off the whole minute needs them, and ticks under a minute apart include one. */
 export function timeTickLabels(ticks: readonly number[], step: TimeTickStep): string[] {
-  return ticks.map((tick, index) => timeTickLabel(tick, index === 0 ? undefined : itemAt(ticks, index - 1), step));
+  let textStep = step;
+  if (step !== 'month' && step < DAY_MS) textStep = ticks.some(tick => tick % MINUTE_MS !== 0) ? MINUTE_MS - 1 : Math.max(step, MINUTE_MS);
+  return ticks.map((tick, index) => timeTickLabel(tick, index === 0 ? undefined : itemAt(ticks, index - 1), textStep));
 }
 
-/** Whether neighbouring labels keep clear of each other. `x` gives a label's centre in px. Digits count as wide as `0`, so few texts are measured. */
-export function timeLabelsFit(labels: readonly string[], x: (index: number) => number, font: ChartTextFont = rowAxisFont()): boolean {
+/** Whether neighbouring labels keep clear of each other and the last one ends by `end`. `x` gives a label's centre in px. Digits count as wide as `0`, so few texts are measured. */
+export function timeLabelsFit(labels: readonly string[], x: (index: number) => number, font: ChartTextFont = rowAxisFont(), end = Infinity): boolean {
   const widths = new Map<string, number>();
   const half = (label: string) => {
     const shape = label.replace(/\d/g, '0');
@@ -46,7 +49,8 @@ export function timeLabelsFit(labels: readonly string[], x: (index: number) => n
   for (let index = 1; index < labels.length; index++) {
     if (x(index) - x(index - 1) < half(itemAt(labels, index - 1)) + half(itemAt(labels, index)) + LABEL_GAP) return false;
   }
-  return true;
+  const last = labels.length - 1;
+  return end === Infinity || last < 0 || x(last) + half(itemAt(labels, last)) <= end;
 }
 
 export function minimumGap(values: readonly number[]) {

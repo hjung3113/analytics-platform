@@ -10,13 +10,51 @@ describe('readable colour steps (#4577)', () => {
   it.each([
     { values: [0.375, 51.4], expected: [10, 20, 30, 40] },
     { values: [1200, 48000], expected: [10000, 20000, 30000, 40000] },
-    { values: [0.002, 0.019], expected: [0.004, 0.008, 0.012, 0.016] },
+    { values: [0.002, 0.019], expected: [0.006, 0.009, 0.012, 0.015] },
     { values: [0, 0.5, 2], expected: [0.4, 0.8, 1.2, 1.6] },
     { values: [0, 20], expected: [4, 8, 12, 16] },
     { values: [0, 40], expected: [8, 16, 24, 32] },
     { values: [0, 1, 2, 3], expected: [1, 2] },
     { values: [-48000, -1200], expected: [-40000, -30000, -20000, -10000] },
   ])('cuts $values at $expected', ({ values, expected }) => expect(cuts(values)).toEqual(expected));
+
+  it.each([
+    { name: 'a range away from 0', values: [3, 18], expected: [6, 9, 12, 15] },
+    { name: 'the same range below 0', values: [-18, -3], expected: [-15, -12, -9, -6] },
+    { name: 'a range across 0', values: [-6, 9], expected: [-3, 0, 3, 6] },
+    { name: 'a diverging range', values: [0], scale: { type: 'diverging', pivot: 0, domain: [-10, 10] } as const, expected: [-6, -2, 2, 6] },
+  ])('cuts $name into five equal bands where a step allows it', ({ values, scale, expected }) => {
+    const { steps } = ramp(values, scale as HeatmapSpec['scale']);
+    expect(cuts(values, scale as HeatmapSpec['scale'])).toEqual(expected);
+    for (const { from, to } of steps) expect(to - from).toBeCloseTo(0.2, 12);
+  });
+
+  it('counts the cuts of a decimal pivot from the pivot as declared', () => {
+    const { ticks, steps } = ramp([0], { type: 'diverging', pivot: 0.4, domain: [-1.2, 2] });
+    expect(ticks.map(tick => tick.value)).toEqual([-1.2, -0.8, 0, 0.8, 1.6, 2]);
+    expect(steps.map(step => Number((step.to - step.from).toFixed(6)))).toEqual([0.125, 0.25, 0.25, 0.25, 0.125]);
+    expect(cuts([0], { type: 'diverging', pivot: 0.41, domain: [-1.2, 2] })).toEqual([-1.09, -0.09, 0.91, 1.91]);
+  });
+
+  it.each([
+    { name: 'neighbouring numbers', low: 1, high: 1 + Number.EPSILON },
+    { name: 'neighbouring whole numbers', low: 2 ** 53, high: 2 ** 53 + 2 },
+    { name: 'the smallest number', low: 0, high: Number.MIN_VALUE },
+    { name: 'a few of the smallest numbers', low: 0, high: 3 * Number.MIN_VALUE },
+    { name: 'huge numbers', low: 1e307, high: 1.5e308 },
+  ])('keeps the ends and every legend boundary apart, rising and falling: $name', ({ low, high }) => {
+    for (const domain of [[low, high], [high, low]] as [number, number][]) {
+      const { colorFor, steps, ticks } = ramp([], { type: 'sequential', domain });
+      expect(colorFor(domain[0])).toBe('chart-heat-seq-0');
+      expect(colorFor(domain[1])).toBe('chart-heat-seq-4');
+      const values = ticks.map(tick => tick.value);
+      expect(new Set(values).size).toBe(values.length);
+      expect(values).toEqual([...values].sort((a, b) => domain[0] < domain[1] ? a - b : b - a));
+      for (const { from, to } of steps) expect(to).toBeGreaterThan(from);
+      // A labelled boundary opens the colour that the legend draws after it.
+      for (const { value, fraction } of ticks.slice(1, -1)) expect(colorFor(value)).toBe(steps.find(step => step.from === fraction)?.color);
+    }
+  });
 
   it('cuts whole numbers only at whole numbers', () => {
     for (let max = 2; max <= 60; max++) expect(cuts([0, max]).every(Number.isInteger)).toBe(true);

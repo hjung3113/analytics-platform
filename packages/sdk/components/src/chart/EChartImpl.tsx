@@ -16,7 +16,7 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
-import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapPlotWidthByGrid, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { keepsMarks, setOptionMode } from './optionMerge';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
@@ -501,6 +501,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const current = heatmapGridByDom.get(element);
       if (current?.spec !== heatmapGrid) {
         heatmapGridByDom.set(element, { spec: heatmapGrid, measured: false });
+        heatmapPlotWidthByGrid.set(heatmapGrid, () => chartGridRect(instance)?.width);
       }
     } else {
       heatmapGridByDom.delete(element);

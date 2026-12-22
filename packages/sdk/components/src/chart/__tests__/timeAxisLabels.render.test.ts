@@ -6,6 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
+import { timeAxisTicks, timeBucketStep } from '../chartTimeTicks';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { baselineInput } from '../__fixtures__/baselineInput';
 
@@ -62,21 +63,45 @@ describe('heatmap time columns', () => {
   const xAxis = (xLabels: string[], width: number) => (buildHeatmapOption({
     spec: { kind: 'heatmap', xType: 'time', xLabels, yLabels: [], cells: [] }, cells: [], rows: [], scale: undefined, validThreshold: true, ramp: undefined,
     plotSize: { width, height: 100 }, heatmapGrid: null, rowFloor: undefined, effectiveControlledKey: null, isOutlinedKey: () => false, valueText: String,
-  }) as { xAxis: { axisLabel: { interval: number | 'auto'; formatter?: (label: string, index: number) => string } } }).xAxis.axisLabel;
+  }) as { xAxis: { axisLabel: { interval: 'auto' | number | ((index: number) => boolean); formatter?: (label: string, index: number) => string } } }).xAxis.axisLabel;
+
+  /** The columns that get a tick, asked in column order as the engine asks. */
+  const shown = (labels: string[], width: number) => {
+    const { interval } = xAxis(labels, width);
+    if (interval === 'auto') return [];
+    return labels.flatMap((_, index) => (typeof interval === 'function' ? interval(index) : index % (interval + 1) === 0) ? [index] : []);
+  };
 
   it('measures nothing and keeps the formatter on a repeat build', () => {
     const labels = buckets('2026-09-25T09:00:00', 12, 2 * HOUR);
     let measured = 0;
     setChartTextMeasurer(text => { measured += 1; return text.length * 6; });
     try {
-      expect(xAxis(labels, 0).interval).toBe(0);
+      expect(shown(labels, 0)).toHaveLength(labels.length);
       expect(measured).toBe(0);
       const first = xAxis(labels, 300);
-      expect(first.interval).toBeGreaterThan(0);
+      expect(shown(labels, 300).length).toBeLessThan(labels.length);
       const before = measured;
       expect(xAxis(labels, 300).formatter).toBe(first.formatter);
+      expect(shown(labels, 300)).toEqual(shown([...labels], 300));
+      // The equal copy above has no chart to share labels through, so it alone measures.
+      measured = before;
+      shown(labels, 300);
       expect(measured).toBe(before);
     } finally { setChartTextMeasurer(undefined); }
+  });
+
+  it('writes seconds only when a drawn tick needs them', () => {
+    const texts = (labels: string[], width: number) => {
+      const { formatter } = xAxis(labels, width);
+      return shown(labels, width).map(index => formatter?.(labels[index]!, index));
+    };
+    const tenSeconds = buckets('2025-12-31T23:57:00', 60, 10_000);
+    const thinned = texts(tenSeconds, 300);
+    expect(thinned.length).toBeGreaterThan(1);
+    expect(thinned.join(' ')).not.toMatch(/\d{2}:\d{2}:\d{2}/);
+    expect(texts(tenSeconds.slice(0, 3), 600)).toEqual(['12-31 23:57:00', '23:57:10', '23:57:20']);
+    expect(texts(buckets('2026-09-25T10:00:00', 3, 90_000), 600)).toEqual(['09-25 10:00:00', '10:01:30', '10:03:00']);
   });
 
   it('reads whole days and months', () => {
@@ -89,6 +114,36 @@ describe('heatmap time columns', () => {
   it('prints labels as given when one of them is not a time', () => {
     expect(xAxis(['2026-09-25 09:00', 'Total'], 600)).toMatchObject({ interval: 'auto' });
     expect(xAxis(['2026-09-25 09:00', 'Total'], 600).formatter).toBeUndefined();
+  });
+});
+
+describe('a rebuilt time axis', () => {
+  const axis = (xs: string[], zoom: readonly [number, number] = [0, 100], width = 248) =>
+    timeAxisTicks(timeBucketStep([{ points: xs.map((x, index) => [x, index]) }]), zoom, width);
+
+  it('measures nothing for equal boundaries, window, width and font', () => {
+    const xs = buckets('2025-12-31T22:00:00', 5, HOUR);
+    let measured = 0;
+    setChartTextMeasurer(text => { measured += 1; return text.length * 6; });
+    try {
+      const first = axis(xs);
+      expect(measured).toBeGreaterThan(0);
+      for (const change of [() => axis([...xs]), () => axis(xs)]) {
+        measured = 0;
+        expect(change()).toBe(first);
+        expect(measured).toBe(0);
+      }
+      for (const changed of [axis(xs, [0, 80]), axis(xs, [0, 100], 500), axis(buckets('2026-03-01T22:00:00', 5, HOUR))]) expect(changed).not.toBe(first);
+    } finally { setChartTextMeasurer(undefined); }
+  });
+
+  it('writes the seconds of a lone tick and of ticks off the minute', () => {
+    const texts = (xs: string[]) => {
+      const { axisLabel } = axis(xs, [0, 100], 900) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
+      return axisLabel.customValues.map(axisLabel.formatter);
+    };
+    expect(texts(['2026-09-25T10:00:30'])).toEqual(['09-25 10:00:30']);
+    expect(texts(buckets('2026-09-25T10:00:00', 3, 90_000))).toEqual(['09-25 10:00:00', '10:01:30', '10:03:00']);
   });
 });
 

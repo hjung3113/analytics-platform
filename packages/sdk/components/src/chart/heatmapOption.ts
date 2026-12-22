@@ -6,8 +6,10 @@ import { chartTheme, token } from './EChart';
 import { brushOptions } from './analysisChartShared';
 import { chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapReadingDetail, type ChartRow } from './analysisChartData';
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
-import { CHART_MARKS, chartFontFamily } from './chartMarks';
+import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
+import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
+import { sameDrawing } from './chartDrawing';
+import { getChartFontGeneration, type ChartTextFont } from './chartTextMeasure';
 import { DAY_MS, isMonthly, minimumGap, timeLabelsFit, timeTickLabels, type TimeTickStep } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { dataDecimals, heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
@@ -17,6 +19,8 @@ import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heat
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
 
 const HEATMAP_TEXT_CONTRAST = 4.5;
+/** Between the axis labels and the canvas edge, in px. */
+const PLOT_INSET = 16;
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
@@ -72,14 +76,46 @@ function labelTime(label: string) {
   return wallClockEpochMs(text.length === MINUTE_LENGTH ? `${text}:00` : text);
 }
 
-type TimeColumns = { interval: number; formatter: (label: string, index: number) => string };
-// The pinned column axis redraws when its formatter changes, so equal columns keep theirs.
-const timeColumns = new WeakMap<readonly string[], TimeColumns & { width: number }>();
+type FittedColumns = { every: number; texts: string[] };
+type TimeColumns = {
+  /** Copied, so new contents in a reused array are new columns. */
+  labels: string[];
+  plotWidth: number;
+  font: string;
+  axisLabel: { interval: (index: number) => boolean; formatter: (label: string, index: number) => string };
+};
+/** By chart. The engine and the pinned column axis redraw when these functions change, so equal columns keep theirs. */
+const timeColumns = new WeakMap<object, TimeColumns>();
+/** One layout pass asks for two widths, before and after the axis labels take their room. */
+const FITTED_WIDTHS = 8;
 
-/** Every how many columns a tick is written, and its text. The step is chosen so that no label is dropped: each one is dated against the tick drawn before it. */
-function timeColumnLabels(labels: readonly string[], width: number): TimeColumns | undefined {
-  const held = timeColumns.get(labels);
-  if (held?.width === width) return held;
+/** Every how many columns a tick is written, and its text. No label is left for the engine to drop: each one is dated against the tick drawn before it. */
+function fitTimeColumns(times: readonly number[], width: number | undefined, font: ChartTextFont): FittedColumns {
+  const gap = times.length > 1 ? minimumGap(times) : undefined;
+  const monthly = gap !== undefined && isMonthly(times, gap);
+  const stepOf = (ticks: readonly number[]): TimeTickStep => {
+    if (monthly) return 'month';
+    if (gap !== undefined && gap >= DAY_MS) return gap;
+    // Columns under a day apart read as days only where every tick drawn is a midnight.
+    return ticks.every(tick => tick % DAY_MS === 0) && (ticks.length > 1 || gap === undefined) ? DAY_MS : DAY_MS - 1;
+  };
+  const pitch = (width ?? 0) / times.length;
+  let every = 0;
+  let texts: string[];
+  do {
+    every += 1;
+    const ticks = times.filter((_, index) => index % every === 0);
+    texts = timeTickLabels(ticks, stepOf(ticks));
+    // Without a laid-out plot there is nothing to fit.
+  } while (width !== undefined && every < times.length && !timeLabelsFit(texts, index => (index * every + 0.5) * pitch, font, width + PLOT_INSET));
+  return { every, texts };
+}
+
+/**
+ * The time columns' tick rule. The engine asks for it inside its own layout, on the first draw as on a resize, and the pinned column axis asks
+ * the same functions: both get the labels fitted to the plot width the engine has then. `plotWidth` serves a plot no engine reports for.
+ */
+function timeColumnAxis(labels: readonly string[], heatmapGrid: HeatmapGridSpec | null, plotWidth: number): TimeColumns | undefined {
   const times: number[] = [];
   for (const label of labels) {
     const time = labelTime(label);
@@ -90,20 +126,40 @@ function timeColumnLabels(labels: readonly string[], width: number): TimeColumns
     times.push(time);
   }
   if (times.length === 0) return undefined;
-  const gap = times.length > 1 ? minimumGap(times) : undefined;
-  const singleStep = itemAt(times, 0) % DAY_MS === 0 ? DAY_MS : DAY_MS - 1;
-  const step: TimeTickStep = gap !== undefined && isMonthly(times, gap) ? 'month' : gap ?? singleStep;
-  const pitch = width / times.length;
-  let every = 0;
-  let texts: string[];
-  do {
-    every += 1;
-    texts = timeTickLabels(times.filter((_, index) => index % every === 0), step);
-    // Before the plot is measured there is nothing to fit; the first measured width chooses the step.
-  } while (width > 0 && every < times.length && !timeLabelsFit(texts, index => index * every * pitch));
-  const formatter = (_: string, index: number) => texts[index / every] ?? '';
-  const next = { width, interval: every - 1, formatter: held?.interval === every - 1 ? held.formatter : formatter };
-  timeColumns.set(labels, next);
+  let font = rowAxisFont();
+  const fontKey = JSON.stringify(font);
+  const owner = heatmapGrid ?? labels;
+  const held = timeColumns.get(owner);
+  if (held && held.plotWidth === plotWidth && held.font === fontKey && sameDrawing(held.labels, labels)) return held;
+
+  let generation = getChartFontGeneration();
+  const fitted = new Map<number | undefined, FittedColumns>();
+  const current = () => {
+    // A font that arrived after this option was built counts from the next layout.
+    if (generation !== getChartFontGeneration()) {
+      generation = getChartFontGeneration();
+      font = rowAxisFont();
+      fitted.clear();
+    }
+    const width = (heatmapGrid && heatmapPlotWidthByGrid.get(heatmapGrid)?.()) ?? (plotWidth > 0 ? plotWidth : undefined);
+    let columns = fitted.get(width);
+    if (!columns) {
+      if (fitted.size >= FITTED_WIDTHS) fitted.clear();
+      fitted.set(width, columns = fitTimeColumns(times, width, font));
+    }
+    return columns;
+  };
+  const next: TimeColumns = {
+    labels: [...labels], plotWidth, font: fontKey,
+    axisLabel: {
+      interval: index => index % current().every === 0,
+      formatter: (_, index) => {
+        const { every, texts } = current();
+        return texts[index / every] ?? '';
+      },
+    },
+  };
+  timeColumns.set(owner, next);
   return next;
 }
 
@@ -118,11 +174,8 @@ export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSp
   // The decimals the data is written with stand in for the chart's shared precision until one module decides it (#4560).
   const decimals = dataDecimals([...values, ...domain, ...(scale?.type === 'diverging' ? [scale.pivot] : [])]);
   if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential, decimals);
-  const [min, max] = domain;
-  const half = Math.max(Math.abs(min - scale.pivot), Math.abs(max - scale.pivot));
-  const symmetric = [scale.pivot - half, scale.pivot + half] as const;
   const [low, lowMiddle, middle, highMiddle, high] = diverging;
-  return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, true);
+  return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
 }
 
 export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
@@ -248,14 +301,14 @@ export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, r
       ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
     ];
   };
-  const columnLabels = spec.xType === 'time' ? timeColumnLabels(spec.xLabels, plotSize.width) : undefined;
+  const columns = spec.xType === 'time' ? timeColumnAxis(spec.xLabels, heatmapGrid, plotSize.width) : undefined;
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
       return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
-    grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
-    xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true, ...(columnLabels && { interval: columnLabels.interval, formatter: columnLabels.formatter }) }, splitLine: theme.splitLine },
+    grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
+    xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true, ...(columns && { ...columns.axisLabel, hideOverlap: false }) }, splitLine: theme.splitLine },
     yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
     ...brushOptions({ heatmap: true }),
     series: heatmapSeries(),

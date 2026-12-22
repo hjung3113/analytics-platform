@@ -413,7 +413,7 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
 
   it.each(['blue', 'violet'])('keeps the mid-blue 30 s and darkest 100 s readable from rendered to finished in %s', async theme => {
     if (theme === 'violet') document.documentElement.dataset.theme = 'violet';
-    const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], scale: { type: 'sequential', domain: [0, 40] },
+    const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['Row'], scale: { type: 'sequential', domain: [-120, 100] },
       cells: [{ x: 'A', y: 'Row', value: 30 }, { x: 'B', y: 'Row', value: 100 }] };
     mount(spec);
     await screen.findByRole('img');

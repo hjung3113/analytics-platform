@@ -1,13 +1,16 @@
 import { init, type ECharts, type EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
-import { sameDrawing } from './chartDrawing';
+import { isOptionObject, sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
+import { getChartFontGeneration } from './chartTextMeasure';
 import { repaintText } from './chartMotion';
 import { chartGridRect } from './heatmapGridContext';
 
+const fitsOwnLabels = (axis: unknown) => isOptionObject(axis) && isOptionObject(axis.axisLabel) && typeof axis.axisLabel.interval === 'function';
+
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
 export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
-  let strip: { host: HTMLElement; canvas: HTMLCanvasElement; engine: ECharts; option?: EChartsCoreOption } | undefined;
+  let strip: { host: HTMLElement; canvas: HTMLCanvasElement; engine: ECharts; option?: EChartsCoreOption; fontGeneration?: number } | undefined;
   const failedHosts = new WeakSet<HTMLElement>();
 
   function clear() {
@@ -62,11 +65,15 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
       }
       const { engine } = strip;
       const resize = width !== engine.getWidth() || gutter !== engine.getHeight();
-      if (resize || !sameDrawing(strip.option, option, { compareFunctions: true })) {
+      // Time columns fit their labels to the font as they are laid out, so an arrived font lays them out again.
+      const fontGeneration = getChartFontGeneration();
+      const refit = fitsOwnLabels(resolved.xAxis) && strip.fontGeneration !== fontGeneration;
+      if (resize || refit || !sameDrawing(strip.option, option, { compareFunctions: true })) {
         engine.setOption(option, { notMerge: true, silent: true, lazyUpdate: resize });
         if (resize) engine.resize({ width, height: gutter, silent: true });
         engine.getZr().flush();
         strip.option = option;
+        strip.fontGeneration = fontGeneration;
       }
     } catch (cause) {
       failedHosts.add(host);
