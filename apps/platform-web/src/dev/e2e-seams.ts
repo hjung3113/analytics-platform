@@ -40,7 +40,10 @@ export function e2eHooks(): E2EHooks {
 export function exposeMock(registry: Registry) {
   if (!__AP_E2E_SEAMS__) return;
   const target = window as unknown as E2EWindow;
-  target.__apMock = { setEndpointOutcome, registry, declaredRegistry: async () => (await import('../menus')).registry };
+  // A glob, not `import()`: the assembly type check (scripts/typecheck-assembly.ts) would follow an import into every menu's source.
+  const [loadMenus] = Object.values(import.meta.glob<{ registry: Registry }>('../menus.ts'));
+  if (!loadMenus) throw new Error('src/menus.ts is missing from the E2E seam.');
+  target.__apMock = { setEndpointOutcome, registry, declaredRegistry: async () => (await loadMenus()).registry };
   // The raw usage rows (not exposed by any adapter port), to check an entry's `via`/`fromMenuId` (#605).
   target.__apUsageEvents = () => storedUsage().map(row => ({ ...row }));
 }
