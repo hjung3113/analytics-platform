@@ -28,7 +28,7 @@ import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
-import { chartTextLineHeight, measureChartText, measureChartTextLines } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
@@ -642,11 +642,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const font = rowAxisFont(i.rowAxisFontSize);
       const drawn = format.truncateText(valueAxisName, axisNameMaxWidth, `${font.fontWeight} ${font.fontSize}px ${font.fontFamily}`, '...');
       return {
-        width: Math.max(0, Math.ceil(measureChartTextLines(drawn, font) - axisNameGap + SELECTION_LABEL_PADDING[1])),
-        height: drawn.split('\n').length * chartTextLineHeight(font),
+        widths: drawn.split('\n').map(line => Math.max(0, Math.ceil(measureChartText(line, font) - axisNameGap + SELECTION_LABEL_PADDING[1]))),
+        lineHeight: chartTextLineHeight(font),
       };
     };
-    const axisName = i.selection && i.rowPitch === undefined && !lanes && valueAxisName ? nameRoom() : { width: 0, height: 0 };
+    const axisName = i.selection && i.rowPitch === undefined && !lanes && valueAxisName ? nameRoom() : { widths: [], lineHeight: 0 };
     return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, { ...selectionChip, ...selectionFont },
       { width: selectionWidth, lineHeight: chartTextLineHeight(selectionFont) }, axisName);
   }

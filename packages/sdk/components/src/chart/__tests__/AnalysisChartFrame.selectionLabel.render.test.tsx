@@ -73,10 +73,16 @@ function drawn(chart: echarts.ECharts, unit = UNIT) {
     const move = mark.getComputedTransform();
     return { x: x + (move?.[4] ?? 0), y: y + (move?.[5] ?? 0), width, height };
   };
+  // zrender gives every line of a text the width of its widest line. The name is right-aligned, so each line ends at that box's right edge.
+  const placeLine = (mark: Mark) => {
+    const at = place(mark);
+    const width = widthOf(mark.style!.text!, mark.style!.font);
+    return { ...at, x: at.x + at.width - width, width, font: mark.style!.font! };
+  };
   const label = marks.find(mark => mark.style?.text === '선택');
   return {
     chip: label && place(label.parent!),
-    name: marks.filter(mark => mark.style?.text && unit.split('\n').includes(mark.style.text)).map(mark => ({ ...place(mark), font: mark.style!.font! })),
+    name: marks.filter(mark => mark.style?.text && unit.split('\n').includes(mark.style.text)).map(placeLine),
   };
 }
 function expectClear({ chip, name }: ReturnType<typeof drawn>, lines = 2) {
@@ -131,4 +137,17 @@ it.each([
   chartCaption(size);
   box.height = 256;
   expectClear(drawn(await mount({ rows: 7, to: 6, unit }), unit), lines);
+});
+
+it('keeps the selection label at the plot end beside the short line of a name whose long line is lower', async () => {
+  chartCaption(12);
+  box.height = 256;
+  const end = async (unit: string) => {
+    const { chip } = drawn(await mount({ rows: 7, to: 6, unit }), unit);
+    cleanup();
+    return chip && chip.x + chip.width;
+  };
+  const alone = await end('i');
+  expect(alone, 'the label is drawn').toBeDefined();
+  expect(await end(`i\n${'X'.repeat(46)}`)).toBe(alone);
 });

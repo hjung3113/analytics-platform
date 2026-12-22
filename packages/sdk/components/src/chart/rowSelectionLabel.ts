@@ -19,8 +19,8 @@ export function rowSelectionLabel(
   style: LabelStyle,
   /** Width of the drawn chip and height of its text line, measured in the font given above. */
   chip: { width: number; lineHeight: number },
-  /** Room the value axis name takes inward from the plot's end and up from its bottom edge. */
-  axisName: { width: number; height: number },
+  /** Room each line of the value axis name takes inward from the plot's end, top line first; the last stands on the plot's bottom edge. */
+  axisName: { widths: readonly number[]; lineHeight: number },
 ) {
   const { color, fontFamily, fontSize, fontWeight, backgroundColor, padding, borderRadius } = style;
   return {
@@ -42,8 +42,12 @@ export function rowSelectionLabel(
       if (!(y > grid.y + 0.5 && y <= bottom + 0.5)) return;
       // A gap lower than the chip takes the text without its vertical padding.
       const paddingY = gap < fontSize + 2 * padding[0] ? 0 : padding[0];
-      const besideName = y + chip.lineHeight / 2 + paddingY > bottom - axisName.height;
-      const x = grid.x + grid.width - (besideName ? axisName.width : 0);
+      const reach = chip.lineHeight / 2 + paddingY;
+      const beside = axisName.widths.filter((_, n) => {
+        const lineBottom = bottom - (axisName.widths.length - 1 - n) * axisName.lineHeight;
+        return y + reach > lineBottom - axisName.lineHeight && y - reach < lineBottom;
+      });
+      const x = grid.x + grid.width - Math.max(0, ...beside);
       if (x - chip.width < grid.x) return;
       return {
         type: 'text',
