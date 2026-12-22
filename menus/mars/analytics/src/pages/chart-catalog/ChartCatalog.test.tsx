@@ -360,6 +360,12 @@ describe('chart catalog route and lifetime', () => {
     expect(fixture.heatmap.cells[0].x).toBe('2026-09-25T09:00:00');
     expect(new URLSearchParams(window.location.search).get('from')).toBe('2026-09-25T09:00:00');
   });
+  it('writes the heatmap columns as short dates on the axis only', async () => {
+    mount('heatmap'); await screen.findByRole('img'); await firstDraw();
+    const { xAxis } = canvas.options.at(-1) as { xAxis: { data: string[]; axisLabel: { formatter?: (label: string, index: number) => string } } };
+    expect(xAxis.data).toEqual(['2026-09-25 09:00:00', '2026-09-25 21:00:00']);
+    expect(xAxis.data.map((label, index) => xAxis.axisLabel.formatter?.(label, index))).toEqual(['09-25 09:00', '21:00']);
+  });
   it('does not offer Details for the generated Pareto remainder', async () => {
     mount('pareto'); await screen.findByRole('img'); const dataTable = await table();
     const remainder = within(dataTable).getByRole('row', { name: /기타/ });

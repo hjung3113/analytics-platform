@@ -76,7 +76,7 @@ it('heatmap: the selection layer targets only the chosen cells; cells keep their
   expect(run.option.series.find(series => series.id === '__selectionOutline')?.data).toEqual([
     [0, 0, 0], [0, 1, 1], [1, 1, 2], [2, 0, 3],
   ]);
-  expect(run.marks[2]!.itemStyle.color).toBe(run.marks[3]!.itemStyle.color);
+  expect(run.marks[4]!.itemStyle.color).toBe(run.marks[5]!.itemStyle.color);
 });
 
 it('scatter: the rectangle brush band is the selection outline over a 10% fill of it', async () => {

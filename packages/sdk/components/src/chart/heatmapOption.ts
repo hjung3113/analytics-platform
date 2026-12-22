@@ -1,4 +1,4 @@
-import type { Text } from '@ap/contracts';
+import { wallClockEpochMs, type Text } from '@ap/contracts';
 import type { Tone } from '@ap/ui';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -8,7 +8,9 @@ import { chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic,
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
 import { CHART_MARKS, chartFontFamily } from './chartMarks';
-import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
+import { DAY_MS, isMonthly, minimumGap, timeLabelsFit, timeTickLabels, type TimeTickStep } from './chartTimeLabels';
+import { itemAt } from '../itemAt';
+import { dataDecimals, heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
 import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
@@ -33,6 +35,11 @@ export type HeatmapSpec = ChartReferenceOptions & {
   kind: 'heatmap';
   /** Explicit axis order. Missing coordinates remain empty; null is an unmeasured cell. */
   xLabels: string[]; yLabels: string[]; cells: HeatmapCell[];
+  /**
+   * `time`: x labels are wall-clock times (`YYYY-MM-DD`, or with ` HH:mm` or ` HH:mm:ss`; `T` may replace the space) in ascending order, and
+   * the axis writes them by the shared date rule. Default `category`: labels are printed as given. Tooltip, table and callbacks keep the given label.
+   */
+  xType?: 'category' | 'time';
   /** Label for explicit null values. Defaults to the localized Not measured label. */
   nullLabel?: string;
   /** Controlled plot outline and fallback action cell by axis label. Null clears it; `label` can replace the default summary label. */
@@ -57,20 +64,65 @@ export type HeatmapSpec = ChartReferenceOptions & {
 const sequential = [colors.seq0, colors.seq1, colors.seq2, colors.seq3, colors.seq4] as const;
 const diverging = [colors.div0, colors.div1, colors.div2, colors.div3, colors.div4] as const;
 
+const DATE_LENGTH = 'YYYY-MM-DD'.length;
+const MINUTE_LENGTH = 'YYYY-MM-DDTHH:mm'.length;
+function labelTime(label: string) {
+  const text = label.replace(' ', 'T');
+  if (text.length === DATE_LENGTH) return wallClockEpochMs(`${text}T00:00:00`);
+  return wallClockEpochMs(text.length === MINUTE_LENGTH ? `${text}:00` : text);
+}
+
+type TimeColumns = { interval: number; formatter: (label: string, index: number) => string };
+// The pinned column axis redraws when its formatter changes, so equal columns keep theirs.
+const timeColumns = new WeakMap<readonly string[], TimeColumns & { width: number }>();
+
+/** Every how many columns a tick is written, and its text. The step is chosen so that no label is dropped: each one is dated against the tick drawn before it. */
+function timeColumnLabels(labels: readonly string[], width: number): TimeColumns | undefined {
+  const held = timeColumns.get(labels);
+  if (held?.width === width) return held;
+  const times: number[] = [];
+  for (const label of labels) {
+    const time = labelTime(label);
+    if (time === null || time <= (times.at(-1) ?? -Infinity)) {
+      diagnostic('heatmap time labels must be ascending wall-clock times; labels are printed as given');
+      return undefined;
+    }
+    times.push(time);
+  }
+  if (times.length === 0) return undefined;
+  const gap = times.length > 1 ? minimumGap(times) : undefined;
+  const singleStep = itemAt(times, 0) % DAY_MS === 0 ? DAY_MS : DAY_MS - 1;
+  const step: TimeTickStep = gap !== undefined && isMonthly(times, gap) ? 'month' : gap ?? singleStep;
+  const pitch = width / times.length;
+  let every = 0;
+  let texts: string[];
+  do {
+    every += 1;
+    texts = timeTickLabels(times.filter((_, index) => index % every === 0), step);
+    // Before the plot is measured there is nothing to fit; the first measured width chooses the step.
+  } while (width > 0 && every < times.length && !timeLabelsFit(texts, index => index * every * pitch));
+  const formatter = (_: string, index: number) => texts[index / every] ?? '';
+  const next = { width, interval: every - 1, formatter: held?.interval === every - 1 ? held.formatter : formatter };
+  timeColumns.set(labels, next);
+  return next;
+}
+
 /** The colour ramp of a heatmap drawn without categories or valid thresholds. */
 export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSpec['scale']; validThreshold: boolean; cells: readonly HeatmapCell[] }): HeatmapRampScale {
   if (!validThreshold) diagnostic('threshold breaks must be increasing; using sequential scale');
   let domain = scale && 'domain' in scale ? scale.domain : undefined;
+  const values = cells.flatMap(cell => cell.value === null ? [] : [cell.value]);
   if (!domain) {
-    const values = cells.flatMap(cell => cell.value === null ? [] : [cell.value]);
     domain = values.length ? [Math.min(...values), Math.max(...values)] : [0, 0];
   }
-  if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential);
+  // The decimals the data is written with stand in for the chart's shared precision until one module decides it (#4560).
+  const decimals = dataDecimals([...values, ...domain, ...(scale?.type === 'diverging' ? [scale.pivot] : [])]);
+  if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential, decimals);
   const [min, max] = domain;
   const half = Math.max(Math.abs(min - scale.pivot), Math.abs(max - scale.pivot));
   const symmetric = [scale.pivot - half, scale.pivot + half] as const;
   const [low, lowMiddle, middle, highMiddle, high] = diverging;
-  return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging);
+  return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, true);
 }
 
 export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
@@ -196,13 +248,14 @@ export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, r
       ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
     ];
   };
+  const columnLabels = spec.xType === 'time' ? timeColumnLabels(spec.xLabels, plotSize.width) : undefined;
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
       return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
     grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
-    xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
+    xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true, ...(columnLabels && { interval: columnLabels.interval, formatter: columnLabels.formatter }) }, splitLine: theme.splitLine },
     yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
     ...brushOptions({ heatmap: true }),
     series: heatmapSeries(),
