@@ -8,7 +8,8 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 - Keep no module-global annotation store (06 §16).
 - Do not re-create the renderer from an effect dependency.
 - Memoize the overlay array (a new array redraws the overlay layer once).
-- Empty ECharts series first: same-id series merge even under `replaceMerge`, leaving stale keys. Any other replace-merge component whose retained id shifts slot or drops a key path—plus `dataZoom` on reset and `tooltip` on destination change—is emptied in the same `fresh` payload before the main `setOption` (#3644). The merge order keeps the inside-dataZoom pan controller and an in-progress Brush alive during mid-drag redraws (including `rowPitch` charts declaring `dataZoom: []`, #3669).
+- Empty ECharts series first: same-id series merge even under `replaceMerge`, leaving stale keys. Any other replace-merge component whose retained id shifts slot or drops a key path—plus `dataZoom` on reset and `tooltip` on destination change—is emptied in the same `fresh` payload before the main `setOption` (#3644). The merge order keeps the inside-dataZoom pan controller and an in-progress Brush alive during mid-drag redraws (including `rowPitch` charts declaring `dataZoom: []`, #3669). `optionMerge.ts` plans the merge; `EChartImpl.tsx` applies it.
+- The engine's `restore` returns to its last `notMerge` option, so `EChartImpl` rebuilds from the last applied option before consumer handlers run (#3670). A `restore` sent with `silent: true` emits no event and is not followed.
 
 ## Invariants
 

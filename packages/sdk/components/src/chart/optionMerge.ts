@@ -107,6 +107,17 @@ function needsFreshComponent(previous: unknown, next: unknown): boolean {
   return false;
 }
 
+/** Whether a root setting loses an entry (a shorter palette) or a key path (`textStyle`): a merge would keep the old one (#3672). */
+function dropsRootKeys(previous: unknown, next: unknown): boolean {
+  if (previous === next) return false;
+  const current = componentEntries(next);
+  return componentEntries(previous).some((entry, index) => {
+    if (index >= current.length) return true;
+    const paths = new Set(keyPaths(current[index]));
+    return keyPaths(entry).some(path => !paths.has(path));
+  });
+}
+
 /** A dataZoom merge keeps the live bound at an omitted end. Reset the zoom models to take the declaration's default there. */
 function zoomOmitsEnd(option: EChartsCoreOption): boolean {
   return componentEntries(option.dataZoom).some(zoom => isOptionObject(zoom)
@@ -117,7 +128,7 @@ function zoomOmitsEnd(option: EChartsCoreOption): boolean {
  * Keep the grid and Brush models during compatible redraws so active drags survive. Replace the other components, with
  * dataZoom merging by default; any replace-merge component whose retained id changes slot or drops a key path (and
  * dataZoom when its deep keys change or live bounds would survive at omitted ends) is listed in `fresh` to be emptied first.
- * Changes to root keys, root nullish resets, zoom shape, or grid/Brush deep keys or slot identities require a full rebuild,
+ * Changes to root keys, root nullish resets, a root setting that loses an entry or key path (`dropsRootKeys`), zoom shape, or grid/Brush deep keys or slot identities require a full rebuild,
  * and so does a component array a merge cannot match to a fresh chart (`mergeBlocked`).
  * Unrecognized object or array keys also require one so components outside the replaceMerge list cannot linger.
  */
@@ -137,7 +148,7 @@ export function setOptionMode(
   if (keys.length !== Object.keys(previous).length || keys.some(key => !(key in previous))) return { notMerge: true };
   if (keys.some(key => !KEPT.includes(key) && !COMPONENT_TYPES.has(key) && (
     (previous[key] != null && next[key] == null)
-    || (!ROOT_OBJECTS.has(key) && typeof next[key] === 'object' && next[key] !== null)
+    || (ROOT_OBJECTS.has(key) ? dropsRootKeys(previous[key], next[key]) : typeof next[key] === 'object' && next[key] !== null)
   ))) return { notMerge: true };
   const replaceMerge = keys.filter(key => COMPONENT_TYPES.has(key));
   const fresh = replaceMerge.filter(key => key !== 'series' && needsFreshComponent(previous[key], next[key]));
