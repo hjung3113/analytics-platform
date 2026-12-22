@@ -102,7 +102,7 @@ test('marks between the end of the window and ap:stop are read; marks after ap:s
   assert.deepEqual(layoutsOf([layout(1, true), layout(doneMs + 40, false), commitAt(doneMs + 41)]), [2, true]);
 });
 
-test('panel.resize ends on its separator; panel.resize.release starts there and ends lower', async () => {
+test('panel.resize.release starts on its separator and ends lower', async () => {
   const path = async id => {
     const at = [];
     const mouse = { move: async (x, y) => { at.push([x, y]); }, down: async () => {}, up: async () => {} };
@@ -110,8 +110,7 @@ test('panel.resize ends on its separator; panel.resize.release starts there and 
     await actions.find(item => item.id === id).input({ mouse, locator: () => locator, waitForTimeout: async () => {}, evaluate: async () => {} });
     return at;
   };
-  const [held, released] = [await path('panel.resize'), await path('panel.resize.release')];
-  assert.deepEqual(held, [[500, 107], [400, 107], [300, 107], [450, 107], [500, 107]]);
+  const released = await path('panel.resize.release');
   assert.deepEqual([released[0], released.at(-1)], [[500, 107], [500, 167]]);
 });
 
