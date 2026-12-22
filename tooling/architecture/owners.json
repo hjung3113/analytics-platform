@@ -1,5 +1,4 @@
 {
-  "schemaVersion": 1,
   "devToolRoles": ["tooling"],
   "roles": {
     "app-e2e": {
@@ -595,11 +594,6 @@
     "patches"
   ],
   "packageShapedPrefixes": ["apps/", "menus/", "packages/", "platform/"],
-  "devMockRoots": {
-    "directories": ["apps/platform-web/src/dev"],
-    "menuMockSubdir": "src/mock",
-    "reason": "Development assembly and menu mock handlers remain visible separately from production owners."
-  },
   "allowedExternalAliases": [
     {
       "importer": "tooling/tsconfig",
@@ -609,7 +603,6 @@
     }
   ],
   "serverModules": {
-    "root": "apps/platform-api/src/modules",
     "roles": {
       "server-log-eqv": {
         "description": "Log and visualization product server module.",
@@ -629,7 +622,7 @@
       }
     },
     "modules": {
-      "analytics-areas": "server-reference",
+      "analytics-areas": "server-platform",
       "api-tokens": "server-platform",
       "attachments": "server-mixed",
       "auth": "server-platform",
@@ -650,11 +643,11 @@
       "milestones": "server-reference",
       "nav": "server-reference",
       "notifications": "server-mixed",
-      "permissions": "server-mixed",
+      "permissions": "server-platform",
       "platform-address-states": "server-platform",
       "platform-entity-read": "server-platform",
       "platform-notices": "server-platform",
-      "platform-port": "server-mixed",
+      "platform-port": "server-platform",
       "platform-saved-views": "server-platform",
       "platform-share-snapshots": "server-platform",
       "saved-views": "server-reference",

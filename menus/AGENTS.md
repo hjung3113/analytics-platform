@@ -36,6 +36,7 @@ Set `ISSUE_DB_ENV` per [API verification](../apps/platform-api/AGENTS.md#verific
 1. A human first adds the `GROUPS` row (`apps/platform-web/src/menus.ts`, id via `groupId('…')`). Do not edit the contracts package (ADR-0072).
    - The package writes its group and permissions in one place: `const GROUP = groupId('…')` and `menuPermission('…')`. Declare a new permission in the app's `PERMISSIONS` too.
 2. Run `pnpm gen:menu <group> --label-ko … --label-en …`, then `pnpm install` (outputs and wiring: [tooling/AGENTS.md](../tooling/AGENTS.md)).
+   - The generator writes the package's `.github/CODEOWNERS` and `tooling/architecture/owners.json` rows and `--remove` deletes them; no hand edit is needed.
    - `platform/` does not set a space by folder name. The `SPACES` list is managed at the app assembly point; a new space follows the app checklist [«Adding a space»](../apps/platform-web/AGENTS.md#adding-a-space).
 3. The result is a skeleton, not Domain Done. Do not generate several menus at once. `overview` is owned by `platform/home`.
 

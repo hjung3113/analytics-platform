@@ -7,9 +7,10 @@
 //         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, root package.json, lockfile, workspace yaml;
 //         #2658); 'true' runs that check on the PR, which main push always runs.
 //   server 'false' only for a PR that cannot affect the API integration suite.
+//   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
 //   full  'true' for a manual run with full=true (weekly cold run), and whenever this script cannot decide: the consumers then run cold
 //         (turbo --force, no cache restore).
-// Fail-safe: any exception or git failure prints code=true site=true full=true sdk=true server=true and exits 0 (stderr says why). If the job itself fails the
+// Fail-safe: any exception or git failure prints code=true site=true full=true sdk=true server=true arch=true and exits 0 (stderr says why). If the job itself fails the
 // workflow ignores its outputs and uses the full-run defaults.
 //
 //   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
@@ -53,6 +54,15 @@ export const isSdkPath = (file) => SDK_DIRS.some((dir) => file.startsWith(dir)) 
 export function sdkChanged({ event, files }) {
   if (event !== 'pull_request' || files === null) return 'true';
   return files.some((f) => isSdkPath(f) && !docsOnly(f)) ? 'true' : 'false';
+}
+
+// The architecture gate, its path map, the menu generator its self-test runs, and the workflow that runs them.
+const ARCH_PATHS = /^(?:tooling\/(?:architecture|gen-menu)\/|ops\/platform-api\/paths\.mjs$|\.github\/workflows\/ci\.yml$)/;
+
+/** 'false' only for a pull request with a known diff that changes none of ARCH_PATHS; anything else runs the gate's self-tests. */
+export function archChanged({ event, files }) {
+  if (event !== 'pull_request' || files === null) return 'true';
+  return files.some((f) => ARCH_PATHS.test(f) && !docsOnly(f)) ? 'true' : 'false';
 }
 
 const SERVER_PACKAGES = ['apps/platform-api', 'ops/platform-api'];
@@ -260,7 +270,7 @@ export function run(env, cwd) {
   if (files === null && input.event !== 'workflow_dispatch') process.stderr.write(`classify-changes: changed files unknown for ${input.event} → code=true site=true full=true\n`);
   if (!['pull_request', 'push', 'workflow_dispatch'].includes(input.event)) process.stderr.write(`classify-changes: unsupported event "${input.event}" → everything\n`);
   const result = classify({ event: input.event, files, fullInput: env.FULL_INPUT });
-  return { result, files, sdk: sdkChanged({ event: input.event, files }) };
+  return { result, files, sdk: sdkChanged({ event: input.event, files }), arch: archChanged({ event: input.event, files }) };
 }
 
 function main() {
@@ -268,16 +278,18 @@ function main() {
   let files = null;
   let sdk = 'true';
   let server = 'true';
+  let arch = 'true';
   try {
-    ({ result, files, sdk } = run(process.env, process.cwd()));
+    ({ result, files, sdk, arch } = run(process.env, process.cwd()));
     server = serverChanged({ event: process.env.EVENT, files }, process.cwd());
   } catch (error) {
     process.stderr.write(`classify-changes: ${error.stack ?? error}\n`);
     result = { ...ALL };
     sdk = 'true';
+    arch = 'true';
   }
   if (files) process.stdout.write(`changed files:\n${files.join('\n')}\n`);
-  const text = `code=${result.code}\nsite=${result.site}\nfull=${result.full}\nsdk=${sdk}\nserver=${server}\n`;
+  const text = `code=${result.code}\nsite=${result.site}\nfull=${result.full}\nsdk=${sdk}\nserver=${server}\narch=${arch}\n`;
   process.stdout.write(text);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, text);
 }
@@ -367,6 +379,15 @@ function selfTest() {
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);
   check('sdk: pr diff unknown → true', sdk('pull_request', null), T);
   check('sdk: push → true', sdk('push', ['docs/a.md']), T);
+  const arch = (event, files) => archChanged({ event, files });
+  for (const f of ['tooling/architecture/owners.json', 'tooling/gen-menu/src/generate.ts', 'ops/platform-api/paths.mjs', '.github/workflows/ci.yml']) {
+    check(`arch: pr ${f} → true`, arch('pull_request', [f]), T);
+  }
+  check('arch: pr product source → false', arch('pull_request', ['apps/platform-api/src/a.ts', 'menus/mars/hw-time/src/x.ts']), F);
+  check('arch: pr gate guide only → false', arch('pull_request', ['tooling/architecture/AGENTS.md']), F);
+  check('arch: pr diff unknown → true', arch('pull_request', null), T);
+  check('arch: push → true', arch('push', ['docs/a.md']), T);
+  check('arch: dispatch → true', arch('workflow_dispatch', []), T);
   const repoRoot = resolve(fileURLToPath(import.meta.url), '../../..');
   const server = (event, files) => serverChanged({ event, files }, repoRoot);
   for (const f of [

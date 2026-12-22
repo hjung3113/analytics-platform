@@ -75,6 +75,7 @@ function copyProductionEntry(tmp, withoutDrizzleDriver) {
     join(ARCH_DIR, 'check-boundaries.mjs'),
     join(ARCH_DIR, 'check-schema-ownership.mjs'),
     join(ARCH_DIR, 'baseline.mjs'),
+    join(ARCH_DIR, 'owners.mjs'),
     join(FEATURE_OPS, 'paths.mjs'),
     'tooling/eslint/src/feature-packages.js',
     'tooling/eslint/src/prefix.js',
@@ -2107,6 +2108,253 @@ gitFaultCase('rule 13 e2e: read failure at merge-base (both) fails naming ref an
   expectOutput: ['<mergeBase>', SCHEMA_BASELINE],
   forbidOutput: ['schema baseline pair added since the merge-base'],
 });
+
+// Rules 14 (module direction) and 15 (source import cycles), #4464.
+const OWNERS = join(ARCH_DIR, 'owners.json');
+const GRAPH = join(ARCH_DIR, 'check-boundaries.graph-baseline.json');
+const owners14 = JSON.stringify({
+  serverModules: {
+    roles: {
+      'server-platform': { allow: ['server-platform'] },
+      'server-mixed': { allow: ['server-mixed', 'server-platform'] },
+      'server-reference': { allow: ['server-mixed', 'server-platform', 'server-reference'] },
+    },
+    modules: {
+      'platform-notices': 'server-platform',
+      'platform-port': 'server-mixed',
+      findings: 'server-reference',
+      tasks: 'server-reference',
+    },
+  },
+});
+const PLATFORM_FILE = join(MODULES, 'platform-notices', 'service.ts');
+const MIXED_FILE = join(MODULES, 'platform-port', 'entity-read.ts');
+const directionTree = {
+  [OWNERS]: owners14,
+  [SURFACES]: surfacesOf('findings/index'),
+  [join(MODULES, 'findings', 'index.ts')]: 'export const a = 1;\nexport type A = number;\n',
+  // The permitted twin: a product module reads the product through the same surface.
+  [join(MODULES, 'tasks', 'service.ts')]: "import { a } from '../findings/index.js';\n",
+};
+const directionKey = (file, roles) => `direction: ${file} -> findings (${roles})`;
+const PLATFORM_KEY = directionKey(PLATFORM_FILE, 'server-platform -> server-reference');
+const MIXED_KEY = directionKey(MIXED_FILE, 'server-mixed -> server-reference');
+
+for (const [how, file, key, source] of [
+  ['by value', PLATFORM_FILE, PLATFORM_KEY, "import { a } from '../findings/index.js';"],
+  ['by import type', PLATFORM_FILE, PLATFORM_KEY, "import type { A } from '../findings/index.js';"],
+  [
+    'through a directory specifier',
+    PLATFORM_FILE,
+    PLATFORM_KEY,
+    "import { a } from '../findings';",
+  ],
+  ['through a re-export', PLATFORM_FILE, PLATFORM_KEY, "export { a } from '../findings/index.js';"],
+  ['from a mixed module', MIXED_FILE, MIXED_KEY, "import type { A } from '../findings/index.js';"],
+]) {
+  runCase(
+    `rule 14 fails a product read ${how} despite the approved surface`,
+    { ...directionTree, [file]: `${source}\n` },
+    false,
+    [`${file}:1: module direction is not allowed (${key})`, '1 boundary violation(s)'],
+  );
+}
+
+runCase(
+  'rule 14 allows a baselined edge',
+  {
+    ...directionTree,
+    [PLATFORM_FILE]: "import { a } from '../findings/index.js';\n",
+    [GRAPH]: baselineOf(PLATFORM_KEY),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 14 fails a baselined edge that no longer exists',
+  { ...directionTree, [GRAPH]: baselineOf(PLATFORM_KEY) },
+  false,
+  ['baseline pair no longer exists', PLATFORM_KEY],
+);
+
+runCase(
+  'rule 14 allows same-module, test-file and allowed-role type imports',
+  {
+    ...directionTree,
+    [SURFACES]: surfacesOf('findings/index', 'platform-notices/index'),
+    [join(MODULES, 'platform-notices', 'index.ts')]: 'export type N = number;\n',
+    [PLATFORM_FILE]: "import type { N } from './index.js';\n",
+    [join(MODULES, 'platform-notices', '__tests__', 'a.test.ts')]:
+      "import { a } from '../../findings/index.js';\n",
+    [join(MODULES, 'findings', 'history.ts')]:
+      "import type { N } from '../platform-notices/index.js';\n",
+  },
+  true,
+  'boundaries: OK',
+);
+
+const SRC = join(FEATURE_BACKEND, 'src');
+const A = join(SRC, 'lib', 'a.ts');
+const B = join(SRC, 'lib', 'b.ts');
+const SERVER = join(SRC, 'server.ts');
+const TASKS = join(MODULES, 'tasks', 'service.ts');
+const BARREL = join(MODULES, 'tasks', 'index.ts');
+// A cycle key lists its files relative to apps/platform-api/src.
+const eager = (...files) => `eager-cycle: ${files.join(' ')}`;
+const typed = (...files) => `type-cycle: ${files.join(' ')}`;
+const AB = ['lib/a.ts', 'lib/b.ts'];
+const ABC = [...AB, 'lib/c.ts'];
+const C = join(SRC, 'lib', 'c.ts');
+const oneWay = {
+  [A]: 'export const a = 1;\nexport type A = number;\n',
+  [B]: "import { a } from './a.js';\nexport const b = 1;\nexport type B = number;\n",
+};
+const valueCycle = { ...oneWay, [A]: "import { b } from './b.js';\nexport const a = 1;\n" };
+const typeCycle = {
+  [A]: "import { b } from './b.js';\nexport type A = number;\n",
+  [B]: "import type { A } from './a.js';\nexport const b = 1;\n",
+};
+// a -> b -> c -> a, plus b -> a: dropping c leaves the two-file cycle.
+const threeCycle = {
+  [A]: "import './b.js';\n",
+  [B]: "import './c.js';\nimport './a.js';\n",
+  [C]: "import './a.js';\n",
+};
+
+for (const [how, files, key] of [
+  ['between two files', valueCycle, eager(...AB)],
+  [
+    'through a barrel re-export',
+    {
+      [BARREL]: "export * from './service.js';\n",
+      [TASKS]: "import { x } from './index.js';\nexport const y = 1;\n",
+    },
+    eager('modules/tasks/index.ts', 'modules/tasks/service.ts'),
+  ],
+  [
+    'between the composition root and a module',
+    {
+      [SERVER]: "import { y } from './modules/tasks/service.js';\nexport const x = 1;\n",
+      [TASKS]: "import { x } from '../../server.js';\nexport const y = 1;\n",
+    },
+    eager('modules/tasks/service.ts', 'server.ts'),
+  ],
+]) {
+  runCase(`rule 15 fails a new eager cycle ${how}`, files, false, [
+    `new eager import cycle (${key})`,
+    '1 boundary violation(s)',
+  ]);
+}
+
+runCase('rule 15 reports a cycle that exists only through import type apart', typeCycle, false, [
+  `new import cycle through import type (${typed(...AB)})`,
+  '1 boundary violation(s)',
+]);
+
+runCase(
+  'rule 15 fails a file that joins a baselined cycle and names it',
+  { ...threeCycle, [GRAPH]: baselineOf(eager(...AB)) },
+  false,
+  [`new eager import cycle (${eager(...ABC)})`, 'Files on no recorded cycle: lib/c.ts'],
+);
+
+runCase(
+  'rule 15 allows baselined cycles and another import among their files',
+  {
+    ...threeCycle,
+    [C]: "import './a.js';\nimport './b.js';\n",
+    [BARREL]: "export type * from './service.js';\n",
+    [TASKS]: "import type { x } from './index.js';\n",
+    [GRAPH]: baselineOf(eager(...ABC), typed('modules/tasks/index.ts', 'modules/tasks/service.ts')),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 15 ignores one-way chains, lazy import() and test files',
+  {
+    ...oneWay,
+    [A]: "export const a = () => import('./b.js');\nimport '../test-support/helper.js';\n",
+    [join(SRC, 'test-support', 'helper.ts')]: "import '../lib/a.js';\n",
+  },
+  true,
+  'boundaries: OK',
+);
+
+const PRODUCT_READ = "import { a } from '../findings/index.js';\n";
+for (const [group, base, head, key] of [
+  ['direction', directionTree, { [PLATFORM_FILE]: PRODUCT_READ }, PLATFORM_KEY],
+  ['eager-cycle', oneWay, valueCycle, eager(...AB)],
+  ['type-cycle', oneWay, typeCycle, typed(...AB)],
+]) {
+  const growth = {
+    base: { ...base, [GRAPH]: baselineOf() },
+    head: { ...head, [GRAPH]: baselineOf(key) },
+  };
+  gitCase(`${group} growth: a new baseline line fails and names the trailer`, {
+    ...growth,
+    expectExit0: false,
+    expectOutput: [
+      'pair added since the merge-base',
+      key,
+      'Boundary-Baseline-Growth: #<issue> <reason>',
+    ],
+  });
+  // One trailer approves the file, so one group proves the permitted twin.
+  if (group === 'direction') {
+    gitCase(`${group} growth: the same change passes with the trailer`, {
+      ...growth,
+      trailer: 'Boundary-Baseline-Growth: #4464 fixture reason',
+      expectExit0: true,
+    });
+  }
+}
+
+for (const [how, base, head, baseKey, headKey] of [
+  ['breaking part of a cycle', threeCycle, valueCycle, eager(...ABC), eager(...AB)],
+  ['turning an eager cycle into a type cycle', valueCycle, typeCycle, eager(...AB), typed(...AB)],
+]) {
+  gitCase(`cycle growth: ${how} is a shrink`, {
+    base: { ...base, [GRAPH]: baselineOf(baseKey) },
+    head: { ...head, [C]: 'export {};\n', [GRAPH]: baselineOf(headKey) },
+    expectExit0: true,
+  });
+}
+gitCase('cycle growth: turning a type cycle into an eager cycle is growth', {
+  base: { ...typeCycle, [GRAPH]: baselineOf(typed(...AB)) },
+  head: { ...valueCycle, [GRAPH]: baselineOf(eager(...AB)) },
+  expectExit0: false,
+  expectOutput: ['pair added since the merge-base', eager(...AB)],
+});
+
+{
+  const tmp = mkdtempSync(join(tmpdir(), 'boundary-test-'));
+  try {
+    const files = { ...typeCycle, [SURFACES]: surfacesOf(), [GRAPH]: baselineOf(eager(...ABC)) };
+    for (const [rel, content] of Object.entries(files)) {
+      const dest = join(tmp, rel);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content);
+    }
+    execFileSync('node', fixtureArgs(tmp, '--shrink-baseline'), {
+      encoding: 'utf8',
+      stdio: 'pipe',
+      env: fixtureEnv(),
+    });
+    assert.deepEqual(JSON.parse(readFileSync(join(tmp, GRAPH), 'utf8')), {
+      total: 1,
+      pairs: [typed(...AB)],
+    });
+    console.log('ok - rule 15 --shrink-baseline narrows a cycle to what is left of it');
+  } catch (err) {
+    failures += 1;
+    console.error(`not ok - rule 15 --shrink-baseline: ${err.stderr ?? err.message}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 if (failures > 0) {
   console.error(`\n${failures} test case(s) failed`);
