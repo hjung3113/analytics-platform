@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
@@ -59,7 +60,7 @@ describe.skipIf(!runIntegration)('resolveVocReference mapping (#378)', () => {
       db: dbHandle.db,
       checkService,
       auditService: createAuditService(),
-      providers: buildEntityLinkProviders(),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
       vocFollowUp: vocFollowUpReader,
     });
     vocReadService = createVocReadService({

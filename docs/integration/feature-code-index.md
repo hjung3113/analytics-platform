@@ -2,8 +2,8 @@
 
 This map is derived from the current source tree and
 `apps/platform-api/docs/02-domain-module-boundaries.md`. The backend composes
-module routes and services in `apps/platform-api/src/composition/core-server.ts`, and
-`apps/platform-api/src/server.ts` adds the Log and equipment visualization products; each module keeps
+platform module routes and services in `apps/platform-api/src/composition/core-server.ts`, and
+`apps/platform-api/src/server.ts` adds the Log, equipment visualization and Reference products; each module keeps
 its owned writes and exposes explicit cross-module seams. Entity Links owns
 canonical cross-system links, Core provides shared audit and idempotency
 services, and modules register their own jobs. Frontend routes compose feature

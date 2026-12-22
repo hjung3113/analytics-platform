@@ -1,4 +1,4 @@
-// Core server runner (#4466 slices 1 and 2a). It imports no Log or EQV module: `assemble` supplies product contributions,
+// Core server runner (#4466). It imports no Log, EQV or Reference module: `assemble` supplies product contributions,
 // and a key two of them share is refused before step 1. The shipped runner is `run-server.ts`.
 // Boot order is fixed by FO ADR-0009:22-27:
 //   1. Connect Drizzle pool (platform_app) and assert the runtime DB role (#402) + 0076 guards (#1100 a).
@@ -45,7 +45,6 @@ import {
   createPgBossNotificationDispatcher,
 } from '../modules/notifications/index.js';
 import { createCheckService } from '../modules/permissions/index.js';
-import { createEmbeddingProvider, isEmbeddingEnabled } from '../modules/voc/embedding/factory.js';
 
 export type ServerSignal = 'SIGTERM' | 'SIGINT';
 
@@ -83,10 +82,10 @@ export interface ProductAssembly {
 
 export async function runCoreServer(
   deps: RunCoreServerDeps = {},
-  assemble: () => ProductAssembly = () => ({}),
+  assemble: (config: AppConfig) => ProductAssembly = () => ({}),
 ): Promise<RunningServer | undefined> {
   const config = (deps.loadConfig ?? loadConfig)();
-  const { server: serverContributions = {}, jobRegistrars = [] } = assemble();
+  const { server: serverContributions = {}, jobRegistrars = [] } = assemble(config);
   assertServerContributions(serverContributions);
   assertJobRegistrars(jobRegistrars);
   const exit = deps.exit ?? ((code: number) => process.exit(code));
@@ -175,11 +174,6 @@ export async function runCoreServer(
   });
   const notificationDispatcher = createPgBossNotificationDispatcher(boss);
   const notify = createNotificationNotifier(notificationDispatcher);
-  // #168 (FO ADR-0034 D6). The VOC registrar runs even when the provider is disabled:
-  // the backfill cron row must exist so enabling a provider is a config change, not
-  // a queue-registration change. Both handlers no-op while disabled.
-  const embeddingProvider = createEmbeddingProvider(config);
-  const embeddingEnabled = isEmbeddingEnabled(config);
   const resolveStorage = deps.getStorage ?? ((opts: { log: JobLog }) => getStorage(undefined, opts));
   const resolveEmailChannel = deps.createNotificationEmailChannel ?? createNotificationEmailChannel;
 
@@ -194,9 +188,6 @@ export async function runCoreServer(
       workspaceId,
       jobLog,
       getStorage: resolveStorage,
-      embeddingProvider,
-      embeddingVersion: config.EMBEDDING_VERSION,
-      embeddingEnabled,
       notify,
       createNotificationEmailChannel: () => resolveEmailChannel(jobLog, config),
     }, jobRegistrars),
@@ -226,7 +217,6 @@ export async function runCoreServer(
     boss,
     logger,
     notificationDispatcher,
-    embeddingProvider,
   });
 
   // Single-shot, deadline-bounded shutdown (lib/shutdown.ts): drain flag first so

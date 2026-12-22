@@ -206,7 +206,7 @@ export const logNotificationSubjects: readonly NotificationSubjectContribution[]
     subjectType: 'improvement_item',
     // The same read right and workspace rule as `improvement.itemDetail` (`platform:view`, the actor's workspace).
     // The reference is the `IM-<n>` identity and the status display name only: never the problem/action text.
-    resolve: async ({ db, checkService }, actor, subjectId) => {
+    create: ({ db, checkService }) => async (actor, subjectId) => {
       if (!(await holdsPlatformPermission(checkService, actor, 'platform:view'))) return null;
       const item = await getItemReference(db, actor.workspace_id, subjectId);
       return item ? { displayId: `IM-${item.itemNo}`, title: IMPROVEMENT_STATUS_LABELS[item.status] ?? '' } : null;
@@ -217,9 +217,14 @@ export const logNotificationSubjects: readonly NotificationSubjectContribution[]
 export const LOG_RECEIVED_LOG_UPLOAD_PERMISSION = LIFECYCLE_ROUND_MENU_PERMISSION;
 
 export const logJobRegistrars: readonly JobRegistrarContribution[] = [
-  { queues: [EXCERPT_PURGE_QUEUE], register: ({ boss, db, log }) => registerExcerptPurge(boss, { db, log }) },
+  {
+    queues: [EXCERPT_PURGE_QUEUE],
+    position: 'after-core-jobs',
+    register: ({ boss, db, log }) => registerExcerptPurge(boss, { db, log }),
+  },
   {
     queues: [SEARCH_DRAIN_QUEUE, SEARCH_BACKFILL_QUEUE],
+    position: 'after-core-jobs',
     register: ({ boss, db, log }) => registerSearchIndexJobs(boss, { db, log }),
   },
 ];
