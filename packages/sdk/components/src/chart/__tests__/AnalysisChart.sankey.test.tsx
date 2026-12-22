@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChart, type AnalysisChartProps } from '../AnalysisChart';
+import { CHART_MARKS } from '../chartMarks';
 import type { EChartProps } from '../EChart';
 import type { SankeySelection, SankeySpec } from '../sankeySpec';
 import { mount } from './test-support';
@@ -26,11 +27,11 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { consoleError = vi.spyOn(console, 'error').mockImplementation(() => {}); files.length = 0; });
 afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
-type Data = { name: string; value: number; itemStyle: { color: string; borderType?: string; borderColor?: string; borderWidth: number; opacity: number }; label: { formatter: string } };
+type Data = { name: string; value: number; itemStyle: { color: string; borderColor?: string; borderWidth: number; opacity: number }; label: { formatter: string } };
 type Link = { source: string; target: string; value: number; lineStyle: { color: string; opacity: number } };
 const series = () => (plot.option as { series: { data: Data[]; links: Link[] }[] }).series[0] ?? { data: [], links: [] };
 /** Node at a column by the plain words of its label. */
-const words = (text: string) => text.replace(/\{\w\|([^}]*)\}/g, '$1');
+const words = (text: string) => text.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const nodeAt = (label: string, column?: number) => {
   const index = series().data.findIndex(d => words(d.label.formatter).startsWith(label) && (column === undefined || (d as unknown as { depth: number }).depth === column));
   if (index < 0) throw new Error(`no node «${label}»: ${series().data.map(d => words(d.label.formatter)).join(' | ')}`);
@@ -75,7 +76,7 @@ const ready = () => screen.findByRole('img');
 describe('AnalysisChart sankey', () => {
   it('draws a node per step and item, repeats in the colour of the item and named by visit', async () => {
     standalone(rework); await ready();
-    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브\n185건 · 66.1%');
+    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브  185건 · 66.1%');
     const again = series().data[nodeAt('허브 · 2번째', 3)];
     expect(again?.itemStyle.color).toBe(series().data[nodeAt('허브', 1)]?.itemStyle.color);
     expect(screen.getByText(/서로 다른 경로 3개/)).toBeVisible();
@@ -90,18 +91,18 @@ describe('AnalysisChart sankey', () => {
     expect(source?.itemStyle.color).toBe(readColorToken('chart-series-1'));
     fire('mouseover', node('수리', 1));
     const lit = series().links.find(l => l.source === series().data[nodeAt('수리', 1)]?.name);
-    expect(lit?.lineStyle).toMatchObject({ color: series().data[nodeAt('수리', 1)]?.itemStyle.color, opacity: 0.55 });
+    expect(lit?.lineStyle).toMatchObject({ color: series().data[nodeAt('수리', 1)]?.itemStyle.color, opacity: 0.45 });
   });
 
-  it('lights only the units that pass the item, and rings its other places with a dash', async () => {
+  it('lights only the units that pass the item, and keeps its other places in full colour', async () => {
     standalone({ kind: 'sankey', items, paths: [{ steps: ['a', 'hub', 'out', 'b'], value: 180 }, { steps: ['fix', 'hub', 'out', 'b'], value: 95 }, { steps: ['b', 'fix'], value: 5 }] }); await ready();
     const before = series().data.map(d => d.value);
     fire('mouseover', node('수리', 0));
     const hub = series().data[nodeAt('허브', 1)]?.name;
     const onward = series().links.filter(l => l.source === hub);
-    expect(onward.map(l => [l.value, l.lineStyle.opacity > 0.1])).toEqual([[95, true], [180, false]]);
+    expect(onward.map(l => [l.value, l.lineStyle.opacity > 0.4])).toEqual([[95, true], [180, false]]);
     expect(series().data.map(d => d.value)).toEqual(before);
-    expect(series().data[nodeAt('수리', 1)]?.itemStyle.borderType).toBe('dashed');
+    expect(series().data[nodeAt('수리', 1)]?.itemStyle).toMatchObject({ opacity: 1, borderWidth: 0 });
     fire('mouseout', node('수리', 0));
     expect(series().links.filter(l => l.source === hub)).toHaveLength(1);
   });
@@ -112,7 +113,7 @@ describe('AnalysisChart sankey', () => {
     fire('click', node('허브 · 2번째', 3));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'hub', step: 4 });
     expect(summary()).toHaveTextContent('4단계 · 허브 · 2번째 · 5건 · 전체 280건의 1.8%');
-    expect(series().data[nodeAt('허브 · 2번째', 3)]?.itemStyle).toMatchObject({ borderColor: readColorToken('chart-selection-outline'), borderType: 'solid' });
+    expect(series().data[nodeAt('허브 · 2번째', 3)]?.itemStyle).toMatchObject({ borderColor: readColorToken('chart-selection-outline'), borderWidth: CHART_MARKS.selectionRingWidth });
     fireEvent.keyDown(plotBox(), { key: 'Escape' });
     expect(onSelectedChange).toHaveBeenLastCalledWith(null);
     fire('click', link('가람', '허브'));
@@ -168,6 +169,15 @@ describe('AnalysisChart sankey', () => {
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'fix', step: 2 });
     fireEvent.keyDown(box, { key: 'Escape' });
     expect(onSelectedChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('shows the focus ring for the keyboard only, and drops it at a press of the pointer', async () => {
+    standalone(rework); await ready();
+    const ringed = () => series().data.filter(d => d.itemStyle.borderWidth > 0).length;
+    act(() => { plotBox().focus(); });
+    expect(ringed()).toBe(1);
+    fireEvent.pointerDown(plotBox());
+    expect(ringed()).toBe(0);
   });
 
   it('extends the steps and Reset folds them again', async () => {

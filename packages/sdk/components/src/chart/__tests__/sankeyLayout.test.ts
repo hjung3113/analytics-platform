@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSankey, nodeRef, readSankey, type SankeyGraph } from '../sankeyModel';
+import { buildSankey, nodeRef, readSankey } from '../sankeyModel';
 import { layoutSankey, SANKEY_LABEL } from '../sankeyLayout';
 import type { SankeyVisit } from '../sankeySpec';
 
@@ -9,9 +9,8 @@ const graphOf = (paths: [number, ...SankeyVisit[]][], split: string[] = []) => b
   { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ ref }) => split.includes(ref) },
 );
 const parts = ([['1', 40], ['2', 30], ['3', 20], ['4', 5]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i1', part }, 'i3']);
-const label = (graph: SankeyGraph, layout: ReturnType<typeof layoutSankey>, key: string) => {
-  const node = graph.nodes.find(n => n.key === key)!;
-  const height = node.part ? SANKEY_LABEL.line : SANKEY_LABEL.line * 2;
+const label = (layout: ReturnType<typeof layoutSankey>, key: string) => {
+  const height = SANKEY_LABEL.line;
   const box = layout.nodes.get(key)!;
   const middle = box.y + box.height / 2;
   return [middle - height / 2, middle + height / 2] as const;
@@ -29,14 +28,14 @@ describe('sankey layout', () => {
     const graph = graphOf([...parts, ...Array.from({ length: 8 }, (_, i): [number, string, string] => [1, 'i0', `i${i + 2}`])], [nodeRef(2, 'i1')]);
     const layout = layoutSankey(graph, height);
     for (const column of [0, 1]) {
-      const boxes = graph.nodes.filter(n => n.column === column).map(n => label(graph, layout, n.key));
+      const boxes = graph.nodes.filter(n => n.column === column).map(n => label(layout, n.key));
       expect(boxes[0]![0]).toBeGreaterThanOrEqual(-1e-6);
       boxes.slice(1).forEach(([top], i) => { expect(top).toBeGreaterThanOrEqual(boxes[i]![1] - 1e-6); });
       expect(boxes.at(-1)![1]).toBeLessThanOrEqual(layout.height + 1e-6);
     }
   });
   it('grows past a height that cannot hold the labels', () => {
-    expect(layoutSankey(graphOf(Array.from({ length: 8 }, (_, i): [number, string] => [1, `i${i}`])), 100).height).toBeGreaterThan(8 * SANKEY_LABEL.line * 2);
+    expect(layoutSankey(graphOf(Array.from({ length: 8 }, (_, i): [number, string] => [1, `i${i}`])), 100).height).toBeGreaterThan(8 * SANKEY_LABEL.line);
   });
   it('leaves every other column where it was when a node splits', () => {
     const more: [number, ...SankeyVisit[]][] = [...parts, [30, 'i0', 'i2', 'i3'], [25, 'i4', 'i2', 'i5']];

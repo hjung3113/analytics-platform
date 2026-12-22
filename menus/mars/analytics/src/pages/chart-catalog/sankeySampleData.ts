@@ -8,10 +8,10 @@ type Item = { id: Name; color?: SankeySpec['items'][number]['color'] };
 type Input = Pick<SankeySpec, 'maxSteps'> & ({ paths: SankeyPath[] } | { totals: { from: string; to: string; value: number }[] });
 export type SankeySample = { title: Name; unit: Name; items: Item[]; input: Input; parts?: boolean };
 
-/** Colours for items that should not compete with the series colours. */
+/** What every unit passes is the calmest mark; the items that differ take the series colours in order. A sixth joins the remainder colour, as an overflow group of a scatter does. */
 /* eslint-disable shadcn/no-raw-colors -- theme token names for the chart spec, not classes */
-const NEUTRAL = 'text-secondary';
-const MUTED = 'accent-neutral';
+const NEUTRAL = 'accent-neutral';
+const SIXTH = 'chart-remainder';
 /* eslint-enable shadcn/no-raw-colors */
 
 const path = (value: number, ...steps: Name[]): SankeyPath => ({ value, steps });
@@ -48,8 +48,8 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
   visit: {
     title: 'visitTitle', unit: 'units', parts: true, input: { paths: dealt(), maxSteps: 8 },
     items: [
-      { id: 'load', color: MUTED }, { id: 'hall', color: NEUTRAL }, { id: 'garam', color: 'chart-series-1' }, { id: 'nari', color: 'chart-series-2' },
-      { id: 'daon', color: 'chart-series-3' }, { id: 'unload', color: 'chart-series-4' }, { id: 'hold', color: 'chart-series-5' },
+      { id: 'load', color: NEUTRAL }, { id: 'hall', color: NEUTRAL }, { id: 'garam', color: 'chart-series-1' }, { id: 'nari', color: 'chart-series-2' },
+      { id: 'daon', color: 'chart-series-3' }, { id: 'unload', color: NEUTRAL }, { id: 'hold', color: 'chart-series-4' },
     ],
   },
   /** Units cross one shared item between almost every step, 7 to 12 steps long. */
@@ -57,7 +57,7 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
     title: 'hubTitle', unit: 'cases',
     items: [
       { id: 'hall', color: NEUTRAL }, { id: 'garam', color: 'chart-series-1' }, { id: 'nuri', color: 'chart-series-2' }, { id: 'daon', color: 'chart-series-3' },
-      { id: 'raon', color: 'chart-series-4' }, { id: 'maru', color: 'chart-series-5' }, { id: 'bada', color: MUTED },
+      { id: 'raon', color: 'chart-series-4' }, { id: 'maru', color: 'chart-series-5' }, { id: 'bada', color: SIXTH },
     ],
     input: { paths: [
       path(42, 'garam', 'hall', 'nuri', 'hall', 'daon', 'hall', 'raon', 'hall', 'maru'),
@@ -77,8 +77,8 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
   rework: {
     title: 'reworkTitle', unit: 'cases',
     items: [
-      { id: 'receive', color: 'chart-series-1' }, { id: 'make', color: 'chart-series-2' }, { id: 'inspect', color: 'chart-series-5' },
-      { id: 'repair', color: 'chart-series-3' }, { id: 'ship', color: 'chart-series-4' }, { id: 'scrap', color: MUTED },
+      { id: 'receive', color: 'chart-series-1' }, { id: 'make', color: 'chart-series-2' }, { id: 'inspect', color: 'chart-series-3' },
+      { id: 'repair', color: 'chart-series-4' }, { id: 'ship', color: 'chart-series-5' }, { id: 'scrap', color: SIXTH },
     ],
     input: { paths: [
       path(610, 'receive', 'make', 'inspect', 'ship'), path(180, 'receive', 'make', 'inspect', 'make', 'inspect', 'ship'),
@@ -90,11 +90,11 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
   time: {
     title: 'timeTitle', unit: 'hours',
     items: [
-      { id: 'total', color: NEUTRAL }, { id: 'run', color: 'chart-series-1' }, { id: 'wait', color: 'chart-series-3' }, { id: 'loss', color: 'chart-series-4' },
+      { id: 'total', color: NEUTRAL }, { id: 'run', color: 'chart-series-1' }, { id: 'wait', color: 'chart-series-2' }, { id: 'loss', color: 'chart-series-3' },
       { id: 'work', color: 'chart-series-1' }, { id: 'carry', color: 'chart-series-1' },
-      { id: 'waitMaterial', color: 'chart-series-3' }, { id: 'waitPerson', color: 'chart-series-3' }, { id: 'waitPart', color: 'chart-series-3' },
-      { id: 'fault', color: 'chart-series-4' }, { id: 'setup', color: 'chart-series-4' }, { id: 'link', color: 'chart-series-4' },
-      { id: 'consumable', color: 'chart-series-4' }, { id: 'clean', color: 'chart-series-4' }, { id: 'recheck', color: 'chart-series-4' },
+      { id: 'waitMaterial', color: 'chart-series-2' }, { id: 'waitPerson', color: 'chart-series-2' }, { id: 'waitPart', color: 'chart-series-2' },
+      { id: 'fault', color: 'chart-series-3' }, { id: 'setup', color: 'chart-series-3' }, { id: 'link', color: 'chart-series-3' },
+      { id: 'consumable', color: 'chart-series-3' }, { id: 'clean', color: 'chart-series-3' }, { id: 'recheck', color: 'chart-series-3' },
     ],
     input: { paths: [
       path(420, 'total', 'run', 'work'), path(140, 'total', 'run', 'carry'),
@@ -105,7 +105,7 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
   },
   /** From-to totals whose order is lost but has no cycle. */
   layers: {
-    title: 'layersTitle', unit: 'cases', items: [{ id: 'receive' }, { id: 'garam' }, { id: 'nari' }, { id: 'inspect' }, { id: 'ship', color: 'chart-series-5' }],
+    title: 'layersTitle', unit: 'cases', items: [{ id: 'receive' }, { id: 'garam' }, { id: 'nari' }, { id: 'inspect' }, { id: 'ship' }],
     input: { totals: [move('receive', 'garam', 320), move('receive', 'nari', 180), move('garam', 'nari', 60), move('garam', 'inspect', 250), move('nari', 'inspect', 235), move('inspect', 'ship', 460)] },
   },
   /** From-to totals with returns, one of them to the same item. */

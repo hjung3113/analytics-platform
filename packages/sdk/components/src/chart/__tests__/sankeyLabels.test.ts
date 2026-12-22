@@ -15,8 +15,8 @@ const labels = (label: string, lang: 'ko' | 'en') => {
   const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text: sankeyText(graph, spec, lang, 'wafers'), colorOf: sankeyColors(spec),
     ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
   const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
-  const drawn = data.filter(({ depth }) => depth === 0).map(node => node.label.formatter.replace(/\{\w\|([^}]*)\}/g, '$1'));
-  for (const words of drawn) expect(measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 600 }), words).toBeLessThanOrEqual(columns.label);
+  const drawn = data.filter(({ depth }) => depth === 0).map(node => node.label.formatter.replace(/\{\w+\|([^}]*)\}/g, '$1'));
+  for (const words of drawn) expect(measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 }), words).toBeLessThanOrEqual(columns.label);
   return drawn;
 };
 

@@ -25,13 +25,13 @@ import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { ChartInteractionToolbar } from './ChartInteractionToolbar';
+import { CHART_HEIGHTS } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { EChart } from './EChart';
-import { SANKEY_CHART_HEIGHT } from './sankeyFrame';
 import { layoutSankey } from './sankeyLayout';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
-import { SANKEY_FOOT, SANKEY_HEAD, sankeyColors, sankeyColumns, sankeyOption } from './sankeyOption';
+import { SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyOption } from './sankeyOption';
 import type { SankeySpec } from './sankeySpec';
 import { sankeyText, type SankeyRow, type SankeyRows } from './sankeyText';
 
@@ -40,6 +40,8 @@ const MORE_STEPS = 2;
 /** Before the plot has a measured width. */
 const UNMEASURED_WIDTH = 960;
 const REVEAL_MARGIN = 24;
+/** The side padding (`px-2`) of what stands around the plot in a panel. */
+const COMPACT_INSET = 8;
 
 type PlotEvent = { componentType?: string; dataType?: string; dataIndex: number; event?: { offsetX?: number; offsetY?: number; event?: PointerGesture & { preventDefault?: () => void } } };
 type TableKind = keyof SankeyRows;
@@ -149,11 +151,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const boxHeight = box.height === null ? null : Math.round(box.height);
   const askedHeight = p.height ?? (size === 'fill' && boxHeight !== null
     ? chrome === 'standard' ? Math.max(0, boxHeight) : fillChartHeight(boxHeight)
-    : size === 'hero' ? Math.max(SANKEY_CHART_HEIGHT, analysisChartHeight(size, SANKEY_CHART_HEIGHT)) : analysisChartHeight(size, SANKEY_CHART_HEIGHT));
-  const layout = useMemo(() => layoutSankey(graph, Math.max(0, askedHeight - SANKEY_HEAD - SANKEY_FOOT)), [graph, askedHeight]);
-  const canvasHeight = Math.ceil(layout.height) + SANKEY_HEAD + SANKEY_FOOT;
+    : analysisChartHeight(size, CHART_HEIGHTS.hero));
+  const layout = useMemo(() => layoutSankey(graph, Math.max(0, askedHeight - sankeyHead(graph) - SANKEY_FOOT)), [graph, askedHeight]);
+  const canvasHeight = Math.ceil(layout.height) + sankeyHead(graph) + SANKEY_FOOT;
   const width = box.width === null || box.width <= 0 ? UNMEASURED_WIDTH : Math.floor(box.width);
-  const columns = useMemo(() => sankeyColumns(graph, width), [graph, width]);
+  const columns = useMemo(() => sankeyColumns(graph, width, compactChrome ? COMPACT_INSET : undefined), [graph, width, compactChrome]);
 
   const colorOf = useMemo(() => sankeyColors(spec), [spec]);
   const built = useMemo(() => {
@@ -212,7 +214,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     const host = plotBox.current;
     const place = layout.nodes.get(node.key);
     if (!host || !place) return;
-    const [left, top] = [columns.x(node.column), SANKEY_HEAD + place.y];
+    const [left, top] = [columns.x(node.column), sankeyHead(graph) + place.y];
     const within = (at: number, length: number, start: number, room: number) => at < start + REVEAL_MARGIN ? at - REVEAL_MARGIN : at + length > start + room ? at + length - room : start;
     host.scrollLeft = within(left, columns.label + REVEAL_MARGIN, host.scrollLeft, host.clientWidth);
     host.scrollTop = within(top, place.height, host.scrollTop, host.clientHeight);
@@ -366,7 +368,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : <>{toolbar}
-        {showLegend && chrome === 'full' && <KindLegend compact={compact} items={legend} label={c('chartLegend')} />}
+        {/* The swatch stands 2px inside its box; this puts its edge on the edge of the title. */}
+        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} label={c('chartLegend')} /></div>}
         {!compactChrome && <div id={summaryId} className="px-4 py-2 text-xs text-text-secondary"><p>{summary}</p>{noteLines}</div>}
       </>}
       {compactChrome ? <>
@@ -379,7 +382,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill'} placement={p.legendPlacement} legend={<KindLegend compact singleLine items={legend} />} caption={p.legendCaption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
-            onPointerDownCapture={() => { pointer.current = true; pressed.current = null; }} onPointerUp={() => { pointer.current = false; }}
+            onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setFocus(null); }} onPointerUp={() => { pointer.current = false; }}
             onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setFocus(null); }} onKeyDown={move} onClick={finishPress}
             className={cn('relative overflow-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}

@@ -386,7 +386,7 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
       const { width, height } = target;
       const { data } = target.getContext('2d')!.getImageData(0, 0, width, height);
       const probe = document.body.appendChild(document.createElement('i'));
-      probe.style.color = 'rgb(var(--chart-series-4))';
+      probe.style.color = 'rgb(var(--chart-series-5))';
       const color = getComputedStyle(probe).color.match(/\d+/g)!.map(Number);
       probe.remove();
       // The canvas is transparent, so a dimmed mark differs from a lit one in alpha only.
@@ -406,7 +406,7 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     // One pointer move is enough: lighting the flow redraws the plot, and the tooltip stays open.
     await plot.press('Escape');
     const box = (await canvas.boundingBox())!;
-    await page.mouse.move(box.x + 14, box.y + box.height / 2);
+    await page.mouse.move(box.x + 22, box.y + box.height / 2);
     await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');
     await nextFrames(page);
     await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');

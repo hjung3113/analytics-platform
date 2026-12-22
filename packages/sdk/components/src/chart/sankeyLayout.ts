@@ -1,6 +1,6 @@
 import type { SankeyGraph, SankeyNode } from './sankeyModel';
 
-/** A node's label is a name line and a value line; a part of a split node has one line, under a name line for the whole item. */
+/** Every label is one line; the parts of a split node have a line above them with the name of the whole item. */
 export const SANKEY_LABEL = { line: 15, gap: 2 } as const;
 const NODE_GAP = 12;
 const PART_GAP = 2;
@@ -119,18 +119,17 @@ function place(nodes: readonly Entry[], scale: number) {
       open = null;
       continue;
     }
-    const label = node.part ? SANKEY_LABEL.line : SANKEY_LABEL.line * 2;
     const key = node.part ? node.ref ?? null : null;
     const inside = key !== null && key === open;
     const above = key !== null && !inside ? SANKEY_LABEL.line : 0;
     const free = inside ? PART_GAP : NODE_GAP;
-    const y = Math.max(bottom + free + above, labelBottom + (inside ? 0 : SANKEY_LABEL.gap) + above + (label - height) / 2);
+    const y = Math.max(bottom + free + above, labelBottom + (inside ? 0 : SANKEY_LABEL.gap) + above + (SANKEY_LABEL.line - height) / 2);
     boxes.push([node.key, { y, height }]);
     bottom = y + height;
-    labelBottom = y + (height + label) / 2;
+    labelBottom = y + (height + SANKEY_LABEL.line) / 2;
     const group = groups.at(-1);
     if (inside && group) group.height = bottom - group.y;
-    else if (key !== null) groups.push({ key, column: node.column, y, height, name: Math.min(y, y + (height - label) / 2) - SANKEY_LABEL.line / 2 });
+    else if (key !== null) groups.push({ key, column: node.column, y, height, name: Math.min(y, y + (height - SANKEY_LABEL.line) / 2) - SANKEY_LABEL.line / 2 });
     open = key;
   }
   return { boxes, groups, end: Math.max(bottom, labelBottom) };
