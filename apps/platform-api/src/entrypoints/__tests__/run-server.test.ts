@@ -578,11 +578,32 @@ describe('runServer production runner (#4466 slice 1)', () => {
       },
     });
     const runPromise = runWithCleanup(h);
-    await lastWorkEntered;
-    expect(h.events.includes('buildServer')).toBe(false);
-    expect(h.events.some((e) => e.startsWith('app.listen'))).toBe(false);
-    releaseLastWork();
-    const running = await runPromise;
+    let running: Awaited<ReturnType<typeof runWithCleanup>>;
+    try {
+      const entered = await Promise.race([
+        lastWorkEntered.then(() => 'entered' as const),
+        runPromise.then(
+          () => 'completed' as const,
+          (err: unknown) => ({ status: 'rejected' as const, err }),
+        ),
+      ]);
+      if (typeof entered === 'object') {
+        throw entered.err;
+      }
+      expect(entered, 'final worker notifications.dispatch must enter before runServer completes').toBe('entered');
+      // Yield across an event-loop turn while the final worker registration stays held so
+      // an unawaited `boss.work(...)` advances into `buildServer` / `app.listen` before release.
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(h.events.includes('buildServer')).toBe(false);
+      expect(h.events.some((e) => e.startsWith('app.listen'))).toBe(false);
+      releaseLastWork();
+      running = await runPromise;
+    } finally {
+      releaseLastWork();
+      await runPromise.catch(() => {});
+    }
     expect(running).toBeDefined();
 
     expect(h.createdUrls).toEqual([SYNTHETIC_DSN]);
