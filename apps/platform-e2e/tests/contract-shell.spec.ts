@@ -267,28 +267,27 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
   for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) for (const state of states) {
     test(`${width}px ${lang} ${state.name}: 상세 패널이 열려도 머리가 넘치지 않는다`, async ({ page }, testInfo) => {
       // The in-process mock has no response interception hook for assessments and logic versions.
-      // Replace only the equipment drill reply in this test's served module, keeping its data and all other replies.
-      await page.route(/\/src\/dev\/mock-assembly\.tsx(?:\?|$)/, async route => {
-        const response = await route.fetch();
-        const body = await response.text();
-        const original = 'return adapter.menuQuery(request, signal);';
-        expect(body.split(original)).toHaveLength(2);
-        await route.fulfill({ response, body: body.replace(original, `
-          return adapter.menuQuery(request, signal).then(reply => {
+      // Replace only the equipment drill reply through the mock assembly's adapter seam, keeping its data and all other replies.
+      await page.addInitScript(({ confirmedKinds, mixed }) => {
+        type Reply = { outcome: string; trust?: { source: string; updatedAt: string }; assessments: { kind: string }[] };
+        type Request = { endpoint: string; params: { level?: string } };
+        type Adapter = { menuQuery(request: Request, signal?: AbortSignal): Promise<Reply> };
+        Object.assign(window, { __apE2E: { adapter: (inner: Adapter): Adapter => ({
+          ...inner,
+          menuQuery: (request, signal) => inner.menuQuery(request, signal).then(reply => {
             if (request.endpoint !== 'analytics.productivity.drill' || request.params.level !== 'equipment' ||
                 reply.outcome !== 'ok' || !reply.trust) return reply;
-            const confirmed = ${JSON.stringify(state.confirmed)};
-            const sourceLogicVersions = ${state.mixed} ? ['v1', 'v2'] : undefined;
+            const trust = reply.trust;
             return {
               ...reply,
-              trust: { ...reply.trust, provisional: true, sourceLogicVersions },
-              assessments: reply.assessments.map(({ kind }) => confirmed.includes(kind)
-                ? { kind, state: 'confirmed', statusSource: reply.trust.source, observedAt: reply.trust.updatedAt }
+              trust: { ...trust, provisional: true, sourceLogicVersions: mixed ? ['v1', 'v2'] : undefined },
+              assessments: reply.assessments.map(({ kind }) => confirmedKinds.includes(kind)
+                ? { kind, state: 'confirmed', statusSource: trust.source, observedAt: trust.updatedAt }
                 : { kind, state: 'clear' })
             };
-          });
-        `) });
-      });
+          })
+        }) } });
+      }, { confirmedKinds: [...state.confirmed] as string[], mixed: !!state.mixed });
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${PRODUCTIVITY.replace('&roomNames=PHOTO', '')}&drillRoom=CVD&drillStgroup=STG-CVD-A&drillEquipment=CVD0149`);
@@ -1141,7 +1140,8 @@ test.describe('화면 오류 격리 (06 §4 전역 Error Boundary)', () => {
   });
 
   test('배포 뒤 낡은 셸 조각(알림 팝오버 청크)이 404여도 현재 화면·내비게이션·알림 단추는 남고, 조각 안에서 다시 시도를 보인다 (#1981)', async ({ page }, testInfo) => {
-    await page.route('**/pages/RecentInbox.tsx*', route => route.abort());
+    // The chunk by its source name: `RecentInbox.tsx` on the dev server, `RecentInbox-<hash>.js` in the built app.
+    await page.route(/\/RecentInbox(\.tsx|-[\w-]+\.js)/, route => route.abort());
     await page.goto(PRODUCTIVITY);
     await expect(mainHeading(page)).toHaveText('생산성 개요');
     const rail = page.getByRole('navigation', { name: '시스템 레일' });

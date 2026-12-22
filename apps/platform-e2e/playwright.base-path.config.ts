@@ -33,7 +33,8 @@ function previewServer(port: number, mode: 'state' | 'v1', outDir: string) {
     command: `${vite} build --mode mock --outDir ${outDir} --manifest && ${vite} preview --mode mock --outDir ${outDir} --host 127.0.0.1 --port ${port} --strictPort`,
     url: origin(port) + BASE,
     // Deliberately build the state preview under development NODE_ENV so the test catches any split with middleware activation.
-    env: { AP_BASE_PATH: BASE, AP_E2E_ADDRESS_MODE: mode, NODE_ENV: mode === 'state' ? 'development' : 'production' },
+    // `AP_E2E_BUILD` must not switch the browser test hooks on in a mock-mode build; the spec checks the built files.
+    env: { AP_BASE_PATH: BASE, AP_E2E_ADDRESS_MODE: mode, AP_E2E_BUILD: '1', NODE_ENV: mode === 'state' ? 'development' : 'production' },
     reuseExistingServer: false,
     timeout: 120_000,
   };

@@ -43,12 +43,7 @@ type PendingRoundReads = {
 };
 
 async function installRoundScrollFixture(page: Page) {
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    // Use the app's normal mock endpoints. Gate delivery independently of the real Close action.
-    await route.fulfill({ response, body: source + '\nwindow.installRoundScrollFixture(MOCK_ENDPOINTS, MOCK_ACTIONS);' });
-  });
+  // Use the app's normal mock endpoints. Gate delivery independently of the real Close action.
   await page.addInitScript(({ roundId, projectId, requestId }) => {
     type Input = { params: Record<string, unknown>; signal?: AbortSignal };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
@@ -59,10 +54,10 @@ async function installRoundScrollFixture(page: Page) {
       handleAsync?: (input: ActionInput) => Promise<unknown>;
     };
     const browser = window as unknown as {
-      installRoundScrollFixture(endpoints: Endpoint[], actions: Action[]): void;
+      __apE2E: { endpoints(endpoints: Endpoint[], actions: Action[]): void };
       roundReads: PendingRoundReads;
     };
-    browser.installRoundScrollFixture = (endpoints, actions) => {
+    browser.__apE2E = { endpoints: (endpoints, actions) => {
       const gates = new Map<string, Set<() => void>>();
       async function wait(name: string, signal?: AbortSignal) {
         const pending = gates.get(name);
@@ -143,20 +138,16 @@ async function installRoundScrollFixture(page: Page) {
           pending?.forEach(release => release());
         },
       };
-    };
+    } };
   }, { roundId: ROUND, projectId: PROJECT, requestId: REQUEST });
 }
 
 async function installDiagnosisLayoutFixture(page: Page) {
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: await response.text() + '\nwindow.installDiagnosisLayoutFixture(MOCK_ENDPOINTS);' });
-  });
   await page.addInitScript(({ requestId, attemptId, projectId, roundId }) => {
     type Input = { params: Record<string, unknown> };
     type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
-    const browser = window as unknown as { installDiagnosisLayoutFixture(endpoints: Endpoint[]): void };
-    browser.installDiagnosisLayoutFixture = endpoints => {
+    const browser = window as unknown as { __apE2E: { endpoints(endpoints: Endpoint[]): void } };
+    browser.__apE2E = { endpoints: endpoints => {
       const list = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnostics')!;
       const readList = list.handle;
       const item = endpoints.find(endpoint => endpoint.spec.id === 'logLifecycle.diagnosticItem')!;
@@ -187,7 +178,7 @@ async function installDiagnosisLayoutFixture(page: Page) {
           ...round, latestCompletedRequiredUnchecked: 3, latestCompletedRequiredUncheckedSubject: { requestId, attemptId },
         } : round) };
       };
-    };
+    } };
   }, { requestId: REQUEST, attemptId: ATTEMPT, projectId: PROJECT, roundId: ROUND });
 }
 

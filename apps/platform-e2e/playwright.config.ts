@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { mockRunnerSettings } from './playwright.mock-settings';
+import { runDir } from './run-dirs';
 import { parsePort } from './tests-real/port';
 
 const PORT = parsePort('E2E_PORT', 4190);
@@ -10,6 +12,8 @@ if (GRANTS_PORT === PORT || GRANTS_PORT === STATE_PORT) throw new Error('E2E_GRA
 const baseURL = `http://127.0.0.1:${PORT}`;
 const stateURL = `http://127.0.0.1:${STATE_PORT}`;
 const grantsURL = `http://127.0.0.1:${GRANTS_PORT}`;
+const devServer = process.env.E2E_DEV_SERVER === '1';
+const buildDir = devServer ? '' : runDir(join(import.meta.dirname, '../platform-web/node_modules/.e2e-dist'), 'remove');
 const stateSpec = '**/contract-address-state.spec.ts';
 // Needs the WP8 grants fixture, which would change what the other specs see on the same screen.
 const grantsSpec = '**/permission-grants-toolbar.spec.ts';
@@ -28,21 +32,34 @@ export default defineConfig({
     { name: 'grants', testMatch: grantsSpec, use: { baseURL: grantsURL } },
     { name: 'state', testMatch: stateSpec, use: { baseURL: stateURL }, metadata: { legacyOrigin: baseURL } },
   ],
-  outputDir: './test-results',
+  // Playwright clears it before it looks at the ports, so a second start must not share it with a running one.
+  outputDir: runDir(join(import.meta.dirname, 'test-results'), 'keep'),
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: { ...mockRunnerSettings.use, baseURL },
   webServer: [
-    { ...mockServer(PORT, baseURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' } },
-    { ...mockServer(STATE_PORT, stateURL), env: { AP_E2E_ADDRESS_MODE: 'state', VITE_AP_WP8_MOCK: '0' } },
-    { ...mockServer(GRANTS_PORT, grantsURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '1' } },
+    mockServer(PORT, { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' }),
+    mockServer(STATE_PORT, { AP_E2E_ADDRESS_MODE: 'state', VITE_AP_WP8_MOCK: '0' }),
+    mockServer(GRANTS_PORT, { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '1' }),
   ],
 });
 
-function mockServer(port: number, url: string) {
+/**
+ * One server per mode, all serving one development build of the app (`AP_E2E_BUILD`, apps/platform-web/vite.config.ts) through
+ * `vite preview`, so a page load asks for tens of files, not the dev server's ~1,500. Playwright starts the servers one after
+ * another, so the first one builds. `E2E_DEV_SERVER=1` serves the sources from dev servers instead, for editing the app while
+ * running specs.
+ */
+function mockServer(port: number, env: Record<string, string>) {
+  const vite = 'pnpm --config.verify-deps-before-run=false --filter @ap/platform-web exec vite';
+  const listen = `--host 127.0.0.1 --port ${port} --strictPort`;
+  // Vite's lock allows one build and one preview per cache folder. Here the run's own folder and `--strictPort` keep runs apart.
+  const built = `--mode development --outDir ${JSON.stringify(buildDir)} --bypass-lock`;
+  const build = port === PORT ? `${vite} build ${built} --logLevel warn && ` : '';
   return {
-    command: `pnpm --config.verify-deps-before-run=false --filter @ap/platform-web exec vite --host 127.0.0.1 --port ${port} --strictPort`,
-    url,
-    reuseExistingServer: false,
-    timeout: 60_000,
+    command: devServer ? `${vite} ${listen}` : `${build}${vite} preview ${built} ${listen}`,
+    env: devServer ? env : { ...env, AP_E2E_BUILD: '1', AP_E2E_STATE_PORT: String(STATE_PORT), NODE_ENV: 'development' },
+    // Ready when this command prints its address. A `url` would also accept another run's server that took the port during the build.
+    wait: { stdout: /Local:/ },
+    timeout: devServer ? 60_000 : 240_000,
   };
 }
