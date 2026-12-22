@@ -21,12 +21,11 @@ export async function setScenario(page: Page, label: string) {
 
 type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;
 
-/** Pin one read in the tab's Vite dev mock server and refresh the mounted app. */
+/** Pin one read in the tab's mock server (the mock assembly's test seam, `window.__apMock`) and refresh the mounted app. */
 export async function forceEndpointOutcome(page: Page, endpointId: string, outcome: ForcedEndpointOutcome) {
-  await page.evaluate(async ([url, id, value]) => {
-    const server: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } = await import(/* @vite-ignore */ url);
-    server.setEndpointOutcome(id, value);
-  }, ['/@id/@ap/mock-server', endpointId, outcome] as const);
+  await page.evaluate(([id, value]) => {
+    (window as unknown as { __apMock: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } }).__apMock.setEndpointOutcome(id!, value);
+  }, [endpointId, outcome] as const);
 }
 
 export async function switchScope(page: Page, label: string) {
@@ -242,7 +241,7 @@ export async function usageVisits(page: Page, rowId: string): Promise<number> {
   return Number((await cell.innerText()).trim());
 }
 
-/** Raw usage rows the mock server stored for this tab (dev-server handle `window.__apUsageEvents`, no `@ap/*` import). */
+/** Raw usage rows the mock server stored for this tab (development-assembly handle `window.__apUsageEvents`, no `@ap/*` import). */
 export async function storedUsageEvents(page: Page): Promise<Record<string, unknown>[]> {
   return page.evaluate(() => (window as unknown as { __apUsageEvents: () => Record<string, unknown>[] }).__apUsageEvents());
 }

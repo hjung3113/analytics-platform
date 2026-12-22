@@ -2,6 +2,9 @@ import { usePanelPreview } from '../workspace/panelPreview';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { ChartGestureHint, ChartInteractionToolbar } from './ChartInteractionToolbar';
 import { chartToolVariant, type ChartChromeOptions } from './chartChrome';
+import { useChartContextKey } from './chartContextKey';
+import { LazySankeyChart } from './LazySankeyChart';
+import type { SankeySpec } from './sankeySpec';
 import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
@@ -229,7 +232,9 @@ export type HistogramSpec = ChartReferenceOptions & {
   { bins: HistogramBin[]; values?: never; binning?: never }
   | { bins?: never; values: number[]; binning?: { width?: number; count?: number; domain?: [number, number] } }
 );
-export type ChartSpec = HeatmapSpec | DonutSpec | ScatterSpec | BoxPlotSpec | ParetoSpec | TopNBarSpec | HistogramSpec;
+/** The kinds drawn here; `sankey` has its own chunk (`sankeyChunk.ts`). */
+export type CategoryChartSpec = HeatmapSpec | DonutSpec | ScatterSpec | BoxPlotSpec | ParetoSpec | TopNBarSpec | HistogramSpec;
+export type ChartSpec = CategoryChartSpec | SankeySpec;
 export type AnalysisChartProps = ChartChromeOptions & {
   chartId: string; title: ReactNode; description?: ReactNode; metricVersion?: string; unit: string;
   /** Trust footer: the response `Trust` (shown via `DataTrustIndicator`, details in popover), `null` (no footer), or an already formatted `{ source, updated, coverage }` text triple (moved into the trust detail popover). */
@@ -264,8 +269,12 @@ export type AnalysisChartProps = ChartChromeOptions & {
 
 const sequential = [colors.seq0, colors.seq1, colors.seq2, colors.seq3, colors.seq4] as const;
 const diverging = [colors.div0, colors.div1, colors.div2, colors.div3, colors.div4] as const;
-/** Kind-specific chart selection is local by default. Activation and Details are explicit consumer callbacks. */
 export function AnalysisChart(p: AnalysisChartProps) {
+  return p.spec.kind === 'sankey' ? <LazySankeyChart {...p} spec={p.spec} /> : <CategoryChart {...p} spec={p.spec} />;
+}
+
+/** Kind-specific chart selection is local by default. Activation and Details are explicit consumer callbacks. */
+function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const platform = usePlatformOptional();
@@ -373,10 +382,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const keys = useMemo(() => rows.flatMap(row => row.groupLabel === undefined ? [row.key] : []), [rows]);
   // Selection lookups by set: a point count times a selection count of `includes` compares otherwise (#2812).
   const keySet = useMemo(() => new Set(keys), [keys]);
-  const drillPath = p.markSelection && platform?.route?.menu.drill?.levels.map(({ key, basisKey }) => [
-    platform.pageParam(key), basisKey && platform.pageParam(basisKey),
-  ]);
-  const contextKey = JSON.stringify([platform?.user?.id, platform?.revision, global, drillPath]);
+  const contextKey = useChartContextKey({ drill: p.markSelection !== undefined });
   const [previousContext, setPreviousContext] = useState(contextKey);
   const bound = p.markSelection !== undefined;
   const boundKeys = p.markSelection?.keys;

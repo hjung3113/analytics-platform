@@ -6,6 +6,7 @@ type Label = { ko: string; en: string };
 export const kindLabels: Record<CatalogKind, Label> = {
   sequence: ANALYTICS_MESSAGES.supportOrderTrackSynthetic,
   histogram: HISTOGRAM_MESSAGES.kind,
+  sankey: ANALYTICS_MESSAGES.supportSankey,
   topNBar: ANALYTICS_MESSAGES.supportTopnBar, lane: ANALYTICS_MESSAGES.supportLaneTimeline,
   line: ANALYTICS_MESSAGES.supportLine, bar: ANALYTICS_MESSAGES.supportBar, heatmap: ANALYTICS_MESSAGES.supportHeatmap,
   donut: ANALYTICS_MESSAGES.supportDonut, scatter: ANALYTICS_MESSAGES.supportScatter,
@@ -23,6 +24,7 @@ export function supportFor(kind: CatalogKind, features: Features | undefined): S
   const frame = kind === 'line' || kind === 'bar';
   const sequence = kind === 'sequence';
   const histogram = kind === 'histogram';
+  const sankey = kind === 'sankey';
   const lane = kind === 'lane' || sequence;
   const breakdown = kind === 'breakdown';
   const cell = (id: string, label: Label, status: SupportCell['status'], reason = noReason): SupportCell => ({ id, label, status, reason, reference: '06 §16' });
@@ -34,7 +36,7 @@ export function supportFor(kind: CatalogKind, features: Features | undefined): S
       ? ANALYTICS_MESSAGES.supportDragACategoryRangeWithBrushTime
       : frame
       ? ANALYTICS_MESSAGES.supportDragARangeOrUseTimeInputs
-      : kind === 'donut' || kind === 'boxPlot'
+      : kind === 'donut' || kind === 'boxPlot' || sankey
         ? ANALYTICS_MESSAGES.supportSelectOneItemByClickOrTable
         : ANALYTICS_MESSAGES.supportSelectMultipleItemsByClickOrTable),
     cell('reset', ANALYTICS_MESSAGES.supportReset, histogram ? 'unsupported' : 'supported', histogram ? unavailable : noReason),
@@ -43,7 +45,7 @@ export function supportFor(kind: CatalogKind, features: Features | undefined): S
     cell('export', ANALYTICS_MESSAGES.supportExport, features?.export ? 'supported' : 'unsupported', features?.export ? noReason : featureOff),
     cell('drill', ANALYTICS_MESSAGES.supportDrill, breakdown ? 'supported' : frame || histogram || kind === 'lane' ? 'unsupported' : 'conditional', breakdown
       ? ANALYTICS_MESSAGES.supportEnterInTheLegendTreeMovesTo
-      : sequence ? ANALYTICS_MESSAGES.supportDetailsForTheSelectedSyntheticItem : lane || histogram ? unavailable : frame
+      : sankey ? ANALYTICS_MESSAGES.supportSplitAnItemByItsParts : sequence ? ANALYTICS_MESSAGES.supportDetailsForTheSelectedSyntheticItem : lane || histogram ? unavailable : frame
       ? ANALYTICS_MESSAGES.supportThisSampleDoesNotConnectPointActivation
       : ANALYTICS_MESSAGES.supportDetailsInSummaryTableForOneReal),
     cell('table', ANALYTICS_MESSAGES.supportShowAsTable, 'supported', sequence ? ANALYTICS_MESSAGES.supportVisibleRangeItemList20PerPage : lane ? ANALYTICS_MESSAGES.supportIntervalTable20PerPage : breakdown ? ANALYTICS_MESSAGES.supportTheStackedBarTableHasATotal : noReason),

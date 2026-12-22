@@ -10,8 +10,10 @@ import { baseTextStyle, EChart } from '../EChart';
 import EChartImpl from '../EChartImpl';
 import { AnalysisChart } from '../AnalysisChart';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
+import { registerSankeySeries } from '../sankeySeries';
 
 echarts.use([SVGRenderer]);
+registerSankeySeries();
 
 const WIDTH = 640;
 const NARROW = 480;
@@ -128,6 +130,10 @@ const SHAPES: Shape[] = [
   { name: 'donut without labels', leftovers: [], option: d => ({ series: [{ id: 's', type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: items(d) }] }) },
   { name: 'boxplot with outliers', leftovers: [], option: d => category(d, [{ id: 's', type: 'boxplot', data: boxes(d) }, { id: 't', type: 'scatter', data: d.values.map((value, index) => [index, value + 12]) }, ...(d.more ? [{ id: 'u', type: 'boxplot', data: boxes(flipped(d)) }] : [])]) },
   { name: 'custom', leftovers: [], option: d => numeric(withMore(d, { id: 's', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index, value]) }, { id: 't', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index + 0.4, value]) })) },
+  { name: 'sankey as SankeyChart declares it', leftovers: [], option: d => ({ series: [{
+    id: 's', type: 'sankey', animation: false, layoutIterations: 0, nodeGap: 0, draggable: false, emphasis: { disabled: true }, label: { show: true },
+    data: [{ name: 'in' }, ...d.names.map(name => ({ name }))], links: d.names.map((name, index) => ({ source: 'in', target: name, value: d.values[index] })),
+  }] }) },
   { name: 'bar with graphic elements', leftovers: [], option: d => category(d, [bar(d)], { graphic: [
     { id: 'box', type: 'rect', x: d.values[0]! * 10, y: 10, shape: { width: 20, height: 6 } },
     { id: 'note', type: 'text', x: 20, y: d.values[1]! * 5, style: { text: `n=${d.values[0]}` } },

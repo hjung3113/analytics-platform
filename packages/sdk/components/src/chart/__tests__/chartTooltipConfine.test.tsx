@@ -213,6 +213,7 @@ describe('a long chart tooltip stays inside its chart and wraps to its width (#3
     { kind: 'top-N bar', spec: { kind: 'topNBar', expanded: true, items: [{ id: 'a', label: 'A', value: 3, colorToken: 'chart-blue' }] } as ChartSpec },
     { kind: 'donut', spec: { kind: 'donut', slices: [{ id: 'a', label: 'A', value: 3 }] } as ChartSpec },
     { kind: 'histogram', spec: { kind: 'histogram', xUnit: 's', xLabel: 'Time', bins: [{ start: 0, end: 1, count: 2 }, { start: 1, end: 2, count: 3 }] } as ChartSpec },
+    { kind: 'sankey', spec: { kind: 'sankey', items: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], paths: [{ steps: ['a', 'b'], value: 3 }] } as ChartSpec },
   ])('$kind: the resolved tooltip option confines and carries the wrap rule', async ({ spec }) => {
     render(declared(spec));
     await act(() => vi.dynamicImportSettled());

@@ -11,7 +11,8 @@
  * the condition bar (#4436 downloaded both on every route). A path added here that draws one, or that loads a shell part on open,
  * must list it as a further root beside its page.
  */
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions } from './contract-helpers';
@@ -60,6 +61,16 @@ for (const { path, heading, page: source } of [
     // Without this the check would pass on a listener that saw nothing.
     expect(requested).toContain(pageFile);
     expect(requested.filter(file => !allowed.has(file)), 'scripts outside the opened screen\'s imports').toEqual([]);
+  });
+}
+
+for (const outDir of ['base-path', 'base-path-state']) {
+  test(`the ${outDir} build holds no browser test hook (#4451)`, () => {
+    const root = join(import.meta.dirname, '../../platform-web/dist', outDir);
+    const files = globSync('**/*.{js,html}', { cwd: root });
+    expect(files.filter(file => file.endsWith('.js')).length, 'built scripts').toBeGreaterThan(0);
+    expect(files.filter(file => file.endsWith('.html')), 'pages: no fixture page').toEqual(['index.html']);
+    expect(files.filter(file => /__ap(?:E2E|Mock|UsageEvents)\b/.test(readFileSync(join(root, file), 'utf8'))), 'files with a hook').toEqual([]);
   });
 }
 
