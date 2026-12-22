@@ -401,7 +401,7 @@ describe('workspace', () => {
     expect(checkTypes).toBeTypeOf('function');
   });
 
-  it('compiles conditional roles without requiring them in trees, omits disabled ones, and rejects conditional primary/layout', () => {
+  it('compiles conditional roles without requiring them in trees, omits disabled ones, and rejects a conditional primary', () => {
     const onRemove = () => {};
     const onSelect = () => {};
     const menuItems = () => [{ id: 'recipe', label: text('설명', 'Recipe'), onSelect }];
@@ -459,11 +459,10 @@ describe('workspace', () => {
         layout: tabs('main'),
       });
       workspace({
-        key: 'bad',
+        key: 'ok',
         label: text('x'),
         roles: { main: role('M'), opt: conditional(role('O'), true) },
         primary: 'main',
-        // @ts-expect-error conditional role cannot be required in static layout tree
         layout: tabs('main', 'opt'),
       });
     };
@@ -501,7 +500,7 @@ describe('workspace', () => {
     })).toThrow(/invalid node kind/);
   });
 
-  it('checks unknown-role and unknown-primary guards against declared non-conditional roles', () => {
+  it('keeps conditional roles out of primary and accepts them in trees while they are on', () => {
     const roles = {
       main: role('Main'),
       optOn: conditional(role('On'), true),
@@ -519,7 +518,7 @@ describe('workspace', () => {
     });
     expect(valid.panels.map(panel => panel.id)).toEqual(['main', 'optOn']);
 
-    // Conditional roles cannot be referenced as primary or in static trees at runtime either.
+    // Conditional roles cannot be referenced as primary at runtime either.
     expect(() => workspace({
       key: 'cond-primary-on',
       label: text('오류'),
@@ -538,24 +537,16 @@ describe('workspace', () => {
       layout: tabs('main'),
     })).toThrow(/primary names unknown role "optOff"/);
 
-    expect(() => workspace({
+    const inTrees = workspace({
       key: 'cond-layout',
-      label: text('오류'),
+      label: text('유효'),
       roles,
       primary: 'main',
-      // @ts-expect-error conditional role is excluded from static trees at compile time; verify runtime guard too
       layout: tabs('main', 'optOn'),
-    })).toThrow(/layout names unknown role "optOn"/);
-
-    expect(() => workspace({
-      key: 'cond-compact',
-      label: text('오류'),
-      roles,
-      primary: 'main',
-      layout: tabs('main'),
-      // @ts-expect-error conditional role is excluded from static trees at compile time; verify runtime guard too
       compact: { below: 900, layout: tabs('main', 'optOff') },
-    })).toThrow(/compact\.layout names unknown role "optOff"/);
+    });
+    expect(inTrees.presets[0]!.layout).toEqual({ type: 'group', panels: ['main', 'optOn'] });
+    expect(inTrees.compactLayout).toEqual({ type: 'group', panels: ['main'] });
 
     expect(() => workspace({
       key: 'cond-unknown',

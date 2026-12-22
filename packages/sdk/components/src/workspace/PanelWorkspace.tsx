@@ -162,9 +162,10 @@ export type PanelWorkspacePanel = {
    * Where the panel opens when the layout does not hold it yet (#2398): absent = a tab in the primary panel's group; `'below'` = a new last row
    * (full width). Applies when the panel first joins `panels` (a panel the user added) and to presets that do not name it. A layout the user
    * already arranged, stored or not, is never moved by it. `{ row }` gives same-row panels a shared lower row in declaration
-   * order. The workspace keeps its height and split as members leave or return.
+   * order. The workspace keeps its height and split as members leave or return. `'preset'` opens it as a tab beside the first panel in its group
+   * of the current preset that the layout holds (the rule of `다시 보기`), else in the primary panel's group.
    */
-  placement?: 'below' | { row: string };
+  placement?: 'below' | 'preset' | { row: string };
   /**
    * Opt-in (#2398): a pin button in the panel header. The menu owns what pinning means (with `usePinnedPanels`, the panel stays in `panels` at
    * the next drill step); the SDK only draws the state and calls `onToggle`.
@@ -387,6 +388,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, DOCK_GAP) : undefined;
   const preserveStackRowHeight = new Set(panels.filter(panel => panel.preserveStackRowHeight).map(panel => panel.id));
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
+  const presetIds = panels.filter(panel => panel.placement === 'preset').map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();
   for (const panel of panels) {
     if (typeof panel.placement !== 'object') continue;
@@ -404,7 +406,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }));
   const panelIds = panels.map(panel => panel.id);
   const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
-  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
+  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, presetIds, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
@@ -418,7 +420,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const scopeKey = persistenceScope ?? null;
   const writable = keys !== null && !readOnly;
   const read = () => readWorkspaceRecord(keys, storage, scopeKey);
-  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
+  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, presetIds, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const removedSeq = validRemovedSeq(removedPanels);
