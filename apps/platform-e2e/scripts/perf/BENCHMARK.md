@@ -38,7 +38,7 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The app states its own facts (`platform:dock-gesture`, `chart-range`, `dock-layout`) as marks only on a page that asked before the app loaded; `installProbe` asks on both page kinds. Read them as the owner of the fact words them: `edited` is an edit handed out; `rangeDrawn` is a draw applied, not a presented frame.
 
-- Whether an edit was taken: `gesture` says `edited` and `layouts` counts the drawing it led to; `layouts: null` beside it means the edit was not taken.
+- Whether an edit was taken is read from one isolated drag: `gesture` says `edited`, and `layouts` counts the drawing that followed. `layouts` counts every shown drawing of the window and names no gesture. `layouts: null` beside `edited` means no new drawing was shown: the edit was not taken, or its `Commit` came after `ap:stop`.
 
 - `layouts` and `layoutCorrected` count the drawings of a dock that were shown: a main-thread compositor `Commit` followed before that dock's next drawing and before `ap:stop`. That is not proof of a presented frame. A drawing replaced before any `Commit` was never shown, and its successor takes over its `first`.
 
@@ -47,6 +47,8 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 - `gesture`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the recording holds no such mark (for the last two: no shown drawing) from t0 to `ap:stop`, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
 
 - Compare builds with `compare.mjs` over one run of three sites: main, a second copy of the same main build, and the trial. A median difference `inside` the largest same-build difference shows no change; `outside` is a difference to explain, not a failure. Use five rounds or more: with fewer, two identical builds can fall outside by chance. It exits non-zero only when samples cannot be compared (missing or failed sample, failed run or origin check, `--profile`, different run conditions).
+
+- The same-build spread is the largest pair difference, so it widens as rounds are added and with host load. Beside `inside`, read the median difference and in how many rounds the trial was higher, and read each run's `load` first: a spread as large as the change being looked for shows nothing. On HW Time, two copies of one main build differed by up to 3 ms at CPU 1× and 8 ms at 6× in the `panel.resize.release` frame, but by up to 1.1 s in a repeat open at 6× (15 and 10 rounds, load 3–17).
 
 ## Files
 
