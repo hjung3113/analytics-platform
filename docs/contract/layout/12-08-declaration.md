@@ -41,7 +41,7 @@
 
 #### 옵션과 설명 선언 (`DeclaredWorkspace`)
 
-`<DeclaredWorkspace {...declaredWorkspace({ ... })} />`는 `workspace()`와 같은 선언에 `options`와 `explain`을 더 받는다. 메뉴는 콜백·상태·저장 뷰 훅을 쓰지 않는다. 둘 다 선언하지 않으면 `workspace()`와 같은 화면이고 버튼이나 줄이 늘지 않는다. `recipe`는 `explain`이 대신하므로 넘기면 타입 오류다. `conditional()` 안에서 옵션을 읽는 `render`는 인자 타입을 `(options: PanelOptionValues)`로 적는다.
+`<DeclaredWorkspace {...declaredWorkspace({ ... })} />`는 `workspace()`와 같은 선언에 `options`와 `explain`을 더 받는다. 메뉴는 콜백·상태·저장 뷰 훅을 쓰지 않는다. 둘 다 선언하지 않으면 `workspace()`와 같은 화면이고 버튼이나 줄이 늘지 않는다. `recipe`는 `explain`이 대신하므로 넘기면 타입 오류다.
 
 ```tsx
 const ORDERS = declaredWorkspace({

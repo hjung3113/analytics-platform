@@ -97,8 +97,6 @@ export type WorkspaceCompactDeclaration<K extends string = string> = {
   readonly layout?: WorkspaceTree<K>;
 };
 
-export function conditional(role: WorkspaceRole, enabled?: boolean): WorkspaceConditionalRole;
-export function conditional<F extends OptionsRender>(role: WorkspaceRole<F>, enabled?: boolean): WorkspaceConditionalRole<F>;
 export function conditional<F extends OptionsRender>(role: WorkspaceRole<F>, enabled = true): WorkspaceConditionalRole<F> {
   return { ...role, conditional: true, enabled };
 }

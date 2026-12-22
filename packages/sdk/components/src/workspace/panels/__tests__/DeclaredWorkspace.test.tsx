@@ -10,7 +10,7 @@ import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSav
 import { groupId } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { installResizeObserver } from '../../../dock/__tests__/harness';
-import { conditional, DeclaredWorkspace, declaredWorkspace, PanelWorkspace, split, tabs, usePanelOptions, workspace, type DeclaredWorkspaceProps, type PanelOption, type PanelOptionValues, type WorkspaceRole } from '../../../index';
+import { conditional, DeclaredWorkspace, declaredWorkspace, PanelWorkspace, split, tabs, usePanelOptions, workspace, type DeclaredWorkspaceProps, type PanelOption, type PanelOptionValues } from '../../../index';
 
 // A neutral third menu: orders by region and store (#4493). It declares; it holds no state and wires no callback.
 const text = (ko: string, en = ko) => ({ ko, en });
@@ -450,15 +450,20 @@ describe('one owner per ability', () => {
   });
 });
 
-it('keeps the types of plain callers', () => {
-  const bars = conditional({ title: text('막대'), render: (name?: string) => name ?? 'front' });
-  expect(bars.render()).toBe('front');
-  const role: WorkspaceRole = { title: text('추세'), render: () => 'front' };
-  const plain = conditional({ ...role, render: () => 'front' });
-  plain.render = () => null;
-  expect(plain.render()).toBeNull();
-  const reading = conditional({ title: text('막대'), render: (options: PanelOptionValues) => String(options.order) });
-  expect(reading.render({ order: 'sum' })).toBe('sum');
+it('conditional() infers its render from where it is declared', () => {
+  const layout = tabs('main', 'bars');
+  const main = { title: text('본문'), render: () => 'front' };
+  const reading = declaredWorkspace({ key: 'orders', label: text('주문'), primary: 'main', layout, roles: {
+    main, bars: conditional({ title: text('막대'), render: options => String(options.order) }),
+  } });
+  expect(reading.roles.bars?.render({ order: 'sum' })).toBe('sum');
+  const plain = workspace({ key: 'orders', label: text('주문'), primary: 'main', layout, roles: {
+    main, bars: conditional({ title: text('막대'), render: () => 'bars' }),
+  } });
+  expect(plain.panels.find(({ id }) => id === 'bars')?.render()).toBe('bars');
+});
+
+it('declaredWorkspace() refuses `recipe`', () => {
   const withRecipe = { ...declaration, recipe: () => undefined };
   // @ts-expect-error -- `explain` replaces `recipe`
   declaredWorkspace(withRecipe);
