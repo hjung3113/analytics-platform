@@ -26,10 +26,17 @@ describe('typecheckAssembly (#153)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ap-env-assembly-'));
     try {
       const file = join(dir, 'env-assembly.ts');
-      writeFileSync(file, `export { createAssembly } from ${JSON.stringify(resolveAssemblyPath('src/dev/mock-assembly.tsx'))};\nexport const apiUrl = process.env.API_URL;\n`);
+      // Well typed but for the last line, so that line is the only cause of the error.
+      writeFileSync(file, [
+        "import type { CreateAssembly } from '#platform-assembly';",
+        'export declare const createAssembly: CreateAssembly;',
+        'export const mode = process.env.NODE_ENV;',
+        'export const apiUrl = process.env.API_URL;',
+        '',
+      ].join('\n'));
       const errors = await typecheckAssembly(file);
+      expect(errors?.match(/error TS\d+/g)).toEqual(['error TS2339']);
       expect(errors).toContain('API_URL');
-      expect(errors).toContain('TS2339');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
