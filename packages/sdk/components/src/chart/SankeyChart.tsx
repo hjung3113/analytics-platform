@@ -43,7 +43,7 @@ const UNMEASURED_WIDTH = 960;
 const REVEAL_MARGIN = 24;
 /** The side padding (`px-2`) of what stands around the plot in a panel. */
 const COMPACT_INSET = 8;
-const NO_LABELS: SankeyLabels = new Map();
+const NO_LABELS: SankeyLabels = { marks: new Map(), steps: [] };
 
 type PlotEvent = SankeyMark & { event?: { offsetX?: number; offsetY?: number; event?: PointerGesture & { preventDefault?: () => void } } };
 type TableKind = keyof SankeyRows;
@@ -167,9 +167,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     // No event tells where the pointer goes while there is no plot.
     if (!node) unpoint();
   }, [measureBox, unpoint]);
-  // A hidden panel has no size. The drawing keeps the last one, so hiding and showing it at the same size measures and draws nothing.
+  // A hidden panel has no size, or in a dock keeps a layout box that nobody sees. The drawing keeps the last size it was shown at, so hiding
+  // and showing it at the same size measures and draws nothing.
+  const visible = useContext(WorkspacePanelVisibleContext);
   const [plotSize, setPlotSize] = useState<{ width: number; height: number | null } | null>(null);
-  if (box.width !== null && box.width > 0 && (plotSize?.width !== box.width || plotSize.height !== box.height)) setPlotSize({ width: box.width, height: box.height });
+  if (visible && box.width !== null && box.width > 0 && (plotSize?.width !== box.width || plotSize.height !== box.height)) setPlotSize({ width: box.width, height: box.height });
   const boxHeight = plotSize ? plotSize.height === null ? null : Math.round(plotSize.height) : box.height === null ? null : Math.round(box.height);
   const askedHeight = p.height ?? (size === 'fill' && boxHeight !== null
     ? chrome === 'standard' ? Math.max(0, boxHeight) : fillChartHeight(boxHeight)
@@ -180,7 +182,6 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const canvasHeight = Math.ceil(layout.height) + sankeyHead(graph) + SANKEY_FOOT;
   const width = plotSize ? Math.floor(plotSize.width) : UNMEASURED_WIDTH;
   const inset = compactChrome ? COMPACT_INSET : undefined;
-  const visible = useContext(WorkspacePanelVisibleContext);
   const [mountedHidden] = useState(!visible);
   /** Mounted in a panel that has not been shown: there is no width to fit text to. */
   const unseen = mountedHidden && plotSize === null;
@@ -205,10 +206,13 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   // A held option can outlive the render that built it, so its tooltip reads the latest one.
   const live = useRef(built);
   useLayoutEffect(() => { live.current = built; }, [built]);
-  const drawn = useMemo<EChartsCoreOption>(() => ({ ...built.option, tooltip: {
-    ...built.option.tooltip as object,
-    formatter: (params: unknown) => (live.current.option.tooltip as { formatter: (params: unknown) => string }).formatter(params),
-  } }), [built]);
+  const drawn = useMemo<EChartsCoreOption>(() => {
+    const formatter = (params: unknown) => (live.current.option.tooltip as { formatter: (params: unknown) => string }).formatter(params);
+    return {
+      ...built.option, tooltip: { ...built.option.tooltip as object, formatter },
+      graphic: (built.option.graphic as { tooltip?: object }[]).map(mark => mark.tooltip ? { ...mark, tooltip: { formatter } } : mark),
+    };
+  }, [built]);
   const option = useHeldDrawing(drawn, declaredPanel !== null, lang);
 
   const chart = useRef<ECharts | null>(null);

@@ -2,12 +2,14 @@ import { chartTextLineHeight, measureChartText, type ChartTextFont } from './cha
 
 /**
  * The one rule for chart text that has less room than it needs (chart contract §16 (15)). A value is whole or absent. In order: name, value
- * and share; no share; the name on two lines, where there is height; a shorter name that still names one thing; no value; names thinned
- * evenly, with a dot where each hidden one was.
+ * and share; no share; the name on two lines, where there is height; a shorter name that still names one thing; no value; no name. On an
+ * axis names are thinned evenly, with a dot where each hidden one was; a mark says by itself that something stands there.
  */
 
-/** What stands in the place of a name that is not drawn, so the reader sees that there is one. */
-export const HIDDEN_NAME = '·';
+/** What stands in the place of an axis name that is not drawn, so the reader sees that there is one. */
+const HIDDEN_NAME = '·';
+/** The ink of that dot is about this many px high. */
+const DOT_HEIGHT = 3;
 /** Between a name and its value. */
 export const VALUE_GAP = '  ';
 /** Between a value and its share, and between a name and its note. */
@@ -18,7 +20,7 @@ const LEAST_LETTERS = 3;
 const MAX_LINES = 2;
 /** Least px along the axis for one name: the width of a line under a column, the height of a row. */
 const LEAST_PITCH = { column: 36, row: 16 } as const;
-/** Free px between the names of neighbouring columns. */
+/** Free px between the names of neighbouring columns, and between two dots. */
 const NAME_GAP = 4;
 
 const widthOf = measureChartText;
@@ -71,6 +73,8 @@ export type ChartTextParts = {
   name: string;
   /** Tells repeats of one name apart, so it is cut last: the number of a visit. */
   note?: string;
+  /** The name and note of each such repeat: a cut note must not fit another one. */
+  repeats?: readonly string[];
   value: string;
   /** Leave it out where the marks beside this one have no room for theirs. */
   share?: string;
@@ -95,10 +99,8 @@ export function fitParts(parts: ChartTextParts, width: number, others: readonly 
   if (beside) return { name: beside + note, value };
   const alone = fitName(name, width - widthOf(note, font), others, font, options);
   if (alone) return { name: alone + note, value: '' };
-  // The note alone takes the room: it is cut, or where the cut falls in the name, left out.
-  const cut = note && fitStart(plain.name, width, font);
-  const last = cut.length > name.length + ELLIPSIS.length ? cut : fitName(name, width, others, font, options);
-  return { name: last || (widthOf(HIDDEN_NAME, font) <= width ? HIDDEN_NAME : ''), value: '' };
+  // The note takes the room even of three letters, so it is cut too. The name without it would name the first of the repeats.
+  return { name: note && fitName(plain.name, width, [...others, ...parts.repeats ?? []], font), value: '' };
 }
 
 /** A name may go on to the next line after a space, `-`, `_` or `/`, and between two letters of a script that is written without spaces. */
@@ -118,26 +120,30 @@ export type AxisCell = { axis: 'column' | 'row'; width: number; height: number }
 
 /**
  * The names of an axis, one for each place. Which are shown is arithmetic: only those are measured, so the cost follows the room and not the
- * number of names. A dot that a neighbouring name would cover is left out.
+ * number of names. A dot stands only where it touches no name and no other dot, and fits the strip or the gutter.
  */
 export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont): string[] {
   const pitch = axis === 'column' ? width : height;
   if (!names.length || !(width > 0 && height > 0)) return names.map(() => '');
   const every = Math.ceil(LEAST_PITCH[axis] / pitch);
-  const dot = every > 1 ? widthOf(HIDDEN_NAME, font) : 0;
+  const dot = widthOf(HIDDEN_NAME, font);
   // Between the dots on its two sides, or, where they stand too close for a name, up to the next name.
   const between = every > 1 ? 2 * width - dot - 2 * NAME_GAP : width - NAME_GAP;
   const room = axis === 'row' ? width : between >= LEAST_PITCH.column - NAME_GAP || every === 1 ? between : every * width - NAME_GAP;
-  const covers = axis === 'row' ? 0 : (room + dot) / 2;
+  const covers = axis === 'row' ? (chartTextLineHeight(font) + DOT_HEIGHT) / 2 : (room + dot) / 2;
+  const hidden = dot <= room ? HIDDEN_NAME : '';
+  /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
+  const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
+  const middle = Math.floor(every / 2);
   const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor(height / chartTextLineHeight(font)));
   return names.map((name, index) => {
     const after = index % every;
     if (after) {
       const next = index - after + every;
       const nearest = next < names.length ? Math.min(after, next - index) : after;
-      return nearest * width < covers ? '' : HIDDEN_NAME;
+      return nearest * pitch < covers || (after - middle) % apart ? '' : hidden;
     }
     if (widthOf(name, font) <= room) return name;
-    return (lines > 1 && wrapName(name, room, font)) || fitName(name, room, names, font) || HIDDEN_NAME;
+    return (lines > 1 && wrapName(name, room, font)) || fitName(name, room, names, font) || hidden;
   });
 }

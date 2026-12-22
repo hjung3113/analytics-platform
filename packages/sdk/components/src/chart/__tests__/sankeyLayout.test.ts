@@ -45,8 +45,15 @@ describe('sankey layout', () => {
       for (const { y, height: own } of layout.nodes.values()) { expect(y).toBeGreaterThanOrEqual(0); expect(y + own).toBeLessThanOrEqual(height + 1e-6); }
       expect(layout.hidden.size).toBe(hidden);
       const shown = nine.nodes.filter(node => node.column === 0 && !layout.hidden.has(node.key));
-      expect(shown[0]!.item).toBe(nine.nodes[0]!.item);
+      expect(shown.map(({ item }) => item)).toContain('i8');
+      const middle = (key: string) => { const own = layout.nodes.get(key)!; return own.y + own.height / 2; };
+      for (const node of nine.nodes) if (layout.hidden.has(node.key)) expect(shown.some(other => other.value > node.value && Math.abs(middle(other.key) - middle(node.key)) < SANKEY_LABEL.line), node.item).toBe(true);
       shown.slice(1).forEach((node, i) => { expect(label(layout, node.key)[0]).toBeGreaterThanOrEqual(label(layout, shown[i]!.key)[1] - 1e-6); });
+    });
+    it('keeps the earlier of two equal items', () => {
+      const equal = graphOf(Array.from({ length: 9 }, (_, i): [number, string, string] => [1, `i${i}`, 'i9']));
+      const { hidden } = layoutSankey(equal, 100, { bounded: true });
+      expect(equal.nodes.filter(node => node.column === 0).map(node => hidden.has(node.key))).toEqual(Array.from({ length: 9 }, (_, i) => i % 2 === 1));
     });
     it('hides no name where the height holds them all', () => {
       expect(layoutSankey(nine, 320, { bounded: true })).toEqual(layoutSankey(nine, 320));

@@ -6,7 +6,7 @@ const PART_GAP = 2;
 /** Free px between nodes, between their labels, and the height each label counts for. */
 type Spacing = { node: number; label: number; line: number };
 const ROOMY: Spacing = { node: 12, label: SANKEY_LABEL.gap, line: SANKEY_LABEL.line };
-/** A height that cannot grow: nodes stand closer, and where labels still do not fit, one in two to four has room for a name and the others for a dot. */
+/** A height that cannot grow: nodes stand closer, and where labels still do not fit, there is room for one name in two to four. */
 const TIGHT: readonly Spacing[] = [1, 2, 3, 4].map(names => ({ node: names < 4 ? 4 : 1, label: 0, line: SANKEY_LABEL.line / names }));
 /** Least height of the fullest column: below it ribbons are too thin to compare, so the plot scrolls instead. */
 const MIN_FLOW = 96;
@@ -70,13 +70,15 @@ function tightLayout(columns: readonly Entry[][], fullest: number, asked: number
 
 const collect = (placed: readonly ReturnType<typeof place>[]) => ({ nodes: new Map(placed.flatMap(({ boxes }) => boxes)), groups: placed.flatMap(({ groups }) => groups) });
 
-/** The nodes left without a name: evenly, keeping the first, so that no two names of a column overlap. */
+/** The nodes of a column left without a name: from the largest down, the earlier of two equal ones first, a name stays where it overlaps none that stayed. */
 function thinned(boxes: readonly [string, Box][]): string[] {
-  const middles = boxes.map(([, { y, height }]) => y + height / 2);
-  const clear = (every: number) => middles.every((middle, index) => index < every || index % every > 0 || middle - (middles[index - every] ?? 0) >= SANKEY_LABEL.line - 1e-6);
-  let every = 1;
-  while (!clear(every)) every += 1;
-  return boxes.flatMap(([key], index) => index % every ? [key] : []);
+  const kept: number[] = [];
+  return [...boxes].sort(([, a], [, b]) => b.height - a.height).flatMap(([key, { y, height }]) => {
+    const middle = y + height / 2;
+    if (kept.some(other => Math.abs(other - middle) < SANKEY_LABEL.line - 1e-6)) return [key];
+    kept.push(middle);
+    return [];
+  });
 }
 
 function byColumn(nodes: readonly SankeyNode[]): SankeyNode[][] {

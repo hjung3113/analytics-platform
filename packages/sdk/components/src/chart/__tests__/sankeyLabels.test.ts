@@ -63,12 +63,12 @@ describe('sankey labels: one bounded line', () => {
     expect([...all, ...names].join('|')).not.toMatch(/[\n\r]/);
     expect(names).toEqual([expect.stringContaining('가람 둘째 줄')]);
   });
-  it('draws a dot where not one letter fits', () => {
+  it('draws nothing where not one letter fits', () => {
     const spec = { kind: 'sankey', items: [{ id: 'a', label: '가람' }], paths: [{ steps: ['a'], value: 1 }] } as SankeySpec;
     const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
     const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns: { ...sankeyColumns(graph, NARROW), label: 10 }, text: sankeyText(graph, spec, 'ko', '건'), colorOf: sankeyColors(spec),
       ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
-    expect((option.series as [{ data: { label: { formatter: string } }[] }])[0].data.map(({ label }) => label.formatter)).toEqual(['{name|·}']);
+    expect((option.series as [{ data: { label: { formatter: string } }[] }])[0].data.map(({ label }) => label.formatter)).toEqual(['']);
   });
 });
 
@@ -103,19 +103,19 @@ describe('sankey labels: a short name names one thing', () => {
     expect(all).toEqual([expect.stringMatching(/^Prod.*….*orth$/), expect.stringMatching(/^Prod.*….*outh$/)]);
     for (const label of all) expect(widthOf(label), label).toBeLessThanOrEqual(room);
   });
-  it.each([['items', items], ['parts', parts]] as const)('draws a dot for %s whose starts and ends are the same, and keeps the full name in words', (_, drawn) => {
+  it.each([['items', items], ['parts', parts]] as const)('draws no name for %s whose starts and ends are the same, and keeps the full name in words', (_, drawn) => {
     const names = ['North', 'South'].map(side => `${line}${side} ${line}`);
     const { all, graph, text } = drawn([...names, 'Zo']);
-    expect(all.slice(0, 2)).toEqual(['·', '·']);
+    expect(all.slice(0, 2)).toEqual(['', '']);
     expect(all[2]).toContain('Zo');
     graph.nodes.slice(0, 2).forEach((node, i) => { expect(text.describe(node.key).join(' ')).toContain(names[i]?.trim()); });
   });
   it('does not shorten a list of visits into the name of another item', () => {
     const { all } = draw({ items: [{ id: 'a', label: `${line}North` }, { id: 'b', label: `${line}South` }, { id: 'x', label: 'X' }],
       paths: ['a', 'b'].flatMap(id => Array.from({ length: 10 }, (_, i) => ({ steps: [...Array.from({ length: 20 }, (_, at) => at < i * 2 ? id : 'x'), id], value: 1 }))) });
-    const starts = all.filter(label => label.startsWith('Prod'));
+    const starts = all.filter(label => label.startsWith('Pro'));
     expect(starts.length).toBeGreaterThan(0);
-    expect(starts.filter(label => !/orth|outh/.test(label))).toEqual([]);
+    expect(starts.filter(label => !/rth|uth/.test(label))).toEqual([]);
   });
   it('tells a shortened part from another item', () => {
     const { all } = draw({ items: [{ id: 'hub', label: 'Hub' }, { id: 'east', label: 'Production East' }], parts: { label: 'Slot' }, valueFormat: () => '1'.repeat(30),
@@ -173,14 +173,14 @@ describe('sankey labels: at every width a short form fits nothing else that is n
       const whole = new Map<string, string>();
       graph.nodes.forEach((node, i) => {
         const [words = ''] = (all[i] ?? '').split('  ');
-        if (node.part?.kind !== 'named' || words === '·') return;
+        if (node.part?.kind !== 'named' || words === '') return;
         expect(whole.get(words) ?? node.part.id, `${width}: ${words}`).toBe(node.part.id);
         whole.set(words, node.part.id);
       });
       graph.nodes.forEach((node, i) => {
         const [words = ''] = (all[i] ?? '').split('  ');
         const [head, tail] = words.split('…');
-        if (node.part?.kind === 'named' && words === '·') shortened += 1; // Nothing tells it apart in this room, so a dot stands for it.
+        if (node.part?.kind === 'named' && words === '') shortened += 1; // Nothing tells it apart in this room, so it has no name.
         if (tail === undefined || head === undefined || node.part?.kind === 'other' || node.item === undefined) return;
         shortened += 1;
         const own = node.part?.kind === 'named' ? node.part.id : text.item(node.item);

@@ -42,13 +42,18 @@ describe('fitParts gives way in one order', () => {
     [140, 'Ins…', '1,234 ea'],
     [130, 'Inspection', ''],
     [90, 'Inspecti…', ''],
-    [30, '·', ''],
+    [30, '', ''],
     [5, '', ''],
   ])('at %spx', (width, name, value) => {
     expect(fitParts(parts, width, ['Inspection', 'Repair'], font)).toEqual({ name, value });
   });
   it('drops the value for a name that would read as another beside it', () => {
     expect(fitParts({ name: 'Line one north', value: '1,234' }, 130, ['Line two north'], font)).toEqual({ name: 'Line one nor…', value: '' });
+  });
+  it('leaves out a repeat whose cut note would name another one', () => {
+    const second = { name: 'Prep', note: 'visit 2', value: '1 ea', repeats: ['Prep', 'Prep · visit 2', 'Prep · visit 3'] };
+    expect(fitParts(second, 130, [], font)).toEqual({ name: 'Prep ·…isit 2', value: '' });
+    expect(fitParts({ ...second, repeats: ['Prep', 'Prep · visit 2', 'Prep · visit 12'] }, 50, [], font)).toEqual({ name: '', value: '' });
   });
   it('cuts the note last, and never draws part of a value', () => {
     const noted = { name: 'Inspection', note: '2nd', value: '1,234 ea', share: '33.9%' };
@@ -70,6 +75,21 @@ describe('fitAxisNames', () => {
   it('leaves out only the dots a name would cover', () => {
     setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
     expect(fitAxisNames(ten.map(name => name.slice(0, 2)), { axis: 'column', width: 10, height: 12 }, font)).toEqual(['N0', '', '·', '', 'N4', '', '·', '', 'N8', '']);
+  });
+  it.each(['column', 'row'] as const)('draws no two dots of a dense %s axis on each other or on a name', axis => {
+    setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
+    for (const pitch of [0.5, 1, 2, 3, 5, 8, 12, 15]) {
+      const drawn = fitAxisNames(Array.from({ length: 600 }, (_, i) => `N${i}`), axis === 'column' ? { axis, width: pitch, height: 12 } : { axis, width: 60, height: pitch }, font);
+      // A row is 11px high here and its dot 3px; a name under a column is as wide as its letters.
+      const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? 3 : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
+      places.slice(1).forEach((place, i) => { expect(place.at - places[i]!.at, `${pitch}px: ${places[i]!.text} ${place.text}`).toBeGreaterThanOrEqual(places[i]!.half + place.half); });
+      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(true);
+    }
+  });
+  it('draws no dot wider than the gutter', () => {
+    setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
+    expect(fitAxisNames(['Name'], { axis: 'row', width: 1, height: 20 }, font)).toEqual(['']);
+    expect(fitAxisNames(['Name'], { axis: 'row', width: 3, height: 20 }, font)).toEqual(['·']);
   });
   it('thins rows under 16px and keeps every row of 16px', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);

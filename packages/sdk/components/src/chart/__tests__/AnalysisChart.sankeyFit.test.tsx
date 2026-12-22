@@ -129,7 +129,7 @@ describe('what a small Sankey shortens or leaves out', () => {
   const picked = () => {
     const { data } = drawing().series[0];
     const cut = data.findIndex(({ label }) => words(label.formatter).includes('…'));
-    const hidden = data.findIndex(({ label }) => words(label.formatter) === '·');
+    const hidden = data.findIndex(({ label }) => words(label.formatter) === '');
     expect(cut).toBeGreaterThanOrEqual(0); expect(hidden).toBeGreaterThanOrEqual(0);
     return [cut, hidden].map(index => ({ index, data: data[index]!, name: items.find(({ id }) => data[index]!.name.includes(`"${id}"`))!.label }));
   };
