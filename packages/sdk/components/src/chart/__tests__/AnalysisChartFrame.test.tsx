@@ -30,7 +30,7 @@ type CapturedSeries = {
   lineStyle?: { color?: string; type?: string | number[] };
   itemStyle?: { color?: string };
   markLine?: { lineStyle?: { color?: string }; label?: { color?: string; position?: string } };
-  markArea?: { data?: [{ name?: string; label?: { position?: string } }, unknown][] };
+  markArea?: { data?: [{ name?: string; label?: { position?: string; show?: boolean } }, unknown][] };
 };
 let plottedSeries: CapturedSeries[] = [];
 /** The props the frame last gave the plot, so a test can play the instance's ready and resize reports. */
@@ -657,8 +657,11 @@ describe('chart annotations are keyed by chart and Scope (06 §16 layer 4)', () 
     await screen.findByText(/PM 작업/);
     const areas = plottedSeries.find(s => s.markArea)?.markArea?.data ?? [];
     // markArea labels default to `top`: same range + same position = the two labels draw on top of each other.
-    const position = (name: string) => areas.find(([start]) => start.name === name)?.[0].label?.position ?? 'top';
+    // The band's own label is hidden and a raised layer draws it (#4522), so read the labels that are painted.
+    const painted = plottedSeries.flatMap(s => s.markArea?.data ?? []).filter(([start]) => start.label?.show !== false);
+    const position = (name: string) => painted.find(([start]) => start.name === name)?.[0].label?.position ?? 'top';
     expect(areas.map(([start]) => start.name)).toEqual(['선택', 'PM 작업']);
+    expect(painted.map(([start]) => start.name).sort()).toEqual(['PM 작업', '선택']);
     expect(position('선택')).not.toBe(position('PM 작업'));
   });
 

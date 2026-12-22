@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expectSelectionFooterClear, expandPageHead, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expectSelectionFooterClear, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -130,6 +130,14 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     }
     expect(await banner.evaluate(element => Array.from(element.querySelectorAll('*')).filter(child => getComputedStyle(child).overflowX === 'auto' && child.scrollWidth > child.clientWidth).length)).toBe(0);
     await evidence(page, testInfo, 'board-narrowest-refusal');
+    // Menus choose the names: one with no place to break is broken inside the strip.
+    const name = banner.getByRole('button', { name: '지표 요약', exact: true });
+    await name.evaluate(element => { element.textContent = 'EQUIPMENT_UTILIZATION_AND_DOWNTIME_REASON_SUMMARY_BY_PROCESS_GROUP'; });
+    const long = banner.getByRole('button', { name: /^EQUIPMENT_/ });
+    await long.focus();
+    await expect(long).toBeInViewport({ ratio: 1 });
+    expect(await long.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await banner.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
   });
 
   test('좁은 칸에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
@@ -150,14 +158,32 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await evidence(page, testInfo, 'board-narrowest-selection');
   });
 
-  test('낮은 칸에서 구간을 고르면 스크롤하지 않아도 적용 버튼이 보인다 (#4522)', async ({ page }, testInfo) => {
-    const sheet = boardSheet('short', '낮은 칸', '2x1', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
-    sheet.arrangement = { '2x1': { columns: [100], rows: [[45, 55]], collapsed: [] } };
-    await signInWithBoard(page, 'engineer', boardOf(sheet));
-    await page.goto('/board?sheet=short');
-    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
-    await evidence(page, testInfo, 'board-short-selection');
-  });
+  // #4522: the plot is taller than a 2x2 pane, so the action row opens below what the reader sees; in the cycle-time screen the dock panel scrolls too.
+  for (const [menu, menuId, title] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세'], ['사이클타임 상세', 'cycle-time', '사이클타임 추세']] as const) {
+    test(`2x2 칸의 ${menu}에서 구간을 끌어 고르면 조작이 보이는 만큼 한 번 스크롤한다 (#4522)`, async ({ page }, testInfo) => {
+      const sheet = boardSheet('short', '낮은 칸', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, menuId), null, null, null]);
+      await signInWithBoard(page, 'engineer', boardOf(sheet));
+      await page.goto('/board?sheet=short');
+      const panel = boardPane(page, 1).getByRole('region', { name: title, exact: true }).filter({ has: page.getByRole('img') }).first();
+      await holdRangeDrag(page, panel);
+      const during = await scrollOffsets(panel);
+      await nextFrames(page);
+      expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(during);
+      await page.mouse.up();
+      const summary = panel.getByRole('region', { name: '선택 요약' });
+      await expect(summary.getByRole('button', { name: '지우기' })).toBeVisible();
+      for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+      expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(during);
+      const plot = (await settledBox(panel.getByRole('img').first()))!;
+      expect((await settledBox(summary))!.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(plot.y + plot.height - 1);
+      await evidence(page, testInfo, `board-2x2-${menuId}`);
+      // Only the drag scrolls: the reader's own scroll afterwards stays where they put it.
+      await panel.getByRole('img').first().evaluate(element => element.scrollIntoView({ block: 'start' }));
+      const chosen = await scrollOffsets(panel);
+      await nextFrames(page);
+      expect(await scrollOffsets(panel)).toEqual(chosen);
+    });
+  }
 
   // The pane's width changes in the DOM only, so nothing but the banner's own observer can notice it.
   test('공유 안내 띠는 다시 그리지 않아도 칸 너비가 줄면 여러 줄의 여백을 갖춘다 (#4522)', async ({ page }, testInfo) => {

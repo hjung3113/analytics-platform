@@ -60,7 +60,7 @@ import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { useDragActionsReveal, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -1044,6 +1044,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (writesSet) choosePoint(point, { add, publish });
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, publishOnPointClick, choosePoint, horizontal, onActiveCategoryChange]);
 
+  const { dragActions, revealDragActions } = useDragActionsReveal(selection);
+  const settleDrag = useCallback((range: Selection | null) => {
+    // The same press closes the open editor as an outside click, but only after this commit, and the quick ranges then join the action row.
+    if (range) setRangeEditorOpen(false);
+    revealDragActions(range);
+  }, [setRangeEditorOpen, revealDragActions]);
   const onEvents = useMemo(() => ({
     // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
     ...(yFit ? { updated: (_: unknown, instance: ECharts) => syncAxisBreak(instance) } : {}),
@@ -1058,12 +1064,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         const result = clipToPeriod(snapped, global.from, global.to, compare && canCompare);
         rangeActions.snapSelect(result);
         writeRange(result.range);
+        settleDrag(result.range);
         if (!result.range) closeEditor();
       } else {
         const a = realCategories[Math.max(0, Math.round(brushed[0]))]; const b = realCategories[Math.min(realCategories.length - 1, Math.round(brushed[1]))];
         const next = a && b ? { from: a, to: b } : null;
         rangeActions.categorySelect(next);
         if (next) writeRange(next);
+        settleDrag(next);
       }
     },
     datazoom: (_: unknown, instance: ECharts) => {
@@ -1102,7 +1110,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
+  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, settleDrag, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1174,7 +1182,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     selectedPoint: !!selectedPoint, pointDetail: !!(rowGroups || statusEnabled || bounds),
     pointExtremes: !!selectedPoint && (!!extremes?.has(selectedPoint.seriesId) || !!equalIds?.has(selectedPoint.seriesId)),
   });
-  const { stickyFooter, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal({ rangeStart, focusRangeForm });
+  const { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal({ rangeStart, focusRangeForm });
   function commitRange(next: Selection) {
     const snapped = snapOutward(toMs(next.from), toMs(next.to), timeBounds);
     if (!snapped) { rangeActions.snapSelect(null); return; }
@@ -1368,7 +1376,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const formatRowsRange = xType === 'time' ? fmt : labelOf;
   const renderNextAnalysisRow = (items: ReactNode) => {
     const sticky = panel && nextAnalysisTarget === undefined;
-    const row = <div ref={sticky ? el => { stickyFooter.current = el; } : undefined} className={cn('mt-auto shrink-0 border-t border-border-subtle bg-surface-card px-2 py-1', sticky && 'sticky bottom-0')}>
+    const row = <div ref={sticky ? stickyNextAnalysisRow : undefined} className={cn('mt-auto shrink-0 border-t border-border-subtle bg-surface-card px-2 py-1', sticky && 'sticky bottom-0')}>
       <div role="group" aria-label={m('chartNextAnalysis')} className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-semibold">{m('chartNextAnalysis')}</span>
         {items}
@@ -1582,7 +1590,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
-    {!previewMode && showSummary && <FrameSummary stickyRef={selection && !nextAnalysis ? stickyFooter : undefined} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
+    {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
       quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} format={format} selectedSeries={selectedSeries} equalIds={equalIds}

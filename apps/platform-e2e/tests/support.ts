@@ -293,26 +293,46 @@ export async function settledBox(locator: Locator) {
   return locator.boundingBox();
 }
 
-/** #4522: drags a range on the chart in `panel`, then checks the footer's text and buttons never cover each other and none needs a scroll. */
-export async function expectSelectionFooterClear(page: Page, panel: Locator) {
+/** Drags a range over the part of the plot in `panel` the reader can see, and leaves the mouse button down. */
+export async function holdRangeDrag(page: Page, panel: Locator) {
   const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
   if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
   const plot = panel.getByRole('img').first();
   await plot.scrollIntoViewIfNeeded();
-  const area = (await settledBox(plot))!;
+  await settledBox(plot);
+  const area = await plot.evaluate(element => new Promise<DOMRectReadOnly>(resolve => {
+    new IntersectionObserver(([entry], observer) => { observer.disconnect(); resolve(entry!.intersectionRect); }).observe(element);
+  }));
   await page.mouse.move(area.x + area.width * 0.35, area.y + area.height * 0.5);
   await page.mouse.down();
   await page.mouse.move(area.x + area.width * 0.65, area.y + area.height * 0.5, { steps: 8 });
+}
+
+/** The scroll offset of `element` and of everything around it. */
+export function scrollOffsets(element: Locator) {
+  return element.evaluate(start => {
+    const offsets: number[] = [];
+    for (let node: Element | null = start; node; node = node.parentElement) offsets.push(node.scrollTop);
+    return offsets;
+  });
+}
+
+/** #4522: after a drag, the footer sits below the plot, its text and buttons never cover each other, and the reader sees every button without scrolling. */
+export async function expectSelectionFooterClear(page: Page, panel: Locator) {
+  await holdRangeDrag(page, panel);
   await page.mouse.up();
+  const plot = panel.getByRole('img').first();
   const summary = panel.getByRole('region', { name: '선택 요약' });
   const range = summary.getByText(/^선택 구간: /);
   await expect(range).toBeVisible();
   await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
-  // Laid out is not enough: a pane or page scroller may clip the footer. Nothing has scrolled since the drag ended.
+  // Laid out is not enough: a pane or page scroller may clip the footer. The chart itself brings the row into view once.
   for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
   const texts = [range, summary.getByText(/: n=\d+/)];
   const buttons = await summary.getByRole('button').all();
   const card = (await settledBox(summary))!;
+  const drawn = (await settledBox(plot))!;
+  expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
   for (const text of texts) {
     const a = (await settledBox(text))!;
     for (const button of buttons) {

@@ -718,12 +718,47 @@ it.each(['light', 'dark'] as const)('bar-paint/selection-label/clear-of-bars-%s'
   } finally { rest.chart.dispose(); picked.chart.dispose(); noted.chart.dispose(); }
 });
 
-it('bar-paint/selection-label/horizontal sits on the row gap at the plot end', () => {
-  const mark = marks[1];
-  const drawn = draw(input(mark, { selected: false, overrides: { selection: { from: 'Alpha', to: 'Alpha' } } }));
+// The bar of every row reaches the axis maximum, so a label on the row itself would cover it at any x (#4522).
+const rowGroups = { header: 'Room', byCategory: new Map(rows.map((row, n) => [row, { group: n < 2 ? 'A' : 'B' }])) };
+it.each([
+  { name: 'free height', height: HEIGHT, overrides: {} },
+  { name: 'pitch 26', height: 60 + 3 * 26, overrides: { rowPitch: 26 } },
+  { name: 'least pitch', height: 60 + 3 * 24, overrides: { rowPitch: 24 } },
+  { name: 'grouped pitch 26', height: 60 + 3 * 26, overrides: { rowPitch: 26, rowGroups } },
+].flatMap(layout => [0, 1, 2].map(row => ({ ...layout, row, title: `${layout.name}/row ${row}` }))))(
+  'bar-paint/selection-label/horizontal/$title sits on the lower boundary of the last selected row', ({ height, overrides, row }) => {
+    const mark = marks[1];
+    const displayed = bars(mark).map(series => ({ ...series, points: rows.map(x => [x, 80] as [string, number]) }));
+    const drawn = draw(input(mark, { selected: false, overrides: { displayed, ...overrides, selection: { from: rows[row]!, to: rows[row]! } } }), { height, axis: { max: 80 } });
+    try {
+      const plot = drawn.plot();
+      const bar = (index: number) => boundsOf(drawn.datum('s0', index).layout);
+      expect(bar(row).x + bar(row).width, 'the bar reaches the axis maximum').toBeCloseTo(plot.x + plot.width);
+      const labels = drawnLabels(drawn).filter(item => item.text === '선택');
+      expect(labels).toHaveLength(1);
+      const label = labels[0]!;
+      const pitch = plot.height / rows.length;
+      expect(label.y + label.height / 2).toBeCloseTo(plot.y + (row + 1) * pitch, 0);
+      expect(label.x + label.width).toBeLessThanOrEqual(plot.x + plot.width);
+      // A gap lower than the 12px text cannot hold it whole; the text then reaches under 2px into each bar beside it.
+      const gap = pitch - bar(row).height;
+      const chip = drawn.display().filter(el => normalized(el.style.fill) === paints.surface).map(atPoint).find(box => contains(box, label))!;
+      const reach = Math.max(0, (chip.height - gap) / 2);
+      expect(reach).toBeLessThan(2);
+      if (gap >= 14) expect(reach).toBe(0);
+      for (const index of [0, 1, 2]) {
+        const { y, height: tall } = bar(index);
+        expect(Math.min(y + tall, chip.y + chip.height) - Math.max(y, chip.y), rows[index]).toBeLessThanOrEqual(reach + 0.51);
+      }
+    } finally { drawn.chart.dispose(); }
+  });
+
+it('bar-paint/selection-label/horizontal follows the zoom window', () => {
+  const drawn = draw(input(marks[1], { selected: false, overrides: { zoom: [0, 34], selection: { from: 'Alpha', to: 'Gamma' } } }));
+  const away = draw(input(marks[1], { selected: false, overrides: { zoom: [0, 34], selection: { from: 'Gamma', to: 'Gamma' } } }));
   try {
     const label = drawnLabels(drawn).find(item => item.text === '선택')!;
-    expect(label.x + label.width).toBeLessThanOrEqual(drawn.plot().x + drawn.plot().width);
-    for (const index of [0, 1, 2]) expect(overlaps(label, boundsOf(drawn.datum('s0', index).layout)), rows[index]).toBe(false);
-  } finally { drawn.chart.dispose(); }
+    expect(label.y + label.height / 2).toBeCloseTo(drawn.plot().y + drawn.plot().height, 0);
+    expect(drawnLabels(away).filter(item => item.text === '선택')).toHaveLength(0);
+  } finally { drawn.chart.dispose(); away.chart.dispose(); }
 });

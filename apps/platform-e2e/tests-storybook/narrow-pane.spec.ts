@@ -33,6 +33,9 @@ for (const chrome of ['standard', 'full']) {
     }
     expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
 
+    const drawn = (await plot.boundingBox())!;
+    expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
+
     // The statistics are the part that scrolls, and the keyboard reaches the last one.
     const stats = summary.getByRole('group', { name: '선택 구간' });
     await stats.focus();
@@ -42,12 +45,13 @@ for (const chrome of ['standard', 'full']) {
   });
 }
 
-test('a panel title truncates before its info button leaves the first line', async ({ page }) => {
-  await page.goto(`/iframe.html?id=${encodeURIComponent('표시-queryview--narrow-panel-header')}&viewMode=story`);
+for (const [state, story, noticeButton] of [['failed', 'narrow-panel-header', '불러오지 못함'], ['cancelled', 'narrow-cancelled-header', '다시 시도']] as const) test(`${state}: a panel title truncates before its info button leaves the first line`, async ({ page }) => {
+  await page.goto(`/iframe.html?id=${encodeURIComponent(`표시-queryview--${story}`)}&viewMode=story`);
   const pane = page.locator('[data-pane]');
   const header = pane.locator('header');
   const heading = header.getByRole('heading');
   const info = header.getByRole('button', { name: '안내', exact: true });
+  const retry = header.getByRole('button', { name: noticeButton, exact: true });
   const menu = header.getByRole('button', { name: /더보기$/ });
   await expect(info).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -61,6 +65,10 @@ test('a panel title truncates before its info button leaves the first line', asy
     expect(title.x + title.width).toBeLessThanOrEqual(note.x);
     expect(note.x + note.width).toBeLessThanOrEqual(more.x);
     expect(more.x + more.width).toBeLessThanOrEqual(box.x + box.width);
+    const again = (await settledBox(retry))!;
+    expect(again.x, `retry at ${width}px`).toBeGreaterThanOrEqual(box.x);
+    expect(again.x + again.width, `retry at ${width}px`).toBeLessThanOrEqual(box.x + box.width);
+    expect(again.x + again.width <= more.x || again.y >= more.y + more.height, `retry clears the menu at ${width}px`).toBe(true);
     if (await heading.evaluate(element => element.scrollWidth > element.clientWidth)) truncated += 1;
   }
   expect(truncated, 'some widths truncate the title').toBeGreaterThan(0);

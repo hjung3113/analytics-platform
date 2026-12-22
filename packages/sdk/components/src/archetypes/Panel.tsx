@@ -32,7 +32,7 @@ export function PanelFrame({ title, note, subtitle, actions, badge, trust, foote
     !hasTrustSlot && !hasBadgeSlot && 'flex-wrap items-start pb-2 pt-3',
   );
   const titleGroup = <>
-    {/* A query panel's badge is its failure notice and recovery button, the one item that takes the next line when the title row is full. */}
+    {/* A query panel's badge is its failure or cancelled notice and recovery button, the one item that takes the next line when the title row is full. */}
     {/* Without a subtitle the title line keeps the row's 36px when the notice wraps, so it stays level with the panel menu. */}
     {hasTrustSlot ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <div className={cn('flex min-w-0 max-w-full items-center gap-2', !subtitle && !inPanel && 'min-h-9')}>{heading}{note}</div>

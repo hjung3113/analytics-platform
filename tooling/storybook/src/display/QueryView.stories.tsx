@@ -52,3 +52,8 @@ export const NarrowPanelHeader: Story = {
   },
   decorators: [Story => <div data-pane className="w-80"><Story /></div>],
 };
+/** 좁은 선언 패널에서 조회를 취소한 머리: 취소 안내와 다시 시도도 실패 안내처럼 다음 줄로 간다. */
+export const NarrowCancelledHeader: Story = {
+  ...NarrowPanelHeader,
+  args: { ...NarrowPanelHeader.args, query: { ...query('done'), cancelled: true } },
+};

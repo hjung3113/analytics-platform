@@ -35,14 +35,14 @@ function SelectionStats({ label, children }: { label: string; children: ReactNod
 const SUMMARY_TEXT = 'w-max max-w-full wrap-break-word tabular';
 
 export function FrameSummary({
-  stickyRef, summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
+  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
   statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, format, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
   confirmPeriod, canAnnotate, editor, annotationAlert, omittedAnnotations, priorResult, t, m,
 }: {
-  /** Set when the footer holds the selection actions: it then stays at the bottom of the pane it scrolls in. */
-  stickyRef: Ref<HTMLElement> | undefined;
+  /** The row that holds the selection actions; empty while the next-analysis row holds them. */
+  actionsRef: Ref<HTMLDivElement>;
   summaryFocusable: boolean;
   quietSummary: boolean;
   compactChrome: boolean;
@@ -87,13 +87,10 @@ export function FrameSummary({
 }) {
   const { note, closeEditor, annotations } = editor;
   const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
-  return <section ref={stickyRef} tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
+  return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
     quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
-    // The selection actions are never behind a scroll (#4522): the statistics and the note list cap themselves, and where the plot's floor is taller
-    // than the pane the footer stays at the pane's bottom edge, over the plot.
-    stickyRef && 'sticky bottom-0',
-    stickyRef && (compactChrome || quietSummary) && 'bg-surface-card',
+    // With a selection the statistics and the note list cap themselves, so the actions are never behind this section's own scroll (#4522).
     compactChrome && note === null && !preview && !selection && 'max-h-16',
     'break-keep',
   )}>
@@ -115,7 +112,7 @@ export function FrameSummary({
           {selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
         </SelectionStats>}
       </div>
-      {!nextAnalysis && <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap">
+      {!nextAnalysis && <div ref={actionsRef} className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap">
         {!rangeEditorOpen && quickRanges}{annotateRange}{applyRange}{extraSelectionActions}{clearSelection}
       </div>}
     </div>}

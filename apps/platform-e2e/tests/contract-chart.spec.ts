@@ -1,7 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, periodPreset } from './contract-helpers';
-import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope, expectSelectionFooterClear } from './support';
+import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope, expectSelectionFooterClear, holdRangeDrag, scrollOffsets } from './support';
 
 const cycleTrend = (page: Page) => page.getByRole('region', { name: '사이클타임 추세', exact: true });
 const cycleTrendHead = (page: Page) => page.locator('.dv-tabs-and-actions-container').filter({
@@ -93,6 +93,21 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await page.goto(PRODUCTIVITY);
     await expectSelectionFooterClear(page, page.getByRole('region', { name: 'Job 처리량 추세', exact: true }));
     await evidence(page, testInfo, 'selection-footer');
+  });
+
+  test('조작이 이미 보이면 구간을 끌어 골라도 화면이 움직이지 않는다 (#4522)', async ({ page }) => {
+    await page.goto(PRODUCTIVITY);
+    const panel = page.getByRole('region', { name: 'Job 처리량 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    await expect(panel).toBeVisible();
+    await panel.evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await holdRangeDrag(page, panel);
+    const before = await scrollOffsets(panel);
+    await page.mouse.up();
+    const summary = panel.getByRole('region', { name: '선택 요약' });
+    await expect(summary.getByRole('button', { name: '지우기' })).toBeVisible();
+    for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+    await nextFrames(page);
+    expect(await scrollOffsets(panel)).toEqual(before);
   });
 
   test('키보드만으로 빠른 구간을 골라 분석 구간을 적용한다 (#307)', async ({ page }, testInfo) => {

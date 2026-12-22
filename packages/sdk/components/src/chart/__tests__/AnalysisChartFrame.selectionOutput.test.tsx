@@ -1909,3 +1909,86 @@ describe('directRange reconciles with shared markSelection ranges', () => {
     expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
   });
 });
+
+describe('one reveal of the action row after a pointer drag (#4522)', () => {
+  const category = { series: [A], xType: 'category' as const };
+  const clear = () => screen.getByRole('button', { name: '지우기' });
+  async function watch(run: (reveal: Mock) => void | Promise<void>) {
+    const reveal = vi.spyOn(visibleArea, 'revealFocused');
+    try { await run(reveal as unknown as Mock); } finally { reveal.mockRestore(); }
+  }
+  async function mountFrame(props: Partial<AnalysisChartFrameProps>, search = '') {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${search}`);
+    const node = (next: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides({ ...category, ...next })} />
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(props));
+    await screen.findByRole('img');
+    return (next: Partial<AnalysisChartFrameProps>) => view.rerender(node(next));
+  }
+
+  it.each([
+    { owner: 'the chart', props: {} },
+    { owner: 'the URL', props: { analysisSelectionOutput: output } },
+  ])('reveals the actions of a range $owner owns, once per drag', async ({ props }) => {
+    await mountFrame(props);
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('closes the open range editor in the commit that settles the drag, so the row is measured with its quick ranges', async () => {
+    await mountFrame({ nextAnalysis: false });
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    await watch(reveal => {
+      let measured = '';
+      reveal.mockImplementation((row: HTMLElement) => { measured = row.textContent ?? ''; });
+      brush([0, 1]);
+      expect(measured).toContain('지우기');
+      expect(screen.queryByRole('group', { name: '시작과 끝으로 구간 선택' })).toBeNull();
+      expect(measured).toBe(clear().parentElement!.textContent);
+    });
+  });
+
+  it('waits one commit for a range the menu echoes later, and drops the request when another range comes', async () => {
+    const markSelection = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: vi.fn() } });
+    const rerender = await mountFrame(markSelection(null));
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).not.toHaveBeenCalled();
+      rerender(markSelection({ from: 'a', to: 'b' }));
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+      brush([1, 2]);
+      rerender(markSelection({ from: 'a', to: 'c' }));
+      rerender(markSelection({ from: 'b', to: 'c' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('leaves the scroll alone for a saved range, the range editor and a next-analysis row', async () => {
+    await watch(async reveal => {
+      await mountFrame({ analysisSelectionOutput: output }, '&range=a/b');
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({});
+      fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+      reveal.mockClear(); // opening the editor reveals its first field
+      fireEvent.click(within(screen.getByRole('group', { name: '시작과 끝으로 구간 선택' })).getByRole('button', { name: '선택' }));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({ analysisSelectionOutput: output, nextAnalysis: true });
+      brush([0, 1]);
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+});

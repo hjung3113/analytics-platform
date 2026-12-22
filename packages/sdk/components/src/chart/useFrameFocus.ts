@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
+import type { Selection } from './useChartRange';
 
 export function useFrameFocusAnchors() {
   // Focus anchors for the confirm row (#297 UX): it unmounts on both outcomes, so its handlers hand focus back —
@@ -20,12 +21,12 @@ export function useFrameFocusAnchors() {
 export function useFrameFocusReveal(
   { rangeStart, focusRangeForm }: Pick<ReturnType<typeof useFrameFocusAnchors>, 'rangeStart' | 'focusRangeForm'>,
 ) {
-  const stickyFooter = useRef<HTMLElement | null>(null);
+  const stickyNextAnalysisRow = useRef<HTMLDivElement | null>(null);
   const pendingFocusReveal = useRef<HTMLElement | null>(null);
   const [, setFocusRevealVersion] = useState(0);
   const revealWithStickyRow = useCallback((element: HTMLElement | null) => {
     if (!element || element.ownerDocument.activeElement !== element) return;
-    const row = stickyFooter.current;
+    const row = stickyNextAnalysisRow.current;
     // Reserve room for the sticky row only when it can cover the focused control.
     const rowScroller = row && !row.contains(element)
       ? scrollContainerOf(row) ?? document.scrollingElement ?? document.documentElement
@@ -56,7 +57,38 @@ export function useFrameFocusReveal(
     start?.focus({ preventScroll: true });
     revealWithStickyRow(start);
   }
-  return { stickyFooter, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
+  return { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
+}
+
+/**
+ * After a pointer drag settles a range, shows the action row it opened with the least scroll, once (#4522). Only `revealDragActions` asks for
+ * it, so a range from the keyboard, the URL, a saved state or another chart never scrolls. A chart whose actions sit in the next-analysis row
+ * leaves `dragActions` empty. `revealFocused` writes scroll offsets directly, so there is no motion to reduce.
+ */
+export function useDragActionsReveal(selection: Selection | null) {
+  const dragActions = useRef<HTMLDivElement | null>(null);
+  const pending = useRef<{ range: Selection; waited: boolean } | null>(null);
+  const [version, setVersion] = useState(0);
+  const revealDragActions = useCallback((range: Selection | null) => {
+    pending.current = range && { range, waited: false };
+    // Dragging the same range again changes no selection, so ask for a commit.
+    setVersion(current => current + 1);
+  }, []);
+  const from = selection?.from;
+  const to = selection?.to;
+  useLayoutEffect(() => {
+    const request = pending.current;
+    if (!request) return;
+    if (from === request.range.from && to === request.range.to) {
+      pending.current = null;
+      const row = dragActions.current;
+      // One pixel more: the browser rounds scroll offsets and pane heights, which would leave the buttons' last edge cut.
+      if (row) revealFocused(row, { getRect: () => { const { x, y, width, height } = row.getBoundingClientRect(); return new DOMRect(x, y, width, height + 1); } });
+    } else if (request.waited) pending.current = null;
+    // A range owned by the URL or the menu can arrive one commit after the drag.
+    else request.waited = true;
+  }, [version, from, to]);
+  return { dragActions, revealDragActions };
 }
 
 export function useFramePlotFocus() {

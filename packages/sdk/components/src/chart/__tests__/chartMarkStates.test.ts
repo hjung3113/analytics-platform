@@ -50,10 +50,13 @@ it('keeps the native selected line point ring on hover', () => {
 });
 
 it('draws the selection label once, in the selection colour with no text outline (#2790)', () => {
-  const overlay = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.markArea)!;
-  expect(overlay.markArea!.data).toHaveLength(1);
+  // The band's own label is hidden: read the layer whose label is painted.
+  type Labelled = { markArea?: { data: [{ name?: string; label?: { show?: boolean } }, unknown][] } };
+  const painted = (vertical({ selection: { from: 'R1', to: 'R2' } }).series as unknown as Labelled[])
+    .flatMap(s => s.markArea?.data ?? []).filter(([start]) => start.label?.show !== false);
+  expect(painted).toHaveLength(1);
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice; the card surface keeps the text readable.
-  expect(overlay.markArea!.data[0]?.[0]).toMatchObject({
+  expect(painted[0]?.[0]).toMatchObject({
     name: '선택',
     label: { position: ['50%', 0], verticalAlign: 'bottom', color: 'sel', textBorderWidth: 0, backgroundColor: palette.labelSurface },
   });

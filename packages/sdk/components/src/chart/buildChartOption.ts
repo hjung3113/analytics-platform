@@ -9,6 +9,7 @@ import { kindItemTooltip } from './kindItemTooltip';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
+import { rowSelectionLabel } from './rowSelectionLabel';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
 import { toMs, unknownLabel, percent } from './analysisChartShared';
 import { itemAt, lastAt } from '../itemAt';
@@ -628,12 +629,20 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const row = selectionLabelRow(span, i.noteSpans, i.noteLevels, { edge, pad });
     return row > 0 && gridTop >= 2 * (labelRow + SELECTION_LABEL_GAP) ? -1 : row;
   }
-  const selectionLabel = {
-    // A horizontal chart has rows above the band, not headroom: the label sits on the gap under the last selected row, at the plot's far end.
-    ...(horizontal ? { position: ['100%', '100%'], align: 'right', verticalAlign: 'middle' }
-      : { position: ['50%', 0], align: 'center', verticalAlign: 'bottom', offset: [0, (i.selection ? selectionRow(i.selection) : 0) * labelRow - SELECTION_LABEL_GAP] }),
-    color: palette.selection, fontSize: markFontSize, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [...SELECTION_LABEL_PADDING], borderRadius: 2,
-  };
+  const selectionChip = { color: palette.selection, fontSize: markFontSize, backgroundColor: palette.labelSurface, padding: SELECTION_LABEL_PADDING, borderRadius: 2 };
+  /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
+  function horizontalSelectionLabel() {
+    const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
+    const first = Math.min(...ends);
+    // Without a row pitch the value axis name ends beside the plot, on the last row's boundary.
+    const nameWidth = i.rowPitch === undefined && !lanes && valueAxisName ? measureChartText(valueAxisName, rowAxisFont()) - Math.min(AXIS_NAME_GAP, gridRight) : 0;
+    return rowSelectionLabel(ends.length && first >= 0 ? { first, last: Math.max(...ends) } : null, selectionName, selectionChip,
+      last => last === categories.length - 1 && nameWidth > 0 ? Math.ceil(nameWidth) + SELECTION_LABEL_PADDING[1] : 0);
+  }
+  function verticalSelectionLabel(selection: { from: string; to: string }) {
+    return { ...selectionChip, padding: [...SELECTION_LABEL_PADDING], textBorderWidth: 0,
+      position: ['50%', 0], align: 'center', verticalAlign: 'bottom', offset: [0, selectionRow(selection) * labelRow - SELECTION_LABEL_GAP] };
+  }
   const selectionSpan = i.selection ? {
     name: selectionName,
     from: { [selectionAxis]: xValue(i.selection.from) },
@@ -641,7 +650,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   } : null;
   const areas = [
     // The band stays under the marks; its label is drawn by the raised layer below (#4522).
-    ...(selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { ...selectionLabel, show: false } }, selectionSpan.to]] : []),
+    ...(selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { show: false } }, selectionSpan.to]] : []),
     ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).from : itemAt(categories, itemAt(i.noteSpans, n).from), itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, itemAt(i.noteLevels, n) * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).to : itemAt(categories, itemAt(i.noteSpans, n).to) }]),
   ];
   // A segment label is hidden (ECharts' label layout has no hide switch: a zero font size draws nothing) when ECharts' own resolved boxes say it does not fit (width and height).
@@ -1017,11 +1026,14 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       // A markArea draws at z 1, under bars (z 2), and a label shares its area's z. This layer paints no fill and lifts only the text,
       // so the bars keep their colour and reference areas stay behind them. A continuity chart keeps the layer so its series list is stable.
       ...(selectionSpan || i.markContinuity ? [{
-        id: helperSeriesId('__selectionLabel', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
-        markArea: {
-          silent: true, z: SELECTION_LABEL_Z,
-          data: selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: 'transparent' }, label: selectionLabel }, selectionSpan.to]] : [],
-        },
+        id: helperSeriesId('__selectionLabel', takenSeriesIds), z: SELECTION_LABEL_Z,
+        ...(horizontal ? horizontalSelectionLabel() : {
+          type: 'line', data: [], silent: true, symbol: 'none',
+          markArea: {
+            silent: true, z: SELECTION_LABEL_Z,
+            data: selectionSpan && i.selection ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: 'transparent' }, label: verticalSelectionLabel(i.selection) }, selectionSpan.to]] : [],
+          },
+        }),
       }] : []),
     ],
   };

@@ -202,8 +202,8 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
   const names = memberNames(group.widgets);
   const panelNames = panels && <span className="flex min-w-0 flex-wrap items-center gap-1">
     {group.widgets.map(widget => widget.name && (widget.focus
-      ? <Button key={widget.id} type="button" variant="ghost" size="toolbar" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={widget.focus}>{widget.name}</Button>
-      : <span key={widget.id} className="max-w-full whitespace-normal">{widget.name}</span>))}
+      ? <Button key={widget.id} type="button" variant="ghost" size="toolbar" className="h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere" onClick={widget.focus}>{widget.name}</Button>
+      : <span key={widget.id} className="max-w-full whitespace-normal wrap-anywhere">{widget.name}</span>))}
   </span>;
   if (compact) {
     const inlineText = notice.fixedEquipmentReason ?? recovery.equipmentSummary ?? recovery.evidence
