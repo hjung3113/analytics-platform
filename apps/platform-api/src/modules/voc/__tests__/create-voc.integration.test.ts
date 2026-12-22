@@ -63,7 +63,8 @@ async function waitForManagedSystemLockWait(
         `select 1 as wait_detected
            from pg_stat_activity a
            join pg_locks l on l.pid = a.pid
-          where l.relation = 'core.managed_systems'::regclass
+          where a.datname = current_database()
+            and l.relation = 'core.managed_systems'::regclass
             and a.wait_event_type = 'Lock'
           limit 1`,
       );

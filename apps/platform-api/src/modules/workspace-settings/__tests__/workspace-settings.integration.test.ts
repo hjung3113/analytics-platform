@@ -10,6 +10,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { denyCapability, grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -345,7 +346,7 @@ describe.skipIf(!runIntegration)('workspace settings (#195)', () => {
       let waiting = 0;
       for (let attempt = 0; attempt < 200 && waiting < 3; attempt++) {
         const locks = await migrateHandle.pool.query<{ count: string }>(
-          `select count(distinct w.pid)::text as count from pg_locks w join pg_locks t on t.pid = w.pid where not w.granted and t.relation = 'core.workspace_settings'::regclass`,
+          `select count(distinct w.pid)::text as count from ${LOCKS_IN_THIS_DATABASE} w join pg_locks t on t.pid = w.pid where not w.granted and t.relation = 'core.workspace_settings'::regclass`,
         );
         waiting = Number(locks.rows[0]?.count ?? 0);
         if (waiting < 3) await new Promise((resolve) => setTimeout(resolve, 10));

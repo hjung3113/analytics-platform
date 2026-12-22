@@ -1,7 +1,7 @@
 // The integration bootstrap must fail closed (#4382): a direct `vitest run` (IDE, CLI, watch) with a database
 // target nobody authorized for a reset may reach neither the reset, the seed nor any suite. Each case starts the real
-// Vitest entrypoint with the real `global-setup.ts`; only the database client and the seed are replaced by mocks that
-// record what reached them. The URLs are synthetic and nothing here connects anywhere.
+// Vitest entrypoint with the real `global-setup.ts`; only the database client, the lease and the seed are replaced by
+// mocks that record what reached them. The URLs are synthetic and nothing here connects anywhere.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -70,6 +70,17 @@ export async function runSeed() {
 }
 `,
   );
+  // The lease connects on its own, so it is replaced as well. Its rules are tested in `test-db-clone.integration.test.ts`.
+  writeFileSync(
+    join(dir, 'lease.mock.ts'),
+    `import { existsSync, writeFileSync } from 'node:fs';
+export async function leaseTarget() {
+  // Whether a database statement came before the lease.
+  writeFileSync(${JSON.stringify(join(markers, 'lease'))}, existsSync(${JSON.stringify(join(markers, 'db'))}) ? 'late' : 'first');
+  return async () => {};
+}
+`,
+  );
   writeFileSync(
     join(dir, 'probe.case.ts'),
     render(`import { appendFileSync, existsSync } from 'node:fs';
@@ -92,7 +103,7 @@ afterAll(() => {
 });
 
 // The real platform config, so a wiring regression in it (a dropped globalSetup or per-file gate, a changed
-// include) is caught here; only the test location and the two database-boundary mocks are added.
+// include) is caught here; only the test location and the database-boundary mocks are added.
 function writeConfig(projectEnv?: Record<string, string>): void {
   writeFileSync(
     join(dir, 'vitest.config.ts'),
@@ -106,6 +117,7 @@ export default {
       enforce: 'pre',
       resolveId(source) {
         if (source.endsWith('db/client.js')) return ${JSON.stringify(join(dir, 'client.mock.ts'))};
+        if (source.endsWith('test-db-lease.js')) return ${JSON.stringify(join(dir, 'lease.mock.ts'))};
         if (source.endsWith('seed/index.js')) return ${JSON.stringify(join(dir, 'seed.mock.ts'))};
         return null;
       },
@@ -184,8 +196,8 @@ describe('direct Vitest run with a database target (#4382)', () => {
   });
 
   it.each([
-    ['with a reset', {} as Record<string, string>, ['db', 'seed', 'suite']],
-    ['with TEST_DB_NO_RESET=1 once authorized', { TEST_DB_NO_RESET: '1' }, ['suite']],
+    ['with a reset', {} as Record<string, string>, ['db', 'lease', 'seed', 'suite']],
+    ['with TEST_DB_NO_RESET=1 once authorized', { TEST_DB_NO_RESET: '1' }, ['lease', 'suite']],
   ])('authorized disposable target: reaches reset, seed and suite %s', (_name, extra, expected) => {
     writeConfig();
     const run = vitest(['run'], { ...FULL, ...GRANT, ...extra });
@@ -197,7 +209,8 @@ describe('direct Vitest run with a database target (#4382)', () => {
     writeConfig();
     const run = vitest(['run'], { ...FULL, ...GRANT });
     expect(run.status, run.stdout + run.stderr).toBe(0);
-    expect(reached()).toEqual(['db', 'seed', 'suite']);
+    expect(reached()).toEqual(['db', 'lease', 'seed', 'suite']);
+    expect(readFileSync(join(markers, 'lease'), 'utf8')).toBe('first');
     const statements = dbStatements();
     const truncateAt = statements.findIndex((statement) => statement.startsWith('truncate table'));
     expect(truncateAt, statements.join('\n')).toBeGreaterThan(-1);
@@ -293,7 +306,7 @@ describe('direct Vitest watch with an unauthorized target (#4382)', () => {
     expect(result.rerun).toMatch(/refused:.*setup-incomplete/);
     expect(result.rerun).not.toMatch(/ran:/);
     // The reset ran and the seed started before it threw; nothing of the suite did.
-    expect(reached()).toEqual(['db', 'seed', 'seed-failed']);
+    expect(reached()).toEqual(['db', 'lease', 'seed', 'seed-failed']);
   }, 180_000);
 
   // A user-owned Vitest project can put the database variables and the grant into `test.env`. Vitest overlays that

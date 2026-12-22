@@ -124,7 +124,7 @@ const storybookInput = (file) => {
 const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 
 const FULL_SHARDS = 8;
-const INTEGRATION_SHARDS = 3;
+const INTEGRATION_SHARDS = 2;
 // #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
 // CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
 // shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the undercount
@@ -132,7 +132,7 @@ const INTEGRATION_SHARDS = 3;
 // call site: such a spec still counts as its call sites.
 export const SHARD_BUDGET_SECONDS = 600;
 // Six workspace jobs leave four PR slots in .github/ci-budget.json (budget 10; two PRs fit the account's 20 runners):
-// one suite alone uses up to three shards; a server PR with a one-shard E2E runs 3 + 1 = 4; when both need more than one shard, each gets two (2 + 2 = 4; #3100, #4032).
+// E2E alone uses up to three shards; integration has two (#4451); a server PR with a one-shard E2E runs 2 + 1 = 3; when E2E needs more, each gets two (2 + 2 = 4; #3100, #4032).
 export const PR_ALL_PARALLEL = 3;
 export const SHARED_PARALLEL = 2;
 // The largest matrix a PR may get (the fail-safe 'all'); the workflow budget test sizes dynamic matrices with it.
@@ -395,10 +395,10 @@ function selfTest() {
     'eqv-onboarding.spec.ts', 'eqv.spec.ts', 'hw-time.spec.ts'];
   const at = (seconds) => ({ estimate: () => seconds });
   check('size: #3469 13 specs, 329 tests → more than one shard', pr(SPECS_3469.map((n) => `${T}${n}`), { exists: () => true, ...at(1837) }), sized(SPECS_3469.join(' '), 4));
-  check('size: #3469 parallel stays within the cap (non-server PR)', matrixParallel({ isPr: true, server: 'false', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 3, integration_parallel: 3 });
+  check('size: #3469 parallel stays within the cap (non-server PR)', matrixParallel({ isPr: true, server: 'false', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 3, integration_parallel: 2 });
   check('size: #3469 parallel shares slots with integration on a server PR', matrixParallel({ isPr: true, server: 'true', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 2, integration_parallel: 2 });
   check('size: a small selection → one shard', pr([`${T}eqv.spec.ts`], at(30)), sub('eqv.spec.ts'));
-  check('size: parallel of a small selection', matrixParallel({ isPr: true, server: 'false', e2e: 'eqv.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: 3 });
+  check('size: parallel of a small selection', matrixParallel({ isPr: true, server: 'false', e2e: 'eqv.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: 2 });
   check('size: exactly one budget → one shard', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS)), sub('eqv.spec.ts'));
   check('size: budget + 1 s → two shards', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS + 1)), sized('eqv.spec.ts', 2));
   check('size: a huge estimate clamps to FULL_SHARDS', pr([`${T}eqv.spec.ts`], at(1e9)), sized('eqv.spec.ts', FULL_SHARDS));
@@ -426,7 +426,7 @@ function selfTest() {
   check('parallel: push', matrixParallel({ isPr: false, server: 'true', e2e: 'all' }), { e2e_parallel: FULL_SHARDS, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR non-server selection (1 shard)', matrixParallel({ isPr: true, server: 'false', e2e: 'hw-time.spec.ts' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR server selection (1 shard)', matrixParallel({ isPr: true, server: 'true', e2e: 'hw-time.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
-  check('parallel: PR server + no E2E runs all 3 integration shards', matrixParallel({ isPr: true, server: 'true', e2e: 'none' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR server + no E2E runs every integration shard', matrixParallel({ isPr: true, server: 'true', e2e: 'none' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR non-server fail-safe all uses 3 E2E shards', matrixParallel({ isPr: true, server: 'false', e2e: 'all' }), { e2e_parallel: PR_ALL_PARALLEL, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR server fail-safe all shares 2 + 2', matrixParallel({ isPr: true, server: 'true', e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });
   check('parallel: PR unknown SERVER fail-safe shares 2 + 2', matrixParallel({ isPr: true, server: undefined, e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });

@@ -671,7 +671,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       pending.push(openWithKey(loserId, [unique, shared], key));
       await expect.poll(async () => {
         const { rows } = await db.pool.query(
-          'select count(*)::int as waiting from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0 and query ilike $1',
+          'select count(*)::int as waiting from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0 and query ilike $1',
           ['%voc.voc_attachments%'],
         );
         return rows[0].waiting;

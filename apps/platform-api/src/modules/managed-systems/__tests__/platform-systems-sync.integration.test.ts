@@ -22,6 +22,7 @@ import { createAuditService } from '../../core/audit/index.js';
 import { createPlatformSystemsSync } from '../platform-systems-sync.js';
 import { platformManagedSystemId } from '../read-projections.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -538,7 +539,7 @@ describe.skipIf(!runIntegration)('platform systems startup sync', () => {
       const waitForBlockedLockers = async (count: number) => {
         for (let i = 0; i < 100; i += 1) {
           const r = await ops.pool.query<{ n: number }>(
-            `select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`,
+            `select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`,
           );
           if ((r.rows[0]?.n ?? 0) >= count) return;
           await new Promise((resolve) => setTimeout(resolve, 50));

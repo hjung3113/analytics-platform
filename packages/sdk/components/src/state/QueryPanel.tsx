@@ -302,8 +302,10 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
       {slow ? <span role={workspace ? undefined : 'status'} aria-hidden={workspace ? true : undefined}>{m('panelSlow')}</span> : <span aria-hidden>{m('panelElapsed', { seconds })}</span>}
     </PanelBadge>}
     {inlineDelay && delayActions}
+    {/* The one region for how a read ended. `aria-live` keeps it readable while the pane's modal menu, which holds «취소», hides the rest.
+        A cancel changes only the text: a role arriving together with the words can cost the announcement. */}
     <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
-      {announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
+      {query.cancelled ? m('panelCancelled') : announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
     </span>
   </>;
   // Each carries a recovery button, so it takes the next line before it can reach the panel menu.
