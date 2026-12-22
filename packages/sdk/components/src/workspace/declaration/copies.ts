@@ -214,8 +214,11 @@ export function useLinkedCopies<T extends string = string, F = unknown>(
   useSavedViewPanels({
     value: reconciled.graph,
     lifetime: reconciled.lifetime,
-    onOpen: outcome => {
-      commitEvent({ kind: 'savedOpen', outcome });
+    onOpen: (outcome, viewId) => {
+      commitEvent({ kind: 'savedOpen', outcome, viewId });
+    },
+    onViewIdChange: viewId => {
+      commitEvent({ kind: 'viewBound', viewId });
     },
   });
 

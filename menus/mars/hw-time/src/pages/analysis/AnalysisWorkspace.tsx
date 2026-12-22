@@ -520,8 +520,12 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
       }
       setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {}, visit: {}, pendingRemoval: null }));
     },
-    onViewIdChange: viewId => setState(current => current.config.viewId === (viewId ?? undefined) ? current
-      : { ...current, config: { ...current.config, viewId: viewId ?? undefined }, pendingRemoval: null }),
+    onViewIdChange: viewId => setState(current => {
+      if (current.config.viewId === (viewId ?? undefined)) return current;
+      // The unreadable notice belongs to the view it came from (#4493).
+      const config = current.config.kind === 'unreadable' ? { ...current.config, kind: 'default' as const } : current.config;
+      return { ...current, config: { ...config, viewId: viewId ?? undefined }, pendingRemoval: null };
+    }),
   });
   /** Every add path: refused as a whole when the saved panels would pass the v1 limit (R C2); `slot` is what it opened or reveals. */
   const add = (id: string, intent?: AddIntent, options?: { materialize?: boolean; pin?: boolean; targetSlot?: string }): { ok: boolean; slot: string } => {

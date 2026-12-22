@@ -109,7 +109,7 @@ async function mount(menu: Menu) {
   const key = Array.from({ length: storage.length }, (_, index) => storage.key(index)!).find(name => storage.getItem(name)!.includes(NAME))!;
   type Bucket = { views: { name: string; version: number; panels: unknown }[] };
   const read = () => JSON.parse(storage.getItem(key)!) as Bucket;
-  const row = (bucket: Bucket) => bucket.views.find(view => view.name === NAME)!;
+  const row = (bucket: Bucket, name = NAME) => bucket.views.find(view => view.name === name)!;
   const bucket = read();
   row(bucket).panels = STORED;
   storage.setItem(key, JSON.stringify(bucket));
@@ -124,13 +124,29 @@ async function mount(menu: Menu) {
     if (labelled('조회 조건 펼치기')) press('조회 조건 펼치기');
     return waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('button')].find(node => node.getAttribute('aria-label')?.startsWith('저장된 뷰: ')), 'view button'));
   };
-  fireEvent.click(await viewButton());
-  fireEvent.click(await waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('[data-view-row]')].find(node => node.textContent!.startsWith(NAME)), NAME)));
-  await settle();
-  expect((await viewButton()).getAttribute('aria-label')).toBe(`저장된 뷰: ${NAME}`);
+  const open = async () => {
+    fireEvent.click(await viewButton());
+    fireEvent.click(await waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('[data-view-row]')].find(node => node.textContent!.startsWith(NAME)), NAME)));
+    await settle();
+    expect((await viewButton()).getAttribute('aria-label')).toBe(`저장된 뷰: ${NAME}`);
+  };
+  await open();
   return {
+    open,
+    selected: async () => (await viewButton()).getAttribute('aria-label'),
     modified: async () => (await viewButton()).textContent!.includes('수정됨'),
-    stored: () => row(read()),
+    stored: (name?: string) => row(read(), name),
+    async saveAs(name: string) {
+      await viewButton();
+      fireEvent.keyDown(await usable('저장'), { key: 'ArrowDown' });
+      await usable('새 뷰로 저장');
+      press('새 뷰로 저장');
+      const dialog = (await element('[role="dialog"] [role="radio"][value="update"]')).closest('[role="dialog"]')!;
+      fireEvent.change(dialog.querySelector('input:not([type="radio"]):not([type="checkbox"])')!, { target: { value: name } });
+      fireEvent.click(await waitFor(() => reachable(dialog.querySelector<HTMLElement>('button[type="submit"]'), 'dialog save')));
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      await settle();
+    },
     async save() {
       await viewButton();
       fireEvent.keyDown(await usable('저장'), { key: 'ArrowDown' });
@@ -212,4 +228,65 @@ it.each(BOTH)('%s: changed panels replace the unreadable graph only after the qu
   expect(JSON.stringify(page.stored().panels)).toContain(menu.replaced);
   expect(await page.modified()).toBe(false);
   expect(document.body.textContent).not.toContain(menu.notice);
+});
+
+it.each(BOTH)('%s: a new view saved from an unreadable one does not take over its notice', async (_name, menu) => {
+  const page = await mount(menu);
+  expect(document.body.textContent).toContain(menu.notice);
+  const before = page.stored();
+
+  await page.saveAs('Second');
+  expect(await page.selected()).toBe('저장된 뷰: Second');
+  expect(page.stored('Second').panels).toBeNull();
+  expect(page.stored()).toEqual(before);
+  expect(document.body.textContent).not.toContain(menu.notice);
+  expect(await page.modified()).toBe(false);
+
+  await page.open();
+  expect(document.body.textContent).toContain(menu.notice);
+});
+
+const ORIGINAL = 'hw-time-trend';
+const CLOSE_ORIGINAL = 'HW Time 추세 닫기';
+const CLOSE_COPY = 'HW Time 비교 닫기';
+it.each([
+  ['the original open', [CLOSE_COPY], true],
+  ['the original closed before it', [CLOSE_ORIGINAL, CLOSE_COPY], false],
+  ['the original closed after it', [CLOSE_COPY, CLOSE_ORIGINAL], false],
+] as const)('Configuration: closing the unreadable comparison with %s is a change that a confirmed save keeps', async (_name, closes, originalOpen) => {
+  const page = await mount(configuration);
+  const panel = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
+  const before = page.stored();
+  await usable(CLOSE_ORIGINAL);
+  for (const label of closes) {
+    await usable(label);
+    press(label);
+    await settle();
+  }
+  const expectScreen = async () => {
+    expect(panel(COPY)).toBeNull();
+    expect(panel(ORIGINAL) !== null).toBe(originalOpen);
+    expect(document.body.textContent).not.toContain(configuration.notice);
+  };
+  await expectScreen();
+  expect(await page.modified()).toBe(true);
+
+  await page.save();
+  await waitFor(() => expect(question()).toBeDefined());
+  press('취소');
+  await settle();
+  expect(page.stored()).toEqual(before);
+  expect(await page.modified()).toBe(true);
+
+  await page.save();
+  await waitFor(() => expect(question()).toBeDefined());
+  press('패널 바꿔 저장');
+  await waitFor(() => expect(page.stored().version).toBe(before.version + 1));
+  await settle();
+  expect((page.stored().panels as { instances: { id: string }[] }).instances.map(({ id }) => id)).toEqual(originalOpen ? ['matrix', ORIGINAL] : ['matrix']);
+  expect(await page.modified()).toBe(false);
+
+  await page.open();
+  await expectScreen();
+  expect(await page.modified()).toBe(false);
 });

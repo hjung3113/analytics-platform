@@ -427,3 +427,47 @@ describe('copySlots machine invariants', () => {
     expect(afterOpen.actionSeq).toBe(armedHeld.actionSeq + 1);
   });
 });
+
+describe('copySlots over a saved view whose panels cannot be read (#4493)', () => {
+  const opened = (viewId = 'A') => transitionCopyMachine(createCopyMachineState<string>('u1:1:MEM'), { kind: 'savedOpen', outcome: 'unreadable', viewId }, inputFor());
+  const close = { kind: 'closeComparison' } as const;
+
+  it('writes the panels left on screen after the unreadable copy goes, whatever follows, until another open or owner', () => {
+    const unread = opened();
+    expect(unread.graph).toBeNull();
+    const closed = transitionCopyMachine(unread, close, inputFor());
+    expect(closed.graph).toEqual(GRAPH_LITERALS.po);
+    // The address takes the original away and brings it back.
+    const without = reconcileCopyMachine(closed, inputFor({ target: null }));
+    expect(without.graph).toEqual(GRAPH_LITERALS.p);
+    expect(reconcileCopyMachine(without, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    // Another item, the original closed, a hold and its close: none of them reads as the untouched view again.
+    expect(transitionCopyMachine(closed, { kind: 'openLocal', itemId: 'B', linked: true, isSameEffectiveItem: false }, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    expect(transitionCopyMachine(closed, { kind: 'closeOriginal', originalOpen: true }, inputFor({ target: null })).graph).toEqual(GRAPH_LITERALS.p);
+    const held = transitionCopyMachine(closed, { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' }, inputFor());
+    expect(held.graph).toEqual(GRAPH_LITERALS.poh);
+    expect(transitionCopyMachine(held, close, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    // Following first and closing the copy then ends on the same screen.
+    expect(transitionCopyMachine(transitionCopyMachine(unread, { kind: 'follow' }, inputFor()), close, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+
+    expect(transitionCopyMachine(closed, { kind: 'savedOpen', outcome: null, viewId: 'B' }, inputFor()).graph).toBeNull();
+    expect(reconcileCopyMachine(closed, inputFor({ owner: 'u2:1:MEM' })).graph).toBeNull();
+  });
+
+  it('drops the unreadable copy when another view or none is bound, and keeps it for its own view', () => {
+    const unread = opened();
+    expect(transitionCopyMachine(unread, { kind: 'viewBound', viewId: 'A' }, inputFor())).toBe(unread);
+    for (const viewId of ['B', null]) {
+      const bound = transitionCopyMachine(unread, { kind: 'viewBound', viewId }, inputFor());
+      expect(bound.slots).toEqual(PAGE_PANELS);
+      expect(bound.graph).toBeNull();
+    }
+    // A copy that can be read, and panels already changed, stay as they are.
+    const followed = transitionCopyMachine(unread, { kind: 'follow' }, inputFor());
+    const bound = transitionCopyMachine(followed, { kind: 'viewBound', viewId: 'B' }, inputFor());
+    expect(bound.slots).toBe(followed.slots);
+    expect(bound.lifetime).toBe(followed.lifetime);
+    const closed = transitionCopyMachine(unread, close, inputFor());
+    expect(transitionCopyMachine(closed, { kind: 'viewBound', viewId: 'B' }, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+  });
+});
