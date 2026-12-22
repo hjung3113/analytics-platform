@@ -9,6 +9,8 @@ import { createHttpShareSnapshots } from '../share-snapshots/store.js';
 
 export type HttpAdapterOptions = {
   fetch?: typeof fetch;
+  /** Id of the first bootstrap read, when the host already sent that request (`bootstrapRequest`). Later reads use fresh ids; so does the first without it. */
+  bootstrapCorrelationId?: string;
   /** Override the browser XHR factory for upload transport tests. */
   createUploadXhr?: () => XMLHttpRequest;
   /** Origin prefix of every request; `''` (default) is the same origin. */
@@ -48,7 +50,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
       base: options.base ?? '',
       createUploadXhr: options.createUploadXhr,
     });
-    const read = await readBootstrap(transport, timeoutMs);
+    const read = await readBootstrap(transport, timeoutMs, options.bootstrapCorrelationId);
     if (read.kind === 'login') return { kind: 'login' };
     if (read.kind === 'throttled') {
       const retryAfterSeconds = read.retryAfterSeconds;
