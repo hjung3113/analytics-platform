@@ -225,10 +225,13 @@ test('real Vitest proves the regression against the temporary @ap source and imp
 });
 
 test('faults that survive or break syntax fail, a changed mock fails, and SIGTERM cleans up', async (t) => {
-  const { put, run, spec, mutation } = fixture(t);
+  const { put, run, spec, mutation, temporary } = fixture(t);
+  // Processes that a forced order leaves running write their PIDs here, outside the folder under test.
+  const owned = join(temporary, '../owned.json');
   put('node_modules/vitest/package.json', '{"type":"module","exports":{"./node":"./node.js"}}');
   put('node_modules/vitest/node.js', `
-    import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import { spawn } from 'node:child_process';
+    import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
     import { dirname, resolve } from 'node:path';
     ${fakeVitestConfig}
     export async function startVitest(_, __, options) {
@@ -236,6 +239,16 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
       if (body.includes('no result')) return;
       init(options);
       if (existsSync('wait')) {
+        const note = readFileSync('wait', 'utf8');
+        const pids = note === 'runner' ? [process.pid, process.ppid] : [];
+        if (note === 'helper') {
+          const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
+          pids.push(helper.pid);
+        }
+        if (pids.length) {
+          writeFileSync(${JSON.stringify(owned)} + '.new', JSON.stringify(pids));
+          renameSync(${JSON.stringify(owned)} + '.new', ${JSON.stringify(owned)});
+        }
         writeFileSync(resolve(dirname(process.cwd()), 'runner-ready'), '');
         await new Promise(resolve => setTimeout(resolve, 30_000));
       }
@@ -262,55 +275,117 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   assert.equal(mocked.status, 1, mocked.stdout || mocked.stderr);
   assert.equal(mocked.output.steps.find(({ check }) => check === 'real').rows[0].status, 'mocked');
   // Each preload forces one order that a signal stream reaches only by chance.
-  const interruptedBy = async (source, signal) => {
+  const interruptedBy = async (source, signal, flags = signal ? ['--keep'] : [], check = () => {}) => {
     put('force.mjs', `import fs from 'node:fs';
-      import { spawnSync } from 'node:child_process';
+      import { spawn } from 'node:child_process';
       import { syncBuiltinESMExports } from 'node:module';
       const kill = process.kill.bind(process);
       const refuse = () => { throw Object.assign(Error('kill EPERM'), { code: 'EPERM' }); };
+      const owned = ${JSON.stringify(owned)};
+      const beforeRemoval = (action) => {
+        const { rmSync } = fs;
+        fs.rmSync = (path, options) => { if (/test-proof-\\w+$/.test(path)) action(); rmSync(path, options); };
+        syncBuiltinESMExports();
+      };
       ${source}`);
-    const result = await run(spec, signal ? ['--keep'] : [], signal, { NODE_OPTIONS: '--import ./force.mjs' });
-    assert.equal(result.status, 143, result.stdout || result.stderr);
-    assert.equal(result.output.exit, 143);
-    return result.output.error;
+    rmSync(owned, { force: true });
+    try {
+      const result = await run(spec, flags, signal, { NODE_OPTIONS: '--import ./force.mjs' });
+      assert.equal(result.status, 143, result.stdout || result.stderr);
+      assert.equal(result.output.exit, 143);
+      check(result.output);
+      return result.output;
+    } finally {
+      if (existsSync(owned)) {
+        const [pid] = JSON.parse(readFileSync(owned, 'utf8'));
+        try { process.kill(pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+    }
   };
-  await interruptedBy(`const { rmSync } = fs;
-    fs.rmSync = (path, options) => {
-      if (/test-proof-\\w+$/.test(path)) kill(process.pid, 'SIGTERM');
-      rmSync(path, options);
+  await interruptedBy(`beforeRemoval(() => kill(process.pid, 'SIGTERM'));`);
+  // During the last synchronous work, when the folder would be kept.
+  await interruptedBy(`const { writeFileSync } = fs;
+    let writes = 0;
+    fs.writeFileSync = (path, ...rest) => {
+      writeFileSync(path, ...rest);
+      if (String(path).endsWith('value.js') && ++writes === 2) kill(process.pid, 'SIGTERM');
     };
-    syncBuiltinESMExports();`);
+    syncBuiltinESMExports();`, undefined, ['--keep'], () => assert.deepEqual(readdirSync(temporary), []));
   put('wait', '');
   const stopped = await run(spec, ['--keep'], 'SIGTERM');
   assert.equal(stopped.status, 143, stopped.stdout || stopped.stderr);
-  // From the print until the process is gone.
+  // From the print until the process is gone. The sender ends by itself after 10 s. It writes its note after a signal
+  // whenever the note is missing, so the print and the exit each go on only while it is sending. Only a natural end frees
+  // the heap: the buffers keep that end open for about 0.1 s, longer than a busy machine keeps the sender waiting.
   await interruptedBy(`const { log } = console;
+    const sending = () => {
+      for (let i = 0; i < 10_000 && !fs.existsSync(owned); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+    };
+    const sender = \`const fs = require('node:fs');
+      const [, pid, owned] = process.argv;
+      for (const end = Date.now() + 10_000; Date.now() < end;) {
+        try { process.kill(Number(pid), 'SIGTERM'); } catch { break; }
+        if (!fs.existsSync(owned)) { fs.writeFileSync(owned + '.new', JSON.stringify([process.pid])); fs.renameSync(owned + '.new', owned); }
+      }\`;
     console.log = (text) => {
-      spawnSync('sh', ['-c', '(while kill -TERM $PPID; do :; done) &'], { stdio: 'ignore' });
+      spawn(process.execPath, ['-e', sender, String(process.pid), owned], { stdio: 'ignore', env: {} }).unref();
+      sending();
       log(text);
+      process.once('exit', () => {
+        globalThis.held = Array.from({ length: 1_000_000 }, () => new ArrayBuffer(64));
+        fs.rmSync(owned, { force: true });
+        sending();
+      });
     };`, 'SIGTERM');
   // macOS refuses to signal a group that has exited but is not reaped yet.
-  await interruptedBy(`process.kill = (pid, signal) => {
-      process.kill = refuse;
+  const unreaped = `let refusals = 2;
+    process.kill = (pid, signal) => {
+      process.kill = (...args) => { if (refusals-- > 0) refuse(); return kill(...args); };
       kill(pid, signal);
       process.emit('SIGTERM');
-    };`, 'SIGTERM');
-  // The killed group still holds the folder when its leader closes.
-  await interruptedBy(`const { rmSync } = fs;
-    let polls = 0;
+    };`;
+  await interruptedBy(unreaped, 'SIGTERM');
+  // The group outlives its leader: it answers, then refuses while the clock passes the bound, then is gone for good.
+  await interruptedBy(`let now = 0;
+    let gone = false;
+    performance.now = () => now;
+    const answers = [() => {}, () => { now = 1e9; refuse(); }];
     process.kill = (pid, signal) => {
-      if (signal !== 0) return kill(pid, signal);
-      if (++polls > 3) throw Object.assign(Error('kill ESRCH'), { code: 'ESRCH' });
+      process.kill = (_, again) => {
+        if (gone) process.exit(99);
+        if (again !== 0) return;
+        const answer = answers.shift();
+        if (answer) { answer(); return; }
+        gone = true;
+        throw Object.assign(Error('kill ESRCH'), { code: 'ESRCH' });
+      };
+      kill(pid, signal);
     };
-    fs.rmSync = (path, options) => {
-      if (/test-proof-\\w+$/.test(path) && polls <= 3) throw Error('ENOTEMPTY');
-      rmSync(path, options);
-    };
-    syncBuiltinESMExports();`, 'SIGTERM');
-  // A child that really survives is named in the result.
-  const survivor = await interruptedBy('process.kill = refuse;', 'SIGTERM');
-  const [, pid] = survivor.match(/PID (\d+)\): kill EPERM/) ?? assert.fail(survivor);
-  process.kill(-pid, 'SIGKILL');
+    beforeRemoval(() => {
+      if (!gone) throw Error('ENOTEMPTY');
+      process.emit('SIGTERM');
+    });`, 'SIGTERM');
+  // A detached helper keeps stderr open after the group is gone: the run ends first and claims nothing about a PID.
+  put('wait', 'helper');
+  await interruptedBy(unreaped, 'SIGTERM', ['--keep'], ({ error }) => {
+    const [helper] = JSON.parse(readFileSync(owned, 'utf8'));
+    assert.doesNotThrow(() => process.kill(helper, 0), 'the run must not wait for the helper');
+    assert.doesNotMatch(error, /PID/);
+  });
+  // An end that cannot be confirmed is named, and the folder stays. The clock passes the bound at once.
+  put('wait', 'runner');
+  await interruptedBy(`let now = 0;
+    performance.now = () => now += 1e6;
+    process.kill = refuse;
+    const ready = setInterval(() => {
+      if (!fs.existsSync(owned)) return;
+      clearInterval(ready);
+      kill(process.pid, 'SIGTERM');
+    }, 5);`, undefined, ['--keep'], ({ error, tree }) => {
+    const [, pid] = error.match(/확인하지 못했습니다 \(PID (\d+)\): kill EPERM/) ?? assert.fail(error);
+    assert.ok(JSON.parse(readFileSync(owned, 'utf8')).includes(Number(pid)), error);
+    assert.deepEqual(readdirSync(temporary).map((dir) => join(realpathSync(temporary), dir)), [tree]);
+  });
 });
 
 test('rejects invalid specs, lockfile mismatches and database tests before Vitest starts', async (t) => {
