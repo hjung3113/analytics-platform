@@ -19,7 +19,7 @@ const NODE_WIDTH = 12;
 /** The side padding of a full card (`px-4`), so the plot shares its left and right edges with the title and the notes. */
 const CARD_INSET = 16;
 const LABEL_SPACE = 6;
-/** The most px a value may ask of the width of its column. A wider one is written where there happens to be room. */
+/** The widest value that may ask for room in its column. A wider one is written where there happens to be room. */
 const MAX_VALUE = 200;
 /** Free px after a label, before the next node. */
 const LABEL_END = 4;
@@ -170,26 +170,33 @@ function once<T>(read: (words: NodeWords) => T): (words: NodeWords) => T {
 }
 
 /**
- * The label width a node asks for, from its words alone: what its value takes beside the name, where three letters of the name, or all of a shorter
- * one, and a value of up to `MAX_VALUE` are enough for that; else what the name takes, within the same width; else nothing. What it asks for is
- * drawn in that width. The rest is written where there is room, and read by pointer, keyboard and table.
+ * The label width a node asks for, from its words alone: what its value of up to `MAX_VALUE` takes beside the name, where three letters of the name,
+ * or all of a shorter one, are enough for that; else what the name takes, within the same width; else nothing. What it asks for is drawn in that
+ * width. The rest is written where there is room, and read by pointer, keyboard and table. `name`: the least width in which its name is written.
  */
-function askOf({ parts, id, keepEnd, others }: NodeWords): number {
+function askOf({ parts, id, keepEnd, others }: NodeWords): { ask: number; name: number } {
+  // A node that is called nothing has no label.
+  if (!parts.name && !parts.note) return { ask: 0, name: Infinity };
   const font = labelFont();
-  const most = measureChartText(leastName(id ?? parts.name) + (parts.value && VALUE_GAP), font) + Math.min(MAX_VALUE, measureChartText(parts.value, font));
+  const value = measureChartText(parts.value, font);
+  const most = measureChartText(leastName(id ?? parts.name) + (parts.value && VALUE_GAP), font) + Math.min(MAX_VALUE, value);
   const forms = [leastParts(parts, others, font, { keepEnd }), ...(id === undefined ? [] : [leastParts({ ...parts, name: id }, others, font)])];
-  const within = (widths: number[]) => { const least = Math.min(...widths); return least <= most + ROUNDING ? least : 0; };
-  return within(forms.map(({ value }) => value)) || within(forms.map(({ name }) => name));
+  const least = { name: Math.min(...forms.map(({ name }) => name)), value: value > MAX_VALUE + ROUNDING ? Infinity : Math.min(...forms.map(form => form.value)) };
+  return { ask: [least.value, least.name].find(width => width <= most + ROUNDING) ?? 0, name: least.name };
 }
 
 /**
- * The words of a node in its room without the share, which goes first and so never decides whether there is a name. The value is written only where
- * `sure` px hold it too: what a plot that scrolls has at every width.
+ * The words of a node in its room without the share, which goes first and so never decides whether there is a name. The name and the value are
+ * written only where `sure` px hold them too: what a plot that scrolls has at every width. More room there only lengthens the name.
  */
 function fitWords(words: NodeWords, room: number, sure = room): FittedParts {
   const { parts: { share: _, ...parts }, id, keepEnd, others } = words;
   const font = labelFont();
-  if (sure < room && parts.value && !fitWords(words, sure).value) return fitWords({ ...words, parts: { ...parts, value: '' } }, room);
+  if (sure < room) {
+    const held = fitWords(words, sure);
+    if (!held.name) return held;
+    if (parts.value && !held.value) return fitWords({ ...words, parts: { ...parts, value: '' } }, room);
+  }
   const full = fitParts(parts, room, others, font, { keepEnd });
   const whole = full.name === parts.name;
   if (id === undefined || id === parts.name || (whole && full.value)) return full;
@@ -204,24 +211,37 @@ const boxesOf = (words: readonly NodeWords[], layout: SankeyLayout) => words.fla
   return box ? [[node.key, box]] : [];
 }).sort(([, a], [, b]) => a.y - b.y);
 
+/** The nodes of each column that have a line for their name, and the label width that the column needs for what they ask. */
+type SankeyLines = readonly { named: ReadonlySet<NodeWords>; needed: number }[];
+/**
+ * Who has a line is settled here once, from the words and the height: the width of the plot has no say in it. Those that ask for room come first,
+ * the largest first, and all of them are written in the needed width. One that asks for none gets a line that is still free then, the least wide
+ * first, and is written once there is room: it takes the line of no name that a narrower plot has.
+ */
+function sankeyLines(names: SankeyNames, layout: SankeyLayout): SankeyLines {
+  return names.columns.map((nodes, column) => {
+    const byKey = new Map(nodes.map(words => [words.node.key, names.ask(words)]));
+    const left = new Set(thinned(boxesOf(nodes, layout), key => { const { ask, name } = byKey.get(key) ?? { ask: 0, name: Infinity }; return ask ? 0 : name; }));
+    const named = new Set(nodes.filter(({ node }) => layout.nodes.has(node.key) && !left.has(node.key)));
+    return { named, needed: Math.max(0, ...[...named, ...names.wholes.filter(({ node }) => node.column === column)].map(words => names.ask(words).ask)) };
+  });
+}
+
 type ColumnWords = { marks: Map<string, FittedParts>; step: string };
-/** The words of one column in labels of `room` px, of which `sure` decide which values are written. */
-function fitColumn(names: SankeyNames, layout: SankeyLayout, column: number, room: number, sure = room): ColumnWords {
+/** The words of one column in labels of `room` px, of which `sure` decide what is written. */
+function fitColumn(names: SankeyNames, lines: SankeyLines, column: number, room: number, sure = room): ColumnWords {
   const font = labelFont();
   const nodes = names.columns[column] ?? [];
   const wholes = names.wholes.filter(({ node }) => node.column === column);
-  const byKey = new Map(nodes.map(words => [words.node.key, words]));
   const marks = new Map(wholes.map(words => [words.node.key, fitWords(words, room, sure)]));
-  thinned(boxesOf(nodes, layout), key => {
-    const own = byKey.get(key);
-    const words = own && fitWords(own, room, sure);
-    if (words?.name) marks.set(key, words);
-    return !!words?.name;
-  });
+  for (const own of lines[column]?.named ?? []) {
+    const words = fitWords(own, room, sure);
+    if (words.name) marks.set(own.node.key, words);
+  }
   // A share beside only some parts of an item would read as missing on the others, one without a name too.
   const holdsShare = ({ node, parts }: NodeWords) => {
     const { name, value } = marks.get(node.key) ?? { name: '', value: '' };
-    return !!name && value === parts.value && partsFit(parts, room, font);
+    return !!name && value === parts.value && partsFit(parts, sure, font);
   };
   const shared = new Set([...nodes, ...wholes].filter(holdsShare));
   const tightItems = new Set(nodes.filter(words => words.node.part && !shared.has(words)).map(({ node }) => node.ref));
@@ -229,55 +249,44 @@ function fitColumn(names: SankeyNames, layout: SankeyLayout, column: number, roo
   return { marks, step: fitParts({ name: names.steps[column] ?? '', value: '' }, NODE_WIDTH + LABEL_SPACE + room, names.steps, font).name };
 }
 
-/** `sure`: the room of each column that decides which values are written, where it is less than there is. */
-export function sankeyLabels({ graph, layout, columns, text, names = sankeyNames(graph, text), sure }: {
-  graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText; names?: SankeyNames; sure?: (column: number) => number;
+/** `sure`: the room of each column that decides what is written, where it is less than there is. */
+export function sankeyLabels({ graph, layout, columns, text, names = sankeyNames(graph, text), lines = sankeyLines(names, layout), sure }: {
+  graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText; names?: SankeyNames; lines?: SankeyLines; sure?: (column: number) => number;
 }): SankeyLabels {
   const drawn = names.columns.map((_, column) => {
     const room = labelRoom(columns, column);
-    return fitColumn(names, layout, column, room, sure && Math.min(room, sure(column) + ROUNDING));
+    return fitColumn(names, lines, column, room, sure && Math.min(room, sure(column) + ROUNDING));
   });
   return { marks: new Map(drawn.flatMap(({ marks }) => [...marks])), steps: drawn.map(({ step }) => step) };
 }
 
 /**
- * The label width that the columns need, from the words alone: the most that a node asks for. One whose name gives way to a larger item's beside it is
- * not written, so it asks for nothing. The last column has no bar after it, so it needs no more than its own words do.
- */
-function neededLabels(names: SankeyNames, layout: SankeyLayout): { between: number; last: number } {
-  const needs = names.columns.map((nodes, column) => {
-    const asks = new Map(nodes.map(words => [words.node.key, names.ask(words)]));
-    for (const key of thinned(boxesOf(nodes, layout), key => !!asks.get(key))) asks.delete(key);
-    return Math.max(0, ...asks.values(), ...names.wholes.filter(({ node }) => node.column === column).map(names.ask));
-  });
-  return { between: Math.max(0, ...needs.slice(0, -1)), last: needs.at(-1) ?? 0 };
-}
-
-/**
  * The columns of a plot and the words in them. What the columns need follows from the words; `available` says only how many of them fit. Where all
  * do, they are in view: the last label takes what it can write up to an equal share, and the other columns the rest. Else the plot scrolls by as
- * many whole columns as fit. No room is less than the needed one, and a value that needs more is written only once all columns are in view, so a
- * wider plot shows no fewer columns and loses no value.
+ * many whole columns as fit. No room is less than the needed one, and a name or value that needs more is written only once all columns are in view,
+ * so a wider plot shows no fewer columns and loses no name and no value.
  */
 export function fitSankey({ graph, layout, text, available, inset = CARD_INSET, names = sankeyNames(graph, text) }: {
   graph: SankeyGraph; layout: SankeyLayout; text: SankeyText; available: number; inset?: number; names?: SankeyNames;
 }): { columns: SankeyColumns; labels: SankeyLabels } {
   const font = labelFont();
-  const needed = neededLabels(names, layout);
+  const lines = sankeyLines(names, layout);
+  // The last column has no bar after it, so it needs no more than its own words do.
+  const needed = { between: Math.max(0, ...lines.slice(0, -1).map(line => line.needed)), last: lines.at(-1)?.needed ?? 0 };
   const even = sankeyColumns(graph, available, inset);
   const end = even.count - 1;
   const pitch = NODE_WIDTH + Math.max(FLOW_ROOM, LABEL_SPACE + LABEL_END + needed.between);
   /** What the other columns leave for the last label at their needed width. */
   const free = available - inset * 2 - end * pitch - NODE_WIDTH - LABEL_SPACE;
   if (end === 0 || free >= needed.last) {
-    const { marks, step } = fitColumn(names, layout, end, Infinity);
+    const { marks, step } = fitColumn(names, lines, end, Infinity);
     const whole = Math.max(measureChartText(step, font) - NODE_WIDTH - LABEL_SPACE, ...[...marks.values()].map(words => fittedWidth(words, font)));
     const columns = sankeyColumns(graph, available, inset, { last: Math.min(free, Math.max(needed.last, Math.min(whole, even.label))) });
-    return { columns, labels: sankeyLabels({ graph, layout, columns, text, names }) };
+    return { columns, labels: sankeyLabels({ graph, layout, columns, text, names, lines }) };
   }
   const step = NODE_WIDTH + Math.max(FLOW_ROOM, LABEL_SPACE + scrolledEnd(inset) + Math.max(needed.between, needed.last));
   const columns = sankeyColumns(graph, available, inset, { shown: Math.max(1, Math.floor((available - inset) / step)) });
-  return { columns, labels: sankeyLabels({ graph, layout, columns, text, names, sure: column => column < end ? needed.between : needed.last }) };
+  return { columns, labels: sankeyLabels({ graph, layout, columns, text, names, lines, sure: column => column < end ? needed.between : needed.last }) };
 }
 
 /**

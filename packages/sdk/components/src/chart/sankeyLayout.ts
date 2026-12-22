@@ -69,16 +69,18 @@ const collect = (placed: readonly ReturnType<typeof place>[]) => ({ nodes: new M
 
 /**
  * The nodes of a column left without a name: from the largest down, the earlier of two equal ones first, a name stays where it overlaps none
- * that stayed. One that cannot be `written` takes no place from another; it is asked only of names that have the place.
+ * that stayed. `from` is the room from which on a name is written, 0 for one that always is: a name that needs more room comes after all that need
+ * less, so it takes a free place only. One that is never written (`Infinity`) takes none.
  */
-export function thinned(boxes: readonly (readonly [string, Box])[], written: (key: string) => boolean): string[] {
+export function thinned(boxes: readonly (readonly [string, Box])[], from: (key: string) => number): string[] {
   const apart = SANKEY_LABEL.line - 1e-6;
   /** The middles of the names that stayed, by the strip they are in: a strip holds one at most, so only the strips beside it can hold an overlap. */
   const kept = new Map<number, number>();
-  return [...boxes].sort(([, a], [, b]) => b.height - a.height).flatMap(([key, { y, height }]) => {
+  const ordered = boxes.map(([key, box]) => ({ key, box, room: from(key) })).sort((a, b) => a.room === b.room ? b.box.height - a.box.height : a.room - b.room);
+  return ordered.flatMap(({ key, box: { y, height }, room }) => {
     const middle = y + height / 2;
     const strip = Math.floor(middle / apart);
-    if ([strip - 1, strip, strip + 1].some(near => Math.abs((kept.get(near) ?? Infinity) - middle) < apart) || !written(key)) return [key];
+    if ([strip - 1, strip, strip + 1].some(near => Math.abs((kept.get(near) ?? Infinity) - middle) < apart) || room === Infinity) return [key];
     kept.set(strip, middle);
     return [];
   });

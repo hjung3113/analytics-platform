@@ -11,7 +11,7 @@ const graphOf = (paths: [number, ...SankeyVisit[]][], split: string[] = []) => b
 const parts = ([['1', 40], ['2', 30], ['3', 20], ['4', 5]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i1', part }, 'i3']);
 /** The nodes left without a name where every name can be written. */
 const hiddenOf = (graph: ReturnType<typeof graphOf>, layout: ReturnType<typeof layoutSankey>) => new Set([...new Set(graph.nodes.map(node => node.column))].flatMap(column =>
-  thinned(graph.nodes.filter(node => node.column === column).map(node => [node.key, layout.nodes.get(node.key)!] as const), () => true)));
+  thinned(graph.nodes.filter(node => node.column === column).map(node => [node.key, layout.nodes.get(node.key)!] as const), () => 0)));
 const label = (layout: ReturnType<typeof layoutSankey>, key: string) => {
   const height = SANKEY_LABEL.line;
   const box = layout.nodes.get(key)!;
@@ -53,6 +53,12 @@ describe('sankey layout', () => {
       const middle = (key: string) => { const own = layout.nodes.get(key)!; return own.y + own.height / 2; };
       for (const node of nine.nodes) if (left.has(node.key)) expect(shown.some(other => other.value > node.value && Math.abs(middle(other.key) - middle(node.key)) < SANKEY_LABEL.line), node.item).toBe(true);
       shown.slice(1).forEach((node, i) => { expect(label(layout, node.key)[0]).toBeGreaterThanOrEqual(label(layout, shown[i]!.key)[1] - 1e-6); });
+    });
+    it.each([
+      ['the larger of two that always are', { small: 0, large: 0 }, 'small'], ['the one that always is', { small: 0, large: 70 }, 'large'],
+      ['the one that needs less room', { small: 70, large: 160 }, 'large'], ['the only one that ever is', { small: 160, large: Infinity }, 'large'],
+    ] as const)('leaves a line for two names to %s written', (_, from, hidden) => {
+      expect(thinned([['small', { y: 0, height: 2 }], ['large', { y: 4, height: 6 }]], key => from[key as keyof typeof from])).toEqual([hidden]);
     });
     it('keeps the earlier of two equal items', () => {
       const equal = graphOf(Array.from({ length: 9 }, (_, i): [number, string, string] => [1, `i${i}`, 'i9']));

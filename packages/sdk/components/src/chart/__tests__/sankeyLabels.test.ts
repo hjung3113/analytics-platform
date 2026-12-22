@@ -206,7 +206,7 @@ describe('sankey labels: at every width a short form fits nothing else that is n
   });
 });
 
-describe('one pixel at a time, a wider plot never shows fewer columns or whole values', () => {
+describe('one pixel at a time, a wider plot never shows fewer columns, names, whole values or shares', () => {
   type Given = Omit<SankeySpec, 'kind' | 'paths' | 'totals'> & { paths: { steps: string[]; value: number }[] };
   const chain = (names: string[], value = 1): Given => ({ items: names.map((label, i) => ({ id: `i${i}`, label })), paths: [{ steps: names.map((_, i) => `i${i}`), value }] });
   const ones = (count: number) => '1'.repeat(count);
@@ -223,31 +223,82 @@ describe('one pixel at a time, a wider plot never shows fewer columns or whole v
     ['repeated visits', { ...visits, paths: [{ steps: ['i0', 'i1', 'i0', 'i1', 'i0', 'i2'], value: 420 }, { steps: ['i1', 'i0', 'i2'], value: 17 }] }, 'units'],
     ['ten steps', chain(Array.from({ length: 10 }, (_, i) => `Station number ${i}`), 1_234), 'units'],
   ];
-  afterEach(() => setChartTextMeasurer(undefined));
-  // The padding of a panel and of a full card in turn, and both for the first.
-  it.each([...cases, ...cases.slice(0, 1)].map(([name, given, unit], i) => [name, i % 2 ? 8 : 16, given, unit] as const))('%s, inset %s', { timeout: 30_000 }, (_, inset, given, unit) => {
-    setChartTextMeasurer(words => words.length * 7);
+  /** In a low panel `S` and `large` stand on one line, and the name of `large` takes more room than it may ask for. */
+  const crowded: Given = {
+    items: Object.entries({ S: 'S', large: 'Process A Assembly Bay', twin: 'Process B Assembly Bay', Big: 'Big', B: 'B', C: 'C', D: 'D', E: 'E' }).map(([id, label]) => ({ id, label })),
+    paths: [{ steps: ['S'], value: 1 }, { steps: ['large', 'twin', 'C', 'D', 'E'], value: 2 }, { steps: ['Big', 'B', 'C', 'D', 'E'], value: 30 }],
+  };
+  /** Eight names in one column, of which some can be told apart only in much room, and in the last column too. */
+  const alike = ['Process A Assembly Bay', 'Kit', 'Process B Assembly Bay', 'Oven', 'Process line north one', 'Wash', 'Process line south one', 'Dry'];
+  const full: Given = { items: alike.map((label, i) => ({ id: `i${i}`, label })), paths: alike.map((_, i) => ({ steps: [`i${i}`, 'i1', `i${(i * 3 + 2) % 8}`], value: 1 + i * 5 % 8 })) };
+  const mono = (words: string) => words.length * 7;
+  /** Letters of 12px DejaVu Sans, near enough: a narrow one is less than a third of a wide one. */
+  const proportional = (words: string) => [...words].reduce((sum, letter) => sum + (/[Wm…]/.test(letter) ? 11.87 : /[ijl]/.test(letter) ? 3.33 : /[\s,.·]/.test(letter) ? 3.81 : 7.64), 0);
+  const plots = { 'a plot that grows': [198, false, mono], 'a low panel': [48, true, mono], 'a low panel, proportional font': [48, true, proportional] } as const;
+  type Plot = keyof typeof plots;
+  const fitter = (given: Given, unit: string, plot: Plot, inset: number) => {
+    const [height, bounded, measurer] = plots[plot];
+    setChartTextMeasurer(measurer);
     const spec = { kind: 'sankey', ...given } as SankeySpec;
     const graph = buildSankey(readSankey(spec), { maxSteps: 12, maxItems: 8, minShare: 0, isSplit: () => false });
-    const [text, layout] = [sankeyText(graph, spec, 'en', unit), layoutSankey(graph, 198)];
+    const [text, layout] = [sankeyText(graph, spec, 'en', unit), layoutSankey(graph, height, { bounded })];
     const names = sankeyNames(graph, text);
     const at = (available: number) => {
       const { columns, labels } = fitSankey({ graph, layout, text, available, inset, names });
-      return { shown: columns.shown, pitch: columns.pitch, values: [...labels.marks].filter(([, { value }]) => value).map(([key]) => key) };
+      const marks = [...labels.marks];
+      return { shown: columns.shown, pitch: columns.pitch, names: marks.filter(([, { name }]) => name).map(([key]) => key), values: marks.filter(([, { value }]) => value).map(([key]) => key), shares: marks.filter(([, { value }]) => value.includes('%')).map(([key]) => key) };
     };
+    return { graph, at };
+  };
+  afterEach(() => setChartTextMeasurer(undefined));
+  const all: typeof cases = [...cases, ['a line that a larger item could take later', crowded, ''], ['a column of names that are alike', full, 'units']];
+  const sweeps = (Object.keys(plots) as Plot[]).flatMap(plot => all.map(([name, given, unit], i) => [name, plot, i % 2 ? 8 : 16, given, unit] as const).slice(plot === 'a low panel' ? cases.length : 0));
+  // Every graph in a plot that grows and in a low one, the crowded ones there in both fonts. The padding of a panel and of a full card in turn, and both for the first and for the crowded one.
+  const both = [[cases[0]!, 'a plot that grows', 8], [all[9]!, 'a low panel', 16]] as const;
+  it.each([...sweeps, ...both.map(([[name, given, unit], plot, inset]) => [name, plot, inset, given, unit] as const)])('%s, %s, inset %s', { timeout: 30_000 }, (_, plot, inset, given, unit) => {
+    const { graph, at } = fitter(given, unit, plot, inset);
     const up = Array.from({ length: 1_201 }, (_, i) => at(200 + i));
-    const wrong = up.flatMap(({ shown, values, pitch }, i) => {
-      const before = up[i - 1] ?? { shown: 0, values: [] };
+    const wrong = up.flatMap(({ shown, names, values, shares, pitch }, i) => {
+      const before = up[i - 1] ?? { shown: 0, names: [], values: [], shares: [] };
       return [
         pitch - 12 < 24 - 1e-6 && 'under 24px between the bars',
         shown < before.shown && `${before.shown} to ${shown} columns`,
+        before.names.some(key => !names.includes(key)) && `${before.names.length} to ${names.length} names`,
         before.values.some(key => !values.includes(key)) && `${before.values.length} to ${values.length} values`,
+        before.shares.some(key => !shares.includes(key)) && `${before.shares.length} to ${shares.length} shares`,
       ].flatMap(what => what ? [`${200 + i}px: ${what}`] : []);
     });
     expect(wrong).toEqual([]);
     expect(at(5_000).shown).toBe(Math.max(...graph.nodes.map(({ column }) => column)) + 1);
     const down = Array.from({ length: 1_201 }, (_, i) => at(1_400 - i));
     expect(JSON.stringify(down.reverse()) === JSON.stringify(up), 'the same on the way down').toBe(true);
+  });
+  it.each([['with all columns in view', 470, 5], ['while it scrolls', 295, 3]] as const)('a larger name that gets room for itself takes no line from a written one, %s', (_, width, shown) => {
+    const { at } = fitter(crowded, '', 'a low panel', 8);
+    const [before, after] = [at(width), at(width + 1)];
+    expect([before.shown, after.shown]).toEqual([shown, shown]);
+    expect(before.values).toHaveLength(6);
+    expect(after.values).toEqual(before.values);
+  });
+  it('writes a larger name where its line is free', () => {
+    const { at } = fitter({ ...crowded, paths: crowded.paths.slice(1) }, '', 'a low panel', 8);
+    expect([470, 1_200].map(width => at(width).names.length)).toEqual([5, 7]);
+  });
+  it('of two names that ask for no room, the one written in less keeps the line', () => {
+    const names = { small: 'Process A Assembly Bay', large: 'Production line for wafers north one two', other: 'Process B Assembly Bay', twin: 'Production line for wafers south one two', Big: 'Big' };
+    const { graph, at } = fitter({ items: Object.entries(names).map(([id, label]) => ({ id, label })), paths: [{ steps: ['small', 'other'], value: 1 }, { steps: ['large', 'twin'], value: 2 }, { steps: ['Big', 'Big'], value: 30 }] }, '', 'a low panel', 8);
+    const first = (width: number) => graph.nodes.filter(({ key, column }) => column === 0 && at(width).names.includes(key)).map(({ item }) => item);
+    expect([150, 300, 1_200].map(first)).toEqual([['Big'], ['small', 'Big'], ['small', 'Big']]);
+  });
+  it('an item without a name takes no line and asks for no width', () => {
+    const { at } = fitter({ ...crowded, items: crowded.items.map(item => item.id === 'large' ? { ...item, label: ' ' } : item) }, '', 'a low panel', 8);
+    expect(at(1_200).names).toHaveLength(7);
+  });
+  it('a value over 200px asks for no room, however narrow the letters beside it are', () => {
+    const { at } = fitter({ ...chain(['WWWi', 'WWWj', 'WWWl']), valueFormat: () => ones(27) }, '', 'a low panel, proportional font', 16);
+    expect(proportional(ones(27))).toBeGreaterThan(200);
+    expect([350, 600].map(width => at(width).shown)).toEqual([3, 3]);
+    expect([at(350).values.length, at(900).values.length]).toEqual([0, 3]);
   });
 });
 

@@ -446,8 +446,16 @@ describe('the work of a pointer redraw beside a pinned item', () => {
   type Shape = { style: { stroke?: string; lineWidth: number }; shape: { y: number; height: number } };
   const shapes = (chart: echarts.ECharts) => (chart.getZr().storage as unknown as { getDisplayList: (update: boolean) => Shape[] }).getDisplayList(true);
   const ringed = (chart: echarts.ECharts) => shapes(chart).filter(({ style }) => style.stroke && style.lineWidth === 1.5);
-  /** ECharts lays out each series once a redraw. */
-  const layouts = (chart: echarts.ECharts) => (chart as unknown as { getModel: () => { getSeries: () => unknown[] } }).getModel().getSeries().length;
+  type Laid = { setLayout: (layout: object, merge?: boolean) => void };
+  /** How often the engine lays each bar out while `redraw` runs: a layout starts with the value of every node. */
+  const layouts = (chart: echarts.ECharts, redraw: () => void) => {
+    const node = (chart as unknown as { getModel: () => { getSeries: () => [{ getGraph: () => { nodes: Laid[] } }] } }).getModel().getSeries()[0].getGraph().nodes[0]!;
+    const spy = vi.spyOn(Object.getPrototypeOf(node) as Laid, 'setLayout');
+    redraw();
+    const laid = spy.mock.calls.filter(([layout]) => 'value' in layout).length;
+    spy.mockRestore();
+    return laid / (plot.option as unknown as { series: [{ data: unknown[] }] }).series[0].data.length;
+  };
   const fire = (event: string, dataType: 'node' | 'edge', dataIndex: number) => { act(() => { plot.onEvents?.[event]?.({ componentType: 'series', dataType, dataIndex }, {} as never); }); };
 
   it.each(['node', 'edge'] as const)('lays out one Sankey, adds one outline and keeps its shape (%s)', async kind => {
@@ -465,8 +473,7 @@ describe('the work of a pointer redraw beside a pinned item', () => {
       const last = plot.option;
       fire(event, 'node', index);
       expect(plot.option).not.toBe(last);
-      chart.setOption(plot.option, true);
-      expect([layouts(chart), shapes(chart).length]).toEqual([1, rest + 1]);
+      expect([layouts(chart, () => { chart.setOption(plot.option, true); }), shapes(chart).length]).toEqual([1, rest + 1]);
       expect(ringed(chart)[0]).toBe(ring);
     }
     fire('click', kind, 0);
