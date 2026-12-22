@@ -617,11 +617,7 @@
       },
       "server-mixed": {
         "description": "Mixed-role server module pending extraction of product contributions.",
-        "allow": [
-          "@ap/feature-shared/core",
-          "server-mixed",
-          "server-platform"
-        ]
+        "allow": ["@ap/feature-shared/core", "server-mixed", "server-platform"]
       },
       "server-platform": {
         "description": "Platform-centered server module.",
