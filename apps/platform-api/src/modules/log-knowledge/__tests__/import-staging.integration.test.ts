@@ -15,6 +15,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 import { toCodeKey } from '../domain/code-key.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -562,11 +563,11 @@ describe.skipIf(!runIntegration)('catalog import staging (#1195 a)', () => {
         await client.query('select pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))', [holder.id, key]);
         const replay = upload({ who: holder, key, fileName });
         for (let i = 0; i < 200; i += 1) {
-          const waiting = await sql("select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted");
+          const waiting = await sql(`select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`);
           if (Number(waiting.rows[0].n) > 0) break;
           await new Promise((r) => setTimeout(r, 25));
         }
-        expect(Number((await sql("select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted")).rows[0].n)).toBeGreaterThan(0);
+        expect(Number((await sql(`select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`)).rows[0].n)).toBeGreaterThan(0);
         await sql("delete from permission.permission_grants where actor_id = $1 and capability = 'knowledge.catalog.import'", [holder.id]);
         await client.query('commit');
         const answered = await replay;

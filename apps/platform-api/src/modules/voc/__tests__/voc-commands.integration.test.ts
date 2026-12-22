@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -575,7 +576,7 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
       let waiting = 0;
       while (Date.now() < deadline && waiting === 0) {
         const res = await migrateHandle.pool.query<{ n: number }>(
-          "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+          `select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`,
         );
         waiting = res.rows[0]?.n ?? 0;
         if (waiting === 0) await new Promise<void>((resolve) => setTimeout(resolve, 25));

@@ -9,6 +9,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 import { ISSUE_STATES, LEGAL_ISSUE_PAIRS, type IssueState } from '../domain/validation-issue-states.js';
 import { createValidationIssueService } from '../validation-issue-service.js';
 import { expectInstalledGuardPairs } from './state-guard-pairs.js';
@@ -506,7 +507,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
         // Wait until the replay is queued behind the held project row (pg_locks is readable by every role).
         const deadline = Date.now() + 10_000;
         for (;;) {
-          const waiting = Number(defined((await query('select count(*)::int as n from pg_locks where not granted and pid <> $1', [defined((await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]).pid])).rows[0]).n);
+          const waiting = Number(defined((await query(`select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where not granted and pid <> $1`, [defined((await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]).pid])).rows[0]).n);
           if (waiting > 0) break;
           if (Date.now() > deadline) throw new Error('the replay never waited for the project lock');
           await new Promise(r => setTimeout(r, 50));

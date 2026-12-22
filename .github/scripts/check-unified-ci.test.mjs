@@ -38,7 +38,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
     e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
-    e2e_parallel: '3', integration_parallel: '3', arch: 'false' };
+    e2e_parallel: '3', integration_parallel: '2', arch: 'false' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
   assert.deepEqual(new Set(references.map(([, key]) => key)), new Set(Object.keys(partial)));
@@ -148,8 +148,8 @@ test('mock-dist readers precede real production build; folded feature coverage s
   assert.match(workflow, /pnpm exec turbo run test \$SHARD_FILTER/);
   assert.match(workflow, /if:.*needs\.changes\.outputs\.code \|\| ''\) != 'false'/);
   assert.match(workflow, /image: mirror.gcr.io\/pgvector\/pgvector:pg16/);
-  assert.match(workflow, /bash ops\/platform-api\/scripts\/ci\/gate.sh integration --shard=\$\{\{ matrix.shard \}\}\/3/);
-  assert.match(workflow, /Backend integration \(\$\{\{ matrix.shard \}\}\/3\)[\s\S]*?matrix:\n\s+shard: \[1, 2, 3\]/);
+  assert.match(workflow, /bash ops\/platform-api\/scripts\/ci\/gate.sh integration --shard=\$\{\{ matrix.shard \}\}\/2/);
+  assert.match(workflow, /Backend integration \(\$\{\{ matrix.shard \}\}\/2\)[\s\S]*?matrix:\n\s+shard: \[1, 2\]\n/);
   assert.equal(existsSync(new URL('../workflows/feedbackops.yml', import.meta.url)), false);
 });
 
@@ -405,7 +405,7 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, nonServerMultiE2e.outputs), true);
   assert.equal(prSlots(jobs, nonServerMultiE2e.outputs), 9);
 
-  // Server-only PR: integration_parallel=3 must be published by jobs.changes.outputs so consumers do not fall back to 2.
+  // Server-only PR: jobs.changes.outputs must publish integration_parallel.
   const serverOnly = resolveChangesJob(workflow, {
     isPr: true,
     classify: { code: 'true', server: 'true' },
@@ -413,10 +413,10 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   });
   assert.equal(serverOnly.selectorEnv.SERVER, 'true');
   assert.equal(serverOnly.outputs.server, 'true');
-  assert.equal(serverOnly.outputs.integration_parallel, '3', 'server-only PR must publish integration_parallel=3');
+  assert.equal(serverOnly.outputs.integration_parallel, '2', 'server-only PR must publish integration_parallel=2');
   assert.equal(prJobActive(jobs.get('feature-integration').condition, serverOnly.outputs), true);
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
-  assert.equal(prSlots(jobs, serverOnly.outputs), 9);
+  assert.equal(prSlots(jobs, serverOnly.outputs), 8);
 
   const storybookOnly = resolveChangesJob(workflow, {
     classify: { code: 'true', server: 'false' },
@@ -448,7 +448,7 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   assert.equal(perfOnly.outputs.e2e_shards, '[1]', 'a benchmark-script-only PR runs one shard');
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, perfOnly.outputs), true, 'a benchmark-script-only PR runs the shard job');
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
-  // Six workspace jobs, three integration shards and the one E2E shard: a server PR that also changes the benchmark scripts stays inside the budget.
+  // Six workspace jobs, two integration shards and the one E2E shard: a server PR that also changes the benchmark scripts stays inside the budget.
   const perfServer = resolveChangesJob(workflow, { classify: { code: 'true', server: 'true' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
   assertPrBudget(jobs, JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8')).maxParallelPrJobs, perfServer.outputs);
   const launchStep = parsed.jobs['platform-contracts-e2e-shard'].steps.find(step => step.name === 'Action-speed benchmark launch check');
@@ -555,15 +555,15 @@ test('PR job graph stays within the CI runner slot budget', () => {
       wired({ code: 'true', server }, { e2e: 'contract-board.spec.ts contract-shell.spec.ts', total: 8 })),
   ];
   for (const outputs of scenarios) assertPrBudget(jobs, budget.maxParallelPrJobs, outputs);
-  // #3100, #3471, #4032: a single suite runs up to 3 shards; a server PR with a 1-shard E2E runs 3 + 1;
+  // #3100, #3471, #4032, #4451: E2E alone runs up to 3 shards; integration has 2; a server PR with a 1-shard E2E runs 2 + 1;
   // when both need multiple shards (or changes fails), each gets 2 so 6 workspace + 4 = budget.
   const screenSelection = wired({ code: 'true', server: 'false' }, { e2e: 'contract-shell.spec.ts', total: 1 });
   const screenFailSafe = wired({ code: 'true', server: 'false' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
   assert.equal(prSlots(jobs, screenFailSafe) - prSlots(jobs, screenSelection), 2);
   const serverOnly = wired({ code: 'true', server: 'true' }, { e2e: 'none', total: 1 });
-  assert.equal(prSlots(jobs, serverOnly), 9);
+  assert.equal(prSlots(jobs, serverOnly), 8);
   const serverPlusSmallE2e = wired({ code: 'true', server: 'true' }, { e2e: 'contract-shell.spec.ts', total: 1 });
-  assert.equal(prSlots(jobs, serverPlusSmallE2e), budget.maxParallelPrJobs);
+  assert.equal(prSlots(jobs, serverPlusSmallE2e), 9);
   const both = wired({ code: 'true', server: 'true' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
   assert.equal(both.e2e_parallel, '2');
   assert.equal(both.integration_parallel, '2');
@@ -579,7 +579,7 @@ test('push and dispatch publish full parallelism for both matrices', () => {
       env: { EVENT: event, FULL_INPUT: 'false' }, encoding: 'utf8',
     });
     assert.match(output, /^e2e_parallel=8$/m, event);
-    assert.match(output, /^integration_parallel=3$/m, event);
+    assert.match(output, /^integration_parallel=2$/m, event);
   }
 });
 
@@ -599,7 +599,7 @@ test('push and dispatch run every matrix shard at once and are never cancelled',
   const throttled = workflow.replace("github.event_name != 'pull_request' && 8 ||", "github.event_name != 'pull_request' && 2 ||");
   assert.notEqual(throttled, workflow);
   assert.notDeepEqual(nonPrShortfalls(workflowJobs(throttled)), []);
-  const throttledIntegration = workflow.replace("github.event_name != 'pull_request' && 3 ||", "github.event_name != 'pull_request' && 1 ||");
+  const throttledIntegration = workflow.replace("github.event_name != 'pull_request' && 2 ||", "github.event_name != 'pull_request' && 1 ||");
   assert.notEqual(throttledIntegration, workflow);
   assert.notDeepEqual(nonPrShortfalls(workflowJobs(throttledIntegration)), []);
   // Only a superseded PR run is cancelled; a manual run has its own group.
