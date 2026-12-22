@@ -242,7 +242,8 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
         const note = readFileSync('wait', 'utf8');
         const pids = note === 'runner' ? [process.pid, process.ppid] : [];
         if (note === 'helper') {
-          const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
+          // Lives until the test ends it; the two minutes only bound a run that wrongly waits for it.
+          const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
           pids.push(helper.pid);
         }
         if (pids.length) {
@@ -277,7 +278,6 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   // Each preload forces one order that a signal stream reaches only by chance.
   const interruptedBy = async (source, signal, flags = signal ? ['--keep'] : [], check = () => {}) => {
     put('force.mjs', `import fs from 'node:fs';
-      import { spawn } from 'node:child_process';
       import { syncBuiltinESMExports } from 'node:module';
       const kill = process.kill.bind(process);
       const refuse = () => { throw Object.assign(Error('kill EPERM'), { code: 'EPERM' }); };
@@ -302,7 +302,18 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
       }
     }
   };
-  await interruptedBy(`beforeRemoval(() => kill(process.pid, 'SIGTERM'));`);
+  // A signal during the removal, one during the print, and one when Node ends naturally. `beforeExit` never fires for
+  // process.exit; it stands for the measured window in which a natural end has already restored the default action.
+  await interruptedBy(`beforeRemoval(() => kill(process.pid, 'SIGTERM'));
+    const { log } = console;
+    console.log = (text) => {
+      kill(process.pid, 'SIGTERM');
+      log(JSON.stringify({ ...JSON.parse(text), signalled: true }));
+    };
+    process.on('beforeExit', () => {
+      process.removeAllListeners('SIGTERM');
+      kill(process.pid, 'SIGTERM');
+    });`, undefined, [], ({ signalled }) => assert.equal(signalled, true));
   // During the last synchronous work, when the folder would be kept.
   await interruptedBy(`const { writeFileSync } = fs;
     let writes = 0;
@@ -314,37 +325,6 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   put('wait', '');
   const stopped = await run(spec, ['--keep'], 'SIGTERM');
   assert.equal(stopped.status, 143, stopped.stdout || stopped.stderr);
-  // From the print until the process is gone. The sender ends by itself after 10 s. It writes its note after a signal
-  // whenever the note is missing, so the print and the exit each go on only while it is sending. Only a natural end frees
-  // the heap: the buffers keep that end open for about 0.1 s, longer than a busy machine keeps the sender waiting.
-  await interruptedBy(`const { log } = console;
-    const sending = () => {
-      for (let i = 0; i < 10_000 && !fs.existsSync(owned); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
-    };
-    const sender = \`const fs = require('node:fs');
-      const [, pid, owned] = process.argv;
-      for (const end = Date.now() + 10_000; Date.now() < end;) {
-        try { process.kill(Number(pid), 'SIGTERM'); } catch { break; }
-        if (!fs.existsSync(owned)) { fs.writeFileSync(owned + '.new', JSON.stringify([process.pid])); fs.renameSync(owned + '.new', owned); }
-      }\`;
-    console.log = (text) => {
-      spawn(process.execPath, ['-e', sender, String(process.pid), owned], { stdio: 'ignore', env: {} }).unref();
-      sending();
-      log(text);
-      process.once('exit', () => {
-        globalThis.held = Array.from({ length: 1_000_000 }, () => new ArrayBuffer(64));
-        fs.rmSync(owned, { force: true });
-        sending();
-      });
-    };`, 'SIGTERM');
-  // macOS refuses to signal a group that has exited but is not reaped yet.
-  const unreaped = `let refusals = 2;
-    process.kill = (pid, signal) => {
-      process.kill = (...args) => { if (refusals-- > 0) refuse(); return kill(...args); };
-      kill(pid, signal);
-      process.emit('SIGTERM');
-    };`;
-  await interruptedBy(unreaped, 'SIGTERM');
   // The group outlives its leader: it answers, then refuses while the clock passes the bound, then is gone for good.
   await interruptedBy(`let now = 0;
     let gone = false;
@@ -365,9 +345,15 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
       if (!gone) throw Error('ENOTEMPTY');
       process.emit('SIGTERM');
     });`, 'SIGTERM');
-  // A detached helper keeps stderr open after the group is gone: the run ends first and claims nothing about a PID.
+  // macOS refuses to signal a group that has exited but is not reaped yet. A detached helper then keeps stderr open
+  // after the group is gone: the run ends first and claims nothing about a PID.
   put('wait', 'helper');
-  await interruptedBy(unreaped, 'SIGTERM', ['--keep'], ({ error }) => {
+  await interruptedBy(`let refusals = 2;
+    process.kill = (pid, signal) => {
+      process.kill = (...args) => { if (refusals-- > 0) refuse(); return kill(...args); };
+      kill(pid, signal);
+      process.emit('SIGTERM');
+    };`, 'SIGTERM', ['--keep'], ({ error }) => {
     const [helper] = JSON.parse(readFileSync(owned, 'utf8'));
     assert.doesNotThrow(() => process.kill(helper, 0), 'the run must not wait for the helper');
     assert.doesNotMatch(error, /PID/);

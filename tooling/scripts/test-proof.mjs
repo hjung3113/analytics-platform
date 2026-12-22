@@ -348,7 +348,7 @@ async function main() {
     child.once('error', reject);
     child.once('close', (code, signal) => {
       if (interrupted) return;
-      group = undefined;
+      group = endCommand = undefined;
       if (signal || (code !== 0 && !allowFailure)) reject(new Error(`실행 실패: ${program}\n${stderr.trim()}`));
       else accept({ code, stderr: stderr.trim() });
     });
