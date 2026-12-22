@@ -159,6 +159,7 @@ describe.skipIf(!runIntegration)('core server without products', () => {
     ['a mount point that has passed', 'after-api-tokens', 'has passed'],
     ["the plugin's own mount point", 'after-entity-links', 'has passed'],
     ['a key that is no mount point', 'after-nothing', 'does not exist'],
+    ['an empty key', '', 'does not exist'],
   ])('refuses routes for %s', async (_case, point, reason) => {
     const register = async () => ({ [point]: async () => {} });
     await expect(

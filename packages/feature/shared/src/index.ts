@@ -45,10 +45,12 @@ export {
 } from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
 export * from './project-materials.js';
-export { FILE_NAME_MATCH_MIN_CHARS, fileDeleteReason, reasonHasEmail, reasonNamesFile } from './core/file-delete-reason.js';
-export { prose } from './core/prose.js';
+export { FILE_NAME_MATCH_MIN_CHARS, reasonHasEmail, reasonNamesFile } from './core/file-delete-reason.js';
+export { fileDeleteReason, projectMaterialDeleteReason } from './file-delete-reason.js';
+export { prose } from './prose.js';
 export { parseResultRecipient } from './result-recipient.js';
-export { SECRET_PATTERNS, cleanText, findSecretPattern, looksSecret, oneLine } from './core/secret-text.js';
+export { cleanText, oneLine } from './clean-text.js';
+export { SECRET_PATTERNS, findSecretPattern, looksSecret } from './core/secret-text.js';
 export { unsafeText } from './core/text-safety.js';
 export {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,

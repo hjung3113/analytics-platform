@@ -1,4 +1,4 @@
-import { cleanText, hasTextControls } from './core/secret-text.js';
+import { cleanText, hasTextControls } from './clean-text.js';
 import { unsafeText } from './core/text-safety.js';
 
 const RESULT_RECIPIENT_MAX = 200;

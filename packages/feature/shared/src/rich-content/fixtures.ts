@@ -1,5 +1,5 @@
 import type { TipTapDoc } from '../vocs/index.js';
-import type { FeatureSurface } from '../core/rich-content/allowlist.js';
+import type { FeatureSurface } from './allowlist.js';
 
 // The corpus also covers the SDK's `comment` surface (`@ap/contracts`), which the
 // server composes with the feature surfaces. Type-only import: the assembly parity

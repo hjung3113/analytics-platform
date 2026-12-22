@@ -1,6 +1,6 @@
 import { looksSecret } from '@ap/feature-shared/core';
 
-export { SECRET_PATTERNS, cleanText, findSecretPattern, looksSecret, oneLine } from '@ap/feature-shared/core';
+export { SECRET_PATTERNS, findSecretPattern, looksSecret } from '@ap/feature-shared/core';
 
 // Mirror of verification-framework `packages/host/src/ap/wire.ts` SECRET_PATTERNS (pinned 9e8cbe8), which `followup.ts`
 // `decisionInput` applies to the reason of every apply-claim decision. Keep it byte-identical; VF adds vectors to

@@ -15,6 +15,7 @@ import {
   type TaskDto,
   type TaskPriority,
   LIST_DEFAULT_LIMIT,
+  SHARED_ALLOWLISTS,
   registeredEntityLinkPairSchema,
   splitTaskListTokens,
 } from '@ap/feature-shared';
@@ -175,7 +176,7 @@ function taskCommentToDto(row: TaskCommentRow): TaskCommentDto {
 
 function sanitizeCommentBody(doc: unknown): unknown {
   return sanitizeRichContentOrThrow({
-    surface: 'internal-comment',
+    allowlist: SHARED_ALLOWLISTS['internal-comment'],
     doc,
     fieldPath: ['body_rich_content'],
   });

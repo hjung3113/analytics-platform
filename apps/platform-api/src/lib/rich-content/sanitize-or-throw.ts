@@ -1,15 +1,15 @@
 import { richContentFieldCode, type RichContentDocument } from '@ap/contract-schemas/rich-content';
 
 import { HttpError } from '../errors.js';
-import { sanitizeTipTap } from './sanitize.js';
+import { sanitizeTipTap, type SurfaceAllowlist } from './sanitize.js';
 
 export function sanitizeRichContentOrThrow(args: {
-  surface: Parameters<typeof sanitizeTipTap>[0]['surface'];
+  allowlist: SurfaceAllowlist;
   doc: unknown;
   fieldPath: ReadonlyArray<string | number>;
 }): RichContentDocument {
   const result = sanitizeTipTap({
-    surface: args.surface,
+    allowlist: args.allowlist,
     doc: args.doc,
   });
   if (!result.ok) {

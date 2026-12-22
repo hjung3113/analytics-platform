@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 const UI_ALLOWLIST_SOURCE = new URL('../../../../../packages/sdk/ui/src/rich-content/allowlist-local.ts', import.meta.url);
 const FEATURE_ALLOWLIST_SOURCE = new URL(
-  '../../../../../packages/feature/shared/src/core/rich-content/allowlist.ts',
+  '../../../../../packages/feature/shared/src/rich-content/allowlist.ts',
   import.meta.url,
 );
 const COMMENT_ALLOWLIST_SOURCE = new URL(

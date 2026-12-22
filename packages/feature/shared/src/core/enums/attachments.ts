@@ -9,5 +9,8 @@ export const ATTACHMENT_PARENT_KINDS = [
 ] as const;
 export const ATTACHMENT_INTAKE_PROFILES = ['default', 'data-file', 'log-archive'] as const;
 
-/** Project materials use the standard document and image upload intake. */
+/**
+ * Project materials use the standard document and image upload intake. A product rule kept here for now: the attachments
+ * module still holds the project-material branch that reads it, and the two leave together.
+ */
 export const PROJECT_MATERIAL_UPLOAD_PROFILE = 'default';

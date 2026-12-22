@@ -546,8 +546,9 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 
 // The product files the core entry still reaches. This list only shrinks: a new file fails, and a file that is no longer
 // reached fails until it is deleted. The goal is an empty list (#4466).
-// All of them come through one import: the audit service reads `enums/audit-events.ts`, which joins the audit detail
-// schemas of every product. They leave together once a product brings its own events.
+// All of them come through one entry, `@ap/feature-shared/audit-events` (`enums/audit-events.ts`), which joins the audit
+// detail schemas of every product. The audit service imports it at runtime and seven platform files import its types, so
+// each of the eight keeps the files in this list. They leave together once a product brings its own events.
 // An empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
 // owns (`core.saved_views`) nor product behaviour inside mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [

@@ -48,7 +48,7 @@
 //      `src/lib/**` and a `db/schema` file with a table of a server-platform module count as server-platform (#4466).
 //  16. Workspace members, manifests, package folders and server modules reconcile with owners.json, and each
 //      manifest declares only what its owner's role allows (owners.mjs). No baseline.
-//  17. Non-test source in packages/shared/src/core imports, by value or by type, no feature shared file outside that
+//  17. Non-test source in packages/feature/shared/src/core imports, by value or by type, no feature shared file outside that
 //      folder: not by a relative path and not by the package's own name (#4466). No baseline.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';

@@ -1,6 +1,5 @@
 import type {
   EntityLinkDto,
-  EntityLinkRef,
   EntityLinkTargetSummary,
 } from '@ap/feature-shared/core';
 
@@ -20,15 +19,18 @@ export type FindingExecutionReconciler = (
 /** One disclosed branch of a VOC's follow-up. */
 export interface VocFollowUpTrail {
   origin: 'direct' | 'cluster';
-  cluster?: Extract<EntityLinkTargetSummary, { type: 'voc_cluster' }>;
+  cluster?: Extract<EntityLinkTargetSummary, { type: 'voc_cluster' }> | undefined;
   links: EntityLinkDto[];
 }
 
-/** What Entity Links answers about a VOC's follow-up; the VOC detail puts it on the wire as `linked_execution`. */
+/**
+ * What Entity Links answers about a VOC's follow-up; the VOC detail puts it on the wire as `linked_execution`, and a type
+ * test on the VOC side keeps the two exactly equal.
+ */
 export interface VocFollowUp {
-  findingRef: (EntityLinkRef & { type: 'finding' }) | null;
-  taskRef: (EntityLinkRef & { type: 'task' }) | null;
-  trails?: VocFollowUpTrail[];
+  findingRef: { type: 'finding'; id: string } | null;
+  taskRef: { type: 'task'; id: string } | null;
+  trails?: VocFollowUpTrail[] | undefined;
 }
 
 /** The product half of the VOC follow-up trail. Every method runs on the handle it is given. */
