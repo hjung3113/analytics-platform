@@ -387,7 +387,8 @@ test('adds a panel to the compact tab group after editing tabs with the drawer o
   await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
   const compactTabs = tab(page, 'motion-equipment').locator('xpath=ancestor::*[@role="tablist"][1]');
   await expect(compactTabs.locator(tab(page, 'donut'))).toHaveCount(1);
-  await expect(tab(page, 'motion-breakdown')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'donut')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'tree')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('an in-flight range edit continues in the current answers after a verdict link', async ({ page }, testInfo) => {
