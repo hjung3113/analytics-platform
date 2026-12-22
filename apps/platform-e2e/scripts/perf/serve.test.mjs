@@ -13,6 +13,7 @@ async function withServer(options, run) {
   writeFileSync(join(root, 'index.html'), '<title>shell</title>');
   writeFileSync(join(root, 'menu-declarations.snapshot.json'), JSON.stringify({
     menus: [{ permission: 'b:view' }, { permission: 'a:view' }, { permission: 'b:view' }],
+    permissions: ['a:view', 'c:edit'],
   }));
   let server = null;
   try {
@@ -24,14 +25,14 @@ async function withServer(options, run) {
   }
 }
 
-test('production session: the bootstrap answer signs in a synthetic user with every declared menu permission', async () => {
+test('production session: the bootstrap answer signs in a synthetic user with every declared permission', async () => {
   await withServer({ build: 'production' }, async url => {
     const response = await fetch(`${url}/api/v1/platform/bootstrap`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /^application\/json/);
     const { session, publishedMetrics, defaultRangeTo, sessionVersion, csrfToken } = await response.json();
     // The fields `toBootstrap` (packages/host/http-adapter/src/validate.ts) requires.
-    assert.deepEqual(session.user.permissions, ['a:view', 'b:view']);
+    assert.deepEqual(session.user.permissions, ['a:view', 'b:view', 'c:edit']);
     assert.ok(session.user.id && session.user.name && session.user.title.ko && session.user.title.en);
     for (const scope of session.scopes) assert.deepEqual(Object.values(scope).map(value => typeof value), ['string', 'string', 'number', 'number']);
     assert.deepEqual(publishedMetrics, []);

@@ -12,7 +12,7 @@
 // | ready   | `Tracing.start`, then navigate, then status polls            | tracing |
 // | tracing | stop condition met, `Tracing.end`, `tracingComplete`         | stopped |
 // | open, ready, tracing | command error or timeout: diagnostics are read  | failed  |
-// | any     | page crash or lost session: every open and later command rejects | lost |
+// | any     | page crash or lost session: every open and later command and the wait for `tracingComplete` reject | lost |
 // | stopped, failed, lost | `close`: context disposed, session detached (a trace still running ends with it) | closed |
 // | any     | no reply to a command without a limit, no `tracingComplete`, worker killed: the supervisor's deadline and K end the browser | killed |
 import { EventEmitter } from 'node:events';
@@ -96,10 +96,13 @@ export class RawPage {
     this.#lost ??= new Error(reason);
     for (const { reject } of this.#pending.values()) reject(this.#lost);
     this.#pending.clear();
+    this.#events.emit('lost', this.#lost);
   }
 
   on(event, listener) { this.#events.on(event, listener); }
   once(event, listener) { this.#events.once(event, listener); }
+  /** Calls `listener` with the reason when the page or its session is lost, for a wait that no command carries. */
+  onLost(listener) { this.once('lost', listener); }
 
   /** Sends one page command. With `timeout` the command itself expires; without one the supervisor's deadline is the limit. */
   send(method, params = {}, { timeout = null } = {}) {

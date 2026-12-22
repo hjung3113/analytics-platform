@@ -34,10 +34,13 @@ function parseSites(values) {
     if (!name) throw new Error(`--build ${value}: expected <site name>=mock or <site name>=production`);
     return [name, kind];
   }));
+  const names = new Set();
   const sites = (values.site ?? []).map(site => {
     const at = site.indexOf('=');
     if (at < 1) throw new Error(`--site ${site}: expected name=url`);
     const [name, target] = [site.slice(0, at), site.slice(at + 1)];
+    if (names.has(name)) throw new Error(`--site ${site}: another --site already has the name ${name}`);
+    names.add(name);
     const served = /^https?:/.test(target);
     const build = served ? 'mock' : buildKindOf(resolve(target));
     if (stated.has(name) && stated.get(name) !== build) {
@@ -61,12 +64,14 @@ function refuseOnProduction(sites, actions) {
   throw new Error(`production site ${names.join(', ')} runs only first and repeat opens (open.*.first, open.*.repeat); narrow --only, which also selects ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ` and ${refused.length - 5} more` : ''}`);
 }
 
-function lineAndServer(values) {
+function runOptions(values) {
   const net = values.net ?? DEFAULT_NET;
   if (!Object.hasOwn(NET_PROFILES, net)) throw new Error(`--net ${net}: expected ${Object.keys(NET_PROFILES).join(', ')}`);
-  const serverMs = Number(values['server-ms'] ?? 0);
-  if (!(Number.isFinite(serverMs) && serverMs >= 0)) throw new Error(`--server-ms ${values['server-ms']}: expected milliseconds, 0 or more`);
-  return { net, serverMs };
+  const serverMs = values['server-ms'] ?? '0';
+  if (!/^\d+$/.test(serverMs) || Number(serverMs) > 60_000) throw new Error(`--server-ms ${serverMs}: expected whole milliseconds from 0 to 60000`);
+  const cpu = Number(values.cpu ?? CPU_SLOWDOWN);
+  if (!(Number.isFinite(cpu) && cpu >= 1)) throw new Error(`--cpu ${values.cpu}: expected a slowdown factor of 1 or more`);
+  return { net, serverMs: Number(serverMs), cpu };
 }
 
 /** Only an action that failed on a locator with no origin violation gets a second attempt. */
@@ -382,11 +387,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const profileN = Number(values.profile ?? 0);
   const options = {
-    cpu: Number(values.cpu ?? CPU_SLOWDOWN),
     profile: profileN > 0,
     out: resolve(values.out ?? `${here}/../../.perf-out`),
     timeout: Number(values.timeout ?? 60_000),
-    ...lineAndServer(values),
+    ...runOptions(values),
   };
   const perAttemptMs = attemptTimeoutMs ?? attemptDeadline(options.timeout);
   const rounds = Math.max(1, Number(values.rounds ?? 5));

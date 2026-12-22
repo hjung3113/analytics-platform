@@ -25,14 +25,14 @@ export const buildKindOf = root => (existsSync(join(root, SNAPSHOT)) ? 'producti
 export const BOOTSTRAP_PATH = '/api/v1/platform/bootstrap';
 
 /**
- * The server side of a production build: a synthetic signed-in session with every declared menu permission (the shape
+ * The server side of a production build: a synthetic signed-in session with every declared permission (the shape
  * `packages/host/http-adapter/src/validate.ts` checks) and a plain 404 for the rest, each after `serverMs`.
  */
 function platformApi(root, serverMs) {
-  const { menus } = JSON.parse(readFileSync(join(root, SNAPSHOT), 'utf8'));
+  const { menus, permissions = [] } = JSON.parse(readFileSync(join(root, SNAPSHOT), 'utf8'));
   const bootstrap = JSON.stringify({
     session: {
-      user: { id: 'perf-user', name: 'Perf User', title: { ko: '사용자', en: 'User' }, permissions: [...new Set(menus.map(menu => menu.permission))].sort() },
+      user: { id: 'perf-user', name: 'Perf User', title: { ko: '사용자', en: 'User' }, permissions: [...new Set([...menus.map(menu => menu.permission), ...permissions])].sort() },
       scopes: [{ id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 }], // the Scope the action addresses name
     },
     publishedMetrics: [],

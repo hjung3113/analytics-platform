@@ -184,7 +184,11 @@ export class TraceSession {
 
   async startTrace() {
     this.events = [];
-    this.completePromise = new Promise(done => this.cdp.once('Tracing.tracingComplete', done));
+    this.completePromise = new Promise((done, fail) => {
+      this.cdp.once('Tracing.tracingComplete', done);
+      this.cdp.onLost?.(fail); // only the raw page reports its loss; a silent live transport stays with the supervisor
+    });
+    this.completePromise.catch(() => { /* a loss before `stopTrace` waits here also rejects its command */ });
     const categories = this.profile ? PROFILE_CATEGORIES : TRACE_CATEGORIES;
     await this.cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
   }
@@ -296,16 +300,19 @@ export class Site {
     this.url = this.server.url;
   }
 
+  /** Hands one request to the ledger and keeps, for the life of the context, whether its app asked for the server session. */
+  #sawRequest(entry, url) {
+    if (URL.parse(url)?.pathname === BOOTSTRAP_PATH) entry.askedBootstrap = true;
+    this.onRequest?.({ site: this.name, contextId: entry.contextId, url, baseURL: this.url });
+  }
+
   /** The page of a first or repeat open, in a context of its own that Playwright does not own. */
   async documentPage({ role, line }) {
     const contextId = `${this.name}:ctx-${++this.contextSeq}`;
     const entry = { contextId, fresh: true, askedBootstrap: false };
     const page = await RawPage.open(this.browser, {
       initScripts: [...initScripts(role), [installErrorLog]],
-      onRequest: url => {
-        if (URL.parse(url)?.pathname === BOOTSTRAP_PATH) entry.askedBootstrap = true;
-        this.onRequest?.({ site: this.name, contextId, url, baseURL: this.url });
-      },
+      onRequest: url => this.#sawRequest(entry, url),
     });
     try {
       const session = new TraceSession(page, page, this.options);
@@ -323,17 +330,16 @@ export class Site {
     const budgetMs = this.options.timeout ?? 60_000;
     const context = await this.browser.newContext({ viewport: VIEWPORT, locale: LOCALE });
     const contextId = `${this.name}:ctx-${++this.contextSeq}`;
+    const entry = { context, contextId, fresh, askedBootstrap: false };
     try {
-      context.on('request', request => {
-        this.onRequest?.({ site: this.name, contextId, url: request.url(), baseURL: this.url });
-      });
+      context.on('request', request => this.#sawRequest(entry, request.url()));
       for (const [fn, arg] of initScripts(role)) await context.addInitScript(fn, arg);
       const page = await context.newPage();
       page.setDefaultTimeout(Math.min(12_000, Math.max(budgetMs, 1)));
       const cdp = await context.newCDPSession(page);
       const session = new TraceSession(page, cdp, this.options);
       await session.init({ line });
-      const entry = { context, contextId, page, session, fresh };
+      Object.assign(entry, { page, session });
       if (!fresh) this.contexts.set(key, entry);
       return entry;
     } catch (error) {
@@ -414,10 +420,14 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     : await site.context({ role, fresh: action.fresh === true, line });
   const { context, contextId, page, session } = entry;
   const steps = isDocumentOpen(action) ? page : playwrightSteps(page);
-  // A build older than the snapshot file, or one behind a served origin, is only known by what it asks for.
-  const assertBuild = () => {
+  // What the loaded app asks for is the evidence of its build. Asking is wrong for a mock build at any time; never having
+  // asked is wrong for a production build only once its document has opened.
+  const assertBuild = ({ opened = false } = {}) => {
     if (site.build === 'mock' && entry.askedBootstrap) {
       throw new Error(`site ${site.name} was taken for a mock build but asked for ${BOOTSTRAP_PATH}: it is a production build`);
+    }
+    if (opened && site.build === 'production' && !entry.askedBootstrap) {
+      throw new Error(`site ${site.name} was taken for a production build but never asked for ${BOOTSTRAP_PATH}: it is a mock build`);
     }
   };
 
@@ -496,7 +506,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       timeoutMs,
       onPhase: (phase, lastStatus) => { assertBuild(); reportPhase(phase, lastStatus); },
     });
-    assertBuild();
+    assertBuild({ opened: true });
     await page.evaluate(() => performance.mark('ap:stop'));
     await page.evaluate(() => window.__perfProbe?.disarm?.());
     reportPhase('tracing-end');

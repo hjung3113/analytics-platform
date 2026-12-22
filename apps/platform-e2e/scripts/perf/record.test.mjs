@@ -66,7 +66,10 @@ function makeFakeBrowser(log, faults) {
     off() { faults.listeners -= 1; },
     setDefaultTimeout() {},
     url: () => 'http://app.test/home',
-    goto: () => step('goto'),
+    async goto(url) {
+      await step('goto');
+      for (const asked of [url, ...(faults.requests ?? [])]) faults.onOwnedRequest?.({ url: () => asked });
+    },
     route: () => step('route'),
     unroute: async () => {},
     getByRole: () => ({ getByRole: () => ({ first: () => ({ waitFor: async () => {} }) }) }),
@@ -104,6 +107,10 @@ function makeFakeBrowser(log, faults) {
           return { frameId: 'f1', loaderId: 'l1', errorText: faults.errorText };
         }
         if (method === 'Page.captureScreenshot') { await step('screenshot'); return { data: '' }; }
+        if (method === 'Tracing.end' && faults.loseAfterEnd) {
+          setImmediate(() => emit('Target.detachedFromTarget', { sessionId: 's1' })); // after the reply, and no `tracingComplete`
+          return {};
+        }
         if (method === 'Tracing.end') { await step('trace-end'); pageEvent('Tracing.tracingComplete', { dataLossOccurred: false }); }
         if (method === 'Runtime.evaluate') {
           const source = params.expression;
@@ -145,7 +152,7 @@ function makeFakeBrowser(log, faults) {
         },
       };
       return {
-        on() {},
+        on: (event, listener) => { if (event === 'request') faults.onOwnedRequest = listener; },
         addInitScript: async () => {},
         newPage: async () => page,
         newCDPSession: async () => cdp,
@@ -159,12 +166,12 @@ function makeFakeBrowser(log, faults) {
   };
 }
 
-async function withSite(run, { net, onRequest = null } = {}) {
+async function withSite(run, { net, build, onRequest = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perf-throttle-'));
   const log = [];
   const faults = {};
   const options = { cpu: 6, profile: false, timeout: 150, out: dir, net };
-  const site = new Site({ name: 'a', target: 'http://app.test' }, makeFakeBrowser(log, faults), options, onRequest);
+  const site = new Site({ name: 'a', target: 'http://app.test', build }, makeFakeBrowser(log, faults), options, onRequest);
   const act = async (overrides = {}) => {
     log.length = 0;
     const action = { id: 'a.test', done: { role: 'dialog' }, input: async () => { log.push('input'); }, ...overrides };
@@ -374,6 +381,7 @@ for (const [name, fault, expected, reads] of [
   ['a trace that cannot be stopped', { 'trace-end': true }, /trace-end failed/, true],
   ['a page crash', { crashOn: 'Tracing.start' }, /page crashed/, false],
   ['a lost session', { loseOn: 'Tracing.start' }, /session lost/, false],
+  ['a session lost after the trace end replied', { loseAfterEnd: true }, /session lost/, false],
 ]) {
   test(`open page: ${name} keeps the reason and leaves no context behind`, { timeout: 5_000 }, async () => {
     await withSite(async ({ act, faults }) => {
@@ -435,4 +443,33 @@ test('open page: a site taken for a mock build that asks for the bootstrap fails
     assert.match(result.error.message, /site a .*production build/);
     assert.equal(result.log.at(-1), 'close');
   });
+});
+
+const BOOTSTRAP = 'http://app.test/api/v1/platform/bootstrap';
+for (const [kind, overrides] of [['document', FIRST], ['Playwright', {}]]) {
+  test(`build identity: a ${kind} page fails when what its app asks for contradicts the site's build`, async () => {
+    for (const [build, requests, expected] of [
+      ['mock', [], null],
+      ['mock', [BOOTSTRAP], /site a .*mock build.*production build/],
+      ['production', [BOOTSTRAP], null],
+      ['production', [], /site a .*production build.*mock build/],
+    ]) {
+      await withSite(async ({ act, faults }) => {
+        faults.requests = requests;
+        const { error, recording } = await act(overrides);
+        if (expected) assert.match(error?.message ?? 'no error', expected, `${build} ${requests}`);
+        else assert.equal(error, null, `${build} ${requests}`);
+        assert.equal(recording === null, expected !== null);
+      }, { build });
+    }
+  });
+}
+
+test('build identity: a warm context keeps what its app asked for in an earlier action', async () => {
+  await withSite(async ({ act, faults }) => {
+    faults.requests = [BOOTSTRAP];
+    assert.equal((await act()).error, null);
+    faults.requests = [];
+    assert.equal((await act()).error, null);
+  }, { build: 'production' });
 });
