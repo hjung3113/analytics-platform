@@ -40,6 +40,22 @@ bash scripts/release/stack-status.sh .env.production
 | 9 | 앞으로 Admin이 될 사람이 플랫폼 주소로 한 번 로그인 | 계정이 `user`로 생깁니다 |
 | 10 | `$P run --rm set-actor-role --external-id <IdP sub> --role admin --reason "first admin"` | 최초 Admin을 부여합니다. 자세한 것은 [first-admin-bootstrap.md](first-admin-bootstrap.md) |
 
+### 배포 뒤 Brotli 확인
+
+새로 배포하거나 올린 뒤, 사내 ingress 뒤의 플랫폼 주소로 한 번 실행합니다.
+
+```sh
+HOST=https://<플랫폼 주소>; curl -sS -o /dev/null -D - -H 'Accept-Encoding: gzip, br' "$HOST$(curl -sS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1)" | grep -iE '^(HTTP|content-encoding|vary)'
+```
+
+- `content-encoding: br`가 나오면 Brotli로 압축한 파일이 사용자까지 갑니다.
+- `br`가 없어도 화면은 정상이고 내려받는 양만 큽니다. 같은 명령을 `HOST=http://<EDGE_BIND>:<EDGE_PORT>`로 바꿔 edge에 직접 보냅니다(edge에 닿을 수 있는 서버에서).
+  - edge에서는 `br`가 나오면 ingress가 원인입니다. 요청의 `Accept-Encoding`에서 `br`를 빼거나 응답을 풀거나 다시 압축합니다. ingress 담당자에게 `Accept-Encoding`과 `Content-Encoding`을 그대로 넘겨 달라고 요청합니다.
+  - edge에서도 `br`가 없으면 이 기능 전의 웹 이미지입니다. 웹 이미지를 다시 만들고 `edge`를 새로 띄웁니다.
+- 상태가 200이 아니면 파일에 닿지 못한 것이라(예: ingress 로그인 화면) 압축 여부를 알 수 없습니다.
+
+브라우저는 보통 HTTPS에서만 `br`를 요청합니다. HTTP로 접속하면 지금처럼 gzip을 받고 달라지는 것이 없습니다. 규칙은 [oidc-and-images.md](oidc-and-images.md#edge)의 Compression 항목에 있습니다.
+
 ### MinIO backend 키 분리·교체
 
 운영 backend에는 root 키 대신 `STORAGE_S3_ACCESS_KEY_ID`·`STORAGE_S3_SECRET_ACCESS_KEY`를 줍니다. `minio-bootstrap`은 기존 `MINIO_IMAGE`의 `mc`로 버킷을 만들고, root 아래 서비스 계정을 생성하거나 같은 access key의 secret·정책을 갱신합니다. 이미지에는 `mc admin user svcacct add/edit/info`가 있어야 합니다. `mc`는 access key 3~20자, secret key 8~40자만 받습니다(`openssl rand -hex 8`, `openssl rand -hex 16`). 길이가 벗어나면 `production-preflight.sh`가 먼저 멈춥니다. 정책은 지정 버킷의 위치·목록 조회와 객체 get/put/delete와 실패한 multipart 업로드 중단만 허용하며, 다른 버킷·버킷 삭제·관리 API는 허용하지 않습니다. root 키는 MinIO 서버와 일회성 bootstrap에만 전달됩니다.

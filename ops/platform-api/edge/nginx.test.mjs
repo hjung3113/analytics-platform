@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { BROTLI_TYPES } from './precompress-brotli.mjs';
 
 const conf = readFileSync(fileURLToPath(new URL('nginx.conf', import.meta.url)), 'utf8')
   .split('\n')
@@ -32,6 +33,7 @@ test('edge: routes are declared in the decided order', () => {
       '^~ /api/',
       '^~ /auth/',
       '^~ /assets/',
+      '^~ /__brotli/',
       '= /index.html',
       '/',
     ],
@@ -160,6 +162,95 @@ test('edge: long immutable caching only on successful asset responses', () => {
   );
 });
 
+// #4550: Brotli copies made at image build.
+test('edge: only a request that accepts br is pointed at the Brotli copies', () => {
+  const map = conf.match(/map \$http_accept_encoding \$asset_brotli_root \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(map, 'Accept-Encoding map exists');
+  const rules = [...map.matchAll(/^\s*("[^"]*"|\S+)\s+(\S+);$/gm)].map((m) => [m[1], m[2]]);
+  assert.equal(rules.length, 2);
+  // The default names a path that cannot exist, so the file test below fails and the original is served.
+  assert.deepEqual(rules[0], ['default', '/dev/null']);
+  assert.equal(rules[1][1], '/usr/share/nginx/brotli');
+  const accepts = new RegExp(rules[1][0].match(/^"~\*(.*)"$/)[1], 'i');
+  for (const value of [
+    'br',
+    'gzip, br',
+    'gzip,br',
+    'br, gzip',
+    'gzip, deflate, br, zstd',
+    'BR',
+    'br;q=1',
+    'br;q=1.0',
+    'br;q=0.5',
+    'br ; q=0.001, gzip',
+  ]) {
+    assert.match(value, accepts);
+  }
+  for (const value of [
+    '',
+    'gzip',
+    'identity',
+    '*',
+    'br;q=0',
+    'br; q=0',
+    'br;q=0.0',
+    'br;q=0.000, gzip',
+    'gzip, br;q=0',
+    'brotli',
+    'x-br',
+    'gzip;q=0.5',
+  ]) {
+    assert.doesNotMatch(value, accepts);
+  }
+});
+
+test('edge: Brotli copies are internal, never compressed again, and cached like the original', () => {
+  const byHeader = Object.fromEntries(locations());
+  const assets = byHeader['^~ /assets/'];
+  const brotli = byHeader['^~ /__brotli/'];
+  assert.ok(brotli, 'Brotli location exists');
+  assert.match(
+    assets,
+    /if \(-f \$asset_brotli_root\$uri\) \{\s*rewrite \^ \/__brotli\$uri last;\s*\}/,
+  );
+  assert.match(brotli, /^\s*internal;/m);
+  assert.match(brotli, /alias \/usr\/share\/nginx\/brotli\/;/);
+  // The gzip filter does not see a Content-Encoding set by add_header: gzip on here would compress the body twice.
+  assert.match(brotli, /^\s*gzip off;/m);
+  assert.match(brotli, /add_header Content-Encoding br;/);
+  const added = (body) =>
+    body.match(/add_header [^\n]+/g).filter((h) => !/Content-Encoding/.test(h));
+  assert.deepEqual(added(brotli), added(assets));
+  for (const [header, body] of locations()) {
+    if (header !== '^~ /__brotli/') assert.doesNotMatch(body, /Content-Encoding/, header);
+  }
+});
+
+test('edge: asset answers vary by Accept-Encoding', () => {
+  const byHeader = Object.fromEntries(locations());
+  for (const header of ['^~ /assets/', '^~ /__brotli/']) {
+    assert.match(byHeader[header], /add_header Vary "Accept-Encoding";/, header);
+  }
+});
+
+test('edge image: the Brotli copies cover exactly the types gzip covers', () => {
+  // nginx always compresses text/html, so gzip_types does not list it.
+  const gzipTypes = conf.match(/gzip_types ([^;]+);/)[1].split(/\s+/);
+  assert.deepEqual([...gzipTypes, 'text/html'].sort(), Object.values(BROTLI_TYPES).sort());
+});
+
+test('edge image: a build stage makes the copies outside the web root, on the API image Node', () => {
+  const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+  const dockerfile = read('../../../apps/platform-web/Dockerfile');
+  const node = read('../../../apps/platform-api/Dockerfile').match(
+    /^FROM (node:\S+) AS build$/m,
+  )[1];
+  // The output does not depend on the CPU, so the stage runs natively when the image is built for another platform.
+  assert.ok(dockerfile.includes(`FROM --platform=$BUILDPLATFORM ${node} AS brotli\n`));
+  assert.match(dockerfile, /^FROM nginx:1\.27\.5-alpine$/m);
+  assert.match(dockerfile, /^COPY --from=brotli \S+ \/usr\/share\/nginx\/brotli$/m);
+});
+
 test('edge: access log is path-only and never logs query strings or referrers', () => {
   const format = conf.match(/log_format edge_safe ([\s\S]*?);/)[1];
   assert.match(format, /\$uri\b/);
@@ -203,7 +294,7 @@ test('edge: document locations carry the backend Helmet policy, proxied ones add
     assert.ok(csp.split('; ').includes(directive), directive);
   }
   const byHeader = Object.fromEntries(locations());
-  for (const header of ['^~ /assets/', '= /index.html', '/']) {
+  for (const header of ['^~ /assets/', '^~ /__brotli/', '= /index.html', '/']) {
     for (const re of DOCUMENT_HEADERS) assert.match(byHeader[header], re, `${header} ${re}`);
   }
   for (const header of ['^~ /api/features/', '^~ /api/', '^~ /auth/']) {
