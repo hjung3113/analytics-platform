@@ -20,18 +20,15 @@ const MARK: Record<Row['outcome'], string> = {
 
 export default class ContractReporter implements Reporter {
   private readonly outputDir: string;
-  private readonly afterReport?: () => void;
-  private order: TestCase[] = [];
+  private declared: TestCase[] = [];
   private readonly tests = new Map<string, { test: TestCase; attempts: Attempt[] }>();
 
-  /** `afterReport` runs once this run's report is written; a run without results writes none and does not call it. */
-  constructor(options: { outputDir?: string; afterReport?: () => void } = {}) {
+  constructor(options: { outputDir?: string } = {}) {
     this.outputDir = resolve(options.outputDir ?? './contract-report');
-    this.afterReport = options.afterReport;
   }
 
   onBegin(_config?: FullConfig, suite?: Suite) {
-    this.order = contractOrder(suite);
+    this.declared = suite?.allTests() ?? [];
   }
 
   /** Waits for the first result: `--list` and a run whose server did not start must leave the earlier report alone. */
@@ -59,8 +56,7 @@ export default class ContractReporter implements Reporter {
 
   onEnd(result: FullResult) {
     if (this.tests.size === 0) return;
-    const finished = [...this.tests.values()].sort((a, b) => this.order.indexOf(a.test) - this.order.indexOf(b.test));
-    const rows: Row[] = finished.map(({ test, attempts }) => ({
+    const rows: Row[] = [...this.tests.values()].sort((a, b) => this.compare(a.test, b.test)).map(({ test, attempts }) => ({
       file: basename(test.location.file),
       area: test.titlePath().slice(3, -1).join(' › '), check: test.title, outcome: test.outcome(), attempts,
     }));
@@ -83,19 +79,19 @@ export default class ContractReporter implements Reporter {
     ];
     writeFileSync(join(this.outputDir, 'README.md'), lines.join('\n'));
     writeFileSync(join(this.outputDir, 'results.json'), JSON.stringify({ status: result.status, rows }, null, 2));
-    this.afterReport?.();
+  }
+
+  /**
+   * File, line, then declaration order for tests a loop declares on one line: the same rows whatever order tests finish in and however CI
+   * split them. Project order is not used, because a merge lists projects in the order its shards bring them; the name only breaks a tie.
+   */
+  private compare(a: TestCase, b: TestCase): number {
+    const project = (test: TestCase) => test.titlePath()[1] ?? '';
+    return a.location.file.localeCompare(b.location.file) || a.location.line - b.location.line
+      || project(a).localeCompare(project(b)) || this.declared.indexOf(a) - this.declared.indexOf(b);
   }
 
   printsToStdio() { return false; }
-}
-
-/** Project, file, then place in the file: the order one serial run gives, whatever order tests finish in and however CI split them. */
-function contractOrder(suite?: Suite): TestCase[] {
-  // A merge holds one suite per project and shard, so projects are matched by name.
-  const projects = [...new Set((suite?.suites ?? []).map(project => project.title))];
-  const rank = (test: TestCase) => projects.indexOf(test.titlePath()[1]!);
-  return (suite?.allTests() ?? []).sort((a, b) => rank(a) - rank(b)
-    || a.location.file.localeCompare(b.location.file) || a.location.line - b.location.line);
 }
 
 /**

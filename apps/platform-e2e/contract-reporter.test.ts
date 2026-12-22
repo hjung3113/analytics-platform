@@ -61,27 +61,36 @@ for (const { name, steps, error, want } of [
 }
 
 const check = (project: string, file: string, line: number, title: string) => ({
-  id: `${project}-${title}`, title, location: { file: `/repo/tests/${file}`, line, column: 1 },
+  id: `${project}-${file}-${title}`, title, location: { file: `/repo/tests/${file}`, line, column: 1 },
   titlePath: () => ['', project, file, title], outcome: () => 'expected',
 }) as unknown as TestCase;
-const [slow, fast, nextFile, otherProject] = [
-  check('v1', 'a.spec.ts', 1, 'slow'), check('v1', 'a.spec.ts', 9, 'fast'), check('v1', 'b.spec.ts', 3, 'next file'), check('state', 'a2.spec.ts', 1, 'other project'),
+const [first, loopB, loopA, granted, last] = [
+  check('v1', 'a.spec.ts', 9, 'first'), check('v1', 'a.spec.ts', 12, 'loop b'), check('v1', 'a.spec.ts', 12, 'loop a'),
+  check('grants', 'b.spec.ts', 3, 'granted'), check('v1', 'd.spec.ts', 1, 'last'),
 ] as const;
+const stated = check('state', 'c.spec.ts', 2, 'stated');
+const inBothV1 = check('v1', 'e.spec.ts', 1, 'both, v1');
+const inBothState = check('state', 'e.spec.ts', 1, 'both, state');
+const suiteOf = (projects: (readonly [string, ...TestCase[]])[]) => {
+  const suites = projects.map(([title, ...tests]) => ({ title, allTests: () => tests }));
+  return { suites, allTests: () => suites.flatMap(suite => suite.allTests()) } as unknown as Suite;
+};
+const passed = { attachments: [], retry: 0, status: 'passed' } as unknown as TestResult;
 
 for (const { name, projects } of [
-  { name: 'one run', projects: [['v1', slow, fast, nextFile], ['state', otherProject]] },
-  { name: 'merged shards, which bring one suite per project and shard', projects: [['v1', fast, nextFile], ['state', otherProject], ['v1', slow]] },
-] as const) {
-  test(`rows keep project, file and line order whatever order tests finish in: ${name} (#4451)`, () => {
+  { name: 'one run', projects: [['v1', first, loopB, loopA, last, inBothV1], ['grants', granted], ['state', stated, inBothState]] },
+  // The first shard has no `grants`, so the merge lists the projects as v1, state, grants.
+  { name: 'merged shards', projects: [['v1', last, inBothV1], ['state', stated, inBothState], ['v1', first, loopB, loopA], ['grants', granted]] },
+] satisfies { name: string; projects: (readonly [string, ...TestCase[]])[] }[]) {
+  test(`rows keep file, line and declaration order whatever order tests finish in: ${name} (#4451)`, () => {
     const outputDir = mkdtempSync(join(tmpdir(), 'contract-reporter-'));
     try {
-      const suites = projects.map(([title, ...tests]) => ({ title, allTests: () => tests }));
       const reporter = new ContractReporter({ outputDir });
-      reporter.onBegin(undefined, { suites, allTests: () => suites.flatMap(suite => suite.allTests()) } as unknown as Suite);
-      for (const finished of [otherProject, nextFile, fast, slow]) reporter.onTestEnd(finished, { attachments: [], retry: 0, status: 'passed' } as unknown as TestResult);
+      reporter.onBegin(undefined, suiteOf(projects));
+      for (const finished of [inBothV1, last, granted, loopA, inBothState, stated, loopB, first]) reporter.onTestEnd(finished, passed);
       reporter.onEnd({ status: 'passed' } as FullResult);
       const report = JSON.parse(readFileSync(join(outputDir, 'results.json'), 'utf8')) as { rows: { check: string }[] };
-      assert.deepEqual(report.rows.map(row => row.check), ['slow', 'fast', 'next file', 'other project']);
+      assert.deepEqual(report.rows.map(row => row.check), ['first', 'loop b', 'loop a', 'granted', 'stated', 'last', 'both, state', 'both, v1']);
     } finally {
       rmSync(outputDir, { recursive: true, force: true });
     }
@@ -90,23 +99,20 @@ for (const { name, projects } of [
 
 for (const { name, tests } of [
   { name: 'a run whose server did not start', tests: [] },
-  { name: '`--list`', tests: [slow] },
+  { name: '`--list`', tests: [first] },
 ]) {
-  test(`${name} keeps the earlier report and clears no ended run (#4451)`, () => {
+  test(`${name} keeps the earlier report (#4451)`, () => {
     const outputDir = mkdtempSync(join(tmpdir(), 'contract-reporter-'));
     try {
-      let cleared = 0;
       writeFileSync(join(outputDir, 'README.md'), 'earlier');
-      const reporter = new ContractReporter({ outputDir, afterReport: () => { cleared += 1; } });
-      reporter.onBegin(undefined, { suites: [{ title: 'v1', allTests: () => tests }], allTests: () => tests } as unknown as Suite);
+      const reporter = new ContractReporter({ outputDir });
+      reporter.onBegin(undefined, suiteOf([['v1', ...tests]]));
       reporter.onEnd({ status: 'failed' } as FullResult);
       assert.equal(readFileSync(join(outputDir, 'README.md'), 'utf8'), 'earlier');
-      assert.equal(cleared, 0);
-      reporter.onTestEnd(slow, { attachments: [], retry: 0, status: 'passed' } as unknown as TestResult);
+      reporter.onTestEnd(first, passed);
       reporter.onEnd({ status: 'passed' } as FullResult);
       assert.ok(existsSync(join(outputDir, 'evidence')));
       assert.notEqual(readFileSync(join(outputDir, 'README.md'), 'utf8'), 'earlier');
-      assert.equal(cleared, 1);
     } finally {
       rmSync(outputDir, { recursive: true, force: true });
     }

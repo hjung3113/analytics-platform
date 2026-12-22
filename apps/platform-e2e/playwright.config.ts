@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { mockRunnerSettings } from './playwright.mock-settings';
-import { clearEndedRuns, runDir } from './run-dirs';
+import { runDir } from './run-dirs';
 import { parsePort } from './tests-real/port';
 
 const PORT = parsePort('E2E_PORT', 4190);
@@ -18,8 +18,7 @@ const stateSpec = '**/contract-address-state.spec.ts';
 // Needs the WP8 grants fixture, which would change what the other specs see on the same screen.
 const grantsSpec = '**/permission-grants-toolbar.spec.ts';
 
-const outputRoots = ['test-results', 'contract-report', 'playwright-report'].map(name => join(import.meta.dirname, name));
-const [resultsRoot, contractRoot, htmlRoot] = outputRoots as [string, string, string];
+const resultsRoot = join(import.meta.dirname, 'test-results');
 // `--last-failed` reads the last run's file, so it cannot sit in a folder that is new for each run.
 process.env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE ??= join(resultsRoot, '.last-run.json');
 
@@ -31,9 +30,9 @@ process.env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE ??= join(resultsRoot, '.last-run.jso
  */
 export default defineConfig({
   ...mockRunnerSettings,
-  // A CI runner has four CPUs: two browsers keep them busy, a third made tests time out (#4451).
-  // The workers share the servers: a test that changes server state, or measures time and fails beside another test, takes a named `lock`
-  // with the measured reason (`'-exclusive-'` runs it alone).
+  // Measured on four CPUs, as a CI runner has (#4451): two workers kept them 80-88 % busy, four made tests time out. Three was not tried.
+  // The workers share the servers. A named `lock` helps only when every test that competes takes the same one, so a test that changes
+  // server state other tests read needs `'-exclusive-'`, which runs it alone. So does one that fails beside any other test for lack of CPU.
   workers: 2,
   testIgnore: 'base-path.spec.ts',
   projects: [
@@ -43,11 +42,7 @@ export default defineConfig({
   ],
   // Playwright clears it before it looks at the ports, so a second start must not share it with a running one.
   outputDir: runDir(resultsRoot, 'keep'),
-  reporter: [
-    ['list'],
-    ['./contract-reporter.ts', { outputDir: runDir(contractRoot, 'keep'), afterReport: () => outputRoots.forEach(clearEndedRuns) }],
-    ['html', { outputFolder: runDir(htmlRoot, 'keep'), open: 'never' }],
-  ],
+  reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: { ...mockRunnerSettings.use, baseURL },
   webServer: [
     mockServer(PORT, { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' }),
