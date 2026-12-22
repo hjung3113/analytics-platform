@@ -95,8 +95,15 @@ async function mount(node: React.ReactNode) {
   const covers = () => (chart.getZr().storage.getDisplayList(true) as unknown as { name?: string; parent?: { name?: string }; style?: { lineWidth?: number }; ignore?: boolean }[])
     .filter(shape => shape.name === 'main').length;
   /** The browser's click after a release on the canvas. */
-  const click = () => fireEvent.click(image);
+  const click = (x = 0, y = 0) => fireEvent.click(image.querySelector('svg')!, { detail: 1, clientX: box.x * x, clientY: box.y * y });
   return { image, chart, input, at, click, covers, rerender: (next: React.ReactNode) => { rerender(page(next)); }, escape: (target: Element | Window = window) => fireEvent.keyDown(target, { key: 'Escape' }) };
+}
+/** Presses on one mark, and releases there with the click a browser makes of it. */
+async function markOf(node: React.ReactNode, value: number[]) {
+  const { chart, at, click, escape } = await mount(node);
+  const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, value) as unknown as [number, number];
+  const mark: [number, number] = [x / 420, y / 260];
+  return { escape, press: () => { at('mousedown', ...mark); }, release: () => { at('mouseup', ...mark); click(...mark); } };
 }
 /** A frame shows no summary region until something is selected. */
 const summary = () => screen.queryByRole('region', { name: '선택 요약' })?.textContent ?? '';
@@ -135,6 +142,21 @@ it.each(CASES)('cancels only the drag on $name, and the same gesture works again
 
   drag(...other); at('mouseup', ...other[1]);
   expect(summary(), 'the new range').toContain(next);
+});
+
+it.each([
+  { name: 'a scatter point', spec: scatter, value: [2, 2], chosen: 'Alpha' },
+  { name: 'a heatmap cell', spec: heatmap, value: [0, 0], chosen: 'Y1 · X1' },
+])('does not select $name when a press on it was cancelled and released there (#4531)', async ({ spec, value, chosen }) => {
+  const { escape, press, release } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} />, value);
+  const empty = summary();
+  press(); escape(); release();
+  expect(summary(), 'Escape').toBe(empty);
+  press(); toggleBrush(); release();
+  expect(summary(), 'range selection turned off while pressed').toBe(empty);
+  // The first release is never seen, so the click after the second press is its own.
+  toggleBrush(); press(); toggleBrush(); press(); release();
+  expect(summary(), 'the click of a new press').toContain(chosen);
 });
 
 it.each([

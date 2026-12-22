@@ -48,10 +48,23 @@ function ownInput(own: globalThis.PointerEvent, root: HTMLElement) {
   };
 }
 
+/** Tells of the click that ends a press. A click by hand always has its own press first, so a new press ends this. A click made by a key has no `detail`. */
+function onClickOfPress(view: Window, tell: (click: Event) => void) {
+  const listener = new AbortController();
+  const on = { capture: true, signal: listener.signal };
+  view.addEventListener('pointerdown', () => { listener.abort(); }, on);
+  view.addEventListener('click', event => {
+    if (event.detail === 0) return;
+    listener.abort();
+    tell(event);
+  }, on);
+  return () => { listener.abort(); };
+}
+
 const isMouseWithoutPrimary = ({ pointerType, buttons }: globalThis.PointerEvent) => pointerType === 'mouse' && (buttons & 1) === 0;
 
 /** `held` until the pointer is released, `released` until the engine has heard that release. No gesture otherwise. */
-type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; chart: ECharts; model: unknown; stop: () => void };
+type Gesture = { event: globalThis.PointerEvent; view: Window; state: 'held' | 'released'; chart: ECharts; model: unknown; stop: () => void };
 
 /**
  * Owns one Brush drag from its press to its end (#4531). Pointer capture on the engine's element makes the engine hear every move and the release, so it
@@ -62,7 +75,8 @@ type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; cha
 export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup) {
   const latest = useRef(setup);
   const gesture = useRef<Gesture | null>(null);
-  const cancelled = useRef<Event | null>(null);
+  const cancelled = useRef<{ press?: Event; click?: Event }>({});
+  const forgetClick = useRef<(() => void) | undefined>(undefined);
   const [drag] = useState(() => {
     /** Whether the engine still has the controller that took the press. */
     const intact = ({ chart: instance, model }: Gesture) => !instance.isDisposed?.() && brushModel(instance) === model;
@@ -71,12 +85,14 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
       gesture.current?.stop();
       gesture.current = null;
     };
-    /** Ends the gesture here and in the engine. A controller that came after the press is left alone. */
-    const drop = () => {
+    /** Ends the gesture here and in the engine. A controller that came after the press is left alone. `atPress`: a new press ends it, so the next click is not its own. */
+    const drop = (atPress = false) => {
       const held = gesture.current;
       if (!held) return;
       leave();
-      cancelled.current = held.event;
+      const own: { press: Event; click?: Event } = cancelled.current = { press: held.event };
+      forgetClick.current?.();
+      if (!atPress) forgetClick.current = onClickOfPress(held.view, click => { own.click = click; });
       const { brush, brushType, onCancel } = latest.current;
       onCancel?.();
       if (intact(held)) dropEngineDrag(held.chart, brush, brushType);
@@ -86,12 +102,12 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
     return {
       cancel,
       leave,
-      /** Whether `event` is the press of a drag that was cancelled: its release and click are not a click outside an open editor. */
-      wasCancelled: (event: Event) => cancelled.current === event,
+      /** Whether `event` is the press of the drag that was cancelled last, or the click its release makes: neither selects a mark nor is a press outside an open editor. */
+      wasCancelled: (event: object | undefined) => event !== undefined && (event === cancelled.current.press || event === cancelled.current.click),
       /** Called with each press on the plot while Brush is on, before the engine hears it. */
       start: ({ button, clientX, clientY, currentTarget, nativeEvent }: PointerEvent) => {
         // Whatever the engine still holds would end, and select, with this press.
-        drop();
+        drop(true);
         const instance = chart.current;
         const view = currentTarget.ownerDocument.defaultView;
         if (button !== 0 || !view || !instance || instance.isDisposed?.()) return;
@@ -105,7 +121,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
         const listener = new AbortController();
         const on = { capture: true, signal: listener.signal };
         const held: Gesture = {
-          event: nativeEvent, state: 'held', chart: instance, model: brushModel(instance),
+          event: nativeEvent, view, state: 'held', chart: instance, model: brushModel(instance),
           stop: () => {
             listener.abort();
             zr?.off?.('mouseup', leave);
@@ -120,7 +136,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
           if (held.state !== 'held' || !isOwn(event)) return;
           if (type === 'pointerup' && intact(held)) held.state = 'released';
           // Another press of this pointer means its release was never seen.
-          else if (type === 'pointerup' || type === 'pointerdown') drop();
+          else if (type === 'pointerup' || type === 'pointerdown') drop(type === 'pointerdown');
           // While another mouse button is down, the release of the one that pressed is only a move without it.
           else if (type === 'pointermove' && isMouseWithoutPrimary(event as globalThis.PointerEvent)) drop();
         }, on);
@@ -143,6 +159,9 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
   useLayoutEffect(() => { latest.current = setup; });
   // Turning Brush off only detaches the engine's handlers: its drag would wait for the next press after Brush is on again.
   useLayoutEffect(() => { drag.cancel(); }, [drag, setup.brushType]);
-  useEffect(() => drag.leave, [drag]);
+  useEffect(() => () => {
+    drag.leave();
+    forgetClick.current?.();
+  }, [drag]);
   return drag;
 }
