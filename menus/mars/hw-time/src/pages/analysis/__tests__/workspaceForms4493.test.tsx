@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// #4493 A2: where HW Time's panels sit, through its own controls. The values were recorded before the menu moved to `workspace()`.
+// #4493 A2: where HW Time's panels sit, through its own controls. The values were recorded before the menu moved to `workspace()`,
+// except where an added panel opens in the linked form: the distribution's group since the move, the breakdown's before it.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MenuQuery, PanelInstance } from '@ap/contracts';
@@ -273,4 +274,26 @@ it('keeps a panel moved in the compact form when another is added, and leaves th
   await closeEquipment();
   expect.soft(groupOf('donut')).toBe('motion-distribution+motion-equipment+donut');
   expect({ groups: withoutDonut(), shares: shares() }).toEqual(wide);
+});
+
+it('arranges the same groups and shares whether the panel is added before or after the equipment detail opens', async () => {
+  const run = async (steps: (() => Promise<void>)[]) => {
+    await mount(step4, { showDetail: true });
+    for (const step of steps) await step();
+    const focused = layout();
+    await closeEquipment();
+    return { focused, closed: layout() };
+  };
+  const addDonut = () => add(donut);
+  const addedFirst = await run([addDonut, focusEquipment]);
+  cleanup();
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  window.history.replaceState(null, '', '/');
+  const openedFirst = await run([focusEquipment, addDonut]);
+  expect.soft(openedFirst.focused).toEqual(addedFirst.focused);
+  expect.soft(openedFirst.closed).toEqual(addedFirst.closed);
+  // Equal arrangements alone would also pass with the panel in a wrong place, or missing, in both orders.
+  expect.soft(addedFirst.focused.groups).toEqual(['motion-breakdown+motion-distribution+tree', 'motion-equipment+previous+current+donut', 'default-trend']);
+  expect(addedFirst.closed.groups).toEqual(['tree+previous', 'motion-breakdown+current', 'motion-distribution+donut', 'motion-equipment', 'default-trend']);
 });

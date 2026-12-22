@@ -465,7 +465,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const arrangement: CompactArrangement | null = narrow && compactSpec
     ? { key: JSON.stringify([compactSpec.id, compactSpec.layout]), declared: compactSpec } : null;
   const compact = arrangement !== null;
-  // The compact arrangement names every panel's place, so an arrival without `placement` follows it too.
+  // An arrival without `placement` opens where the compact arrangement names it; one it does not name joins the primary's group.
   const compactCtx = useCompactLayout && compactSpec
     ? { spec: { ...spec, presetIds: panelIds, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
     : { spec: { ...spec, presetIds: panelIds }, viewport: null };
