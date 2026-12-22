@@ -31,6 +31,7 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { configureApiClient } from '../../../../../lib/api/client';
 import { jsonResponse } from '../../../../../test/json-response';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
@@ -75,6 +76,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     capturedToastRenderer = null;
+    configureApiClient({ basePath: '' });
     vi.restoreAllMocks();
   });
 
@@ -210,5 +212,47 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
     expect(requests[1]?.headers.get('idempotency-key')).not.toBe(
       requests[0]?.headers.get('idempotency-key'),
     );
+  });
+
+  it('still compensates an undo accepted before the session generation was replaced', async () => {
+    let superseded = false;
+    configureApiClient({ basePath: '', isSessionCurrent: () => !superseded, isSuperseded: () => superseded });
+    const requests: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+    const forwardUpdatedAt = '2026-05-02T00:00:00.000Z';
+    const saved = () => jsonResponse({ id: PRIOR_VOC.id, triage_state: 'triaged', updated_at: forwardUpdatedAt });
+    let answerForward!: (response: Response) => void;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return Promise.resolve(jsonResponse({ actors: [] }));
+      requests.push({ body: JSON.parse(init.body as string) as Record<string, unknown>, headers: new Headers(init.headers) });
+      if (requests.length > 1) return Promise.resolve(saved());
+      return new Promise<Response>(resolve => { answerForward = resolve; });
+    }) as typeof globalThis.fetch;
+
+    const Wrapper = makeQueryWrapper();
+    const { baseElement, unmount } = render(
+      <Wrapper>
+        <TriagePanel voc={PRIOR_VOC} onAct={vi.fn()} />
+      </Wrapper>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^높음$/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /분류 확정/i })).not.toBeDisabled());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /분류 확정/i }));
+    });
+    await waitFor(() => expect(requests).toHaveLength(1));
+    const undo = renderCapturedToast(baseElement)?.querySelector('button');
+    await act(async () => {
+      fireEvent.click(undo as HTMLElement);
+    });
+
+    // The next generation takes over while the forward PATCH is still pending.
+    superseded = true;
+    configureApiClient({ basePath: '' });
+    unmount();
+    await act(async () => answerForward(saved()));
+
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]?.body).toMatchObject({ severity: 'low', analytics_area_id: PRIOR_VOC.analytics_area_id });
+    expect(requests[1]?.headers.get('if-match')).toBe(forwardUpdatedAt);
   });
 });

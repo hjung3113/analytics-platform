@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiClient, apiRequest, configureApiClient } from '../client';
+import { apiClient, apiHref, apiRequest, captureApiSession, configureApiClient } from '../client';
 import { ApiError } from '../types';
 
 const originalFetch = global.fetch;
@@ -183,7 +183,7 @@ describe('configureApiClient', () => {
     ['replacement session', 0, 0],
     ['aborted request', 0, 0],
     ['current session', 1, 0],
-    ['legacy configuration replaced during the request', 0, 1],
+    ['legacy configuration replaced during the request', 1, 0],
     ['unconfigured client', 0, 0],
   ] as const)('handles a 401 after reading its body for %s', async (scenario, firstCalls, replacementCalls) => {
     const error = { code: 'auth.session_invalid', message: 'Synthetic session expired' };
@@ -257,5 +257,124 @@ describe('configureApiClient', () => {
     configureApiClient({ basePath: '/api/features', onUnauthorized });
     await expect(apiRequest('GET', '/notifications', parseAny)).rejects.toBeInstanceOf(ApiError);
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe('a request keeps the transport it started under', () => {
+  /** A request held at its response, so the test can move the session on before it arrives. */
+  function held(signal?: AbortSignal, method = 'GET') {
+    let answer!: (response: Response) => void;
+    let fail!: (error: unknown) => void;
+    global.fetch = vi.fn(() => new Promise<Response>((resolve, reject) => { answer = resolve; fail = reject; }));
+    const request = apiClient(method, '/notifications', signal ? { signal } : {});
+    const settled = vi.fn();
+    void request.then(() => settled('resolved'), () => settled('rejected'));
+    return { request, settled, answer, fail };
+  }
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it('leaves the first configuration its own base path and currency check when a second one is configured', async () => {
+    let firstCurrent = true;
+    configureApiClient({ basePath: '/api/first', isSessionCurrent: () => firstCurrent });
+    const firstSession = captureApiSession();
+    const { answer, request } = held();
+    configureApiClient({ basePath: '/api/second', isSessionCurrent: () => true });
+    firstCurrent = false;
+
+    expect(global.fetch).toHaveBeenCalledWith('/api/first/notifications', expect.anything());
+    expect(firstSession()).toBe(false);
+    expect(captureApiSession()()).toBe(true);
+    expect(apiHref('/files')).toBe('/api/second/files');
+    answer(Response.json({}));
+    await expect(request).resolves.toMatchObject({ status: 200 });
+  });
+
+  it.each(['success', 'server error', 'unauthorized', 'network failure'] as const)(
+    'never hands a late read %s to a caller whose session generation was replaced', async outcome => {
+      let superseded = false;
+      const first = vi.fn();
+      const second = vi.fn();
+      configureApiClient({ basePath: '/api/first', onUnauthorized: first, isSuperseded: () => superseded });
+      const { answer, fail, settled } = held();
+      superseded = true;
+      configureApiClient({ basePath: '/api/second', onUnauthorized: second });
+
+      if (outcome === 'network failure') fail(new TypeError('synthetic network failure'));
+      else answer(Response.json({}, { status: { success: 200, 'server error': 500, unauthorized: 401 }[outcome] }));
+      await flush();
+
+      expect(settled).not.toHaveBeenCalled();
+      expect(first).not.toHaveBeenCalled();
+      expect(second).not.toHaveBeenCalled();
+    });
+
+  it('never hands over a read body that finishes after the generation was replaced', async () => {
+    let superseded = false;
+    configureApiClient({ basePath: '/api/first', isSuperseded: () => superseded });
+    let finishBody!: (text: string) => void;
+    const response = Response.json({});
+    vi.spyOn(response, 'text').mockReturnValue(new Promise<string>(resolve => { finishBody = resolve; }));
+    const { answer, settled } = held();
+    answer(response);
+    await flush();
+    superseded = true;
+    finishBody('{}');
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  // A write may already be committed: the caller's compensation, refetch and rollback hang on its result.
+  it.each(['POST', 'PATCH', 'PUT', 'DELETE'])('settles a %s that succeeds after its generation was replaced', async method => {
+    let superseded = false;
+    configureApiClient({ basePath: '/api/first', isSuperseded: () => superseded });
+    const { answer, request } = held(undefined, method);
+    superseded = true;
+    configureApiClient({ basePath: '/api/second' });
+    answer(Response.json({ id: 'synthetic' }));
+    await expect(request).resolves.toMatchObject({ status: 200, data: { id: 'synthetic' } });
+  });
+
+  it.each([
+    ['server error', { status: 500 }],
+    ['unauthorized', { status: 401 }],
+    ['network failure', { message: 'synthetic network failure' }],
+  ] as const)('rejects a replaced generation\'s late write %s without reaching either 401 handler', async (outcome, expected) => {
+    let superseded = false;
+    const first = vi.fn();
+    const second = vi.fn();
+    configureApiClient({ basePath: '/api/first', onUnauthorized: first, isSessionCurrent: () => !superseded, isSuperseded: () => superseded });
+    const { answer, fail, request } = held(undefined, 'PATCH');
+    superseded = true;
+    configureApiClient({ basePath: '/api/second', onUnauthorized: second });
+
+    if (outcome === 'network failure') fail(new TypeError('synthetic network failure'));
+    else answer(Response.json({}, expected as ResponseInit));
+
+    await expect(request).rejects.toMatchObject(expected);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it('hands over a write body that finishes after the generation was replaced', async () => {
+    let superseded = false;
+    configureApiClient({ basePath: '/api/first', isSuperseded: () => superseded });
+    let finishBody!: (text: string) => void;
+    const response = Response.json({});
+    vi.spyOn(response, 'text').mockReturnValue(new Promise<string>(resolve => { finishBody = resolve; }));
+    const { answer, request } = held(undefined, 'POST');
+    answer(response);
+    await flush();
+    superseded = true;
+    finishBody('{}');
+    await expect(request).resolves.toMatchObject({ status: 200 });
+  });
+
+  it('still rejects a request its caller aborted, replaced generation or not', async () => {
+    const controller = new AbortController();
+    configureApiClient({ basePath: '/api/first', isSuperseded: () => true });
+    const { fail, request } = held(controller.signal);
+    controller.abort();
+    fail(controller.signal.reason);
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
