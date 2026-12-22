@@ -122,6 +122,12 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
+  // A view the user picked before opening the save dialog can still open behind it: its content must not be stored under the name meant for the earlier screen (#4592).
+  // `opens` also tells the same view opened again, which the id does not. A selection that was only cleared leaves the user's screen as it was, so it can still be saved.
+  const opens = useRef(0);
+  const saveOrigin = useRef<{ id: string | null; opens: number }>({ id: null, opens: 0 });
+  const picked = (outcome: Awaited<ReturnType<SavedViews['select']>>) => { if (outcome.ok) opens.current += 1; pickFailed(outcome); };
+  const openedSinceDialog = () => opens.current !== saveOrigin.current.opens || (selectedId !== null && selectedId !== saveOrigin.current.id);
   const pickFailureText = (reason: PickFailure) => m(PICK_FAILURE_KEYS[reason]);
 
   // Focus goes back to the selector after a surface that has no trigger of its own; deferred so it lands after the dialog's own cleanup.
@@ -299,6 +305,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const openSave = () => {
     if (saveBlock || !alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
     const attempt = Symbol();
+    saveOrigin.current = { id: selectedId, opens: opens.current };
     return new Promise<boolean>(resolve => dispatchSaveShare({ type: 'open-save', attempt, resolve }));
   };
   const submit = async (attempt: SaveShareAttempt | null, input: Parameters<SaveViewDialogProps['onSubmit']>[0]): ReturnType<SaveViewDialogProps['onSubmit']> => {
@@ -306,6 +313,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const done = { ok: true, value: null } as const;
     if (attempt === null || !isCurrentAttempt(attempt)) return done;
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
+    if (openedSinceDialog()) return { ok: false, reason: 'unavailable' };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
       const accepted = await confirmOverwrite();
@@ -342,6 +350,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     };
     try {
       if (!created) {
+        if (openedSinceDialog()) return refused('unavailable', { saved: false });
         const saved = await views.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
         if (!isCurrentAttempt(attempt)) return false;
         if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, { saved: false });
@@ -466,14 +475,14 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,
-        onSelect: id => { void views.select(id, { via: 'my-menus' }).then(pickFailed); },
+        onSelect: id => { void views.select(id, { via: 'my-menus' }).then(picked); },
       }}
       loading={views.status === 'loading'} error={views.status === 'unavailable'} onRetry={views.refresh}
       groups={groups.entries.map(entry => ({ id: entry.group.id, name: entry.group.name }))} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} userId={userId} ownerLabel={ownerName} staleIds={staleIds} panelCount={panelCount}
-      onSelect={id => { void views.select(id).then(pickFailed); }}
+      onSelect={id => { void views.select(id).then(picked); }}
       onSave={saveCurrent} onSaveAs={openSave} saveTriggerRef={saveTrigger}
       saveBlock={saveBlock}
-      onRevert={() => { void views.revertToSaved().then(pickFailed); }}
+      onRevert={() => { void views.revertToSaved().then(picked); }}
       onToggleMyMenu={store.listMyMenus ? async id => {
         const item = entriesOf(items).find(entry => entry.view.id === id);
         if (item?.view.kind !== 'menu-view' || !item.capabilities.canEdit) return;

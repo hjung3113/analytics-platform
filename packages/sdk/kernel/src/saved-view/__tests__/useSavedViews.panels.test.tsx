@@ -557,3 +557,58 @@ it('a selection restored on re-entry is not an Open (#4493)', async () => {
   await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
   expect(heard).not.toHaveBeenCalled();
 });
+
+// #4592: a question or any other wait can sit between the press and the write; the write must still be about what is open then.
+let platform: ReturnType<typeof useHostPlatform>;
+function Platform() { platform = useHostPlatform(); return null; }
+const arrived: MenuViewPanels = { version: 1, instances: [{ id: 'arrived', source: { kind: 'declared', panel: 'arrived' }, inputs: [], outputs: [] }] };
+
+it.each([
+  ['another view opened', async () => { expect(await views.select('other')).toMatchObject({ ok: true }); }, 'other'],
+  ['the same view opened again', async () => { expect(await views.revertToSaved()).toMatchObject({ ok: true }); }, 'saved'],
+  ['another view failed to open', async () => { expect(await views.select('gone')).toMatchObject({ ok: false }); }, undefined],
+  ['the selection was cleared', async () => { views.clearSelection(); }, undefined],
+  ['Back or a link changed the applied conditions', async () => { platform.setGlobal({ from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }); }, 'saved'],
+] as const)('writes nothing over the selected view when %s after the save was asked for (#4592)', async (_name, change, selected) => {
+  const store = await mount({ store: createFakeSavedViewStore([row(), row({ id: 'other', panels: arrived })]), children: <Platform /> });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(null));
+  const { saveToSelected } = views;
+  await act(change);
+  expect(views.selected?.view.id).toBe(selected);
+  await act(async () => { expect(await saveToSelected()).toEqual({ ok: false, reason: 'unavailable' }); });
+  expect(store.calls).toEqual([]);
+  expect(await store.get('saved')).toMatchObject({ view: { version: 1, panels } });
+});
+
+it('stores a save asked while another view is still opening, and that opening is dropped (#4592)', async () => {
+  const store = await mount({ store: createFakeSavedViewStore([row(), row({ id: 'other', panels: arrived })]) });
+  await act(async () => { await views.select('saved'); });
+  let release!: () => void;
+  store.getHold.set('other', new Promise<void>(resolve => { release = resolve; }));
+  let opening!: ReturnType<SavedViews['select']>;
+  act(() => { opening = views.select('other'); });
+  act(() => setPanels(null));
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  await act(async () => { release(); expect(await opening).toEqual({ ok: false, reason: 'cancelled' }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: null });
+  expect(store.rows.get('other')).toMatchObject({ version: 1, panels: arrived });
+  expect(views.selected?.view.id).toBe('saved');
+});
+
+it('stores a save on its way when a panel changes meanwhile, and shows the later change as modified (#4592)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(null));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { update } = store;
+  vi.spyOn(store, 'update').mockImplementationOnce(async (...args) => { await held; return update(...args); });
+  let saving!: ReturnType<SavedViews['saveToSelected']>;
+  act(() => { saving = views.saveToSelected(); });
+  act(() => setPanels(arrived));
+  await act(async () => { release(); expect(await saving).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: null });
+  expect(views.selected?.view.id).toBe('saved');
+  expect(views.state.modified).toBe(true);
+});

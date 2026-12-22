@@ -67,7 +67,7 @@ export type SavedViews = {
   clearSelection: () => void;
   /** 새 뷰로 저장: stores the APPLIED conditions (never the draft) as a new view and selects it, unless `input.isCurrent` returns false when the save completes (the view is still stored and listed). */
   saveAs: (input: SaveInput) => Promise<SaveResult>;
-  /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support, an unchanged relative period (`overwritePatch`) and unreadable panels the screen did not change; a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. */
+  /** 현재 뷰에 저장: overwrites the selected view with the applied conditions at its version, keeping what this menu does not support, an unchanged relative period (`overwritePatch`) and unreadable panels the screen did not change; a conflict keeps the selection and the applied conditions and rereads the view list, so the next call goes at the store's current version. `unavailable`, with nothing written, when a view was opened, the selection cleared or the applied conditions changed since this callback was read (#4592). */
   saveToSelected: () => Promise<SaveResult>;
   /** 저장본으로 되돌리기: re-applies the selected view's saved copy. */
   revertToSaved: () => Promise<SelectOutcome>;
@@ -377,7 +377,7 @@ function useSavedViewController(
     && (panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT).value ?? null) !== null, [selectedMenuView, panelSlots]);
 
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
-  const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null });
+  const live = useRef({ gen, host, entryKey, materialize, explicitEntry, t, selection, selectedId, selectedVersion: selected?.view.version ?? null });
   const intent = useRef(0);
   const [localEntry] = useState(() => entry ?? createEntryRunner(ZERO_SNAPSHOT, LEGACY_ENTRY_POLICY));
   const selectionRunner = entry ?? localEntry;
@@ -403,7 +403,7 @@ function useSavedViewController(
     return () => { cancelled = true; sharedList.current = null; };
   }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault, listRevision]);
   useLayoutEffect(() => {
-    live.current = { gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null };
+    live.current = { gen, host, entryKey, materialize, explicitEntry, t, selection, selectedId, selectedVersion: selected?.view.version ?? null };
     // A replacement adapter supplies a different revision counter.
     if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
@@ -619,6 +619,9 @@ function useSavedViewController(
     if (!enabled || !support || !selected) return OFF;
     const at = gen;
     if (stale(at)) return OFF;
+    // The caller can have waited for the user since it took this callback, while the panels below are read from the screen now. Once a view was opened (this one
+    // again included), the selection cleared or the applied conditions changed, they are no longer what the save was asked for (#4592). Nothing waits from here to the write.
+    if (live.current.selection !== selection || live.current.host.appliedUrl !== host.appliedUrl) return OFF;
     if (readSaveBlocks().length > 0) return SAVE_BLOCKED;
     ++intent.current;
     const mine = intent.current;
@@ -647,7 +650,7 @@ function useSavedViewController(
     // A write refused for its version rereads the list (06 §21.2): the selection and the applied conditions stay, and the next save goes at the version the store now holds.
     if (!result.ok && result.reason === 'conflict' && !stale(at)) refresh();
     return result;
-  }, [enabled, support, selected, applied, anchor, store, gen, refresh, publishChange, slots, panelSlots, readSaveBlocks]);
+  }, [enabled, support, selection, selected, applied, host.appliedUrl, anchor, store, gen, refresh, publishChange, slots, panelSlots, readSaveBlocks]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
   const remove = useCallback<SavedViews['remove']>(async (id, opts) => {
     const at = gen;
