@@ -508,7 +508,7 @@ describe('height mode and rows (#686)', () => {
     const state = stackFixture(base, 'stack', [300, 300, 600]);
     expect(state.layout).toMatchObject({ sizes: [25, 25, 50] });
     expect(Object.keys(state.engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
-    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
+    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout', 'otherMode']); // O-1 owner decision; #4493 keeps the mode left
   });
 
   describe('row lineage after commands', () => {

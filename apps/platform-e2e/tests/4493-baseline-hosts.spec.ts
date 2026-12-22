@@ -116,7 +116,7 @@ test.describe('4493 baseline hosts', () => {
     await expect.poll(async () => (await groupBox(page, 'summary')).height).toBe(156);
   });
 
-  test('C12 Cycle Time: a Fit edit survives the switch to Stack as hidden panels only; 기본 배치 restores them across reload', async ({ page }, testInfo) => {
+  test('C12 Cycle Time: a Fit edit survives the switch to Stack and back; 기본 배치 restores hidden panels across reload', async ({ page }, testInfo) => {
     await page.goto(CYCLE);
     await expect(panel(page, 'slow')).toBeVisible();
     await choose(page, '화면 맞춤');
@@ -137,10 +137,11 @@ test.describe('4493 baseline hosts', () => {
     await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(1116);
     await evidence(page, testInfo, 'c12-stack-after-fit-edits');
 
+    // #4493: the Fit arrangement left comes back with its preset and the dragged width.
     await choose(page, '화면 맞춤');
-    await expectChosen(page, '기본', '화면 맞춤');
+    await expectChosen(page, '집중', '화면 맞춤');
     await expect(panel(page, 'summary')).toHaveCount(0);
-    await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(755);
+    await expect.poll(async () => (await groupBox(page, 'trend')).width).toBe(before - 160);
     await openLayoutMenu(page);
     await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
     await layoutMenuClosed(page);
@@ -148,7 +149,7 @@ test.describe('4493 baseline hosts', () => {
     await page.reload();
     await expect(panel(page, 'summary')).toBeVisible();
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'fit');
-    await expectChosen(page, '기본', '화면 맞춤');
+    await expectChosen(page, '집중', '화면 맞춤');
     await evidence(page, testInfo, 'c12-reset-reloaded');
   });
 

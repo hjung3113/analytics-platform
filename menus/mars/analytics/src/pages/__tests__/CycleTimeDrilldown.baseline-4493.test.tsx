@@ -122,6 +122,7 @@ afterEach(() => { listTotal = SLOW_TOTAL; cleanup(); vi.unstubAllGlobals(); wind
 const TREND_TAB = '사이클타임 추세'; const SUMMARY_TAB = '사이클타임 요약'; const DIST_TAB = '사이클타임 분포'; const SLOW_TAB = '느린 실행';
 const stackGroups = [[TREND_TAB], [SUMMARY_TAB], [DIST_TAB], [SLOW_TAB]];
 const balancedGroups = [[TREND_TAB], [SUMMARY_TAB], [DIST_TAB, SLOW_TAB]];
+const focusGroups = [[TREND_TAB], [SUMMARY_TAB, DIST_TAB, SLOW_TAB]];
 const radios = () => [...workspace().querySelectorAll('[role="radio"]')].map(node => `${node.textContent}=${node.getAttribute('aria-checked')}`).join(',');
 
 describe('C03 Cycle Time panel groups, mode and the below-900 fallback', () => {
@@ -441,7 +442,7 @@ describe('C04 and C10 Cycle Time export scope and KPI population caption', () =>
 });
 
 describe('C12 Cycle Time mode switch and reset under edited nondefault preset', () => {
-  it('C12 hiding summary under 집중 makes its visible structure match 기본, so fit→stack switches preset to 세로 while keeping summary hidden; 기본 배치 resets to 세로 and persists across remount', async () => {
+  it('C12 hiding summary under 집중 makes its visible structure match 기본, so fit→stack switches preset to 세로 while keeping summary hidden; the return keeps 집중, which 기본 배치 resets and persists across remount', async () => {
     const storage = currentStorage;
     mountWithToasts();
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
@@ -460,16 +461,16 @@ describe('C12 Cycle Time mode switch and reset under edited nondefault preset', 
     await waitFor(() => expect(workspace().getAttribute('data-workspace-mode')).toBe('stack'));
     expect(document.querySelector('[data-dock-panel="summary"]')).toBeNull();
     expect(radios()).toBe('기본=false,집중=false,세로=true');
-    // Back to fit: visible structure matches column without summary, so preset returns to 기본 while summary stays hidden.
+    // Back to fit: the arrangement left is restored (#4493), so the preset is 집중 again while summary stays hidden.
     fireEvent.keyDown(screen.getByRole('button', { name: '높이 방식' }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitemradio', { name: '화면 맞춤' }));
     await waitFor(() => expect(workspace().getAttribute('data-workspace-mode')).toBe('fit'));
     expect(document.querySelector('[data-dock-panel="summary"]')).toBeNull();
-    expect(radios()).toBe('기본=true,집중=false,세로=false');
+    expect(radios()).toBe('기본=false,집중=true,세로=false');
     fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
     await waitFor(() => expect(document.querySelector('[data-dock-panel="summary"]')).not.toBeNull());
-    expect(radios()).toBe('기본=true,집중=false,세로=false');
-    expect(groups().map(group => tabNamesOf(group))).toEqual(balancedGroups);
+    expect(radios()).toBe('기본=false,집중=true,세로=false');
+    expect(groups().map(group => tabNamesOf(group))).toEqual(focusGroups);
     // Flush preference write and remount on the same storage.
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
     cleanup();
@@ -478,7 +479,7 @@ describe('C12 Cycle Time mode switch and reset under edited nondefault preset', 
     await screen.findByRole('region', { name: '사이클타임 분석 영역' });
     await waitFor(() => expect(workspace().getAttribute('data-workspace-mode')).toBe('fit'));
     expect(document.querySelector('[data-dock-panel="summary"]')).not.toBeNull();
-    expect(radios()).toBe('기본=true,집중=false,세로=false');
+    expect(radios()).toBe('기본=false,집중=true,세로=false');
   });
 });
 

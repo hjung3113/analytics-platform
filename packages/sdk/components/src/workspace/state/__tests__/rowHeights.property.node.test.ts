@@ -84,6 +84,47 @@ const recordedPrefs = (seen: Record<string, number>, d: Decl) => {
 const newPref = (panels: readonly string[], seen: Record<string, number>, d: Decl) =>
   panels.some(id => (declaredPrefs(d)[id] ?? 0) > (seen[id] ?? 0));
 
+// ---- the switch back (#4493), modelled here so that production's own predicate cannot excuse its result ------
+type Shape = { panels: string } | { dir: 'row' | 'column'; kids: Shape[] };
+/** The arrangement of the `keep` panels without sizes, front tabs and tab order; a column at the top level is several rows. */
+function arrangementOf(layout: WorkspaceState['layout'], keep: ReadonlySet<string>): string {
+  const shape = (node: Node): Shape[] => {
+    if (node.type === 'group') {
+      const panels = node.panels.filter(id => keep.has(id)).sort();
+      return panels.length ? [{ panels: panels.join('+') }] : [];
+    }
+    const kids = node.children.flatMap(child => shape(child).flatMap(kid => 'dir' in kid && kid.dir === node.dir ? kid.kids : [kid]));
+    return kids.length > 1 ? [{ dir: node.dir, kids }] : kids;
+  };
+  const roots = layout.mode === 'stack' ? layout.rows.map(({ node }) => node) : [layout.root];
+  return JSON.stringify(roots.flatMap(node => shape(node as Node).flatMap(top => 'dir' in top && top.dir === 'column' ? top.kids : [top])));
+}
+/** A switch restores while the arrangement it entered still stands; an arrival placed by hand since then changes it. */
+function restoresKept(state: WorkspaceState, placed: ReadonlySet<string>): boolean {
+  const entered = state.otherMode?.entered;
+  if (!entered || entered.mode !== state.layout.mode) return false;
+  const now = new Set(layoutIds(state));
+  const then = new Set(layoutIds({ ...state, layout: entered }));
+  return ![...now].some(id => !then.has(id) && placed.has(id)) && arrangementOf(state.layout, then) === arrangementOf(entered, now);
+}
+/** The panels placed by hand since the last mode switch, after `command` turned `before` into `after`. */
+function placedAfter(placed: ReadonlySet<string>, before: WorkspaceState, after: WorkspaceState, command: Command): ReadonlySet<string> {
+  if (after === before) return placed;
+  if (command.type === 'mode') return before.layout.mode === after.layout.mode ? placed : new Set();
+  if (command.type === 'delete') return new Set([...placed].filter(id => !subjectsOf(command).includes(id) && !command.panelIds?.includes(id)));
+  const drop = command.type === 'engineEdit' && command.edit.kind === 'drop' ? command.edit : undefined;
+  if (!drop && command.type !== 'move' && command.type !== 'split' && command.type !== 'moveBelow') return placed;
+  const ids = subjectsOf(command);
+  const target = drop?.target ?? (command.type === 'move' || command.type === 'split' ? command.target : undefined);
+  // A centre drop onto the group that already holds the panel only activates it.
+  if (target && 'panelId' in target && target.position === 'center' && drop?.tabIndex === undefined) {
+    const holds = (node: Node): boolean => node.type === 'group' ? [target.panelId, ...ids].every(id => node.panels.includes(id)) : node.children.some(holds);
+    const roots = before.layout.mode === 'stack' ? before.layout.rows.map(({ node }) => node) : [before.layout.root];
+    if (roots.some(node => holds(node as Node))) return placed;
+  }
+  return new Set([...placed, ...ids]);
+}
+
 // ---- session -------------------------------------------------------------------------------------------------
 type Session = { state: WorkspaceState; caps: RowCaps | null; opened: ScopeOpening; settled: boolean };
 function settle(s: Session, d: Decl, vis: number | null): Session {
@@ -323,7 +364,7 @@ const subjectsOf = (cmd: Cmd | Command): string[] => 'panelId' in cmd ? [cmd.pan
   : cmd.type === 'engineEdit' && cmd.edit.kind === 'drop' ? cmd.edit.panels
   : cmd.type === 'engineEdit' && cmd.edit.kind === 'float' ? [cmd.edit.panel.panelId] : [];
 
-type Run = { s: Session; d: Decl; vis: number | null; capVis: number; capped: (boolean | undefined)[]; pending: string[][] };
+type Run = { s: Session; d: Decl; vis: number | null; capVis: number; capped: (boolean | undefined)[]; pending: string[][]; placed: ReadonlySet<string> };
 
 /** S11 (F2): the first measured pass sizes every row whose shared membership changed while the viewport was unknown. */
 function checkPending(pending: string[][], before: WorkspaceState, after: WorkspaceState, d: Decl, vis: number, label: string) {
@@ -340,7 +381,7 @@ function checkPending(pending: string[][], before: WorkspaceState, after: Worksp
   }
 }
 
-function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: number | null, current: Step, label: string, sized: boolean, pending: string[][]) {
+function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: number | null, current: Step, label: string, sized: boolean, pending: string[][], placed: ReadonlySet<string>) {
   const B = rowsOf(before.state, d0);
   const A = rowsOf(after.state, d, layoutIds(after.state).includes('x') && !layoutIds(before.state).includes('x'));
   const commands = current.k === 'cmd' ? current.commands : [];
@@ -350,9 +391,14 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   const seenBefore = seenOf(before.state);
   const memBefore = mem(before.state);
+  // A switch back to Stack returns the rows the user left (#4493) instead of allocating them again.
+  const { otherMode } = before.state;
+  const keptRows = commands[0]?.type === 'mode' && otherMode && restoresKept(before.state, placed)
+    ? rowsOf({ ...before.state, layout: otherMode.layout }, d) : [];
   const beforeIds = new Set(layoutIds(before.state));
   const afterIds = new Set(layoutIds(after.state));
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
+  const keptIds = new Set(keptRows.flatMap(row => row.panels));
   // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
   const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
   const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), null);
@@ -376,7 +422,8 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   if (after.state.layout.mode !== 'stack') return;
   if (after.state === before.state) return;
   // S2r: a replacement allocates from the current declarations, so it records them whether or not the viewport is known (P2).
-  if (law('S2r') && single && replacing) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d));
+  // An unmeasured return of the kept rows allocates nothing, so it may leave the declarations for the first measurement.
+  if (law('S2r') && single && replacing && (vis !== null || !keptRows.length)) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d));
   // Activation, maximize, restore and the shell commands return before any sizing pass.
   const pureActivation = !sized;
   const first = commands[0];
@@ -440,10 +487,13 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
       if (vis !== null) expect(r.px, `${label}: created row ${createdBy}`).toBe(fit(r.pref ?? NEW, vis, r.min));
       else expect(r.px, `${label}: created row ${createdBy} without a viewport`).toBe(r.shared && memBefore !== undefined ? keep(r.pref ?? NEW, r.min) : undefined);
     }
-    // S7: a replacement allocates a shared row from its remembered height and consumes the declarations (P2).
+    // S7: a replacement allocates a shared row from its remembered height and consumes the declarations (P2). A returned row keeps
+    // its stored px, taller than the visible height included, raised only by a new preference.
+    const keptPx = keptRows.find(row => row.panels.join() === r.panels.join())?.px;
     if (law('S7') && single && replacing && vis !== null && r.shared && memBefore !== undefined && !commands.some(cmd => cmd.type === 'reset')
       && (commands[0]!.type !== 'mode' || before.state.layout.mode === 'fit')) {
-      expect(r.px, `${label}: live allocation uses bounded memory`).toBe(fit(memBefore, vis, r.min));
+      expect(r.px, `${label}: live allocation uses bounded memory, a returned row its own height`)
+        .toBe(keptPx === undefined ? fit(memBefore, vis, r.min) : raiseTo(keptPx));
     }
     if (r.px === undefined) return;
     // An edit starts from the measured layout, so an automatic or pending row hands on the height it was drawn at (D3).
@@ -452,16 +502,21 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     const constant = moved && r.px === keep(r.pref ?? NEW, r.min);
     // A panel that returns to its recorded place brings the row height its departure record holds (placement memory).
     const returned = r.panels.some(id => arrived.includes(id) && hadRecord(id));
+    // A row returned from the kept Stack layout brings the height it was left with (#4493). Only the row descending from that kept row
+    // may claim it: both hold the same panels, apart from those that have left or arrived since.
+    const lineage = r.panels.filter(id => keptIds.has(id)).sort().join();
+    const fromKept = lineage !== '' && keptRows.some(b => b.px !== undefined && keep(b.px, r.min) === r.px
+      && b.panels.filter(id => afterIds.has(id)).sort().join() === lineage);
     // The engine divides a row's px when the row's node collapses into several rows; the floor may then apply.
     const divided = !replacing && !undivided && predecessors.some(b => drawn(b) !== undefined && (r.px! <= drawn(b)! || r.px === r.min));
     if (vis === null) {
       // S4 (O3 at ⊥): without a viewport nothing is sized; only a constant for a created or reserved row.
-      if (law('S4')) expect(inherited || divided || returned || userResize || constant || !single, `${label}: row ${r.panels.join('+')} got ${r.px}px without a viewport`).toBe(true);
+      if (law('S4')) expect(inherited || divided || returned || userResize || constant || fromKept || !single, `${label}: row ${r.panels.join('+')} got ${r.px}px without a viewport`).toBe(true);
       return;
     }
     // S5 (O3 live): a newly assigned px never exceeds the visible height.
     if (law('S5') && r.px > Math.max(r.min, vis)) {
-      expect(inherited || divided || returned || userResize || !single, `${label}: row ${r.panels.join('+')} assigned ${r.px}px above the ${vis}px viewport`).toBe(true);
+      expect(inherited || divided || returned || userResize || fromKept || !single, `${label}: row ${r.panels.join('+')} assigned ${r.px}px above the ${vis}px viewport`).toBe(true);
     }
   });
   // S8 (O6): with a viewport, a sizing transition leaves no row pending.
@@ -482,6 +537,11 @@ function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, curre
   const subjects = new Set(commands.flatMap(subjectsOf));
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   if (after.state.layout.mode !== 'stack') return [];
+  // A switch into Stack caps the rows taller than the visible height at that moment (#4493).
+  if (before.state.layout.mode === 'fit' && commands.some(cmd => cmd.type === 'mode') && run.vis !== null) {
+    const visible = run.capVis = run.vis;
+    return A.map(r => r.px !== undefined && r.px > visible);
+  }
   if (commands.length > 1) return A.map(r => r.px === undefined || r.px <= run.capVis ? false : undefined);
   return A.map((r, index) => {
     const created = r.panels.length === 1 && subjects.has(r.panels[0]!);
@@ -501,7 +561,7 @@ function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, curre
 function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: Step[]) {
   checkOpening(storedState(s0), d0, v1 ?? v2, v2, 'open');
   const first = openSession(storedState(s0), d0, v1);
-  const run: Run = { s: first, d: d0, vis: v1, capVis: v1 ?? 0, capped: v1 === null ? [] : rowsOf(first.state, d0).map(r => first.opened.hasStoredState && r.px !== undefined && r.px > v1), pending: [] };
+  const run: Run = { s: first, d: d0, vis: v1, capVis: v1 ?? 0, capped: v1 === null ? [] : rowsOf(first.state, d0).map(r => first.opened.hasStoredState && r.px !== undefined && r.px > v1), pending: [], placed: new Set() };
   const settleNow = (label: string) => {
     if (run.s.settled || run.s.state.layout.mode !== 'stack' || run.vis === null) return;
     const untouched = run.s.state === run.s.opened.state;
@@ -553,6 +613,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
     }
     const before = run.s;
     const dBefore = run.d;
+    const placed = run.placed;
     let sized = true;
     if (current.k === 'declare') {
       run.d = applyChange(run.d, current.change);
@@ -562,6 +623,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
         const next = resolve(cmd, acc.state);
         if (!next) return acc;
         const state = applyCommand(acc.state, next, ctxOf(run.d, run.vis));
+        run.placed = placedAfter(run.placed, acc.state, state, next);
         return { state, list: [...acc.list, next], sized: state === acc.state ? acc.sized : !UNSIZED.has(next.type) && !(next.type === 'engineEdit' && next.edit.kind === 'activate') };
       }, { state: run.s.state, list: [], sized: false });
       if (!resolved.list.length) return;
@@ -572,7 +634,7 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
     // Pending marks survive declaration steps only; the first measured sizing pass must apply them.
     if (run.vis !== null && sized && run.s.state !== before.state) { checkPending(run.pending, before.state, run.s.state, run.d, run.vis, label); run.pending = []; }
     else if (current.k !== 'declare' && run.s.state !== before.state) run.pending = [];
-    checkStep(before, run.s, dBefore, run.d, run.vis, current, label, sized, run.pending);
+    checkStep(before, run.s, dBefore, run.d, run.vis, current, label, sized, run.pending, placed);
     const caps = expectedCaps(run, before, run.s, dBefore, current);
     if (run.s.state.layout.mode !== 'stack') { if (law('O5')) expect(run.s.caps, `${label}: cap ends on leaving stack`).toBeNull(); }
     else if (law('O5') && run.s.settled) checkDisplay(run.s, run.d, run.vis, run.capVis, caps, label);
