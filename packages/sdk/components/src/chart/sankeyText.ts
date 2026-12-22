@@ -93,7 +93,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
       return [
         place, valueShare(node.value),
         ...(node.visits.size > 1 ? [...node.visits].sort(([a], [b]) => a - b).map(([n, value]) => m('visitValue', { n, value: amount(value) })) : []),
-        ...(node.ended > 0 && node.ended < node.value ? [m('ended', { value: amount(node.ended) })] : []),
+        ...(node.ended > 0 && node.goesOn ? [m('ended', { value: amount(node.ended) })] : []),
         ...[arrivedLeft(node)].filter(line => line !== undefined),
         ...members(node),
       ];

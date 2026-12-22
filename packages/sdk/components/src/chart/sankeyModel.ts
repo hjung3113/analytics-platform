@@ -149,6 +149,8 @@ export type SankeyNode = {
   value: number;
   /** Units that stop here, known only for ordered paths. */
   ended: number;
+  /** Some units go on from here, read from the paths: sums of the same units in another order can differ in the last digit. */
+  goesOn: boolean;
   /** Units by how many times their path had been at this item. Empty when the order is unknown. */
   visits: Map<number, number>;
   /** What a grouped node holds: item ids, or part ids of one item. Its value is their sum. */
@@ -258,7 +260,7 @@ export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, 
   /** The node each item, or part of it, is drawn as, by column. */
   const drawnAs = tallies.map((items, column) => {
     const { id: place = null, step } = columns[column] ?? {};
-    const node = (own: Pick<SankeyNode, 'key' | 'kind' | 'value'> & Partial<SankeyNode>): SankeyNode => ({ column, parts: 'none', ended: 0, visits: new Map(), members: new Map(), ...own });
+    const node = (own: Pick<SankeyNode, 'key' | 'kind' | 'value'> & Partial<SankeyNode>): SankeyNode => ({ column, parts: 'none', ended: 0, goesOn: false, visits: new Map(), members: new Map(), ...own });
     const group = (key: string, members: [string, number][], own: Partial<SankeyNode>) => node({ key, kind: 'other', ...own, members: new Map(members), value: sum(members.map(([, value]) => value)) });
     const worth = [...items].map(([item, { whole }]): [string, number] => [item, whole.worth]);
     const { kept, remainder } = rankCategories(worth, { count: maxItems }, ([, value]) => value);
@@ -304,7 +306,8 @@ export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, 
     });
     passed.forEach(({ stop, node, whole }, index) => {
       for (const target of whole ? [node, whole] : [node]) {
-        if (form === 'paths' && index === stops.length - 1) target.ended += value;
+        if (index < stops.length - 1) target.goesOn = true;
+        else if (form === 'paths') target.ended += value;
         if (stop.visit && target.kind === 'item') add(target.visits, stop.visit, value);
       }
     });
@@ -314,9 +317,9 @@ export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, 
   // Where only some units stop, a stub carries them: a ribbon that thins without one reads as a loss. Where every unit stops, no ribbon leaves.
   for (const chain of chains) {
     const last = nodes.get(chain.nodes.at(-1) ?? '');
-    if (!last || last.ended === 0 || last.ended >= last.value * (1 - 1e-9)) continue;
+    if (!last || last.ended === 0 || !last.goesOn) continue;
     const key = JSON.stringify(['end', columns[last.column]?.id]);
-    const end = nodes.get(key) ?? { key, column: last.column + 1, kind: 'end', parts: 'none', value: 0, ended: 0, visits: new Map(), members: new Map() };
+    const end = nodes.get(key) ?? { key, column: last.column + 1, kind: 'end', parts: 'none', value: 0, ended: 0, goesOn: false, visits: new Map(), members: new Map() };
     nodes.set(key, end);
     end.value += chain.value;
     chain.nodes.push(key);
@@ -341,7 +344,7 @@ function foldSankey(ordered: readonly SankeyNode[], chains: readonly Omit<Trace,
   // The stub of units that stop in the last shown column stands beside the later-steps node.
   const front = ordered.filter(node => node.column < shown || (node.kind === 'end' && node.column === shown));
   const visible = new Set(front.map(node => node.key));
-  const rest: SankeyNode = { key: JSON.stringify(['rest']), column: shown, kind: 'rest', parts: 'none', value: enteredFrom(tallies, shown), ended: 0, visits: new Map(), members: new Map() };
+  const rest: SankeyNode = { key: JSON.stringify(['rest']), column: shown, kind: 'rest', parts: 'none', value: enteredFrom(tallies, shown), ended: 0, goesOn: false, visits: new Map(), members: new Map() };
   const crossing = chains.flatMap(chain => {
     const nodes = chain.nodes.filter(key => visible.has(key));
     if (!nodes.length) return [];

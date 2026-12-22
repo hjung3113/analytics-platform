@@ -4,6 +4,7 @@ import {
   type SankeyGraph, type SankeyNode,
 } from '../sankeyModel';
 import type { SankeyPath, SankeySpec, SankeyVisit } from '../sankeySpec';
+import { sankeyText } from '../sankeyText';
 
 const items = ['in', 'make', 'check', 'fix', 'ship', 'scrap', 'hub'].map(id => ({ id, label: id.toUpperCase() }));
 const path = (value: number, ...steps: SankeyVisit[]): SankeyPath => ({ value, steps });
@@ -20,6 +21,8 @@ const at = (graph: SankeyGraph, column: number, item: string | undefined, part?:
 };
 const kindAt = (graph: SankeyGraph, column: number, kind: SankeyNode['kind']) => graph.nodes.find(n => n.column === column && n.kind === kind);
 const link = (graph: SankeyGraph, from: SankeyNode, to: SankeyNode) => graph.links.find(l => l.source === from.key && l.target === to.key)?.value;
+/** What the summary and the tooltip say of a node. */
+const wordsOf = (graph: SankeyGraph, node: SankeyNode) => sankeyText(graph, { kind: 'sankey', items, paths: [] }, 'ko', '건').describe(node.key).join(' · ');
 /** Every node of the ordered form: what came in went on or ended. */
 const conserves = (graph: SankeyGraph) => {
   for (const node of graph.nodes) {
@@ -58,6 +61,20 @@ describe('sankey: ordered paths', () => {
     // Every unit at «scrap» ends there, so no ribbon leaves it.
     expect(at(graph, 3, 'scrap').ended).toBe(48);
     expect(graph.links.some(l => l.source === at(graph, 3, 'scrap').key)).toBe(false);
+  });
+  it('draws the end of a billion units beside the one that goes on', () => {
+    const graph = graphOf({ paths: [path(1_000_000_000, 'in', 'hub'), path(1, 'in', 'hub', 'make')] });
+    expect(kindAt(graph, 2, 'end')?.value).toBe(1_000_000_000);
+    expect(at(graph, 1, 'hub').ended).toBe(1_000_000_000);
+    expect(wordsOf(graph, at(graph, 1, 'hub'))).toMatch(/여기서 끝남/);
+  });
+  it('draws no end where every unit stops, though the fractions add up differently as a group', () => {
+    // «기타» adds its two items, (0.1 + 0.7) and (0.1 + 0.2); its ended units add in the order of the paths, which comes out a last digit lower.
+    const graph = graphOf({ paths: [path(9, 'in', 'hub'), path(0.1, 'in', 'make'), path(0.1, 'in', 'scrap'), path(0.7, 'in', 'make'), path(0.2, 'in', 'scrap')] }, { minShare: 0.3 });
+    const other = kindAt(graph, 1, 'other')!;
+    expect(other.ended).toBeLessThan(other.value);
+    expect(kindAt(graph, 2, 'end')).toBeUndefined();
+    expect(wordsOf(graph, other)).not.toMatch(/여기서 끝남/);
   });
   it('folds the steps past the limit and says how many there are', () => {
     const graph = graphOf({ paths: rework }, { maxSteps: 4 });
