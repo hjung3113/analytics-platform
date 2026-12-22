@@ -78,14 +78,14 @@ function Buttons() {
   </>;
 }
 const scopes = ['MEM', 'FAB'].map(id => ({ id, label: text(id) })) as unknown as Session['scopes'];
-async function mount(ui: ReactNode = <DeclaredWorkspace {...WORKSPACE} />, search = '') {
+async function mount(ui: ReactNode = <DeclaredWorkspace {...WORKSPACE} />, search = '', menus = registry) {
   window.history.replaceState(null, '', BASE + search);
   let session = testSession(['platform:view'], { scopes });
   const listeners = new Set<() => void>();
   const connect = () => testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   let adapter = connect();
   const store = createFakeSavedViewStore([view('default-order', []), view('by-sum', [['barOrder', 'sum']]), view('graph', [], FROM, GRAPH)]);
-  const tree = (node: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store}>
+  const tree = (node: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={menus} savedViews={store}>
     <main tabIndex={-1}><Buttons /><Caught>{node}</Caught></main></PlatformProvider></I18nProvider>;
   const mounted = render(tree(ui));
   await waitFor(() => expect(views.status).toBe('ready'));
@@ -392,6 +392,42 @@ describe('declared explanations', () => {
     await waitFor(() => expect(explanations()).toHaveLength(0));
     expect(warn.mock.calls.flat().join(' ')).not.toContain('one registration');
     await act(async () => { expect(await views.saveAs({ name: 'copy', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: { panels: GRAPH } } }); });
+  });
+
+  it.each([
+    ['ko', '이 패널 만든 방법', '날짜별 주문 동작', '지역 · 지역 · 매장 이름 · 담당자 · 고른 매장 · 직접 붙인 이름 · bare'],
+    ['en', 'How this panel is built', 'Orders by day actions', 'Region · Region · Store name · Clerk · Picked store · Own name · bare'],
+  ])('names an input by the label the menu declared for its key, the panel\'s own label first (%s)', async (lang, item, actions, names) => {
+    localStorage.setItem('platform:lang', lang);
+    const pageKeys = ['region', 'regionBasis', 'store', 'clerk', 'picked', 'memo', 'bare'];
+    const trendPanel = { ...declared('dayTrend', ''), title: text('날짜별 주문', 'Orders by day') };
+    const labelled = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'orders' })],
+      groups: [{ id: groupId('overview'), label: text('개요', 'Overview'), icon: House, space: testSpace().id }],
+      endpoints: [{ id: 'orders.people', menuId: 'orders' }],
+      menus: [testMenu({
+        id: 'orders', path: '/orders', label: text('주문', 'Orders'), pageType: 'analysis', query: { mode: 'apply' }, context: contextCapabilities({ time: 'apply' }),
+        pageKeys, repeatedPageKeys: ['store', 'clerk', 'picked'], contextResetKeys: ['region', 'regionBasis', 'picked'],
+        drill: { levels: [{ key: 'region', label: text('지역', 'Region'), basisKey: 'regionBasis', bases: [{ id: 'day', label: 'Day' }] }] },
+        pageConditions: { categories: [
+          { id: 'people', label: text('사람과 매장', 'People and stores'), kind: { type: 'groupedChecks', source: 'orders.people', lists: [
+            { id: 'stores', key: 'store', label: text('매장 이름', 'Store name') }, { id: 'clerks', key: 'clerk', label: text('담당자', 'Clerk') },
+          ] } },
+          { id: 'memo', label: text('메모', 'Memo'), kind: { type: 'search', key: 'memo' } },
+        ] },
+        panels: [
+          { ...declared('storeBars', '매장별 주문'), queryInputs: {}, outputs: [{ key: 'picked', action: 'select', selection: { dimension: 'store', shape: 'set', label: text('고른 매장', 'Picked store') } }] },
+          { ...trendPanel, queryInputs: { page: [{ key: 'region' }, { key: 'regionBasis' }, { key: 'store' }, { key: 'clerk' }, { key: 'picked', selection: 'filter' }, { key: 'memo', label: text('직접 붙인 이름', 'Own name') }, { key: 'bare' }] } },
+        ],
+        features: { ...NO_FEATURES, savedView: true },
+        savedViewSupport: { menuId: 'orders', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys },
+      })],
+    });
+    const roles = { ...declaration.roles, 'day-trend': { ...declaration.roles['day-trend'], title: trendPanel.title } };
+    await mount(<DeclaredWorkspace {...declaredWorkspace({ ...declaration, roles, explain: true })} />, '', labelled);
+    await userEvent.click(await screen.findByRole('button', { name: actions }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+    expect(screen.getByRole('region', { name: item })).toHaveTextContent(names);
   });
 
   it('a menu may replace the drawing without taking the state', async () => {

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Text } from '@ap/contracts';
+import { pageConditionKeys, type MenuMeta, type Text } from '@ap/contracts';
 import { RETURN_CONTEXT_LABELS, usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
-import { useScreenIdentity } from '@ap/kernel/host';
+import { useAnalysisSelectionLabels, useScreenIdentity } from '@ap/kernel/host';
 import { panelRecipe, type PanelRecipeHost } from '../../panel-recipe/panelRecipe';
 import { PanelRecipeBack, PanelRecipeFrame } from '../../panel-recipe/PanelRecipeBack';
 import { PageKeyWarning, usePageKeyRules } from '../../table/tableUrlWarning';
@@ -51,14 +51,29 @@ function useControlled(name: string, ability: { readonly value?: unknown; readon
   return controlled === true;
 }
 
+/** The names a menu declares for its own page keys, outside its panels: drill levels with their basis keys, and page conditions. */
+const menuKeyLabels = ({ drill, pageConditions }: Pick<MenuMeta, 'drill' | 'pageConditions'>): [string, Text][] => [
+  ...(drill?.levels ?? []).flatMap(({ key, basisKey, label }): [string, Text][] => [[key, label], ...(basisKey ? [[basisKey, label] as [string, Text]] : [])]),
+  ...(pageConditions?.categories ?? []).flatMap(category => pageConditionKeys(category).map((key): [string, Text] =>
+    [key, (category.kind.type === 'groupedChecks' ? category.kind.lists.find(list => list.key === key)?.label : undefined) ?? category.label])),
+];
+
 /** The reverse side built from what the panel, the menu and the options declare. */
 function DeclaredRecipe({ panel, host, options, onClose }: { panel: RegisteredPanel; host: Pick<PanelRecipeHost, 'pin' | 'hide'>; options: readonly PanelOption[]; onClose: () => void }) {
-  const { route, page } = usePlatform();
+  const platform = usePlatform();
+  const { route, page } = platform;
   const context = useQueryContext();
+  const outputLabel = useAnalysisSelectionLabels(platform);
   if (!route) return null;
-  const keys: Record<string, Text> = { scopeId: RETURN_CONTEXT_LABELS.scope, ...Object.fromEntries(options.map(({ pageKey, label }) => [pageKey, label])) };
+  const keys: Record<string, Text> = {
+    scopeId: RETURN_CONTEXT_LABELS.scope, ...Object.fromEntries([...menuKeyLabels(route.menu), ...options.map(({ pageKey, label }) => [pageKey, label] as const)]),
+  };
+  // An output key has one name in the whole menu (the Registry checks it), so this covers the panel's own outputs too.
+  for (const key of route.menu.pageKeys) {
+    const label = outputLabel(key);
+    if (label) keys[key] = label;
+  }
   for (const { key, label } of [...panel.queryInputs.page ?? [], ...panel.displayInputs.page ?? []]) if (label) keys[key] = label;
-  for (const { key, selection } of panel.outputs) if (selection?.label) keys[key] = selection.label;
   return <PanelRecipeBack onClose={onClose} recipe={panelRecipe({
     panel, menu: route.menu, labels: { keys },
     context: { ...context, ...Object.fromEntries(page), time: context.from && context.to },
