@@ -16,11 +16,11 @@
 // are never selected or printed.
 // Exit codes: 0 ok, 1 failure, 2 usage error or refused queue.
 
-import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 
 import type { Queryable } from './jobs-inventory.js';
 import { UsageError } from './jobs-inventory.js';
+import { createCliPool } from './pool.js';
 
 export const REPLAY_ALLOWLIST: readonly string[] = ['notifications.dispatch'];
 export const DEFAULT_LIMIT = 100;
@@ -162,8 +162,8 @@ async function main(): Promise<void> {
       `Queue '${options.queue}' is not replay-safe; allowed: ${REPLAY_ALLOWLIST.join(', ')}.`,
     );
   }
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
-  const bossPool = new pg.Pool({ connectionString: url, max: 2 });
+  const pool = createCliPool({ connectionString: url, max: 1 });
+  const bossPool = createCliPool({ connectionString: url, max: 2 });
   const boss = new PgBoss({
     db: { executeSql: (text, values) => bossPool.query(text, values as unknown[] | undefined) },
     schema: 'pgboss',

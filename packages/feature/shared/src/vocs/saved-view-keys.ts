@@ -13,6 +13,7 @@ export const VOC_SAVED_VIEW_KEYS = [
   { search: 'filter.severity', filter: 'filter.severity' },
   { search: 'filter.reporterStatus', filter: 'filter.reporter_facing_status' },
   { search: 'filter.owner', filter: 'filter.owner' },
+  { search: 'filter.analytics_area', filter: 'filter.analytics_area' },
 ] as const;
 
 /** The platform menu each stored `view` opens, and the page key of every route-search key that menu reads. The bridge
