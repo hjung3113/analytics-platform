@@ -40,7 +40,7 @@ const OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/owners.json');
 const SCHEMA_OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/check-boundaries.schema-owners.json');
 const SHARED_SOURCE = 'packages/feature/shared/src/';
 const SCHEMA_SOURCE = 'apps/platform-api/src/db/schema/';
-// The one schema file that defines no table: SQL text helpers every schema file uses.
+// SQL text helpers. The file exports no table or view, so the rule for schema files leaves it out.
 const SCHEMA_HELPERS = `${SCHEMA_SOURCE}check-values.ts`;
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -333,14 +333,14 @@ async function workspaceImports(emitted: readonly string[]): Promise<string[]> {
   return [...new Set((JSON.parse(stdout) as string[]).map((url) => repoPath(fileURLToPath(url))))].sort();
 }
 
-/** The modules that own the tables and views a schema file defines, from the reviewed table owner list. */
+/** The modules that own the tables and views a schema file exports, from the reviewed table owner list. */
 async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, string>): Promise<string[]> {
   const exported = Object.values((await import(join(REPO_ROOT, file))) as Record<string, unknown>);
   const relations: { schema: string | undefined; name: string }[] = [
     ...exported.filter((value) => is(value, PgTable)).map((table) => getTableConfig(table)),
     ...exported.filter((value) => is(value, PgView)).map((view) => getViewConfig(view)),
   ];
-  if (relations.length === 0) throw new Error(`${file} defines no table, so the owner list cannot say whose it is`);
+  if (relations.length === 0) throw new Error(`${file} exports no table or view, so the owner list cannot say whose it is`);
   return relations.map(({ schema, name }) => {
     const owner = tableOwners.get(`${schema ?? 'public'}.${name}`);
     if (!owner) throw new Error(`${file}: ${schema}.${name} has no owner in check-boundaries.schema-owners.json`);
@@ -351,7 +351,7 @@ async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, s
 /**
  * What a list of source files holds of the products: a module by name (its `serverModules` role), a shared definition outside
  * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file, except the
- * helper `SCHEMA_HELPERS`, must define a table or view, each with a known owner; it is a product's when none of those owners
+ * helper `SCHEMA_HELPERS`, must export a table or view, each with a known owner; it is a product's when none of those owners
  * is a server-platform module, as in boundary rule 14.
  */
 async function productReach(files: readonly string[]): Promise<string[]> {
