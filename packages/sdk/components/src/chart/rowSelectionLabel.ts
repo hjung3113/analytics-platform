@@ -2,7 +2,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import { CHART_MARKS } from './chartMarks';
 type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 
-type LabelStyle = { color: string; fontSize: number; backgroundColor: string; padding: readonly [number, number]; borderRadius: number };
+type LabelStyle = { color: string; fontFamily: string; fontSize: number; fontWeight: number; backgroundColor: string; padding: readonly [number, number]; borderRadius: number };
 
 /** The label may reach this far, in px, into each bar beside its boundary. */
 const MAX_BAR_REACH = 2;
@@ -16,8 +16,8 @@ const MAX_BAR_REACH = 2;
 export function rowSelectionLabel(
   lastRow: number | null,
   name: string,
-  { color, fontSize, backgroundColor, padding, borderRadius }: LabelStyle,
-  /** Width of the drawn chip. */
+  { color, fontFamily, fontSize, fontWeight, backgroundColor, padding, borderRadius }: LabelStyle,
+  /** Width of the drawn chip, measured in the font given above. */
   width: number,
   /** Room the value axis name takes at the plot's end, on the plot's bottom edge. */
   axisNameInset: number,
@@ -43,7 +43,7 @@ export function rowSelectionLabel(
       return {
         type: 'text',
         style: {
-          x, y, text: name, fill: color, fontSize,
+          x, y, text: name, fill: color, fontFamily, fontSize, fontWeight,
           align: 'right', verticalAlign: 'middle', backgroundColor, borderRadius,
           // A gap lower than the chip takes the text without its vertical padding.
           padding: [gap < fontSize + 2 * padding[0] ? 0 : padding[0], padding[1]],

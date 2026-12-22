@@ -28,7 +28,7 @@ import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
-import { measureChartText } from './chartTextMeasure';
+import { measureChartText, measureChartTextLines } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
@@ -620,7 +620,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
   const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);
-  const selectionWidth = i.selection ? measureChartText(selectionName, { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 }) + 2 * SELECTION_LABEL_PADDING[1] : 0;
+  const selectionFont = { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 };
+  const selectionWidth = i.selection ? measureChartText(selectionName, selectionFont) + 2 * SELECTION_LABEL_PADDING[1] : 0;
   const labelRow = markFontSize + NOTE_LABEL_GAP;
   function selectionRow({ from, to }: { from: string; to: string }) {
     if (!i.noteSpans.length) return 0;
@@ -635,10 +636,15 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
   function horizontalSelectionLabel() {
     const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
-    // Without a row pitch the value axis name ends beside the plot, on its bottom edge, cut to the canvas.
-    const nameInset = i.rowPitch === undefined && !lanes && valueAxisName
-      ? Math.min(measureChartText(valueAxisName, rowAxisFont()), axisNameMaxWidth) - axisNameGap + SELECTION_LABEL_PADDING[1] : 0;
-    return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, selectionChip,
+    // Without a row pitch the value axis name ends beside the plot, on its bottom edge. ECharts shortens each of its lines to the canvas.
+    const drawnNameWidth = () => {
+      const font = rowAxisFont();
+      const drawn = format.truncateText(valueAxisName, axisNameMaxWidth, `${font.fontWeight} ${font.fontSize}px ${font.fontFamily}`, '...');
+      return measureChartTextLines(drawn, font);
+    };
+    const nameInset = i.selection && i.rowPitch === undefined && !lanes && valueAxisName
+      ? drawnNameWidth() - axisNameGap + SELECTION_LABEL_PADDING[1] : 0;
+    return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, { ...selectionChip, ...selectionFont },
       selectionWidth, Math.max(0, Math.ceil(nameInset)));
   }
   function verticalSelectionLabel(selection: { from: string; to: string }) {

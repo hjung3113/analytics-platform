@@ -3,7 +3,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
 import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
-import { measureChartText, type ChartTextFont } from './chartTextMeasure';
+import { measureChartText, measureChartTextLines, type ChartTextFont } from './chartTextMeasure';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
@@ -401,7 +401,7 @@ export function heatmapStatusLabelSize(
   // zrender uses the wide-character width for its default line height.
   const lineHeight = Math.max(font.fontSize, measureChartText('国', font));
   const lines = value?.split('\n') ?? [];
-  let width = Math.max(0, ...lines.map(line => measureChartText(line, font)));
+  let width = value === undefined ? 0 : measureChartTextLines(value, font);
   let height = lines.length * lineHeight;
   if (status) {
     width = Math.max(width, measureChartText(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));

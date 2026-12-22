@@ -2106,6 +2106,15 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
+  // Decided for #4522 (FIX6): the reader dragged this range and it is selected, so its actions are shown whether or not the menu took the proposal.
+  it('reveals the actions when the dragged range is already the selection a menu keeps', async () => {
+    await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+    });
+  });
+
   it('does not scroll for a drag with no area after a declined one', async () => {
     const rerender = await mountFrame(kept(AB));
     await watch(reveal => {

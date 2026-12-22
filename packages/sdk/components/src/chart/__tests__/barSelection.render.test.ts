@@ -4,13 +4,14 @@ import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
 import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import { bars, marks, pointKey, rows, type Mark } from './barSelectionCases';
 import { buildChartOption, resolveChartPalette, selectedPointLabelKey, type ChartOptionInput } from '../buildChartOption';
 import { applyOption } from '../EChartImpl';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { chartColorContrast, chartPointKey } from '../chartStatus';
-import { chartEChartsTheme, CHART_MARKS } from '../chartMarks';
+import { chartEChartsTheme, chartFontFamily, CHART_MARKS } from '../chartMarks';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { resolveRowTotals, type LabelRect } from '../chartValueLabels';
 import { seriesExtremes } from '../chartLanes';
 import { projectStackShares } from '../analysisChartGeometry';
@@ -824,6 +825,34 @@ it.each([
     expect(chip.x + chip.width).toBeLessThanOrEqual(plot.x + plot.width + 0.5);
     const name = drawnLabels(drawn).find(item => item.text === unit)!;
     expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+// ECharts draws and shortens each line of the name on its own, so the widest drawn line takes the room (#4522).
+it.each([
+  { name: 'two lines that fit', unit: 'Elapsed time\nper completed batch', shown: true },
+  { name: 'a widest line that leaves no room', unit: 'ms\nMilliseconds per completed batch', shown: false },
+])('bar-paint/selection-label/horizontal in a 260px Frame with a two-line unit: $name', ({ unit, shown }) => {
+  // The renderer's own widths, not the wider estimate used without a canvas. Like a canvas, it measures a line break as a space.
+  setChartTextMeasurer((text, font) => echarts.format.getTextRect(text.replaceAll('\n', ' '), font).width);
+  onTestFinished(() => setChartTextMeasurer(undefined));
+  const drawn = horizontalRows(4, { unit, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to: 'R4' } });
+  try {
+    const names = drawnLabels(drawn).filter(item => unit.split('\n').includes(item.text));
+    expect(names).toHaveLength(2);
+    const chip = chipOf(drawn);
+    expect(!!chip).toBe(shown);
+    if (!chip) return;
+    expect(chip.x).toBeGreaterThanOrEqual(drawn.plot().x);
+    for (const line of names) expect(chip.x + chip.width, line.text).toBeLessThanOrEqual(line.x);
+  } finally { drawn.chart.dispose(); }
+});
+
+it('bar-paint/selection-label/horizontal paints the label in the font family it is measured with', () => {
+  const drawn = horizontalRows(4, { selection: { from: 'R1', to: 'R4' } });
+  try {
+    const label = drawn.display().find(el => el.style.text === '선택')!;
+    expect((label.style as { font?: string }).font).toContain(chartFontFamily());
   } finally { drawn.chart.dispose(); }
 });
 
