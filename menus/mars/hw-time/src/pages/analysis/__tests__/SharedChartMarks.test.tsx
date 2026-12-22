@@ -393,6 +393,19 @@ it.each([
   expect(summary(await open(rangeAddress)).textContent).toBe(range);
 });
 
+// Links already sent out are fixed text. They are written here as literals, not built with the helpers that read them,
+// so a change to the slot id or the mark target cannot move the writer and the reader together.
+const storedTrendMark = String.raw`["[\"trend\",\"trend\",\"PM1/Chuck\"]","point","[\"PHOTO0103\",\"09-19\"]"]`;
+it.each([
+  ['the Module step', '&moduleType=PM&drillMotion=Chuck&drillModule=PM1&markFrame=%5B%22%5B%5C%22trend%5C%22%2C%5C%22trend%5C%22%2C%5C%22PM1%2FChuck%5C%22%5D%22%2C%22point%22%2C%22%5B%5C%22PHOTO0103%5C%22%2C%5C%2209-19%5C%22%5D%22%5D'],
+  ['an earlier step with its trend', '&moduleType=PM&drillMotion=Chuck&trend=PM1%2FChuck&markFrame=%5B%22%5B%5C%22trend%5C%22%2C%5C%22trend%5C%22%2C%5C%22PM1%2FChuck%5C%22%5D%22%2C%22point%22%2C%22%5B%5C%22PHOTO0103%5C%22%2C%5C%2209-19%5C%22%5D%22%5D'],
+])('emphasizes the trend point of a stored link at %s', async (_step, link) => {
+  await renderOverview(link, frameReply, { realChart: 'hw-overview-runs-trend', showDetail: true });
+  expect(params().getAll('markFrame')).toEqual([storedTrendMark]);
+  const trend = within(await screen.findByRole('region', { name: 'hw-overview-runs-trend' }));
+  expect(pointText(trend).textContent).toBe('09-19 · PHOTO0103 · 9.00 초');
+});
+
 it('drops bounded Frame marks from Context and drill transitions and excludes them from saved views', async () => {
   function Transitions() {
     const { setGlobal, setPage } = usePlatform();

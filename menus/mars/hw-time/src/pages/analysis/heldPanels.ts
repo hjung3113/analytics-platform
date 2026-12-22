@@ -5,7 +5,8 @@ import { panelDeclarations } from './panelDeclaration';
 import { CATALOG_IDS, type Step } from './stepped';
 
 /**
- * `heldFrom` keeps the drawn source visible while the table holds (#2862 R C7).
+ * `heldFrom` keeps the drawn source visible while the table holds (#2862 R C7). It is session memory and is not saved.
+ * A hold that names the drawn chart itself is read from the saved graph instead (`holdsFrom`).
  * `implicitFollow` follows the current publisher while an added table is a draft; saved inputs are explicit.
  * `pinned`: a chart made from settings with «추가하면 고정» stays through drill and query changes (#2761). Mounted state only: a saved view
  * stores the v1 instance, so a reopened chart is not pinned.
@@ -91,6 +92,11 @@ export function buildSavedPanels(config: PanelConfiguration, step?: Step, publis
 
 export function defaultTableInput(source: PanelInstance): PanelInstanceInput {
   return followInput(source.id, heldOutput.key);
+}
+
+/** Whether a held input of a listed panel names instance `id`. Deleting that instance would drop the held values with the connection. */
+export function holdsFrom(added: readonly AddedPanel[], id: string): boolean {
+  return namesInstance(added.map(({ instance }) => ({ ...instance, inputs: instance.inputs.filter(input => input.mode === 'hold') })), id);
 }
 
 /** The source a new hold names: a kept one with the equipment output, or a new one under a free id. */
