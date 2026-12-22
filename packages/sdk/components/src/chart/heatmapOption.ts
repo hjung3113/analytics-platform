@@ -6,11 +6,11 @@ import { chartTheme, token } from './EChart';
 import { brushOptions } from './analysisChartShared';
 import { chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapReadingDetail, type ChartRow } from './analysisChartData';
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
-import { heatmapPlotByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
+import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
 import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
 import { sameDrawing } from './chartDrawing';
 import { type ChartTextFont } from './chartTextMeasure';
-import { dayOrClockStep, isMonthly, minimumGap, shortestLabelPitch, timeLabelsFit, timeTickLabels } from './chartTimeLabels';
+import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { dataDecimals, heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
 import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
@@ -81,7 +81,7 @@ type TimeColumns = {
   /** Copied, so new contents in a reused array are new columns. */
   labels: string[];
   plotWidth: number;
-  fontSize: number;
+  font: string;
   axisLabel: { interval: (index: number) => boolean; formatter: (label: string, index: number) => string };
 };
 /** By chart. The engine and the pinned column axis redraw when these functions change, so equal columns keep theirs. */
@@ -91,11 +91,10 @@ const FITTED_WIDTHS = 8;
 
 /** Every how many columns a tick is written, and its text. No label is left for the engine to drop: each one is dated against the tick drawn before it. */
 export function fitTimeColumns(times: readonly number[], width: number | undefined, font: ChartTextFont): FittedColumns {
-  const monthly = times.length > 1 && isMonthly(times, minimumGap(times));
   const write = (every: number) => {
     const ticks: number[] = [];
     for (let index = 0; index < times.length; index += every) ticks.push(itemAt(times, index));
-    return timeTickLabels(ticks, monthly ? 'month' : dayOrClockStep(ticks, times));
+    return drawnTickLabels(ticks, times);
   };
   // Without a laid-out plot there is nothing to fit.
   if (width === undefined) return { every: 1, texts: write(1) };
@@ -112,8 +111,8 @@ export function fitTimeColumns(times: readonly number[], width: number | undefin
 
 /**
  * The time columns' tick rule. The engine asks for it inside its own layout, on the first draw as on a resize, and the pinned column axis asks
- * the same functions. Both read one fit, made for the plot width and font of the chart's engine, so an arrived font counts for both when
- * that engine takes it. `plotWidth` serves a plot no engine reports for.
+ * the same functions. Both read one fit, made for the plot width of the chart's engine and the font this option was built in. An arrived font
+ * makes a new rule. `plotWidth` serves a plot no engine reports for.
  */
 function timeColumnAxis(labels: readonly string[], heatmapGrid: HeatmapGridSpec | null, plotWidth: number): TimeColumns | undefined {
   const times: number[] = [];
@@ -126,26 +125,24 @@ function timeColumnAxis(labels: readonly string[], heatmapGrid: HeatmapGridSpec 
     times.push(time);
   }
   if (times.length === 0) return undefined;
-  const { fontFamily: _engineReports, ...font } = rowAxisFont();
+  const font = rowAxisFont();
+  const fontKey = JSON.stringify(font);
   const owner = heatmapGrid ?? labels;
   const held = timeColumns.get(owner);
-  if (held && held.plotWidth === plotWidth && held.fontSize === font.fontSize && sameDrawing(held.labels, labels)) return held;
+  if (held && held.plotWidth === plotWidth && held.font === fontKey && sameDrawing(held.labels, labels)) return held;
 
-  const fitted = new Map<string, FittedColumns>();
+  const fitted = new Map<number | undefined, FittedColumns>();
   const current = () => {
-    const plot = heatmapGrid ? heatmapPlotByGrid.get(heatmapGrid)?.() : undefined;
-    const width = plot?.width ?? (plotWidth > 0 ? plotWidth : undefined);
-    const fontFamily = plot?.fontFamily ?? chartFontFamily();
-    const key = `${width} ${fontFamily}`;
-    let columns = fitted.get(key);
+    const width = (heatmapGrid && heatmapPlotWidthByGrid.get(heatmapGrid)?.()) ?? (plotWidth > 0 ? plotWidth : undefined);
+    let columns = fitted.get(width);
     if (!columns) {
       if (fitted.size >= FITTED_WIDTHS) fitted.clear();
-      fitted.set(key, columns = fitTimeColumns(times, width, { ...font, fontFamily }));
+      fitted.set(width, columns = fitTimeColumns(times, width, font));
     }
     return columns;
   };
   const next: TimeColumns = {
-    labels: [...labels], plotWidth, fontSize: font.fontSize,
+    labels: [...labels], plotWidth, font: fontKey,
     axisLabel: {
       interval: index => index % current().every === 0,
       formatter: (_, index) => {

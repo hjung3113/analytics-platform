@@ -6,6 +6,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { buildHeatmapOption, fitTimeColumns, type HeatmapSpec } from '../heatmapOption';
+import { timeLabelsFit } from '../chartTimeLabels';
 import { createTimeAxisLayout, timeBucketStep } from '../chartTimeTicks';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { baselineInput } from '../__fixtures__/baselineInput';
@@ -185,6 +186,33 @@ describe('a rebuilt time axis', () => {
   it('keeps the time of ticks more than a day apart that stand at different times', () => {
     const { axisLabel } = axis(buckets('2026-09-25T00:00:00', 3, 36 * HOUR), [0, 100], 900) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
     expect(axisLabel.customValues.map(axisLabel.formatter)).toEqual(['09-25 00:00', '09-26 12:00', '09-28 00:00']);
+  });
+
+  it.each([248, 500, 900, 1400])('keeps the time of ticks months apart that stand at different times, at %ipx', width => {
+    const { axisLabel } = axis(buckets('2024-01-01T00:00:00', 440, 29 * HOUR), [0, 100], width) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
+    const { customValues } = axisLabel;
+    const texts = customValues.map(axisLabel.formatter);
+    expect(texts.length).toBeGreaterThan(1);
+    for (const [index, value] of customValues.entries()) expect(texts[index]).toContain(new Date(value).toISOString().slice(5, 16).replace('T', ' '));
+    // The longer text has room: the ticks were chosen for it, and the engine has nothing to drop.
+    const pixels = width / (440 * 29 * HOUR - 29 * HOUR);
+    expect(timeLabelsFit(texts, index => customValues[index]! * pixels)).toBe(true);
+  });
+
+  it('gives a heatmap the text of the same ticks', () => {
+    const xs = buckets('2024-01-01T00:00:00', 440, 29 * HOUR);
+    const { axisLabel } = axis(xs) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
+    const { texts } = fitTimeColumns(axisLabel.customValues, undefined, { fontFamily: 'sans-serif', fontSize: 12, fontWeight: 400 });
+    expect(texts).toEqual(axisLabel.customValues.map(axisLabel.formatter));
+  });
+
+  it.each([
+    { name: 'a shared day of the month', xs: ['2025-11-01T09:00:00', '2025-12-01T09:00:00', '2026-01-01T09:00:00'], expected: ['2025-11', '2025-12', '2026-01'] },
+    { name: 'the last day of each month', xs: ['2026-01-31T00:00:00', '2026-02-28T00:00:00', '2026-03-31T00:00:00'], expected: ['2026-01', '2026-02', '2026-03'] },
+    { name: 'different days of the month', xs: ['2026-01-02T00:00:00', '2026-02-02T00:00:00', '2026-03-03T00:00:00'], expected: ['2026-01-02', '02-02', '03-03'] },
+  ])('writes month ticks on $name', ({ xs, expected }) => {
+    const { axisLabel } = axis(xs, [0, 100], 900) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
+    expect(axisLabel.customValues.map(axisLabel.formatter)).toEqual(expected);
   });
 
   it('writes the seconds of a lone tick and of ticks off the minute', () => {

@@ -30,7 +30,7 @@ export function timeTickLabel(tick: number, previousTick: number | undefined, st
   return previous?.slice(0, previous.indexOf(' ')) === date ? clock : `${date.slice(-5)} ${clock}`;
 }
 
-/** The text of the ticks drawn. Seconds follow these ticks, not the data's step: only a tick off the whole minute needs them, and ticks under a minute apart include one. */
+/** The text of `ticks` in the given form. Seconds follow these ticks, not the data's step: only a tick off the whole minute needs them, and ticks under a minute apart include one. */
 export function timeTickLabels(ticks: readonly number[], step: TimeTickStep): string[] {
   let textStep = step;
   if (step !== 'month' && step < DAY_MS) textStep = ticks.some(tick => tick % MINUTE_MS !== 0) ? MINUTE_MS - 1 : Math.max(step, MINUTE_MS);
@@ -40,13 +40,27 @@ export function timeTickLabels(ticks: readonly number[], step: TimeTickStep): st
 /** One time of day for all: no two of the times then share a day. */
 const atOneTimeOfDay = (times: readonly number[]) => times.every(time => (time - itemAt(times, 0)) % DAY_MS === 0);
 
+/** One day of the month for all, or the last day of each: the month then tells the day. */
+function atOneDayOfMonth(times: readonly number[]) {
+  const day = (time: number) => new Date(time).getUTCDate();
+  const first = day(itemAt(times, 0));
+  return times.every(time => day(time) === first) || times.every(time => day(time + DAY_MS) === 1);
+}
+
+/** The shortest date form that loses nothing: a part goes only where all of the times share it. A lone time reads as a day at midnight. */
+function shortestForm(times: readonly number[]): TimeTickStep {
+  if (!atOneTimeOfDay(times)) return DAY_MS - 1;
+  if (times.length === 1) return itemAt(times, 0) % DAY_MS === 0 ? DAY_MS : DAY_MS - 1;
+  const inMonthsOfTheirOwn = times.every((time, index) => index === 0 || monthIndex(time) !== monthIndex(itemAt(times, index - 1)));
+  return inMonthsOfTheirOwn && atOneDayOfMonth(times) ? 'month' : DAY_MS;
+}
+
 /**
- * Whether the drawn `ticks` read as days or keep their clock time. The time goes only where that loses nothing: the ticks all stand at one
- * time of day. A lone tick has no neighbour to tell, so all the `values` of the axis decide, and a lone value reads as a day at midnight.
+ * The text of the ticks drawn, on every fitted time axis: the ticks alone decide its form, not the way they were chosen. A lone tick has no
+ * neighbour to tell, so all the `values` of the axis decide.
  */
-export function dayOrClockStep(ticks: readonly number[], values: readonly number[]): number {
-  const read = ticks.length > 1 ? ticks : values;
-  return atOneTimeOfDay(read) && (read.length > 1 || itemAt(read, 0) % DAY_MS === 0) ? DAY_MS : DAY_MS - 1;
+export function drawnTickLabels(ticks: readonly number[], values: readonly number[]): string[] {
+  return timeTickLabels(ticks, shortestForm(ticks.length > 1 ? ticks : values));
 }
 
 /** The least distance between two tick centres, in px: no label is shorter than a clock time or a day. */

@@ -1,7 +1,7 @@
 import { itemAt, lastAt } from '../itemAt';
 import { toMs } from './analysisChartShared';
 import type { ChartSeries } from './AnalysisChartFrame';
-import { DAY_MS, HOUR_MS, dayOrClockStep, isMonthly, minimumGap, monthIndex, timeLabelsFit, timeTickLabels, utcTick, type TimeTickStep } from './chartTimeLabels';
+import { DAY_MS, HOUR_MS, drawnTickLabels, isMonthly, minimumGap, monthIndex, timeLabelsFit, utcTick } from './chartTimeLabels';
 import { sameDrawing } from './chartDrawing';
 import { rowAxisFont } from './chartMarks';
 import type { ChartTextFont } from './chartTextMeasure';
@@ -78,9 +78,9 @@ export function zoomEndpoint(first: number, last: number, percent: number) {
 /** The tooltip header reads this label: it keeps the full date and time whatever the tick text shortens. */
 const FULL_TIME_POINTER = { label: { formatter: ({ value }: { value: number }) => utcTick(value) } };
 
-function labelledTicks(customValues: number[], step: TimeTickStep) {
+function labelledTicks(customValues: number[], texts: readonly string[]) {
   // Built for these ticks: the engine drops none of them, so each label's previous tick is the one drawn before it.
-  const labels = new Map(timeTickLabels(customValues, step).map((label, index) => [itemAt(customValues, index), label]));
+  const labels = new Map(customValues.map((value, index) => [value, itemAt(texts, index)]));
   return {
     axisTick: { customValues },
     axisLabel: { hideOverlap: true, customValues, formatter: (value: number) => labels.get(value) ?? '' },
@@ -110,59 +110,50 @@ export function createTimeAxisLayout(): TimeAxisLayout {
 
 function fitTimeAxis({ step, boundaries, calendar }: TimeBuckets, zoom: readonly [number, number], width: number, font: ChartTextFont) {
   if (!boundaries.length) return { axisLabel: { hideOverlap: true }, axisPointer: FULL_TIME_POINTER };
-  if (step === undefined) {
-    const only = itemAt(boundaries, 0);
-    return labelledTicks([only], dayOrClockStep([only], boundaries));
-  }
-
   const first = itemAt(boundaries, 0);
-  const span = lastAt(boundaries) - first;
-  const minStep = span * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
+  if (step === undefined) return labelledTicks([first], drawnTickLabels([first], boundaries));
+
+  const last = lastAt(boundaries);
   // Round the window as ECharts' dataZoom does (nearest millisecond, `toFixed(0)`), so the slice and the fallback test see exactly the
   // ticks the engine keeps: no edge bucket is dropped, and no clipped candidate suppresses the fallback.
-  const from = zoomEndpoint(first, lastAt(boundaries), zoom[0]);
-  const to = zoomEndpoint(first, lastAt(boundaries), zoom[1]);
+  const from = zoomEndpoint(first, last, zoom[0]);
+  const to = zoomEndpoint(first, last, zoom[1]);
   const visible = (values: readonly number[]) => values.slice(lowerBound(values, from), lowerBound(values, to + 1));
-  let customValues: number[];
-  let labelStep: TimeTickStep;
-  if (calendar && (calendar.inferred || minStep > Math.max(step, lastAt(DAY_TICK_STEPS)))) {
-    const minMonths = minStep / SHORTEST_MONTH_MS;
-    const tickMonths = niceTickStep(MONTH_TICK_STEPS, calendar.step, minMonths)
-      ?? Math.ceil(minMonths / calendar.step) * calendar.step;
+  const observed = visible(boundaries);
+
+  /** Ticks on calendar months, and the pitch from which the next coarser ones are due. */
+  const monthTicks = (months: NonNullable<TimeBuckets['calendar']>, pitch: number) => {
+    const minMonths = pitch / SHORTEST_MONTH_MS;
+    const tickMonths = niceTickStep(MONTH_TICK_STEPS, months.step, minMonths) ?? Math.ceil(minMonths / months.step) * months.step;
+    const next = tickMonths * SHORTEST_MONTH_MS + 1;
     const firstMonth = monthIndex(first);
-    customValues = visible(calendar.boundaries).filter(value => (monthIndex(value) - firstMonth) % tickMonths === 0);
-    if (!customValues.length) {
-      const observed = visible(boundaries);
-      if (observed.length) {
-        const anchorMonth = monthIndex(itemAt(observed, 0));
-        const ticksByMonth = new Map<number, number>();
-        for (const value of observed) {
-          const month = monthIndex(value);
-          if ((month - anchorMonth) % tickMonths === 0 && !ticksByMonth.has(month)) ticksByMonth.set(month, value);
-        }
-        customValues = [...ticksByMonth.values()];
-      }
+    const ticks = visible(months.boundaries).filter(value => (monthIndex(value) - firstMonth) % tickMonths === 0);
+    if (ticks.length || !observed.length) return { ticks, next };
+    const anchorMonth = monthIndex(itemAt(observed, 0));
+    const ticksByMonth = new Map<number, number>();
+    for (const value of observed) {
+      const month = monthIndex(value);
+      if ((month - anchorMonth) % tickMonths === 0 && !ticksByMonth.has(month)) ticksByMonth.set(month, value);
     }
-    labelStep = 'month';
-  } else {
-    const subDay = step < DAY_MS;
-    const ladder = subDay ? HOUR_TICK_STEPS : DAY_TICK_STEPS;
-    const observed = visible(boundaries);
-    const pixels = Math.max(width, 1) / Math.max(to - from, 1);
-    let pitch = minStep;
-    for (;;) {
-      const tickStep = niceTickStep(ladder, step, pitch) ?? wholeSteps(step, pitch);
-      // The encoding uses UTC digits for wall-clock time. Use its midnight grid when the buckets share that phase.
-      const anchor = (DAY_MS % tickStep === 0 || (subDay && tickStep % DAY_MS === 0)) && first % step === 0 ? 0 : first;
-      const onGrid = observed.filter(value => (value - anchor) % tickStep === 0);
-      const start = observed[0];
-      customValues = onGrid.length || start === undefined ? onGrid : observed.filter(value => (value - start) % tickStep === 0);
-      labelStep = dayOrClockStep(customValues, boundaries);
-      const ticks = customValues;
-      // A dated label is wider than the pitch allows for: take the next step instead of letting the engine drop it.
-      if (ticks.length < 2 || timeLabelsFit(timeTickLabels(ticks, labelStep), index => itemAt(ticks, index) * pixels, font)) break;
-      pitch = tickStep + 1;
-    }
+    return { ticks: [...ticksByMonth.values()], next };
+  };
+  const subDay = step < DAY_MS;
+  const evenTicks = (pitch: number) => {
+    const tickStep = niceTickStep(subDay ? HOUR_TICK_STEPS : DAY_TICK_STEPS, step, pitch) ?? wholeSteps(step, pitch);
+    // The encoding uses UTC digits for wall-clock time. Use its midnight grid when the buckets share that phase.
+    const anchor = (DAY_MS % tickStep === 0 || (subDay && tickStep % DAY_MS === 0)) && first % step === 0 ? 0 : first;
+    const onGrid = observed.filter(value => (value - anchor) % tickStep === 0);
+    const start = observed[0];
+    return { ticks: onGrid.length || start === undefined ? onGrid : observed.filter(value => (value - start) % tickStep === 0), next: tickStep + 1 };
+  };
+
+  const pixels = Math.max(width, 1) / Math.max(to - from, 1);
+  let pitch = (last - first) * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
+  for (;;) {
+    const { ticks, next } = calendar && (calendar.inferred || pitch > Math.max(step, lastAt(DAY_TICK_STEPS))) ? monthTicks(calendar, pitch) : evenTicks(pitch);
+    const texts = drawnTickLabels(ticks, boundaries);
+    // A dated label can be wider than the pitch allows for: take the next step instead of letting the engine drop it.
+    if (ticks.length < 2 || timeLabelsFit(texts, index => itemAt(ticks, index) * pixels, font)) return { minInterval: step, ...labelledTicks(ticks, texts) };
+    pitch = next;
   }
-  return { minInterval: step, ...labelledTicks(customValues, labelStep) };
 }

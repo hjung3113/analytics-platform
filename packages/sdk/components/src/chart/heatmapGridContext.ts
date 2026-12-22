@@ -6,8 +6,8 @@ export type HeatmapGridSpec = { xCount: number; yCount: number };
 export type HeatmapGridState = { spec: HeatmapGridSpec; measured: boolean };
 
 export const heatmapSizeByGrid = new WeakMap<HeatmapGridSpec, [number, number]>();
-/** The laid-out plot width and the root font family of the engine that draws this heatmap. During its layout pass, the width that pass has reached. */
-export const heatmapPlotByGrid = new WeakMap<HeatmapGridSpec, () => { width?: number; fontFamily?: string }>();
+/** The laid-out plot width of the engine that draws this heatmap. During its layout pass, the width that pass has reached. */
+export const heatmapPlotWidthByGrid = new WeakMap<HeatmapGridSpec, () => number | undefined>();
 export const heatmapHoverByDom = new WeakMap<HTMLElement, (point?: [string, string]) => void>();
 
 /** Internal context letting AnalysisChart heatmaps pass cell counts to EChartImpl without changing public EChartProps. */
@@ -60,10 +60,4 @@ export function chartGridRect(instance: ECharts | null) {
   type Grid = { coordinateSystem?: { getRect: () => { x: number; y: number; width: number; height: number } } };
   const model = (instance as unknown as { getModel?: () => { getComponent: (name: string) => Grid | undefined } })?.getModel?.();
   return model?.getComponent('grid')?.coordinateSystem?.getRect();
-}
-
-/** The family of the text that inherits the engine's root `textStyle`, as the engine lays it out now. */
-export function chartRootFontFamily(instance: ECharts) {
-  const model = (instance as unknown as { getModel?: () => { get?: (path: readonly string[]) => string | undefined } }).getModel?.();
-  return model?.get?.(['textStyle', 'fontFamily']);
 }

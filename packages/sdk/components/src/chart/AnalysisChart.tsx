@@ -39,6 +39,7 @@ import { distinctStatuses, statusColor, statusLabel, statusText, type ChartStatu
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
+import { useChartFontGeneration } from './chartTextMeasure';
 import type { ChartRowGroups } from './chartRowGroups';
 import { HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { type ChartReferenceOptions } from './referenceMarks';
@@ -288,6 +289,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
+  // Time columns are fitted to their font, so an arrived font rebuilds the option as a new theme does (#4577).
+  const fontGeneration = useChartFontGeneration({ enabled: spec.kind === 'heatmap' && spec.xType === 'time' });
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
   const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
   const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
@@ -461,7 +464,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const positionTooltip = useCallback((point: number[], _params: unknown, _element: unknown, _rect: unknown,
     size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const { builtOption, formatTooltip } = useMemo(() => {
-    void themeRevision;
+    void themeRevision; void fontGeneration;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap'
       ? buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
       : buildDonutOption({ rows, activeSet, valueText });
@@ -477,9 +480,18 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
-  const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
+  /** The cell a hover last outlined, until the pointer leaves it. */
+  const pointedCell = useRef<HeatmapCell>(undefined);
+  // An arrived font rebuilds the option under a pointer that may rest, so no move will outline its cell again. The plot has drawn by now.
+  useEffect(() => {
+    const cell = pointedCell.current;
+    const plot = chart.current?.getDom?.();
+    if (cell && plot && !brushMode && !isOutlinedKey(keyOf(cell.x, cell.y))) heatmapHoverByDom.get(plot)?.([cell.x, cell.y]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only a font arrival comes without a pointer move or a reason to drop the outline
+  }, [fontGeneration]);
+  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
@@ -688,9 +700,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
     if (!cell || brushMode) return;
     if (isOutlinedKey(keyOf(cell.x, cell.y))) return;
+    pointedCell.current = cell;
     heatmapHoverByDom.get(instance.getDom())?.([cell.x, cell.y]);
   };
-  const leaveCell = (_: unknown, instance: ECharts) => { heatmapHoverByDom.get(instance.getDom())?.(); };
+  const leaveCell = (_: unknown, instance: ECharts) => { pointedCell.current = undefined; heatmapHoverByDom.get(instance.getDom())?.(); };
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
     const cell = activatingCell('click', params);

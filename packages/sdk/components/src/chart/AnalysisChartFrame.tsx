@@ -971,7 +971,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // The selection label of a free-height horizontal chart stands clear of the axis name, so the name is measured as this chart draws it (#4522).
   const measuresAxisName = horizontal && rowPitch === undefined && !!selection && !!unit;
   const measuresAxisFont = measuresRowLabels || measuresAxisName;
-  const fontGeneration = useChartFontGeneration({ enabled: measuresAxisFont || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
+  const fontGeneration = useChartFontGeneration({ enabled: measuresAxisFont || (xType === 'time' && !horizontal) || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const exactPointOutline = p.markSelection !== undefined;
   const barStackMeta = useMemo(

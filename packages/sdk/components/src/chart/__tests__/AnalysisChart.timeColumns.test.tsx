@@ -249,14 +249,18 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     expect(expectDaysReadable(main, THREE_HOURS).length).toBeLessThan(before.length);
   });
 
-  it('keeps the outline, tooltip, Brush and scroll position when a font arrives', async () => {
-    const { main, plot, container } = await mount(heatmap(THREE_HOURS, { rows: 28 }), { width: 550 });
+  // A heatmap redraw replaces its engine models. An arrived font is an ordinary redraw, so it costs what new values cost and no more.
+  it('keeps the outline and scroll position when a font arrives, and treats the Brush area and tooltip as new values do', async () => {
+    const { main, plot, container, update } = await mount(heatmap(THREE_HOURS, { rows: 28 }), { width: 550 });
     await frames();
     const viewport = container.querySelector<HTMLElement>('[data-heatmap-column-axis]')!.parentElement!;
     viewport.scrollTop = 40;
-    act(() => main.dispatchAction({ type: 'brush', areas: [{ brushType: 'rect', xAxisIndex: 0, yAxisIndex: 0, coordRange: [[1, 3], [2, 4]] }] }));
-    const [clientX, clientY] = main.convertToPixel('grid', [THREE_HOURS[4]!, 'EQ27']) as [number, number];
-    fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX, clientY });
+    const point = () => {
+      act(() => main.dispatchAction({ type: 'brush', areas: [{ brushType: 'rect', xAxisIndex: 0, yAxisIndex: 0, coordRange: [[1, 3], [2, 4]] }] }));
+      const [clientX, clientY] = main.convertToPixel('grid', [THREE_HOURS[4]!, 'EQ27']) as [number, number];
+      fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX, clientY });
+    };
+    point();
     const outlines = () => main.getZr().storage.getDisplayList(true).filter(mark => mark.type === 'rect' && (mark as unknown as { z: number }).z === 4).length;
     type BrushAccess = { getModel(): { getComponent(name: 'brush'): { areas: { coordRange: unknown }[] } } };
     const areas = () => (main as unknown as BrushAccess).getModel().getComponent('brush').areas.map(area => area.coordRange);
@@ -269,13 +273,18 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     glyph = 10;
     await arrive();
     expect(ticks(main).length).toBeLessThan(count);
-    expect(state()).toEqual(before);
     await frames();
+    const arrived = state();
+    expect(arrived).toMatchObject({ outlines: 1, scroll: 40 });
+    point();
     expect(state()).toEqual(before);
+    update(heatmap(THREE_HOURS, { rows: 28, value: 2 }));
+    await frames();
+    expect({ areas: arrived.areas, tooltip: arrived.tooltip }).toEqual({ areas: state().areas, tooltip: state().tooltip });
   });
 
-  it('leaves a Brush drag running when a font arrives', async () => {
-    const { main } = await mount(heatmap(THREE_HOURS, { rows: 4 }), { width: 550 });
+  it.each(['an arrived font', 'new values'])('ends a running Brush drag for %s, and the next drag selects', async cause => {
+    const { main, update } = await mount(heatmap(THREE_HOURS, { rows: 4 }), { width: 550 });
     await frames();
     const point = (type: 'mousedown' | 'mousemove' | 'mouseup', column: number, row: string) => {
       const [zrX, zrY] = main.convertToPixel('grid', [THREE_HOURS[column]!, row]) as [number, number];
@@ -287,11 +296,20 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     point('mousedown', 1, 'EQ1');
     point('mousemove', 4, 'EQ2');
     point('mousemove', 6, 'EQ3');
-    const count = ticks(main).length;
-    glyph = 10;
-    await arrive();
-    expect(ticks(main).length).toBeLessThan(count);
+    if (cause === 'new values') update(heatmap(THREE_HOURS, { rows: 4, value: 2 }));
+    else {
+      const count = ticks(main).length;
+      glyph = 10;
+      await arrive();
+      expect(ticks(main).length).toBeLessThan(count);
+    }
+    await frames();
+    point('mousemove', 9, 'EQ4');
+    point('mouseup', 9, 'EQ4');
     expect(ranges).toEqual([]);
+    act(() => main.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect', brushMode: 'single' } }));
+    point('mousedown', 1, 'EQ1');
+    point('mousemove', 6, 'EQ3');
     point('mousemove', 9, 'EQ4');
     point('mouseup', 9, 'EQ4');
     expect(ranges).toEqual([[[[1, 9], [0, 3]]]]);
