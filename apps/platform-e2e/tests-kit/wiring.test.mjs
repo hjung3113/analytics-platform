@@ -25,15 +25,15 @@ test('Start kit browser check runs once inside the Playwright shard job', () => 
 });
 
 test('kit, app-host, mock-server and browser driver changes select the kit gate on push and the SDK gate on a PR', () => {
-  for (const file of [
-    'tooling/sdk/fixtures/out-of-repo-assembly/kit/menus.ts',
-    'packages/host/app-host/src/start.tsx',
-    'packages/host/mock-server/src/index.ts',
+  for (const [file, onPr] of [
+    ['tooling/sdk/fixtures/out-of-repo-assembly/kit/menus.ts', 'none'],
+    ['packages/host/app-host/src/start.tsx', 'base-path-only'],
+    ['packages/host/mock-server/src/index.ts', 'none'],
   ]) {
     // The kit browser step is push-only: a push selects all, so the kit gate runs there. A PR runs no mock E2E
-    // for these paths (#3355); its sdk output still runs the tarball and kit check in Platform static.
+    // for these paths (#3355), and app-host only the base-path run (#4443); its sdk output still runs the tarball and kit check in Platform static.
     assert.equal(select({ event: 'push', files: [file], exists: () => true }).e2e, 'all', file);
-    assert.equal(select({ event: 'pull_request', files: [file], exists: () => true }).e2e, 'none', file);
+    assert.equal(select({ event: 'pull_request', files: [file], exists: () => true }).e2e, onPr, file);
     assert.equal(sdkChanged({ event: 'pull_request', files: [file] }), 'true', file);
   }
   for (const file of ['apps/platform-e2e/tests-kit/kit.spec.ts', 'apps/platform-e2e/playwright.kit.config.ts']) {

@@ -62,6 +62,7 @@ export const VIEWPORT = { width: 1440, height: 900 };
 export const FIRST_VISIT_NETWORK = { latency: 40, bitsPerSecond: 10_000_000 };
 export const STOP_MARGIN_MS = 80;
 const DIAG_TIMEOUT_MS = 5_000;
+const PARK_TIMEOUT_MS = 3_000;
 
 export const TRACE_CATEGORIES = [
   'devtools.timeline',
@@ -156,8 +157,18 @@ export class TraceSession {
     cdp.on('Tracing.dataCollected', this.onData);
   }
 
-  async init({ firstVisit }) {
+  /** Sets the run's CPU rate; in force until `park`. */
+  async throttle() {
     await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: this.cpu });
+  }
+
+  /** Lifts the throttle: a throttled renderer keeps a core busy even while its page is idle. */
+  async park() {
+    await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  }
+
+  async init({ firstVisit }) {
+    await this.throttle();
     if (firstVisit) {
       await this.cdp.send('Network.enable');
       await this.cdp.send('Network.emulateNetworkConditions', {
@@ -210,6 +221,24 @@ async function settle(page, maxWaitMs = 30_000) {
     const now = await page.evaluate(() => document.querySelector('main')?.innerHTML.length ?? 0);
     if (now !== previous) { previous = now; stableSince = Date.now(); }
     else if (Date.now() - stableSince >= QUIET_MS + 200) return;
+  }
+}
+
+/**
+ * Parks a warm page; `false` when the reset fails or does not reply within `timeoutMs`, so the caller does
+ * not keep a throttled context. The race also takes the late rejection that closing the context causes.
+ */
+async function parkWarm(session, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      session.park().then(() => true),
+      new Promise(done => { timer = setTimeout(done, timeoutMs, false); }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -304,11 +333,31 @@ export const ruleOf = action => ({
 /**
  * Records one action into an immutable `{ events, meta }` recording on the Chromium trace clock.
  * Uses plain `await` and Playwright native timeouts; supervisor enforces the hard attempt deadline.
+ *
+ * A warm context is throttled only while an action runs (N = the run's CPU rate):
+ *
+ * | state   | event                                                    | next    |
+ * |---------|----------------------------------------------------------|---------|
+ * | -       | created by `Site.context` (rate N)                       | created |
+ * | created | action start (set rate N)                                | running |
+ * | parked  | action start (set rate N, before navigation or setup)    | running |
+ * | running | action done or failed, trace stopped (set rate 1)        | parked  |
+ * | running | trace stop and its retry failed (eviction)               | closed  |
+ * | running | action failed and the page no longer answers (eviction)  | closed  |
+ * | running | the rate 1 reset fails (eviction)                        | closed  |
+ * | running | no reply to the rate 1 reset in time (eviction)          | closed  |
+ * | parked  | `Site.close`                                             | closed  |
+ *
+ * The rate command waits for the page's main thread, while closing the context still works. So a page whose
+ * body or screenshot read failed is not parked, and a park is bounded (`PARK_TIMEOUT_MS`): a hang would run
+ * into the supervisor's deadline and lose the captured result.
+ * A fresh context is never parked: it closes when its action ends.
  */
 export async function recordAction(site, action, { round, repeat, attemptId, emitPhase = null }) {
   const reportPhase = (phase, lastStatus = null) => emitPhase?.({ attemptId, phase, lastStatus });
   const actionTimeoutMs = site.options.timeout ?? 60_000;
   const diagTimeoutMs = Math.min(DIAG_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
+  const parkTimeoutMs = Math.min(PARK_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
 
   reportPhase('context-open');
   const { context, contextId, page, session } = await site.context({
@@ -323,6 +372,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
   page.on('console', onConsole);
 
   let tracing = false;
+  let answers = true;
   let absentBefore = null;
   let recording = null;
   let error = null;
@@ -332,6 +382,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
 
   try {
     reportPhase('prep');
+    await session.throttle();
     let spec;
     if (action.nav) {
       spec = { done: 'settle', first: action.first, nav: true };
@@ -422,6 +473,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       pageText = text.slice(0, 200);
     } catch {
       pageText = null;
+      answers = false;
     }
     if (tracing) {
       reportPhase('tracing-end');
@@ -436,19 +488,20 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       const { mkdir } = await import('node:fs/promises');
       await mkdir(failuresDir, { recursive: true });
       screenshot = `${failuresDir}/${site.name}--${action.id}--r${round}.${repeat}.png`;
-      await page.screenshot({ path: screenshot, timeout: diagTimeoutMs });
+      await page.screenshot({ path: screenshot, timeout: diagTimeoutMs }).catch(err => {
+        answers = false;
+        throw err;
+      });
     } catch {
       screenshot = null;
     }
   } finally {
-    if (action.fresh) {
+    // A warm context is kept only when its trace stopped cleanly, its page answers and it is parked.
+    const keep = !action.fresh && !tracing && answers && await parkWarm(session, parkTimeoutMs);
+    if (!keep) {
       reportPhase('context-close');
+      if (!action.fresh) site.evictContext?.(context);
       // Fresh context closes before returning so teardown requests are included in the reply.
-      await context.close();
-    } else if (tracing) {
-      // A warm context is kept only when the trace was stopped cleanly.
-      reportPhase('context-close');
-      site.evictContext?.(context);
       await context.close();
     }
     page.off('pageerror', onError);
