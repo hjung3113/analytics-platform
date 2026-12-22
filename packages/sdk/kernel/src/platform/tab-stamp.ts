@@ -2,8 +2,8 @@ import { isRecord } from '@ap/contracts';
 import type { PaneScreen } from './PaneProviders';
 
 /**
- * The history-state field naming whose live tab an entry belongs to and the screens beside its first one (ADR-0190). Only its owner
- * (`historyOwner`) reads it; for anyone else the entry is unstamped. Other fields stay untouched.
+ * The history-state field naming whose live tab an entry belongs to and the screens beside its first one (ADR-0190). It says whose
+ * it is (`historyOwner`); whether that owner counts is asked where it is used (`seenTab`). Other fields stay untouched.
  */
 export const TAB_STATE_KEY = 'apTab';
 const TAB_STATE_VERSION = 1;
@@ -15,13 +15,13 @@ const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) &&
   && typeof value.query === 'string' && (value.query === '' || value.query.startsWith('?'))
   && isRecord(value.params) && Object.values(value.params).every(param => typeof param === 'string');
 
-/** `owner`'s stamp on the entry; undefined for another owner's, and for anything that is not a versioned tab id with a list of screens. */
-export function readTabStamp(state: unknown, owner: string): TabStamp | undefined {
+/** What the entry says, whoever its owner is; undefined for anything that is not a versioned tab id with an owner and a list of screens. */
+export function readTabStamp(state: unknown): TabStamp | undefined {
   if (!isRecord(state)) return;
   const field = state[TAB_STATE_KEY];
-  if (!isRecord(field) || field.v !== TAB_STATE_VERSION || field.owner !== owner || typeof field.tab !== 'string' || field.tab === '') return;
+  if (!isRecord(field) || field.v !== TAB_STATE_VERSION || typeof field.owner !== 'string' || typeof field.tab !== 'string' || field.tab === '') return;
   if (!Array.isArray(field.side) || !field.side.every(isSideScreen)) return;
-  return { owner, tab: field.tab, side: field.side };
+  return { owner: field.owner, tab: field.tab, side: field.side };
 }
 
 /** `state` with the stamp set; without a stamp, `state` as given. */

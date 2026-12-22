@@ -35,9 +35,9 @@ export type DraftStore = ReturnType<typeof createDraftStore>;
 
 /**
  * One draft store per live tab (ADR-0190), so unapplied conditions and history rows never cross tabs. `of` is the tab's own store, for a
- * screen's writers; `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
+ * screen's writers; a `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
  */
-export function createTabDrafts(current: () => string) {
+export function createTabDrafts() {
   const stores = new Map<string, DraftStore>();
   const drafts = new Set<() => void>();
   const histories = new Set<() => void>();
@@ -52,7 +52,7 @@ export function createTabDrafts(current: () => string) {
     return store;
   };
   const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
-  const view: DraftStore = {
+  const view = (current: () => string): DraftStore => ({
     get: () => of(current()).get(),
     put: next => of(current()).put(next),
     subscribe: listener => listen(drafts, listener),
@@ -63,7 +63,7 @@ export function createTabDrafts(current: () => string) {
       put: next => of(current()).history.put(next),
       subscribe: listener => listen(histories, listener),
     },
-  };
+  });
   return { of, view };
 }
 

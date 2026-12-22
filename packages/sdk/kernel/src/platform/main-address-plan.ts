@@ -21,8 +21,8 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   shareNotice?: ShareNotice;
   /** Usage attribution published when this write is accepted. */
   via?: MainUsageVia | null;
-  /** The tab and side screens of the written entry; absent keeps the current entry's (ADR-0190). */
-  stamp?: TabStamp;
+  /** The tab and side screens asked for, with the owner they were asked for; absent keeps the current entry's (ADR-0190). */
+  tab?: TabStamp;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
 };
@@ -78,7 +78,7 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
-export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
+export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment, stamp = entry.stamp): WriteTarget {
   const { options, how } = request;
   const keys = env.hiddenKeysFor(raw);
   const { url, hidden: split } = splitHidden(raw, keys);
@@ -87,7 +87,6 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   else if (keys.length > 0 && hidden.length === 0 && options.restoreHidden) {
     hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
   }
-  const stamp = options.stamp ?? entry.stamp;
   // A failed replay is still the Back it replaces.
   const quiet = options.kind === 'failed-pop' ? undefined : quietChange(entry, stamp, url, hidden);
   let focus: Focus = { kind: 'advance', url, focus: options.focus };
@@ -150,7 +149,7 @@ export type Plan =
     raw: string;
     restoreHidden: Pair[];
     focus: PageFocus | undefined;
-    stamp?: TabStamp;
+    tab?: TabStamp;
   }
   | { kind: 'undo'; event: KeyboardEvent }
   | { kind: 'rewrite'; call: HistoryWrite; redirect?: string };
@@ -315,7 +314,7 @@ export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blo
       // Destination state must be captured before traversing away (R2-2).
       restoreHidden: readArrival(url, state, hiddenKeys).hidden,
       focus: popFocus(change.from, change.to),
-      stamp: browser.stamp,
+      tab: browser.stamp,
     };
   }
   return { kind: 'arrive', idx, report: 'NavGuardUncompensable' };

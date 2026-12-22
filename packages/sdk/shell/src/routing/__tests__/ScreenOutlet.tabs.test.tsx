@@ -50,7 +50,7 @@ const tabKey = `platform:tab:${session.user.id}`;
 
 function mount(path: string) {
   window.history.replaceState(null, '', path);
-  return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}><Probe /><RouteOutlet /></PlatformProvider></I18nProvider>);
+  return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Probe /><RouteOutlet /></PlatformProvider></I18nProvider>);
 }
 // Eight zero-delay hops cover a history traversal in jsdom, a guarded Back included (see the kernel's platform.nav-guard.test.tsx).
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); });
@@ -106,9 +106,9 @@ describe('two tabs on the main screen (#4523)', () => {
     localStorage.setItem(boardKey, saved);
     mount('/mars/live');
     await settle();
+    act(() => { tabs.activate('b', '/mars/apply'); });
     const live = sessionStorage.getItem(tabKey);
     expect(live).not.toBeNull();
-    act(() => { tabs.activate('b', '/mars/apply'); });
     await back();
     expect(stampedTab()).toBe(live);
     expect(localStorage.getItem(boardKey)).toBe(saved);

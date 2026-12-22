@@ -15,6 +15,13 @@ describe('the live tab id of a window (#4523)', () => {
     expect([sessionStorage.getItem('platform:tab:u1'), sessionStorage.getItem('platform:tab:u2')]).toEqual([mine, theirs]);
   });
 
+  it('keeps the id a person came with when the storage is cleared under the document', () => {
+    sessionStorage.setItem('platform:tab:u3', 't-held');
+    expect(windowTabId('u3')).toBe('t-held');
+    sessionStorage.clear();
+    expect(windowTabId('u3')).toBe('t-held');
+  });
+
   it('still names a tab when sessionStorage is blocked', () => {
     vi.stubGlobal('sessionStorage', {
       getItem: () => { throw new DOMException('blocked', 'SecurityError'); },

@@ -15,7 +15,6 @@ import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/m
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import type { EntryKey } from '../saved-view/entry-decision';
 import { createOriginProofs } from './return-origin';
-import { windowTabId } from './tab-id';
 
 import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
@@ -25,7 +24,7 @@ import type { ScreenVisit } from './visit';
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
 export const MainScreenProvider = memo(function MainScreenProvider({ app, children }: { app: AppValue; children: ReactNode }) {
   const { location, registry, canOpen, user, isCurrentGeneration, savedViewStore, addressStateMode } = app.pub;
-  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine } = app.internal;
+  const { mainNavigation: pageNavigation, guard, usageNav, initialUrl, addressState, addressPolicy, recordVisit, spaceIdMigrations, queryEngine, mainTabs } = app.internal;
   const { matchRoute } = registry;
   const { gen } = queryEngine;
   const userId = user.id;
@@ -61,8 +60,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [matchRoute, readAddress]);
   const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
   const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
+  const tabOwner = useCallback(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
   useInsertionEffect(() => {
-    mainAddress.bind({ location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
+    mainAddress.bind({ tabOwner: mainTabs ? tabOwner : undefined, location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
   });
 
@@ -76,17 +76,18 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
   }), [commit]);
 
-  const tabs = useMemo<MainTabs>(() => ({
-    subscribe: mainAddress.subscribe, screenKey: mainAddress.screenKey, hold: mainAddress.holdTab, announce: mainAddress.announce,
-    bind: () => mainAddress.bindTab(historyOwner(location.absoluteUrl('/'), userId), () => windowTabId(userId), location.readState?.()),
-    activate: (tab, href, side = []) => {
-      const owner = mainAddress.boundOwner();
-      return owner !== undefined && commit(href, 'push', { stamp: { owner, tab, side } });
-    },
-  }), [mainAddress, commit, location, userId]);
-  const [drafts] = useState(() => createTabDrafts(mainAddress.screenKey));
-  const draftStore = useCallback(() => drafts.of(mainAddress.screenKey()), [drafts, mainAddress]);
-  const runtime = useScreenRuntime(app, drafts.view);
+  // A render draws one session on one deployment, so its screen key is that owner's. Asking whose entries count now would answer nobody
+  // in the middle of a session change and draw the screen under another key for one pass.
+  const { id: ownerId } = tabOwner();
+  const screenKey = useCallback(() => mainAddress.screenKey({ id: ownerId, userId }), [mainAddress, ownerId, userId]);
+  const tabs = useMemo<MainTabs | null>(() => mainTabs ? {
+    subscribe: mainAddress.subscribe, screenKey,
+    activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: ownerId, tab, side } }),
+  } : null, [mainTabs, mainAddress, screenKey, commit, ownerId]);
+  const [drafts] = useState(createTabDrafts);
+  const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
+  const draftView = useMemo(() => drafts.view(screenKey), [drafts, screenKey]);
+  const runtime = useScreenRuntime(app, draftView);
   const definition = useMemo(() => ({
     inputs: [addressInput, { get: guard.getSnapshot, subscribe: guard.subscribe },
       { get: readPick, subscribe: subscribePick }, ...runtime.inputs] as const,
