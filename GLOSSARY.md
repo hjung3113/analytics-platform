@@ -958,7 +958,7 @@ _Avoid_: 그룹 — 메뉴 그룹(Registry `GroupId`)·설비 그룹과 섞인�
 작업 영역에서 이웃한 묶음 사이의 선. 끌거나 키보드로 옮겨 양쪽 크기를 바꾼다. 패널마다 선언한 최소 크기 밑으로는 줄지 않는다.
 
 **높이 방식**:
-작업 영역이 세로 공간을 쓰는 방법을 고르는 선택. 도구줄 끝 `⋯` 메뉴와 칸 `⋯` 메뉴의 라디오 묶음이고 작업 영역마다 저장한다. `아래로 쌓기`(기본)와 `화면 맞춤` 두 가지(06 §12.8, [ADR-0077](docs/adr/0077-workspace-stack-mode-rows-keep-own-height.md), [ADR-0130](docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md)).
+작업 영역이 세로 공간을 쓰는 방법을 고르는 선택. 도구줄 끝 `⋯` 메뉴와 칸 `⋯` 메뉴의 라디오 묶음이고 작업 영역마다 저장한다. `아래로 쌓기`(기본)와 `화면 맞춤` 두 가지. 배치 구조를 바꾸지 않고 방식을 오가면 사용자가 바꾼 크기는 방식마다 유지된다(06 §12.8, [ADR-0077](docs/adr/0077-workspace-stack-mode-rows-keep-own-height.md), [ADR-0130](docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md)).
 
 **화면 맞춤**:
 높이 방식의 하나(기본은 아니다 — `아래로 쌓기`가 기본). 패널이 보이는 화면 높이를 나눠 쓰고 한 경계를 옮기면 이웃이 함께 변한다.

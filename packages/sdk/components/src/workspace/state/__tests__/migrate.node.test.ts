@@ -27,6 +27,9 @@ it('drops unknown v2 fields and rejects unknown record versions', () => {
   const state = migrate({ version: 2, preset: 'main', layout: { mode: 'fit', root: { ...group('a'), extra: 1 } }, extra: {} });
   expect(state).toEqual({ version: 2, preset: 'main', layout: { mode: 'fit', root: group('a') } });
   expect(migrate({ ...saved, version: 3 })).toBeNull();
+  // What a rollback relies on: an optional record a reader does not know, however deep, leaves the rest of the preference.
+  const nested = { preset: 'main', layout: { mode: 'stack', rows: [{ node: group('a'), px: 480 }] }, entered: saved.layout };
+  expect(migrate({ ...saved, keptLater: nested })).toEqual(saved);
 });
 
 it('keeps clean siblings by reference when sanitizing one v2 branch child', () => {

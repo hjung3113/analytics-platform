@@ -18,15 +18,18 @@ export function settleOpeningRows(
   current: WorkspaceState,
   opened: ScopeOpening,
   ctx: Ctx & { viewport: Viewport },
+  switched: RowCaps | null = null,
 ): RowProjection & { opened: ScopeOpening } {
   const state = settleViewport(current, opened, ctx);
   const untouched = current === opened.state;
   const opening = untouched || !opened.hasStoredState ? state : settleViewport(opened.state, opened, ctx);
-  const caps = opened.hasStoredState ? openingRowCaps(opening.layout, ctx.viewport.visible) : null;
+  // An opening in Fit has no rows of its own to cap: only a later switch into Stack did.
+  const [caps, from] = opened.state.layout.mode !== 'stack' ? [switched, current.layout]
+    : [opened.hasStoredState ? openingRowCaps(opening.layout, ctx.viewport.visible) : null, opening.layout];
   return {
     state,
     opened: untouched ? { ...opened, state } : opened,
-    caps: carryRowCaps(caps, opening.layout, state.layout, ctx.spec),
+    caps: carryRowCaps(caps, from, state.layout, ctx.spec),
   };
 }
 
@@ -44,6 +47,10 @@ export function applyWorkspaceCommands(
   let move: RowMove | undefined;
   const onRowMove = previous.caps ? (edit: RowMove) => { move = edit; } : undefined;
   const state = commands.reduce((state, command) => applyCommand(state, command, ctx, onRowMove), previous.state);
+  // A switch into Stack draws a row kept taller than the visible area at that height; the stored height stays.
+  if (previous.state.layout.mode === 'fit' && state.layout.mode === 'stack') {
+    return { state, caps: ctx.viewport ? openingRowCaps(state.layout, ctx.viewport.visible) : null };
+  }
   if (!previous.caps) return state === previous.state ? previous : { state, caps: null };
   const resize = commands.find(command => command.type === 'resizeRow'
     || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow'));

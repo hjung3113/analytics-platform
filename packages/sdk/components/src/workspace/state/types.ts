@@ -36,7 +36,14 @@ export type WorkspaceState = {
   sharedRows?: Record<string, SharedRowMemory>;
   preferredSeen?: Record<string, number>;
   hiddenLayout?: { base: Layout; hidden: string[] };
+  otherMode?: OtherMode;
 };
+
+/**
+ * The height mode the user last left (`layout`, `preset`) and the other mode's layout as it was entered (`otherMode.ts`). `placed`
+ * lists the panels absent from `entered` that the user has placed by hand since then.
+ */
+export type OtherMode = { preset: string; layout: Layout; entered: Layout; placed?: string[] };
 
 export type DepartureRecord = { panelId: string; slot: Slot; outside?: string[] };
 
