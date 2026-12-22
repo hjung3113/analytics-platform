@@ -10,13 +10,13 @@ import type { StartAppHostOptions } from '../types';
 import { AXES, QUERY_HISTORY, testAssembly, testDeclarations, testMenu } from '../test-support';
 
 /** What `@ap/shell` puts on `RouteOutlet` for the Host to start; the tests replace it. */
-const shell = vi.hoisted(() => ({ start: undefined as undefined | (() => readonly Promise<unknown>[]), own: undefined as unknown }));
+const shell = vi.hoisted(() => ({ start: undefined as undefined | ((menu?: unknown) => readonly Promise<unknown>[]), own: undefined as unknown }));
 vi.mock('@ap/shell', async original => {
   const actual = await original<typeof import('@ap/shell')>();
   const key = Symbol.for('platform:shell-start-downloads');
   shell.own = Reflect.get(actual.RouteOutlet, key);
   const Outlet = () => <actual.RouteOutlet />;
-  Object.defineProperty(Outlet, key, { value: () => shell.start?.() ?? [] });
+  Object.defineProperty(Outlet, key, { value: (menu?: unknown) => shell.start?.(menu) ?? [] });
   return { ...actual, RouteOutlet: Outlet };
 });
 
@@ -180,6 +180,21 @@ describe('startAppHost start screen download', () => {
     await start({ declarations: menus(() => { order.push('download'); return []; }, other), createAssembly: () => { order.push('session'); return testAssembly(); } });
     expect(order).toEqual(['download', 'session']);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it('passes the matched start menu to the shell start downloads hook and skips unmatched paths (#4443)', async () => {
+    const startDownloads = vi.fn(() => []);
+    shell.start = startDownloads;
+    onTestFinished(() => { shell.start = undefined; });
+    await start({ createAssembly: () => testAssembly() });
+    expect(await screen.findByText('menu first')).toBeInTheDocument();
+    expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'first' }));
+
+    cleanup();
+    startDownloads.mockClear();
+    window.history.replaceState(null, '', '/unmatched-start');
+    await start({ createAssembly: () => testAssembly() });
+    expect(startDownloads).not.toHaveBeenCalled();
   });
 
   it("starts the shell's own chunks before the session answers, and their failure shows no new-version notice until a screen needs one (#4380)", async () => {
