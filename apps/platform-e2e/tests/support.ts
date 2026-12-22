@@ -292,6 +292,71 @@ export async function settledBox(locator: Locator) {
   return locator.boundingBox();
 }
 
+/** Drags a range over the part of the plot in `panel` the reader can see, and leaves the mouse button down. `axis` is the category or time axis: `y` for horizontal bars. */
+export async function holdRangeDrag(page: Page, panel: Locator, axis: 'x' | 'y' = 'x') {
+  const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
+  if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  const plot = panel.getByRole('img').first();
+  await plot.scrollIntoViewIfNeeded();
+  await settledBox(plot);
+  const area = await plot.evaluate(element => new Promise<DOMRectReadOnly>(resolve => {
+    new IntersectionObserver(([entry], observer) => { observer.disconnect(); resolve(entry!.intersectionRect); }).observe(element);
+  }));
+  const to = (part: number) => [area.x + area.width * (axis === 'x' ? part : 0.5), area.y + area.height * (axis === 'y' ? part : 0.5)] as const;
+  await page.mouse.move(...to(0.35));
+  await page.mouse.down();
+  await page.mouse.move(...to(0.65), { steps: 8 });
+}
+
+/** The scroll offset of `element` and of everything around it. */
+export function scrollOffsets(element: Locator) {
+  return element.evaluate(start => {
+    const offsets: number[] = [];
+    for (let node: Element | null = start; node; node = node.parentElement) offsets.push(node.scrollTop);
+    return offsets;
+  });
+}
+
+/** #4522: after a drag, the footer sits below the plot, its text and buttons never cover each other, and the reader sees every button without scrolling. */
+export async function expectSelectionFooterClear(page: Page, panel: Locator) {
+  await holdRangeDrag(page, panel);
+  await page.mouse.up();
+  await expectFooterClear(panel);
+}
+
+/** The checks of `expectSelectionFooterClear` on a range that is already dragged. */
+export async function expectFooterClear(panel: Locator) {
+  const plot = panel.getByRole('img').first();
+  const summary = panel.getByRole('region', { name: '선택 요약' });
+  const range = summary.getByText(/^선택 구간: /);
+  await expect(range).toBeVisible();
+  await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
+  // Laid out is not enough: a pane or page scroller may clip the footer. The chart itself brings the row into view once.
+  for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+  const texts = [range, ...await summary.getByText(/: n=\d+/).all()];
+  expect(texts.length, 'the statistics show').toBeGreaterThan(1);
+  const buttons = await summary.getByRole('button').all();
+  const card = (await settledBox(summary))!;
+  const drawn = (await settledBox(plot))!;
+  expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    for (const button of buttons) {
+      const b = (await settledBox(button))!;
+      const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+      expect(apart, `${await text.innerText()} / ${await button.innerText()} do not overlap`).toBe(true);
+      expect(b.x).toBeGreaterThanOrEqual(card.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+    }
+  }
+  expect(await summary.evaluate(element => element.scrollHeight - element.clientHeight), 'the footer does not scroll').toBeLessThanOrEqual(0);
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    expect(a.x + a.width, `${await text.innerText()} ends inside the footer`).toBeLessThanOrEqual(card.x + card.width);
+  }
+  expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth), 'the footer does not scroll sideways').toBeLessThanOrEqual(0);
+}
+
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */
 export async function settleOn(read: () => Promise<unknown>, message?: string) {
   let last: string | undefined;

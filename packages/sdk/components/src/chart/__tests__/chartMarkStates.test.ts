@@ -50,12 +50,15 @@ it('keeps the native selected line point ring on hover', () => {
 });
 
 it('draws the selection label once, in the selection colour with no text outline (#2790)', () => {
-  const overlay = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.markArea)!;
-  expect(overlay.markArea!.data).toHaveLength(1);
+  // The band's own label is hidden: read the layer whose label is painted.
+  type Labelled = { markArea?: { data: [{ name?: string; label?: { show?: boolean } }, unknown][] } };
+  const painted = (vertical({ selection: { from: 'R1', to: 'R2' } }).series as unknown as Labelled[])
+    .flatMap(s => s.markArea?.data ?? []).filter(([start]) => start.label?.show !== false);
+  expect(painted).toHaveLength(1);
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice; the card surface keeps the text readable.
-  expect(overlay.markArea!.data[0]?.[0]).toMatchObject({
+  expect(painted[0]?.[0]).toMatchObject({
     name: '선택',
-    label: { position: 'insideBottom', color: 'sel', textBorderWidth: 0, backgroundColor: palette.labelSurface },
+    label: { position: ['50%', 0], verticalAlign: 'bottom', color: 'sel', textBorderWidth: 0, backgroundColor: palette.labelSurface },
   });
 });
 
@@ -92,4 +95,18 @@ it('paints a canvas range band once: a 10% fill and a 2px outline inset by 1px, 
 it('puts an inside label on a surface chip only when its fill asks for one', () => {
   expect(insideLabelStyle({ color: 'white', chip: false }, 'card')).toEqual({ color: 'white' });
   expect(insideLabelStyle({ color: 'ink', chip: true }, 'card')).toEqual({ color: 'ink', backgroundColor: 'card', borderRadius: 2, padding: 0 });
+});
+
+it('draws the selection label above the bars and leaves the band and reference areas behind them (#4522)', () => {
+  type Layer = { id: string; markArea?: { z?: number; data: [{ name?: string; itemStyle?: { color?: string }; label?: { show?: boolean } }, unknown][] } };
+  const layers = (vertical({ selection: { from: 'R1', to: 'R2' }, referenceMarks: [{ type: 'band', axis: 'y', from: 1, to: 2, label: 'spec' }], palette: { ...palette, theme: { ...palette.theme, referenceBand: { color: 'band' } } } }).series as unknown as Layer[])
+    .filter(s => s.markArea);
+  // Bars draw at z 2 and a markArea at z 1 unless it says otherwise.
+  const above = layers.filter(s => (s.markArea!.z ?? 1) > 2);
+  const below = layers.filter(s => !above.includes(s));
+  expect(above.flatMap(s => s.markArea!.data.map(([start]) => start.name))).toEqual(['선택']);
+  // The raised layer paints no fill, so it cannot tint the bars.
+  expect(above[0]!.markArea!.data[0]![0].itemStyle!.color).toBe('transparent');
+  expect(below.flatMap(s => s.markArea!.data.map(([start]) => start.name))).toEqual(['선택', 'spec']);
+  expect(below[0]!.markArea!.data[0]![0].label!.show).toBe(false);
 });

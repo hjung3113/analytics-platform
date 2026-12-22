@@ -15,7 +15,8 @@
 //     sentinel and must equal `current`. Other values → 422 validation.failed.
 //   - Optional actorType=internal_member|system restricts the workspace list.
 //   - Optional taskAssigneeManagedSystemId restricts the list to Task assignees
-//     and requires conversion permission on the target.
+//     and requires conversion permission on the target. A server without the
+//     Task product refuses it with 422 validation.failed.
 //   - Response: { actors: Array<{ id, display_name, email, role_level, actor_type }> }
 //     ordered by display_name ASC, id ASC for stable iteration.
 
@@ -56,15 +57,19 @@ const resolveQuerySchema = z.object({
   team_ids: csvUuid,
 });
 
+/** Keeps of `readActors` those who may hold a Task of the Managed System, for a requester who may assign there. */
+export type TaskAssigneesReader = (
+  requester: { actor_id: string; workspace_id: string; role_level: RoleLevel },
+  managedSystemId: string,
+  readActors: () => Promise<ActorListItem[]>,
+) => Promise<ActorListItem[]>;
+
 export interface ListActorsRoutesOptions {
   db: DbHandle['db'];
   sessionService: SessionService;
   workspaceId: string;
-  readTaskAssignees: (
-    requester: { actor_id: string; workspace_id: string; role_level: RoleLevel },
-    managedSystemId: string,
-    readActors: () => Promise<ActorListItem[]>,
-  ) => Promise<ActorListItem[]>;
+  /** Absent = a request with `taskAssigneeManagedSystemId` is refused, never answered with the unfiltered list. */
+  readTaskAssignees?: TaskAssigneesReader;
 }
 
 export const listActorsRoutes: FastifyPluginAsync<ListActorsRoutesOptions> = async (app, opts) => {
@@ -105,6 +110,9 @@ export const listActorsRoutes: FastifyPluginAsync<ListActorsRoutesOptions> = asy
 
       if (query.taskAssigneeManagedSystemId === undefined) {
         return { actors: await readActors() };
+      }
+      if (!opts.readTaskAssignees) {
+        throw new HttpError('validation.failed', 'taskAssigneeManagedSystemId is not supported by this server');
       }
       reply.header('cache-control', 'no-store');
       return {

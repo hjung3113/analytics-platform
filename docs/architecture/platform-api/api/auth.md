@@ -106,7 +106,8 @@ on that Managed System. The requester must have Task-conversion authority on
 the target. An unknown, foreign-workspace or unauthorized target returns the
 same HTTP 404 `not_found.record` response. A malformed UUID returns HTTP 422
 `validation.failed`. When supplied together, both actor filters apply. Scoped
-responses are sent with `Cache-Control: no-store`.
+responses are sent with `Cache-Control: no-store`. A server without the Reference
+product refuses this filter with HTTP 422 `validation.failed`.
 
 The response is `{ actors: [{ id, display_name, email, role_level, actor_type }] }`.
 `actor_type` is `internal_member` or `system`; `role_level` remains

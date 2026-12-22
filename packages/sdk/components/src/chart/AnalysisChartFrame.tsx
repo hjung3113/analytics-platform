@@ -12,7 +12,7 @@ import { isNotApplicable } from './chartApplicability';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, type DrillNavigationOptions, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
@@ -60,7 +60,7 @@ import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -689,6 +689,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     outputShape: host.outputShape, xType, realCategories, rowGroups, timeBounds, series: heldSeries, output, range,
     outputSuspended, priorResult, rangeActions, closeEditor, markSelection: p.markSelection, startAlign,
   });
+  // Empty while the next-analysis row holds the actions.
+  const dragActions = useRef<HTMLDivElement | null>(null);
+  const confirmation = useRef<HTMLDivElement | null>(null);
+  const committedSelection = useRef(selection);
+  useLayoutEffect(() => { committedSelection.current = selection; }, [selection]);
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
   // StartAlign turns Brush off: x is no longer one value scale, so a dragged range would not mean seconds.
   const brushMode = !priorResult && range.brushMode && !startAlign && !outputSuspended;
@@ -961,7 +966,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const selectedPointText = useMemo(() => (selectedPointTextKey
     ? new Map<string, string>(JSON.parse(selectedPointTextKey) as [string, string][]) : undefined), [selectedPointTextKey]);
   const measuresRowLabels = !!rowGroups || (horizontal && rowPitch !== undefined && horizontalOptions?.rowLabelWidth === 'auto');
-  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
+  // The selection label of a free-height horizontal chart stands clear of the axis name, so the name is measured as this chart draws it (#4522).
+  const measuresAxisName = horizontal && rowPitch === undefined && !!selection && !!unit;
+  const measuresAxisFont = measuresRowLabels || measuresAxisName;
+  const fontGeneration = useChartFontGeneration({ enabled: measuresAxisFont || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const exactPointOutline = p.markSelection !== undefined;
   const barStackMeta = useMemo(
@@ -990,14 +998,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       live.current.axisTooltip = undefined;
       return;
     }
-    if (!measuresRowLabels) return;
+    if (!measuresAxisFont) return;
     // Before the instance exists the plot box carries the caption size its engine inherits, so the first draw already has the row
     // axis font (#4426); afterwards the instance's own element stays the source.
     const engine = chart.current;
     const element = engine && !engine.isDisposed?.() ? engine.getDom?.() : undefined;
     const box = element ?? pointChart.current;
     if (box) setRowAxisFontSize(chartAxisFontSize(box));
-  }, [plotEmpty, measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption, live, pointChart]);
+  }, [plotEmpty, measuresAxisFont, instanceReady, themeRevision, chartWidth, builtOption, live, pointChart]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
   const syncAxisBreak = useCallback((instance: ECharts) => {
@@ -1044,6 +1052,22 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (writesSet) choosePoint(point, { add, publish });
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, publishOnPointClick, choosePoint, horizontal, onActiveCategoryChange]);
 
+  /**
+   * Commits a dragged range at once, then shows its action row if that range is now the selection (#4522). A range the menu declines does not
+   * scroll, unless it is the range already selected. Nothing waits: a range the URL or the menu takes later does not scroll either, because a
+   * missed scroll is harmless and a late one is not.
+   */
+  const settleDrag = useCallback((range: Selection, commit: () => void) => {
+    // Closing the editor hands focus back to its button with a scroll, which would undo the reveal: move focus there first.
+    if (rangeEditorOpen) brushToggle.current?.focus({ preventScroll: true });
+    flushSync(() => {
+      commit();
+      // The quick ranges join the action row once the editor is closed, so the row is measured without it.
+      setRangeEditorOpen(false);
+    });
+    const settled = committedSelection.current;
+    if (settled?.from === range.from && settled.to === range.to) revealRow(dragActions.current);
+  }, [rangeEditorOpen, brushToggle, setRangeEditorOpen]);
   const onEvents = useMemo(() => ({
     // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
     ...(yFit ? { updated: (_: unknown, instance: ECharts) => syncAxisBreak(instance) } : {}),
@@ -1056,14 +1080,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         const snapped = snapOutward(brushed[0], brushed[1], timeBounds);
         if (!snapped) { rangeActions.snapSelect(null); return; }
         const result = clipToPeriod(snapped, global.from, global.to, compare && canCompare);
-        rangeActions.snapSelect(result);
-        writeRange(result.range);
-        if (!result.range) closeEditor();
+        const commit = () => { rangeActions.snapSelect(result); writeRange(result.range); };
+        if (result.range) settleDrag(result.range, commit);
+        else { commit(); closeEditor(); }
       } else {
         const a = realCategories[Math.max(0, Math.round(brushed[0]))]; const b = realCategories[Math.min(realCategories.length - 1, Math.round(brushed[1]))];
         const next = a && b ? { from: a, to: b } : null;
-        rangeActions.categorySelect(next);
-        if (next) writeRange(next);
+        if (next) settleDrag(next, () => { rangeActions.categorySelect(next); writeRange(next); });
+        else rangeActions.categorySelect(null);
       }
     },
     datazoom: (_: unknown, instance: ECharts) => {
@@ -1102,7 +1126,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
+  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, settleDrag, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1267,7 +1291,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     rangeActions.setPreview(null);
     restoreConfirmationFocus(applyRangeButton.current);
   };
-  const confirmPeriod = !priorResult && preview && applyPeriod && xType === 'time' && <div role="group" aria-label={m('chartConfirmRange')}
+  const confirmPeriod = !priorResult && preview && applyPeriod && xType === 'time' && <div ref={confirmation} role="group" aria-label={m('chartConfirmRange')}
     onKeyDown={p.nextAnalysis ? event => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.stopPropagation();
@@ -1296,7 +1320,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     claimsFocus: true,
     onSelect: returnFocus => {
       returnFromConfirmation.current = returnFocus;
-      rangeActions.setPreview(selection);
+      // The next-analysis row focuses and reveals its confirm button itself, above.
+      if (p.nextAnalysis) { rangeActions.setPreview(selection); return; }
+      flushSync(() => { rangeActions.setPreview(selection); });
+      revealRow(confirmation.current);
     },
   } : null;
   const applyRange = applyRangeAction && <NextAnalysisActionButton action={applyRangeAction} buttonRef={applyRangeButton} />;
@@ -1582,7 +1609,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
-    {!previewMode && showSummary && <FrameSummary summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
+    {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
       quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} format={format} selectedSeries={selectedSeries} equalIds={equalIds}

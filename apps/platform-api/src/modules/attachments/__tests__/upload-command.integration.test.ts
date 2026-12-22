@@ -25,6 +25,7 @@ import Fastify from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import {
   type StorageBackend,
@@ -195,7 +196,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
         db: dbHandle.db,
         checkService,
         auditService,
-        providers: buildEntityLinkProviders(),
+        providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
         vocFollowUp: vocFollowUpReader,
       }),
     });

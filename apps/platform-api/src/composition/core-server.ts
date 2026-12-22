@@ -1,7 +1,9 @@
-// Core server builder (#4466 slice 2a). It imports no Log or EQV module: a product reaches it only through the named
+// Core server builder (#4466). It imports no Log, EQV or Reference module: a product reaches it only through the named
 // inputs of `ServerContributions`. The shipped server (`../server.ts`) supplies them.
 
 import {
+  ROUTE_MOUNT_POINTS,
+  type ProductServiceDeps,
   type RequestTimeAttachments,
   type RouteMountPoint,
   type ServerContributions,
@@ -13,22 +15,14 @@ import { createGrantTableScopeResolver, countOutOfCatalogScopeGrants } from '../
 import type { ScopeCatalog } from '../modules/permissions/scope-catalog.js';
 import { createDepartmentRuleService } from '../modules/permissions/department-rule-service.js';
 import { createGroupService } from '../modules/permissions/group-service.js';
-import { createOwnerRecoveryRecorder } from '../modules/dashboard/truth.js';
-import { createOutcomeRecoveryRecorder } from '../modules/surveys/recovery-presentation.js';
-import { vocClusterSuggestionsRoutes } from '../modules/voc/cluster-suggestions/routes.js';
-import { createVocClusterSuggestionsService } from '../modules/voc/cluster-suggestions/service.js';
-import { vocFollowUpReader } from '../modules/voc/follow-up-reader.js';
 
 import type { FastifyInstance } from 'fastify';
-import pg from 'pg';
 import type { PgBoss } from 'pg-boss';
 import type { Logger as PinoLogger } from 'pino';
 import type { AppConfig } from '../config.js';
-import { type DbHandle, attachPoolErrorListener } from '../db/client.js';
+import type { DbHandle } from '../db/client.js';
 import { transactionUntil } from '../db/deadline-transaction.js';
 import { buildEntityLinkProviders } from '../entity-link-providers.js';
-import { buildEntityReadProviders } from '../entity-read-providers.js';
-import { buildPermissionSourceSummaryProviders } from '../permission-source-providers.js';
 import { toJobLog } from '../lib/job-log.js';
 import type { DrainState } from '../lib/shutdown.js';
 import { getStorage } from '../lib/storage/factory.js';
@@ -56,15 +50,7 @@ import { createSessionService } from '../modules/auth/session-service.js';
 import { createAuditService } from '../modules/core/audit/index.js';
 import { healthRoutes } from '../modules/core/health/routes.js';
 import { createIdempotencyService } from '../modules/core/idempotency/idempotency-service.js';
-import { createDashboardService, dashboardRoutes } from '../modules/dashboard/index.js';
-import { createEntityLinksService, entityLinksRoutes } from '../modules/entity-links/index.js';
-import {
-  createFindingsService,
-  findingRecoveryProjection,
-  findingRecoveryRepairScope,
-  findingsRoutes,
-  reconcileFindingExecution,
-} from '../modules/findings/index.js';
+import { type VocFollowUpReader, createEntityLinksService, entityLinksRoutes } from '../modules/entity-links/index.js';
 import { undeclaredMenuPermissionLines, undeclaredMenuPermissions } from '../modules/menu-dispatch/undeclared-menu-permissions.js';
 import {
   createManagedSystemService,
@@ -83,14 +69,6 @@ import {
   homeNoticesContribution,
   menuQueryRoutes,
 } from '../modules/menu-query/index.js';
-import { createMilestonesService, milestonesRoutes } from '../modules/milestones/index.js';
-import {
-  type NavCountsService,
-  type NavResolveService,
-  createNavCountsService,
-  createNavResolveService,
-  navRoutes,
-} from '../modules/nav/index.js';
 import {
   type NotificationDispatcher,
   createNoopNotificationDispatcher,
@@ -109,9 +87,10 @@ import {
   createGrantAdminService,
   createRequestService,
   createSelectedReadService,
-  permissionRecoveryProjection,
   permissionsRoutes,
 } from '../modules/permissions/index.js';
+import { createSourceSummaryProviderRegistry } from '../modules/permissions/source-summary-provider.js';
+import { createEntityReadProviderRegistry } from '../modules/platform-entity-read/index.js';
 import {
   PLATFORM_PORT_PREFIX,
   platformFilesRoutes,
@@ -123,38 +102,6 @@ import { createPlatformPermissionResolver, createRequestReads, type RequestReads
 import { platformSavedViewRoutes } from '../modules/platform-saved-views/index.js';
 import { platformAddressStateRoutes } from '../modules/platform-address-states/index.js';
 import { platformShareSnapshotRoutes } from '../modules/platform-share-snapshots/index.js';
-import { createSavedViewsService, savedViewsRoutes } from '../modules/saved-views/index.js';
-import {
-  createSurveysService,
-  surveyRecoveryProjection,
-  surveysRoutes,
-} from '../modules/surveys/index.js';
-import { createTaskRequestsService, taskRequestsRoutes } from '../modules/task-requests/index.js';
-import { createTaskAssigneeCandidatesReader, createTasksService, taskRecoveryProjection, tasksRoutes } from '../modules/tasks/index.js';
-import { createVocClustersService, vocClustersRoutes } from '../modules/voc-clusters/index.js';
-import { createEmbeddingProvider, isEmbeddingEnabled } from '../modules/voc/embedding/factory.js';
-import type { EmbeddingProvider } from '../modules/voc/embedding/port.js';
-import {
-  createConversationService,
-  createPublicUpdateReviewCandidateService,
-  createVocEmbeddingEnqueuer,
-  createVocPublicReadService,
-  createVocReadService,
-  createVocRecommendationsService,
-  createVocService,
-  readTaskRecoveryVocs,
-  vocRecommendationsRoutes,
-  vocRecoveryProjection,
-  vocRecoveryRepairScope,
-  vocRoutes,
-} from '../modules/voc/index.js';
-import {
-  createPreSubmitVocPeersService,
-  preSubmitVocPeersRoutes,
-} from '../modules/voc/pre-submit-peers/index.js';
-import { similarityPreviewRoutes } from '../modules/voc/similarity-preview/routes.js';
-import { createSimilarityPreviewService } from '../modules/voc/similarity-preview/service.js';
-import { createSensitiveActorRateLimit } from '../lib/rate-limit-pg-store.js';
 import {
   createWorkspaceSettingsService,
   getResolvedWorkspaceSettings,
@@ -162,12 +109,6 @@ import {
 } from '../modules/workspace-settings/index.js';
 
 export interface CoreServerOptions extends ServerContributions {
-  embeddingProvider?: EmbeddingProvider;
-  similarityPreviewDeadlineMs?: number;
-  suggestionPageSize?: number;
-  suggestionReadScanCeiling?: number;
-  similarityPreviewClock?: () => Date;
-  recoveryClock?: () => Date;
   config: AppConfig;
   dbHandle: DbHandle;
   /**
@@ -201,10 +142,6 @@ export interface CoreServerOptions extends ServerContributions {
   healthProbeTimeoutMs?: number;
   /** Draining state flipped by the shutdown sequence (index.ts); readiness reports 503 once set. */
   drainState?: DrainState;
-  /** Route-test seam; production constructs the navigation read model below. */
-  navCountsService?: NavCountsService;
-  /** Route-test seam; production constructs the navigation resolve service below. */
-  navResolveService?: NavResolveService;
   /**
    * Menu endpoints/actions that business modules contribute to `POST /api/v1/menu-query` and
    * `POST /api/v1/menu-action` (menu-dispatch). Added to the platform's own `home.notices`; a failing
@@ -230,9 +167,19 @@ export interface CoreServerOptions extends ServerContributions {
   scopeCatalog?: ScopeCatalog;
 }
 
+/** An absent `voc` end is never readable, so the service answers a VOC trail before it reads; a read means broken wiring. */
+const absentVocFollowUpReader: VocFollowUpReader = {
+  readRootLinks: refuseVocFollowUp,
+  readClusterMemberships: refuseVocFollowUp,
+  canReadCluster: refuseVocFollowUp,
+};
+
+async function refuseVocFollowUp(): Promise<never> {
+  throw new Error('VOC follow-up read without the VOC product');
+}
+
 export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyInstance> {
   assertServerContributions(opts);
-  const embeddingProvider = opts.embeddingProvider ?? createEmbeddingProvider(opts.config);
   const { config, dbHandle, boss, receivedLogUploadPermission } = opts;
 
   if (!config.WORKSPACE_ID) {
@@ -362,14 +309,14 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   // available.
   await app.register(listActorsRoutes, {
     db: dbHandle.db,
-    readTaskAssignees: createTaskAssigneeCandidatesReader(dbHandle.db, checkService),
+    ...(opts.taskAssigneesReader ? { readTaskAssignees: opts.taskAssigneesReader(dbHandle.db, checkService) } : {}),
     sessionService,
     workspaceId,
   });
 
   // ── Permissions module — slice 1 issue #4 ───────────────────────────────
   // Registered AFTER auth so requireSession is available on its routes.
-  const recoveryRecorder = createOwnerRecoveryRecorder();
+  const recovery = opts.recoveryRecorder ? { recoveryRecorder: opts.recoveryRecorder } : {};
   const idempotencyService = createIdempotencyService();
   const scopeResolver = opts.scopeResolver ?? (scopeCatalog
     ? createGrantTableScopeResolver({ db: dbHandle.db, catalog: scopeCatalog, capabilities })
@@ -381,7 +328,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   }
   const requestService = createRequestService({
     ...scopeDeps,
-    recoveryRecorder,
+    ...recovery,
     db: dbHandle.db,
     checkService,
     auditService,
@@ -390,7 +337,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   });
   const decisionService = createDecisionService({
     ...scopeDeps,
-    recoveryRecorder,
+    ...recovery,
     db: dbHandle.db,
     checkService,
     auditService,
@@ -416,7 +363,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
       db: dbHandle.db,
       checkService,
       ...scopeDeps,
-      sourceSummaryProviders: buildPermissionSourceSummaryProviders(),
+      sourceSummaryProviders: createSourceSummaryProviderRegistry(opts.permissionSourceSummaries ?? []),
     }),
     decisionService,
     grantAdminService,
@@ -429,6 +376,32 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     },
   });
 
+  // One reader per contributed parent kind, shared by the Entity Links end check and the attachment download path (ADR-0123).
+  const attachmentParents = (opts.attachmentParents ?? []).map((parent) => parent.create({ db: dbHandle.db, checkService }));
+  // Built before the first route plugin, which may take it.
+  const entityLinksService = createEntityLinksService({
+    ...(opts.reconcileFindingExecution ? { reconcileFindingExecution: opts.reconcileFindingExecution } : {}),
+    ...recovery,
+    db: dbHandle.db,
+    checkService,
+    auditService,
+    providers: buildEntityLinkProviders({
+      // The 수동 검증 첨부 end is judged by the same parent reader as the download path (ADR-0123).
+      attachmentParents,
+      providers: opts.entityLinkProviders ?? [],
+    }),
+    vocFollowUp: opts.vocFollowUpReader ?? absentVocFollowUpReader,
+  });
+  const productDeps: ProductServiceDeps = {
+    db: dbHandle.db,
+    auditService,
+    checkService,
+    idempotencyService,
+    entityLinks: entityLinksService,
+    notify,
+    ...(boss ? { boss } : {}),
+  };
+
   // Built further down; route plugins and menus call it only on a request.
   const requestTimeAttachments: RequestTimeAttachments = {
     previewAttachment: (input) => attachmentsService.previewAttachment(input),
@@ -436,22 +409,30 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     readUnlinkedUpload: (input) => attachmentsService.readUnlinkedUpload(input),
     streamWorkerRoundLog: (input) => attachmentsService.streamWorkerRoundLog(input),
   };
+  const laterRoutes: { mount: RouteMountPoint; register: () => Promise<void> }[] = [];
   const mountRoutePlugins = async (mount: RouteMountPoint) => {
+    const remaining = ROUTE_MOUNT_POINTS.slice(ROUTE_MOUNT_POINTS.indexOf(mount) + 1);
     for (const plugin of opts.routePlugins ?? []) {
       if (plugin.mount !== mount) continue;
-      await plugin.register(app, {
-        db: dbHandle.db,
+      const later = await plugin.register(app, {
+        ...productDeps,
         pool: dbHandle.pool,
-        auditService,
-        checkService,
-        idempotencyService,
         sessionService,
         tokenIsActive: apiTokenService.isActive,
+        permissionRequests: requestService,
         workspaceId,
         rateLimitConfig: app.rateLimitConfig,
         attachments: requestTimeAttachments,
       });
+      if (!later) continue;
+      for (const point of ROUTE_MOUNT_POINTS) {
+        const register = later[point];
+        if (!register) continue;
+        if (!remaining.includes(point)) throw new Error(`route plugin '${plugin.key}': mount point '${point}' has passed`);
+        laterRoutes.push({ mount: point, register });
+      }
     }
+    for (const later of laterRoutes) if (later.mount === mount) await later.register();
   };
 
   await app.register(apiTokenRoutes, {
@@ -510,22 +491,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     },
   });
 
-  // One reader per contributed parent kind, shared by the Entity Links end check and the attachment download path (ADR-0123).
-  const attachmentParents = (opts.attachmentParents ?? []).map((parent) => parent.create({ db: dbHandle.db, checkService }));
   // ── Entity Links module — Slice 4.1 issue #112 ────────────────────────────
-  const entityLinksService = createEntityLinksService({
-    reconcileFindingExecution,
-    recoveryRecorder,
-    db: dbHandle.db,
-    checkService,
-    auditService,
-    providers: buildEntityLinkProviders({
-      // The 수동 검증 첨부 end is judged by the same parent reader as the download path (ADR-0123).
-      attachmentParents,
-      providers: opts.entityLinkProviders ?? [],
-    }),
-    vocFollowUp: vocFollowUpReader,
-  });
   await app.register(entityLinksRoutes, {
     sessionService,
     entityLinksService,
@@ -536,184 +502,13 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     },
   });
 
-  // ── Findings module — Slice 5 issue #122 ─────────────────────────────────
-  const findingsService = createFindingsService({
-    outcomeRecoveryRecorder: createOutcomeRecoveryRecorder(),
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    entityLinksService,
-  });
-  await app.register(findingsRoutes, {
-    sessionService,
-    findingsService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-    },
-  });
-
-  const surveysService = createSurveysService({
-    ...(opts.recoveryClock ? { recoveryClock: opts.recoveryClock } : {}),
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    entityLinksService,
-    resolveWorkspaceSettings: getResolvedWorkspaceSettings,
-  });
-  await app.register(surveysRoutes, {
-    sessionService,
-    surveysService,
-    findingsService,
-    workspaceId,
-    rateLimitConfig: { mutation: app.rateLimitConfig.mutation, read: app.rateLimitConfig.read },
-  });
-
-  // ── Task Requests module — Slice 6 issue #132 ─────────────────────────────
-  // The independent increment runs while the command holds a transaction
-  // connection. A separate bounded pool prevents command-pool starvation.
-  // `pool.options` carries the runtime time budgets (statement/lock/idle-tx
-  // timeouts), so this pool inherits them; only size and acquire timeout differ.
-  const selfApprovalPool = new pg.Pool({
-    ...dbHandle.pool.options,
-    max: 2,
-    connectionTimeoutMillis: 5_000,
-  });
-  attachPoolErrorListener(selfApprovalPool, (err) =>
-    app.log.error({ errName: err.name, code: (err as { code?: unknown }).code }, 'self-approval pool error'),
-  );
-  app.addHook('onClose', async () => selfApprovalPool.end());
-  const taskRequestsService = createTaskRequestsService({
-    consumeSelfApprovalRateLimit: createSensitiveActorRateLimit(selfApprovalPool),
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    notify,
-  });
-  await app.register(taskRequestsRoutes, {
-    sessionService,
-    taskRequestsService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-    },
-  });
-
-  // #378: constructed before the Tasks module so Task detail can resolve its
-  // source VOC's visibility through the canonical VOC read-authority path.
-  const vocReadService = createVocReadService({
-    db: dbHandle.db,
-    checkService,
-    entityLinksService,
-  });
-  // ADR-0110 decision 3: the public part of a VOC; its own rule, never the FO ADR-0031 one.
-  const vocPublicReadService = createVocPublicReadService({ db: dbHandle.db });
-
-  // ── Tasks module — Slice 6 issue #134 ────────────────────────────────────
-  const tasksService = createTasksService({
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    vocReadService,
-    notify,
-    ...(boss ? { boss } : {}),
-  });
-  await app.register(tasksRoutes, {
-    sessionService,
-    tasksService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-    },
-  });
-
-  // ── Milestones module — #514 ─────────────────────────────────────────────
-  const milestonesService = createMilestonesService({
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-  });
-  await app.register(milestonesRoutes, {
-    sessionService,
-    milestonesService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-    },
-  });
-
-  // VOC conversation command is constructed here so cluster candidate apply can
-  // delegate each selected VOC to the canonical per-VOC command.
-  const vocService = createVocService({
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    notify,
-    vocReadService,
-    // #168 (FO ADR-0034 D6). Disabled provider → the enqueuer is a no-op, so a
-    // key-less environment creates no embedding jobs at all.
-    embeddingEnqueuer: createVocEmbeddingEnqueuer({
-      ...(boss ? { boss } : {}),
-      embeddingEnabled: isEmbeddingEnabled(config),
-      log: { error: (msg, meta) => app.log.error(meta ?? {}, msg) },
-    }),
-  });
-  const conversationService = createConversationService({
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    notify,
-    vocReadService,
-  });
-  const publicUpdateReviewCandidateService = createPublicUpdateReviewCandidateService({
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    conversationService,
-    vocReadService,
-  });
+  await mountRoutePlugins('after-entity-links');
 
   const notificationService = createNotificationService({
     db: dbHandle.db,
     notificationDispatcher,
     resolveSubjectReference: createSubjectReferenceResolver(
       {
-        voc: async (actor, vocId) => {
-          const reference = await vocReadService.resolveVocReference({ actor, vocId });
-          return reference.visibility_state === 'allowed'
-            ? { displayId: reference.display_id, title: reference.title }
-            : null;
-        },
-        task: async (actor, id) => {
-          const summary = await entityLinksService.resolveReadableEndpointSummary({ actor, endpoint: { type: 'task', id } });
-          return summary?.type === 'task' ? { displayId: summary.display_id, title: summary.title } : null;
-        },
-        task_request: async (actor, id) => {
-          const summary = await entityLinksService.resolveReadableEndpointSummary({
-            actor,
-            endpoint: { type: 'task_request', id },
-          });
-          if (summary?.type !== 'task_request') return null;
-          const title = summary.requested_outcome.trim() || summary.evidence_summary.trim();
-          return { displayId: summary.display_id, title };
-        },
         permission_request: async (actor, id) => {
           const request = await requestService.resolveNotificationReference(actor, id);
           return request ? { displayId: request.id.slice(0, 8), title: request.requested_capability } : null;
@@ -722,54 +517,12 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
           const grant = await grantAdminService.resolveNotificationReference(actor, id);
           return grant ? { displayId: grant.id.slice(0, 8), title: grant.capability } : null;
         },
-        public_update_review_candidate: async (actor, id) => {
-          const reference = await publicUpdateReviewCandidateService.resolveNotificationReference(actor, id);
-          return reference?.visibility_state === 'allowed'
-            ? { displayId: reference.display_id, title: reference.title }
-            : null;
-        },
       },
       opts.notificationSubjects ?? [],
-      { db: dbHandle.db, checkService },
+      productDeps,
     ),
   });
 
-  // ── VOC Cluster module — Slice 5 issue #126 ───────────────────────────────
-  const vocClustersService = createVocClustersService({
-    recoveryRecorder,
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    postPublicUpdate: conversationService.postPublicUpdate,
-  });
-  await app.register(vocClustersRoutes, {
-    sessionService,
-    vocClustersService,
-    taskRequestsService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-    },
-  });
-  const navCountsService =
-    opts.navCountsService ??
-    createNavCountsService({
-      checkService,
-      vocReadService,
-      findingsService,
-      surveysService,
-      vocClustersService,
-    });
-  const navResolveService =
-    opts.navResolveService ??
-    createNavResolveService({
-      vocReadService,
-      findingsService,
-      tasksService,
-      taskRequestsService,
-    });
   // ── Platform port — #620, platform ADR-0069 ──────────────────────────────────────
   // This server's own permission rules; menu permissions are bound after registry assembly below.
   const platformPermissions = createPlatformPermissionResolver();
@@ -833,11 +586,9 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     checkService,
     workspaceId,
     db: dbHandle.db,
-    entityReadProviders: buildEntityReadProviders({
-      vocReadService,
-      findingsService,
-      tasksService,
-    }),
+    entityReadProviders: createEntityReadProviderRegistry(
+      (opts.entityReadProviders ?? []).map((provider) => provider.create(productDeps)),
+    ),
   });
   // The menu permissions the modules declared are what this server's bootstrap, session-state and access directory resolve (#1667).
   // Every one must name a capability of this server's registry (ADR-0157): a judgment never meets an unregistered name.
@@ -885,36 +636,6 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     tokenIsActive: apiTokenService.isActive,
   });
   await mountRoutePlugins('after-menu-dispatch');
-  await app.register(navRoutes, {
-    sessionService,
-    navCountsService,
-    navResolveService,
-    workspaceId,
-    rateLimitConfig: { read: app.rateLimitConfig.read },
-  });
-  const dashboardService = createDashboardService({
-    ...(opts.recoveryClock ? { recoveryClock: opts.recoveryClock } : {}),
-    recoveryReaders: {
-      vocRecoveryProjection,
-      vocRecoveryRepairScope,
-      findingRecoveryProjection,
-      findingRecoveryRepairScope,
-      taskRecoveryProjection,
-      permissionRecoveryProjection,
-      surveyRecoveryProjection,
-      readTaskRecoveryVocs,
-    },
-    db: dbHandle.db,
-    checkService,
-    requestService,
-    vocReadService,
-  });
-  await app.register(dashboardRoutes, {
-    sessionService,
-    dashboardService,
-    workspaceId,
-    rateLimitConfig: { read: app.rateLimitConfig.read, mutation: app.rateLimitConfig.mutation },
-  });
   await app.register(notificationRoutes, {
     sessionService,
     notificationService,
@@ -925,111 +646,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     },
   });
 
-  // #143 actor-private persisted list filters. This is intentionally a root
-  // prefix (rather than /nav) because it is a CRUD resource, not navigation's
-  // read-only badge aggregation.
-  const savedViewsService = createSavedViewsService({ db: dbHandle.db });
-  await app.register(savedViewsRoutes, {
-    sessionService,
-    savedViewsService,
-    workspaceId,
-    rateLimitConfig: { mutation: app.rateLimitConfig.mutation, read: app.rateLimitConfig.read },
-  });
-
-  const vocRecommendationsService = createVocRecommendationsService({
-    db: dbHandle.db,
-    auditService,
-    embeddingVersion: config.EMBEDDING_VERSION,
-    embeddingEnabled: isEmbeddingEnabled(config),
-    createClustersService: (db) =>
-      createVocClustersService({
-        recoveryRecorder,
-        db,
-        auditService,
-        checkService,
-        idempotencyService,
-        postPublicUpdate: conversationService.postPublicUpdate,
-      }),
-  });
-  await app.register(vocRecommendationsRoutes, {
-    sessionService,
-    vocRecommendationsService,
-    workspaceId,
-    rateLimitConfig: { mutation: app.rateLimitConfig.mutation, read: app.rateLimitConfig.read },
-  });
-  const clusterSuggestionsService = createVocClusterSuggestionsService({
-    db: dbHandle.db,
-    auditService,
-    checkService,
-    idempotencyService,
-    embeddingVersion: config.EMBEDDING_VERSION,
-    embeddingEnabled: isEmbeddingEnabled(config),
-    embeddingIdentity: embeddingProvider.identity(),
-    ...(opts.suggestionPageSize !== undefined
-      ? { suggestionPageSize: opts.suggestionPageSize }
-      : {}),
-    ...(opts.suggestionReadScanCeiling !== undefined
-      ? { suggestionReadScanCeiling: opts.suggestionReadScanCeiling }
-      : {}),
-    createClustersService: (db) =>
-      createVocClustersService({
-        db,
-        auditService,
-        checkService,
-        idempotencyService,
-        recoveryRecorder,
-        postPublicUpdate: conversationService.postPublicUpdate,
-      }),
-  });
-  await app.register(vocClusterSuggestionsRoutes, {
-    service: clusterSuggestionsService,
-    sessionService,
-    workspaceId,
-    rateLimitConfig: { mutation: app.rateLimitConfig.mutation, read: app.rateLimitConfig.read },
-  });
-  const preSubmitVocPeersService = createPreSubmitVocPeersService({ db: dbHandle.db });
-  await app.register(similarityPreviewRoutes, {
-    sessionService,
-    workspaceId,
-    rateLimitConfig: app.rateLimitConfig.similarityPreview,
-    readRateLimitConfig: app.rateLimitConfig.read,
-    service: createSimilarityPreviewService({
-      db: dbHandle.db,
-      config,
-      provider: embeddingProvider,
-      log: toJobLog(app.log),
-      ...(opts.similarityPreviewDeadlineMs !== undefined
-        ? { deadlineMs: opts.similarityPreviewDeadlineMs }
-        : {}),
-      ...(opts.similarityPreviewClock ? { clock: opts.similarityPreviewClock } : {}),
-    }),
-  });
-
-  await app.register(preSubmitVocPeersRoutes, {
-    sessionService,
-    preSubmitVocPeersService,
-    workspaceId,
-    rateLimitConfig: { read: app.rateLimitConfig.read },
-  });
-
-  // ── VOC module — Slice 3 issue #13 / #14 / #15 / #16 ──────────────────────
-  await app.register(vocRoutes, {
-    sessionService,
-    vocService,
-    vocReadService,
-    vocPublicReadService,
-    findingsService,
-    taskRequestsService,
-    conversationService,
-    publicUpdateReviewCandidateService,
-    workspaceId,
-    rateLimitConfig: {
-      mutation: app.rateLimitConfig.mutation,
-      read: app.rateLimitConfig.read,
-      triage: app.rateLimitConfig.triage,
-      reporterEdit: app.rateLimitConfig.reporterEdit,
-    },
-  });
+  await mountRoutePlugins('after-notifications');
 
   // ── Attachments module — Slice 3 #22 / PLAN-22 C3a + C3b ────────────────
   // `attachmentsStorage` is resolved once above the health probes.
@@ -1037,15 +654,17 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   if (!previewSigningKey) {
     app.log.info('ATTACHMENT_PREVIEW_RESUME_KEY is unset: text-preview resume tokens use a per-process key, so a token from another instance or before a restart reads from the start');
   }
+  const vocReaders = opts.vocAttachmentReaders?.(productDeps);
   const attachmentsService = createAttachmentsService({
     storage: attachmentsStorage,
     auditService,
     db: dbHandle.db,
     transactionUntil: signal => transactionUntil(dbHandle.pool, signal),
     idempotencyService,
-    vocReadService,
     ...(previewSigningKey ? { previewSigningKey } : {}),
-    vocPublicAttachmentReader: vocPublicReadService,
+    ...(vocReaders
+      ? { vocReadService: vocReaders.entitlement, vocPublicAttachmentReader: vocReaders.publicRead }
+      : {}),
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: attachmentParents,
     log: toJobLog(app.log),

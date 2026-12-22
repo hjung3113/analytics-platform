@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
@@ -418,7 +419,7 @@ describe.skipIf(!runIntegration)('VOC detail follow-up provenance (#1225)', () =
       db: db.db,
       checkService,
       auditService: createAuditService(),
-      providers: buildEntityLinkProviders(),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
       vocFollowUp: vocFollowUpReader,
     });
     const reader = createVocReadService({ db: db.db, checkService, entityLinksService });

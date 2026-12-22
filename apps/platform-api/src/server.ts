@@ -1,4 +1,4 @@
-// The shipped server (#4466 slice 2a): the core builder plus the Log and equipment visualization contributions.
+// The shipped server (#4466): the core builder plus the Log, equipment visualization and Reference contributions.
 
 import type { FastifyInstance } from 'fastify';
 
@@ -13,22 +13,42 @@ import {
   logNotificationSubjects,
   logRoutePlugins,
 } from './composition/log.js';
+import {
+  type ReferenceServerOptions,
+  reconcileFindingExecution,
+  referenceEntityLinkProviders,
+  referenceEntityReadProviders,
+  referenceNotificationSubjects,
+  referencePermissionSourceSummaries,
+  referenceRecoveryRecorder,
+  referenceRoutePlugins,
+  referenceTaskAssigneesReader,
+  referenceVocAttachmentReaders,
+  vocFollowUpReader,
+} from './composition/reference.js';
 import { builtInMenuContributions } from './menu-contributions.js';
 
-export interface BuildServerOptions extends CoreServerOptions, LogServerOptions {}
+export interface BuildServerOptions extends CoreServerOptions, LogServerOptions, ReferenceServerOptions {}
 
-/** The server inputs the shipped assembly supplies, each for its own seam of the core builder. */
-export function shippedServerContributions(opts: LogServerOptions) {
+/** The server inputs the shipped assembly supplies, each for its own seam of the core builder. It leaves none out. */
+export function shippedServerContributions(opts: LogServerOptions & ReferenceServerOptions) {
   return {
-    routePlugins: logRoutePlugins(opts),
+    routePlugins: [...logRoutePlugins(opts), ...referenceRoutePlugins(opts)],
     menuContributions: (deps) => [
       ...builtInMenuContributions({ ...logMenuDependencies(opts, deps), uploads: deps.attachments }),
     ],
-    entityLinkProviders: logEntityLinkProviders,
+    entityLinkProviders: [...logEntityLinkProviders, ...referenceEntityLinkProviders],
     attachmentParents: logAttachmentParents,
-    notificationSubjects: logNotificationSubjects,
+    notificationSubjects: [...logNotificationSubjects, ...referenceNotificationSubjects],
+    entityReadProviders: referenceEntityReadProviders,
+    permissionSourceSummaries: referencePermissionSourceSummaries,
+    recoveryRecorder: referenceRecoveryRecorder,
+    reconcileFindingExecution,
+    vocFollowUpReader,
+    taskAssigneesReader: referenceTaskAssigneesReader,
+    vocAttachmentReaders: referenceVocAttachmentReaders,
     receivedLogUploadPermission: LOG_RECEIVED_LOG_UPLOAD_PERMISSION,
-  } satisfies ServerContributions;
+  } satisfies Required<ServerContributions>;
 }
 
 /** Builds the shipped server. A seam `opts` already fills (the runner's checked assembly) is used as given. */

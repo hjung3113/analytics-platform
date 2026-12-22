@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { wallClockEpochMs } from '@ap/contracts';
 import type { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
@@ -13,13 +13,36 @@ import { ChartStatusText } from './ChartStatusText';
 import type { AnnotationEditor } from './useAnnotationEditor';
 import type { Selection, useChartRange } from './useChartRange';
 
+/** The statistics are the only part of the footer that scrolls; they take a tab stop only while they do. */
+function SelectionStats({ label, children }: { label: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () => setScrolls(element.scrollHeight > element.clientHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [children]);
+  return <div ref={box} role="group" aria-label={label} tabIndex={scrolls ? 0 : undefined}
+    className="flex max-h-16 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">{children}</div>;
+}
+
+// `w-max` keeps an item's full line as the column's min-content, so the actions move down before the text wraps; `max-w-full` then wraps it.
+const SUMMARY_TEXT = 'w-max max-w-full wrap-break-word tabular';
+
 export function FrameSummary({
-  summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
+  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
   statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, format, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
   confirmPeriod, canAnnotate, editor, annotationAlert, omittedAnnotations, priorResult, t, m,
 }: {
+  /** The row that holds the selection actions; empty while the next-analysis row holds them. */
+  actionsRef: Ref<HTMLDivElement>;
   summaryFocusable: boolean;
   quietSummary: boolean;
   compactChrome: boolean;
@@ -67,7 +90,8 @@ export function FrameSummary({
   return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
     quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
-    compactChrome && note === null && !preview && 'max-h-16',
+    // With a selection the statistics and the note list cap themselves, so the actions are never behind this section's own scroll (#4522).
+    compactChrome && note === null && !preview && !selection && 'max-h-16',
     'break-keep',
   )}>
     {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
@@ -77,14 +101,18 @@ export function FrameSummary({
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
       {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {fmtOf(selectedSeries)(selectedExtremes.max.value)} {unitOf(selectedSeries)}
     </p>}
-    {selection && <div data-reveal-x className="flex items-start gap-2 py-0.5">
-      {/* Range and per-series stats wrap inside this column (stats move to a second line) so the actions keep their place and the row never scrolls sideways. */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
-        <span className="whitespace-nowrap font-semibold tabular">{t('selectedRange')}: {xType === 'time' ? `${fmt(selection.from)} – ${fmt(selection.to)}` : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
-        {selectionCounts.map(c => <span key={c.s.id} className="whitespace-nowrap tabular text-text-secondary">{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max)}`} {unitOf(c.s)}</span>)}
-        {selectionCounts.length > 0 && selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
+    {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
+      {/* Its basis is the longest item's full line: the stats move to a second line first, then the actions, then a line wraps in place (#4522). */}
+      <div className="flex min-w-0 flex-1 basis-[min-content] flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
+        <span className={cn(SUMMARY_TEXT, 'font-semibold')}>{t('selectedRange')}: {xType === 'time'
+          ? <><span className="whitespace-nowrap">{fmt(selection.from)} –</span> <span className="whitespace-nowrap">{fmt(selection.to)}</span></>
+          : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
+        {selectionCounts.length > 0 && <SelectionStats label={t('selectedRange')}>
+          {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max)}`} {unitOf(c.s)}</span>)}
+          {selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
+        </SelectionStats>}
       </div>
-      {!nextAnalysis && <div className="ms-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+      {!nextAnalysis && <div ref={actionsRef} className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap">
         {!rangeEditorOpen && quickRanges}{annotateRange}{applyRange}{extraSelectionActions}{clearSelection}
       </div>}
     </div>}
@@ -100,7 +128,7 @@ export function FrameSummary({
       <Button size="toolbar" variant="ghost" onClick={editor.refetch}>{t('retry')}</Button>
     </p>}
     {omittedAnnotations > 0 && <p className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
-    {annotations.length > 0 && <ul className="mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">
+    {annotations.length > 0 && <ul className={cn('mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', compactChrome && selection && note === null && !preview && 'max-h-16 overflow-y-auto')}>
       {annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
         {!priorResult && a.mine && (editor.pendingDelete === a.id
           ? <div role="group" aria-label={m('chartAnnotationDeleteConfirmGroup', { text: a.text })} className="ml-2 inline-flex items-center gap-1" onFocus={() => { editor.focusOnConfirm.current = true; }} onBlur={e => {

@@ -508,19 +508,7 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 // name that is no longer reached fails until it is deleted. The goal is an empty list (#4466).
 // An empty list does not prove the core free of product code: it counts neither product files under `db/schema/` nor
 // product behaviour inside mixed modules.
-const CORE_PRODUCT_REACH: readonly string[] = [
-  '@ap/feature-shared',
-  'dashboard',
-  'findings',
-  'milestones',
-  'nav',
-  'saved-views',
-  'surveys',
-  'task-requests',
-  'tasks',
-  'voc',
-  'voc-clusters',
-];
+const CORE_PRODUCT_REACH: readonly string[] = ['@ap/feature-shared'];
 
 describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice 2a)', () => {
   let scratch: ScratchDbConfig | undefined;

@@ -72,7 +72,10 @@ export interface AttachmentParentReader {
 
 /** What the `voc` parent reader asks of VOC: the operator or reporter rule on a VOC, or on one conversation entry. */
 export interface VocAttachmentReader {
-  /** `summary` = the actor may not read the VOC's files. Throws `not_found.record` when it is out of reach. */
+  /**
+   * `summary` = the operator / reporter rule does not allow the VOC's files; the public-read arm
+   * (`VocPublicAttachmentReader`) may still allow one. Throws `not_found.record` when it is out of reach.
+   */
   getVocDetail(args: { actor: AttachmentActor; vocId: string }): Promise<{ kind: 'full' | 'summary' }>;
   canReadConversationEntry(args: { actor: AttachmentActor; kind: string; entryId: string }): Promise<boolean>;
 }

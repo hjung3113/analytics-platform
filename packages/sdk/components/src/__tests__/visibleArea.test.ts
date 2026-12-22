@@ -101,6 +101,16 @@ describe('revealFocused', () => {
     expect([inner.scrollTop, outer.scrollTop]).toEqual([0, 0]);
   });
 
+  it('adds the rounding room to a scroll that is needed, and never scrolls for it alone (#4522)', () => {
+    const cut = mount();
+    revealFocused(cut.field, { roundingRoom: 1 });
+    expect(cut.inner.scrollTop).toBe(13);
+    // The field's bottom is exactly the container's.
+    const flush = mount({ fieldTop: 168 });
+    revealFocused(flush.field, { roundingRoom: 1 });
+    expect([flush.inner.scrollTop, flush.outer.scrollTop]).toEqual([0, 0]);
+  });
+
   it('aligns the field above the inner sticky footer (C1)', () => {
     const { outer, inner, field } = mount();
     const footerHeight = 40;
