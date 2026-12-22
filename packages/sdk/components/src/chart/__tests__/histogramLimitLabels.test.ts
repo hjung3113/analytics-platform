@@ -4,7 +4,7 @@ import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/comp
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import type { HistogramSpec } from '../AnalysisChart';
-import { buildHistogramOption } from '../buildChartOption';
+import { buildHistogramOption } from '../histogramOption';
 
 echarts.use([CustomChart, ScatterChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
 

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AnalysisChart, type HeatmapCell, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapCell, HeatmapSpec } from '../heatmapOption';
 import type { EChartProps } from '../EChart';
 import { heatmapStates } from '../heatmap.design';
 

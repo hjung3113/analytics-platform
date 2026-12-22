@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import type { EChartProps } from '../EChart';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { downloadChartCsv } from '../analysisChartCsv';

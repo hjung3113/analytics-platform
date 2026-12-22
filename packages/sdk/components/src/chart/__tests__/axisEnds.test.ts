@@ -5,7 +5,7 @@ import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, Ma
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
 import { baselineInput } from '../__fixtures__/baselineInput';
-import { boxPlotData } from '../analysisChartKinds';
+import { boxPlotData } from '../boxPlotOption';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { histogramData } from '../histogram';
 import { topNData } from '../topNBar';

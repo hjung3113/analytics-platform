@@ -1,0 +1,137 @@
+import { itemAt, lastAt } from '../itemAt';
+import { toMs } from './analysisChartShared';
+import type { ChartSeries } from './AnalysisChartFrame';
+import { MIN_TICK_PITCH } from './valueAxisTicks';
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const SHORTEST_MONTH_MS = 28 * DAY_MS;
+const HOUR_TICK_STEPS = [1, 2, 3, 4, 6, 8, 12, 24].map(hours => hours * HOUR_MS);
+const DAY_TICK_STEPS = [1, 2, 7, 14].map(days => days * DAY_MS);
+const MONTH_TICK_STEPS = [1, 2, 3, 6, 12];
+
+function minimumGap(values: readonly number[]) {
+  let step = Infinity;
+  for (let index = 1; index < values.length; index++) {
+    step = Math.min(step, itemAt(values, index) - itemAt(values, index - 1));
+  }
+  return step;
+}
+
+type TimeBuckets = {
+  boundaries: number[];
+  step?: number;
+  calendar?: { boundaries: number[]; step: number; inferred: boolean };
+};
+
+export function timeBucketStep(series: readonly Pick<ChartSeries, 'points'>[]): TimeBuckets {
+  const values = new Set<string>();
+  for (const { points } of series) {
+    for (const [x] of points) values.add(x);
+  }
+  const boundaries = [...values].map(toMs).sort((a, b) => a - b);
+  const buckets: TimeBuckets = { boundaries };
+  if (boundaries.length > 1) {
+    const step = minimumGap(boundaries);
+    buckets.step = step;
+    if (step >= DAY_MS) {
+      const months = boundaries.map(monthIndex);
+      // Calendar-month buckets have unequal millisecond spans and at most one boundary per month.
+      const monthly = step >= SHORTEST_MONTH_MS && new Set(months).size === months.length;
+      if (monthly) {
+        buckets.calendar = { boundaries, step: minimumGap(months), inferred: true };
+      } else {
+        // For a coarse grid on shorter buckets, keep the first on-phase boundary of each month.
+        const first = itemAt(boundaries, 0);
+        const monthStarts = new Map<number, number>();
+        for (const [index, value] of boundaries.entries()) {
+          const month = itemAt(months, index);
+          if ((value - first) % step === 0 && !monthStarts.has(month)) monthStarts.set(month, value);
+        }
+        buckets.calendar = { boundaries: [...monthStarts.values()], step: 1, inferred: false };
+      }
+    }
+  }
+  // Recomputed on every option build: a cache keyed by array identity would keep stale ticks when points change in place.
+  return buckets;
+}
+
+function monthIndex(value: number) {
+  const date = new Date(value);
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
+}
+
+function niceTickStep(ladder: readonly number[], bucketStep: number, minStep: number) {
+  if (minStep <= bucketStep) return bucketStep;
+  return ladder.find(candidate => candidate >= minStep && candidate % bucketStep === 0);
+}
+
+function lowerBound(values: readonly number[], target: number) {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (itemAt(values, middle) < target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+// ECharts dataZoom rounds percent endpoints to the nearest ordinal index or millisecond.
+export function zoomEndpoint(first: number, last: number, percent: number) {
+  return Number((first + (last - first) * (percent / 100)).toFixed(0));
+}
+
+export function timeAxisTicks({ step, boundaries, calendar }: TimeBuckets, zoom: readonly [number, number], width: number) {
+  if (!boundaries.length) return { axisLabel: { hideOverlap: true } };
+  if (step === undefined) {
+    const customValues = [boundaries[0]];
+    return { axisTick: { customValues }, axisLabel: { hideOverlap: true, customValues } };
+  }
+
+  const first = itemAt(boundaries, 0);
+  const span = lastAt(boundaries) - first;
+  const minStep = span * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
+  // Round the window as ECharts' dataZoom does (nearest millisecond, `toFixed(0)`), so the slice and the fallback test see exactly the
+  // ticks the engine keeps: no edge bucket is dropped, and no clipped candidate suppresses the fallback.
+  const from = zoomEndpoint(first, lastAt(boundaries), zoom[0]);
+  const to = zoomEndpoint(first, lastAt(boundaries), zoom[1]);
+  const visible = (values: readonly number[]) => values.slice(lowerBound(values, from), lowerBound(values, to + 1));
+  let customValues: number[];
+  let formatter = '{yyyy}-{MM}-{dd}';
+  if (calendar && (calendar.inferred || minStep > Math.max(step, lastAt(DAY_TICK_STEPS)))) {
+    const minMonths = minStep / SHORTEST_MONTH_MS;
+    const tickMonths = niceTickStep(MONTH_TICK_STEPS, calendar.step, minMonths)
+      ?? Math.ceil(minMonths / calendar.step) * calendar.step;
+    const firstMonth = monthIndex(first);
+    customValues = visible(calendar.boundaries).filter(value => (monthIndex(value) - firstMonth) % tickMonths === 0);
+    if (!customValues.length) {
+      const observed = visible(boundaries);
+      if (observed.length) {
+        const anchorMonth = monthIndex(itemAt(observed, 0));
+        const ticksByMonth = new Map<number, number>();
+        for (const value of observed) {
+          const month = monthIndex(value);
+          if ((month - anchorMonth) % tickMonths === 0 && !ticksByMonth.has(month)) ticksByMonth.set(month, value);
+        }
+        customValues = [...ticksByMonth.values()];
+      }
+    }
+    formatter = '{yyyy}-{MM}';
+  } else {
+    const ladder = step < DAY_MS ? HOUR_TICK_STEPS : DAY_TICK_STEPS;
+    const tickStep = niceTickStep(ladder, step, minStep) ?? Math.ceil(minStep / step) * step;
+    // The encoding uses UTC digits for wall-clock time. Use its midnight grid when the buckets share that phase.
+    const anchor = DAY_MS % tickStep === 0 && first % step === 0 ? 0 : first;
+    const observed = visible(boundaries);
+    customValues = observed.filter(value => (value - anchor) % tickStep === 0);
+    if (!customValues.length && observed.length) {
+      customValues = observed.filter(value => (value - itemAt(observed, 0)) % tickStep === 0);
+    }
+  }
+  return {
+    minInterval: step,
+    axisTick: { customValues },
+    axisLabel: { hideOverlap: true, customValues, ...(step >= DAY_MS ? { formatter } : {}) },
+  };
+}

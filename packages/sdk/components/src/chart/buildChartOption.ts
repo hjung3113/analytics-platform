@@ -5,20 +5,16 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { isNotApplicable } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
-import { kindItemTooltip } from './kindItemTooltip';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
 import { rowSelectionLabel } from './rowSelectionLabel';
 import { selectionBand } from './selectionBand';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
-import { toMs, unknownLabel, percent } from './analysisChartShared';
+import { toMs, unknownLabel } from './analysisChartShared';
 import { itemAt, lastAt } from '../itemAt';
-import type { HistogramBin, HistogramSpec } from './AnalysisChart';
-import type { ChartRow } from './analysisChartData';
-import { chartDiagnostic } from './analysisChartData';
 import type { ChartSeries } from './AnalysisChartFrame';
-import { chartPointKey, statusBorderColor, statusColor, statusKey, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { chartPointKey, statusBorderColor, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { escapeHtml } from './chartText';
 import { barStatusBackingSeries, type SelectedLineValue } from './chartStatusBacking';
 import { barHasArea, barSelectionBleed, selectedBarPaint, type SelectedBarDecoration } from './barSelectionPaint';
@@ -32,9 +28,10 @@ import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chart
 import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
-import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
+import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
-import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxisTicks';
+import { fittedValueAxisTicks } from './valueAxisTicks';
+import { timeAxisTicks, timeBucketStep, zoomEndpoint } from './chartTimeTicks';
 
 /** Above bars (2), lines and the status marks (3). */
 const SELECTION_LABEL_Z = 5;
@@ -56,90 +53,6 @@ const MAX_CATEGORY_ROOM = 160;
 const GRID_LEFT = 52;
 const GRID_RIGHT = 20;
 const AXIS_NAME_GAP = 15;
-/** Histogram numeric axis uses the same sparse tick budget as the frame. */
-export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey }: {
-  spec: HistogramSpec; bins: HistogramBin[]; rows: ChartRow[]; countLabel: string; selectedKey?: string;
-}): EChartsCoreOption {
-  const theme = chartTheme();
-  const ids = new Set<string>();
-  const declared = spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line', axis: 'x' })) ?? [];
-  const references = declared.filter(mark => {
-    const id = mark.type === 'line' ? mark.id : undefined;
-    if (!isFiniteReferenceMark(mark) || (id !== undefined && ids.has(id))) {
-      chartDiagnostic('histogram: non-finite or duplicate reference mark dropped');
-      return false;
-    }
-    if (id !== undefined) ids.add(id);
-    return true;
-  });
-  let min = bins[0]?.start ?? 0; let max = bins.at(-1)?.end ?? 1;
-  for (const value of referenceValues(references, 'x', { bandExtent: 'optional' })) { min = Math.min(min, value); max = Math.max(max, value); }
-  if (min < (bins[0]?.start ?? 0) || max > (bins.at(-1)?.end ?? 1)) {
-    const span = { min, max }; const xEnds = axisEnds(extent => extent.min, extent => extent.max);
-    min = xEnds.min(span); max = xEnds.max(span);
-  }
-  const yReferences = referenceValues(references, 'y', { bandExtent: 'required' });
-  const bands = referenceBandData(theme, references);
-  const sharedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
-    ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
-  // Rounded by itself, so histograms that share a maximum keep one scale whatever else each of them marks.
-  const fixedMax = sharedMax === undefined ? undefined : axisEnds(() => 0, extent => extent.max).max({ min: 0, max: sharedMax });
-  const continuity = spec.markContinuity;
-  const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
-  const yMin = Math.min(0, ...yReferences);
-  const ends = axisEnds(() => yMin, extent => sharedMax ?? Math.max(extent.max, ...yReferences));
-  const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
-  for (const [i, bin] of bins.entries()) {
-    const status = itemAt(rows, i).status;
-    if (!status) continue;
-    const previous = rows[i - 1]?.status;
-    if (previous && itemAt(bins, i - 1).end === bin.start && statusKey(previous) === statusKey(status)) {
-      if (bin.count > lastAt(statusPeaks).bin.count) statusPeaks[statusPeaks.length - 1] = { bin, status };
-    } else statusPeaks.push({ bin, status });
-  }
-  return {
-    ...(continuity ? { dataZoom: [] } : {}),
-    grid: { top: 32, bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
-    tooltip: kindItemTooltip<{ dataIndex: number; seriesIndex?: number }>(p => {
-      if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
-      const row = rows[p.dataIndex];
-      if (!row) return undefined;
-      return [`${row.label} ${spec.xUnit}`, `${countLabel}: ${row.value}`, percent(row.share ?? 0), row.status ? statusText(row.status) : undefined];
-    }),
-    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
-      splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
-    yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
-            ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
-      ...(continuity ? { animation: false } : {}),
-      minInterval: 1, name: countLabel,
-      // The second label row uses the space above the axis, so the name moves into the empty margin beside it.
-      ...(verticalLines(references).length > 1 ? { nameLocation: 'middle', nameGap: 32 } : {}), axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
-    series: [
-      { type: 'custom', ...(continuity ? { id: 'histogram-bins' } : {}), clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
-        renderItem: (params: { dataIndex: number }, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; visual: (key: string) => string }) => {
-          const [left, top] = api.coord([api.value(0), api.value(2)]);
-          const [right, baseline] = api.coord([api.value(1), 0]);
-          const selected = selectedKey !== undefined && rows[params.dataIndex]?.key === selectedKey;
-          const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
-          const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
-          return { type: 'rect', shape: { x: left, y: top, width, height },
-            ...(continuity ? { transition: ['shape'] } : {}),
-            style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
-        },
-        data: bins.map((bin, i) => {
-          const { key, status } = itemAt(rows, i);
-          return { ...(continuity ? { id: key } : {}), value: [bin.start, bin.end, bin.count], itemStyle: { color: status ? statusColor(status) : token('chart-series-1') } };
-        }),
-        ...(!continuity || lines.data?.length ? { markLine: lines } : {}),
-        ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
-      },
-      ...(!continuity || statusPeaks.length ? [{ type: 'scatter', ...(continuity ? { id: 'histogram-status' } : {}), silent: true, tooltip: { show: false }, symbolSize: 0, z: 3,
-        data: statusPeaks.map(({ bin, status }) => ({
-          value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(status), position: 'top' },
-        })) }] : []),
-    ],
-  };
-}
 /** Extra right grid room for the right value axis' labels and name (a left axis gets 52, the plain right margin is 20). */
 const RIGHT_AXIS_ROOM = 32;
 
@@ -331,139 +244,7 @@ export function resolveBarStackMeta(
 /** What a label that does not fit lays out as: ECharts has no hide switch for a layout callback, so the label collapses to nothing. */
 const YIELDED = { fontSize: 0, width: 0, height: 0 };
 
-const HOUR_MS = 3_600_000;
 const CATEGORY_MARK_SIZE = 8;
-const DAY_MS = 24 * HOUR_MS;
-const SHORTEST_MONTH_MS = 28 * DAY_MS;
-const HOUR_TICK_STEPS = [1, 2, 3, 4, 6, 8, 12, 24].map(hours => hours * HOUR_MS);
-const DAY_TICK_STEPS = [1, 2, 7, 14].map(days => days * DAY_MS);
-const MONTH_TICK_STEPS = [1, 2, 3, 6, 12];
-
-function minimumGap(values: readonly number[]) {
-  let step = Infinity;
-  for (let index = 1; index < values.length; index++) {
-    step = Math.min(step, itemAt(values, index) - itemAt(values, index - 1));
-  }
-  return step;
-}
-
-type TimeBuckets = {
-  boundaries: number[];
-  step?: number;
-  calendar?: { boundaries: number[]; step: number; inferred: boolean };
-};
-
-export function timeBucketStep(series: readonly Pick<ChartSeries, 'points'>[]): TimeBuckets {
-  const values = new Set<string>();
-  for (const { points } of series) {
-    for (const [x] of points) values.add(x);
-  }
-  const boundaries = [...values].map(toMs).sort((a, b) => a - b);
-  const buckets: TimeBuckets = { boundaries };
-  if (boundaries.length > 1) {
-    const step = minimumGap(boundaries);
-    buckets.step = step;
-    if (step >= DAY_MS) {
-      const months = boundaries.map(monthIndex);
-      // Calendar-month buckets have unequal millisecond spans and at most one boundary per month.
-      const monthly = step >= SHORTEST_MONTH_MS && new Set(months).size === months.length;
-      if (monthly) {
-        buckets.calendar = { boundaries, step: minimumGap(months), inferred: true };
-      } else {
-        // For a coarse grid on shorter buckets, keep the first on-phase boundary of each month.
-        const first = itemAt(boundaries, 0);
-        const monthStarts = new Map<number, number>();
-        for (const [index, value] of boundaries.entries()) {
-          const month = itemAt(months, index);
-          if ((value - first) % step === 0 && !monthStarts.has(month)) monthStarts.set(month, value);
-        }
-        buckets.calendar = { boundaries: [...monthStarts.values()], step: 1, inferred: false };
-      }
-    }
-  }
-  // Recomputed on every option build: a cache keyed by array identity would keep stale ticks when points change in place.
-  return buckets;
-}
-
-function monthIndex(value: number) {
-  const date = new Date(value);
-  return date.getUTCFullYear() * 12 + date.getUTCMonth();
-}
-
-function niceTickStep(ladder: readonly number[], bucketStep: number, minStep: number) {
-  if (minStep <= bucketStep) return bucketStep;
-  return ladder.find(candidate => candidate >= minStep && candidate % bucketStep === 0);
-}
-
-function lowerBound(values: readonly number[], target: number) {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (itemAt(values, middle) < target) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-// ECharts dataZoom rounds percent endpoints to the nearest ordinal index or millisecond.
-function zoomEndpoint(first: number, last: number, percent: number) {
-  return Number((first + (last - first) * (percent / 100)).toFixed(0));
-}
-
-function timeAxisTicks({ step, boundaries, calendar }: TimeBuckets, zoom: readonly [number, number], width: number) {
-  if (!boundaries.length) return { axisLabel: { hideOverlap: true } };
-  if (step === undefined) {
-    const customValues = [boundaries[0]];
-    return { axisTick: { customValues }, axisLabel: { hideOverlap: true, customValues } };
-  }
-
-  const first = itemAt(boundaries, 0);
-  const span = lastAt(boundaries) - first;
-  const minStep = span * (zoom[1] - zoom[0]) / 100 * MIN_TICK_PITCH / Math.max(width, 1);
-  // Round the window as ECharts' dataZoom does (nearest millisecond, `toFixed(0)`), so the slice and the fallback test see exactly the
-  // ticks the engine keeps: no edge bucket is dropped, and no clipped candidate suppresses the fallback.
-  const from = zoomEndpoint(first, lastAt(boundaries), zoom[0]);
-  const to = zoomEndpoint(first, lastAt(boundaries), zoom[1]);
-  const visible = (values: readonly number[]) => values.slice(lowerBound(values, from), lowerBound(values, to + 1));
-  let customValues: number[];
-  let formatter = '{yyyy}-{MM}-{dd}';
-  if (calendar && (calendar.inferred || minStep > Math.max(step, lastAt(DAY_TICK_STEPS)))) {
-    const minMonths = minStep / SHORTEST_MONTH_MS;
-    const tickMonths = niceTickStep(MONTH_TICK_STEPS, calendar.step, minMonths)
-      ?? Math.ceil(minMonths / calendar.step) * calendar.step;
-    const firstMonth = monthIndex(first);
-    customValues = visible(calendar.boundaries).filter(value => (monthIndex(value) - firstMonth) % tickMonths === 0);
-    if (!customValues.length) {
-      const observed = visible(boundaries);
-      if (observed.length) {
-        const anchorMonth = monthIndex(itemAt(observed, 0));
-        const ticksByMonth = new Map<number, number>();
-        for (const value of observed) {
-          const month = monthIndex(value);
-          if ((month - anchorMonth) % tickMonths === 0 && !ticksByMonth.has(month)) ticksByMonth.set(month, value);
-        }
-        customValues = [...ticksByMonth.values()];
-      }
-    }
-    formatter = '{yyyy}-{MM}';
-  } else {
-    const ladder = step < DAY_MS ? HOUR_TICK_STEPS : DAY_TICK_STEPS;
-    const tickStep = niceTickStep(ladder, step, minStep) ?? Math.ceil(minStep / step) * step;
-    // The encoding uses UTC digits for wall-clock time. Use its midnight grid when the buckets share that phase.
-    const anchor = DAY_MS % tickStep === 0 && first % step === 0 ? 0 : first;
-    const observed = visible(boundaries);
-    customValues = observed.filter(value => (value - anchor) % tickStep === 0);
-    if (!customValues.length && observed.length) {
-      customValues = observed.filter(value => (value - itemAt(observed, 0)) % tickStep === 0);
-    }
-  }
-  return {
-    minInterval: step,
-    axisTick: { customValues },
-    axisLabel: { hideOverlap: true, customValues, ...(step >= DAY_MS ? { formatter } : {}) },
-  };
-}
 
 // Several observations at the same X can share a selection while painting different values.
 export const selectedPointLabelKey = (seriesId: string, index: number) => JSON.stringify([seriesId, index]);

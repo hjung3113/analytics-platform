@@ -4,7 +4,8 @@ import { LineChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
-import { buildChartOption, resolveChartPalette, timeBucketStep } from '../buildChartOption';
+import { buildChartOption, resolveChartPalette } from '../buildChartOption';
+import { timeBucketStep } from '../chartTimeTicks';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { itemAt } from '../../itemAt';
 

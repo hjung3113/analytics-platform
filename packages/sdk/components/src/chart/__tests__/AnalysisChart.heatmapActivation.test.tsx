@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mount } from './test-support';
 import { I18nProvider } from '@ap/kernel';
 import { PanelPreviewContext } from '../../workspace/panelPreview';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import type { EChartProps } from '../EChart';
 
 let plot: EChartProps;

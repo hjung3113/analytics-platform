@@ -2,9 +2,8 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './analysisChartData';
-import type { KindProjection } from './analysisChartKinds';
-import { histogramBinKey, percent } from './analysisChartShared';
-import { buildHistogramOption } from './buildChartOption';
+import { histogramBinKey, percent, type KindProjection } from './analysisChartShared';
+import { buildHistogramOption } from './histogramOption';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
 import { itemAt } from '../itemAt';

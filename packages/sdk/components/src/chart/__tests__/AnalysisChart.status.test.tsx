@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import { downloadChartCsv } from '../analysisChartCsv';
 import type { EChartProps } from '../EChart';
 import { itemAt } from '../../itemAt';

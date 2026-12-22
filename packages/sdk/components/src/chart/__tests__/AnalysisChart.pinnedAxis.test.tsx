@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { getInstanceByDom, getInstanceById, type ECharts } from 'echarts/core';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 
 const axisSelector = '[data-heatmap-column-axis]';
 const initialViewportHeight = 210;

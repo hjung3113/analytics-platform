@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 // The chunk behind `EChart` is loaded with the file, outside any test's wait (#3597).

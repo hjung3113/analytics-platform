@@ -1,0 +1,3765 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Pareto 1`] = `
+"{
+  grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 337.4667 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 8 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 0 }
+      ],
+      type: 'bar'
+    },
+    {
+      data: [ 83.20868059433873, 98.02745146482688, 100, 100 ],
+      itemStyle: { color: 'rgb(11,127,117)' },
+      lineStyle: { color: 'rgb(11,127,117)' },
+      markLine: {
+        data: [ { name: '80%', yAxis: 80 } ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      showSymbol: true,
+      type: 'line',
+      yAxisIndex: 1
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'C · 8 min · 100%' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: 'Zero · 0 min · 100%' },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98%' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: 'C · 8 min · 100%' },
+        { args: [ { dataIndex: 3, seriesIndex: 1 } ], result: 'Zero · 0 min · 100%' },
+        { args: [ { dataIndex: 4, seriesIndex: 1 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', 'C', 'Zero' ],
+    type: 'category'
+  },
+  yAxis: [
+    {
+      axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+      axisLine: { show: false },
+      min: 0,
+      name: 'min',
+      splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+      type: 'value'
+    },
+    {
+      axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
+      axisLine: { show: false },
+      max: 100,
+      min: 0,
+      name: '%',
+      position: 'right',
+      splitLine: { show: false },
+      type: 'value'
+    }
+  ]
+}"
+`;
+
+exports[`Pareto: selection, other, target and marks 1`] = `
+"{
+  grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: 337.4667 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, value: 8 }
+      ],
+      type: 'bar'
+    },
+    {
+      data: [ 83.20868059433873, 98.02745146482688, 100 ],
+      itemStyle: { color: 'rgb(11,127,117)' },
+      lineStyle: { color: 'rgb(11,127,117)' },
+      markLine: {
+        data: [ { name: '90%', yAxis: 90 }, { name: 'Half', yAxis: 50 } ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      showSymbol: true,
+      type: 'line',
+      yAxisIndex: 1
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '기타 · 8 min · 100%' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98%' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '기타 · 8 min · 100%' },
+        { args: [ { dataIndex: 3, seriesIndex: 1 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', '기타' ],
+    type: 'category'
+  },
+  yAxis: [
+    {
+      axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+      axisLine: { show: false },
+      min: 0,
+      name: 'min',
+      splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+      type: 'value'
+    },
+    {
+      axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
+      axisLine: { show: false },
+      max: 100,
+      min: 0,
+      name: '%',
+      position: 'right',
+      splitLine: { show: false },
+      type: 'value'
+    }
+  ]
+}"
+`;
+
+exports[`box plot 1`] = `
+"{
+  grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
+  series: [
+    {
+      boxWidth: [ 24, 24 ],
+      data: [
+        { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
+        { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
+        { itemStyle: { borderColor: 'rgb(200,105,10)', borderWidth: 1.5, color: 'rgb(200,105,10)' }, value: [ 1, 2, 3.123, 4, 5 ] }
+      ],
+      itemStyle: { borderColor: 'rgb(46,107,217)' },
+      markLine: {
+        data: undefined,
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      type: 'boxplot'
+    },
+    {
+      data: [ { itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, -7.25 ] }, { itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, 14 ] } ],
+      symbolSize: 5,
+      type: 'scatter'
+    },
+    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ [ 1, 0.5 ] ],
+      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      silent: true,
+      symbolSize: 0,
+      tooltip: { show: false },
+      type: 'scatter',
+      yAxisIndex: 1
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        {
+          args: [ { dataIndex: 2, seriesIndex: 0 } ],
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+        },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 2 } ],
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+        },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'A', 'None', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    type: 'category'
+  },
+  yAxis: [
+    {
+      axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+      axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+      name: 'min',
+      splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+      type: 'value'
+    },
+    { max: 1, min: 0, show: false, type: 'value' }
+  ]
+}"
+`;
+
+exports[`box plot: selection and marks 1`] = `
+"{
+  grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
+  series: [
+    {
+      boxWidth: [ 24, 24 ],
+      data: [
+        { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 3, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
+        { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
+        { itemStyle: { borderColor: 'rgb(200,105,10)', borderWidth: 1.5, color: 'rgb(200,105,10)' }, value: [ 1, 2, 3.123, 4, 5 ] }
+      ],
+      itemStyle: { borderColor: 'rgb(46,107,217)' },
+      markArea: {
+        data: [
+          [
+            {
+              itemStyle: { color: 'rgb(55,65,81)', opacity: 0.12 },
+              label: { color: 'rgb(55,65,81)', fontSize: 12, position: 'insideTopLeft', show: true },
+              name: 'Usual',
+              yAxis: -9
+            },
+            { yAxis: 2 }
+          ]
+        ],
+        silent: true
+      },
+      markLine: {
+        data: [ { name: 'Limit', yAxis: 21.337 } ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      type: 'boxplot'
+    },
+    {
+      data: [ { itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, -7.25 ] }, { itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, 14 ] } ],
+      symbolSize: 5,
+      type: 'scatter'
+    },
+    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ [ 1, 0.5 ] ],
+      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      silent: true,
+      symbolSize: 0,
+      tooltip: { show: false },
+      type: 'scatter',
+      yAxisIndex: 1
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        {
+          args: [ { dataIndex: 2, seriesIndex: 0 } ],
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+        },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 2 } ],
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+        },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'A', 'None', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    type: 'category'
+  },
+  yAxis: [
+    {
+      axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+      axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+      max: {
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: 21.4 }, { args: [ { max: 0, min: -4.25 } ], result: 21.4 }, { args: [ { max: 0, min: 0 } ], result: 21.4 } ]
+      },
+      min: {
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: -9 }, { args: [ { max: 0, min: -4.25 } ], result: -9 }, { args: [ { max: 0, min: 0 } ], result: -9 } ]
+      },
+      name: 'min',
+      splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+      type: 'value'
+    },
+    { max: 1, min: 0, show: false, type: 'value' }
+  ]
+}"
+`;
+
+exports[`donut 1`] = `
+"{
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, name: 'Zero', value: 0 },
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' },
+          name: 'Synthetic unit with a very long name that no narrow panel can print whole',
+          value: 33.333
+        },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, name: 'Own colour', value: 12 }
+      ],
+      emphasis: { focus: 'none', scale: false },
+      itemStyle: { borderRadius: 2 },
+      label: { show: false },
+      radius: [ '55%', '80%' ],
+      selectedMode: false,
+      type: 'pie'
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: 0 min · 0%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole: 33.333 min · 73.5%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: 12 min · 26.5%' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  }
+}"
+`;
+
+exports[`donut: selection, valueFormat, unclassified rest 1`] = `
+"{
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, name: 'Zero', value: 0 },
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(11,127,117)' },
+          name: 'Synthetic unit with a very long name that no narrow panel can print whole',
+          value: 33.333
+        },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, name: 'Own colour', value: 12 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(229,234,240)' }, name: '미분류', value: 14.667000000000002 }
+      ],
+      emphasis: { focus: 'none', scale: false },
+      itemStyle: { borderRadius: 2 },
+      label: { show: false },
+      radius: [ '55%', '80%' ],
+      selectedMode: false,
+      type: 'pie'
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: ~0.00 min · 0%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole: ~33.33 min · 55.6%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: ~12.00 min · 20%' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '미분류: ~14.67 min · 24.4%' },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  }
+}"
+`;
+
+exports[`heatmap 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(175,205,245)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,237,251)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(18,58,122)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(127,174,236)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: categories 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,245,237)' },
+          label: {
+            color: 'rgb(16,115,74)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(250,229,231)' },
+          label: {
+            color: 'rgb(178,32,43)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,245,237)' },
+          label: {
+            color: 'rgb(16,115,74)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(250,229,231)' },
+          label: {
+            color: 'rgb(178,32,43)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정 · 정상' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min · 이상' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min · 미확인' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · 정상 · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · 이상 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · 미확인 · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정 · 정상' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min · 이상' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정 · 정상' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min · 이상' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min · 미확인' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 2 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · 정상 · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: diverging 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(241,244,248)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(175,205,245)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(196,40,28)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(232,121,107)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: diverging, higher is better 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(232,121,107)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(196,40,28)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(27,79,163)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(27,79,163)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: selected cell, valueFormat, border status, row floor and marks 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(175,205,245)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '~0.00 min' },
+                { args: [ 120, 60 ], result: '~0.00 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,237,251)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '~-12.35 min' },
+                { args: [ 120, 60 ], result: '~-12.35 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(18,58,122)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '~48.50 min' },
+                { args: [ 120, 60 ], result: '~48.50 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(127,174,236)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '~17.25 min' },
+                { args: [ 120, 60 ], result: '~17.25 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      markLine: {
+        data: [ { name: 'Change', xAxis: 1 } ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    },
+    {
+      animation: false,
+      clip: false,
+      data: [ [ 0, 1, 0 ] ],
+      id: '__selectionOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              shape: { height: 75.5, r: 3.75, width: 88.83333333333333, x: -44.416666666666664, y: 160.25 },
+              style: { fill: 'none', lineWidth: 1.5, stroke: 'rgb(20,40,160)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 5
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    displayTransition: false,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: ~0.00 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: ~-12.35 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: ~48.50 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: ~17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: ~0.00 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: ~0.00 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: ~-12.35 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: ~0.00 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: ~-12.35 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: ~48.50 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 0, seriesIndex: 4 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: 'X2 · Y1: ~0.00 min' }
+      ]
+    },
+    hideDelay: 0,
+    position: {
+      calls: [
+        { args: [ [ 10, 20 ], null, null, null, { contentSize: [ 80, 20 ], viewSize: [ 280, 160 ] } ], result: undefined }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: false, interval: 0 },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: selected null cell and its own null label 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: 'No reading' },
+                { args: [ 120, 60 ], result: 'No reading' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(175,205,245)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,237,251)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(18,58,122)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: 'No reading\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: 'No reading\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(127,174,236)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    },
+    {
+      animation: false,
+      clip: false,
+      data: [ [ 0, 0, 0 ] ],
+      id: '__selectionOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              shape: { height: 75.5, r: 3.75, width: 88.83333333333333, x: -44.416666666666664, y: 162.25 },
+              style: { fill: 'none', lineWidth: 1.5, stroke: 'rgb(20,40,160)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 5
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: No reading' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: No reading · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: No reading' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: No reading' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: No reading' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 0, seriesIndex: 4 } ], result: 'X1 · Y1: No reading' },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: 'X2 · Y1: 0 min' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: threshold 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(165,99,0)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(24,168,107)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(217,45,58)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(165,99,0)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`heatmap: threshold out of order 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderType: 'dashed', borderWidth: 1, color: 'transparent' },
+    brushType: 'rect',
+    inBrush: { liftZ: 0 },
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 16, containLabel: true, left: 16, right: 16, top: 16 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정' },
+                { args: [ 120, 60 ], result: '미측정' },
+                { args: [ 40, 24 ], result: '미측정' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 0, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(175,205,245)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '0 min' },
+                { args: [ 120, 60 ], result: '0 min' },
+                { args: [ 40, 24 ], result: '0 min' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 0, 0 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(227,237,251)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '-12.345 min' },
+                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: [ 40, 24 ], result: '' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 0, -12.345 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(18,58,122)' },
+          label: {
+            color: 'rgb(255,255,255)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 120, 60 ], result: '48.5 min\\n{statusGap| }\\n{status|◆}' },
+                { args: [ 40, 24 ], result: '{status|◆}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(165,99,0)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(165,99,0)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 0, 1, 48.5 ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(229,234,240)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
+                { args: [ 40, 24 ], result: '{status|○}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(102,112,131)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(102,112,131)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 1, 1, null ]
+        },
+        {
+          itemStyle: { borderWidth: 0, color: 'rgb(127,174,236)' },
+          label: {
+            color: 'rgb(16,24,40)',
+            fontSize: 12,
+            formatter: {
+              calls: [
+                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 40, 24 ], result: '{status|■}' },
+                { args: [ 22, 22 ], result: '' },
+                { args: [ 6, 6 ], result: '' }
+              ]
+            },
+            position: 'inside',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              },
+              statusGap: { height: 2, lineHeight: 2 }
+            },
+            show: true,
+            textBorderWidth: 0
+          },
+          value: [ 2, 1, 17.25 ]
+        }
+      ],
+      emphasis: { disabled: true, focus: 'none', itemStyle: { color: 'inherit', opacity: 1 }, scale: false },
+      itemStyle: { opacity: 1 },
+      symbol: 'path://M2 0H83.33333333333333Q85.33333333333333 0 85.33333333333333 2V70Q85.33333333333333 72 83.33333333333333 72H2Q0 72 0 70V2Q0 0 2 0Z',
+      symbolSize: [ 85.33333333333333, 72 ],
+      type: 'scatter'
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 0, 0 ] ],
+      emphasis: { disabled: true },
+      id: '__missingOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 71, r: 1.5, width: 84.33333333333333, x: -42.166666666666664, y: 164.5 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      emphasis: { disabled: true },
+      id: '__statusBacking',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -39.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 66, r: 0, width: 79.33333333333333, x: -19.666666666666664, y: 165 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(255,255,255)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 3
+    },
+    {
+      animation: false,
+      clip: true,
+      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      emphasis: { disabled: true },
+      id: '__statusOutline',
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -41.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(165,99,0)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 1,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -31.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: 'dashed', lineWidth: 2, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          },
+          {
+            args: 2,
+            result: {
+              blur: { style: { opacity: 1 } },
+              ignore: false,
+              shape: { height: 70, r: 1, width: 83.33333333333333, x: -21.666666666666664, y: 163 },
+              style: { fill: 'none', lineDash: undefined, lineWidth: 2, stroke: 'rgb(217,45,58)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      z: 4
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 0 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
+        {
+          args: [ { dataIndex: 5, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+        },
+        { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        {
+          args: [ { dataIndex: 3, seriesIndex: 3 } ],
+          result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
+        }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'X1', 'X2', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, interval: 'auto' },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    data: [ 'Y1', 'Synthetic unit with a very long name that no narrow panel can print whole' ],
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'category'
+  }
+}"
+`;
+
+exports[`histogram 1`] = `
+"{
+  grid: { bottom: 56, left: 40, outerBoundsContain: 'axisLabel', outerBoundsMode: 'same', right: 40, top: 32 },
+  series: [
+    {
+      clip: true,
+      data: [
+        { itemStyle: { color: 'rgb(46,107,217)' }, value: [ -2, 0, 3 ] },
+        { itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, 2.5, 0 ] },
+        { itemStyle: { color: 'rgb(217,45,58)' }, value: [ 2.5, 5, 21 ] },
+        { itemStyle: { color: 'rgb(217,45,58)' }, value: [ 5, 7.5, 9 ] }
+      ],
+      emphasis: { disabled: true },
+      encode: { x: [ 0, 1 ], y: 2 },
+      markLine: {
+        data: [],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
+        silent: true,
+        symbol: [ 'none', 'none' ]
+      },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 6, width: 20, x: -20, y: 194 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 1, result: { shape: { height: 0, width: 25, x: 0, y: 200 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 2, result: { shape: { height: 42, width: 25, x: 25, y: 158 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, type: 'rect' } }
+        ]
+      },
+      type: 'custom'
+    },
+    {
+      data: [
+        {
+          label: {
+            fontSize: 12,
+            formatter: '{status|■}',
+            position: 'top',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              }
+            },
+            show: true
+          },
+          value: [ 3.75, 21 ]
+        }
+      ],
+      silent: true,
+      symbolSize: 0,
+      tooltip: { show: false },
+      type: 'scatter',
+      z: 3
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2–0 s · 개수: 3 · 9.1%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0–2.5 s · 개수: 0 · 0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5 s · 개수: 21 · 63.6% · ■ Over' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5–7.5 s · 개수: 9 · 27.3% · ■ Over' },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: 7.5,
+    min: -2,
+    name: 'Synthetic unit with a very long name that no narrow panel can print whole (s)',
+    nameGap: 32,
+    nameLocation: 'middle',
+    splitLine: { show: false },
+    splitNumber: 5,
+    type: 'value'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    min: 0,
+    minInterval: 1,
+    name: '개수',
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  }
+}"
+`;
+
+exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
+"{
+  dataZoom: [],
+  grid: { bottom: 56, left: 40, outerBoundsContain: 'axisLabel', outerBoundsMode: 'same', right: 40, top: 32 },
+  series: [
+    {
+      clip: true,
+      data: [
+        { id: '["histogram",-2,0]', itemStyle: { color: 'rgb(46,107,217)' }, value: [ -2, 0, 3 ] },
+        { id: '["histogram",0,2.5]', itemStyle: { color: 'rgb(46,107,217)' }, value: [ 0, 2.5, 0 ] },
+        { id: '["histogram",2.5,5]', itemStyle: { color: 'rgb(217,45,58)' }, value: [ 2.5, 5, 21 ] },
+        { id: '["histogram",5,7.5]', itemStyle: { color: 'rgb(217,45,58)' }, value: [ 5, 7.5, 9 ] }
+      ],
+      emphasis: { disabled: true },
+      encode: { x: [ 0, 1 ], y: 2 },
+      id: 'histogram-bins',
+      markArea: {
+        data: [
+          [
+            {
+              itemStyle: { color: 'rgb(55,65,81)', opacity: 0.12 },
+              label: { color: 'rgb(55,65,81)', fontSize: 12, position: 'insideTop', show: true },
+              name: 'Usual',
+              xAxis: 0
+            },
+            { xAxis: 2 }
+          ]
+        ],
+        silent: true
+      },
+      markLine: {
+        data: [
+          {
+            label: {
+              align: 'left',
+              color: 'rgb(55,65,81)',
+              formatter: { calls: [ { args: 'datum', result: 'Low limit' } ] },
+              offset: [ 10, 0 ],
+              position: 'insideEndTop',
+              rotate: 0,
+              show: true
+            },
+            lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+            name: 'Low limit',
+            xAxis: -3.2
+          },
+          {
+            label: {
+              align: 'right',
+              color: 'rgb(217,45,58)',
+              formatter: { calls: [ { args: 'datum', result: 'High limit' } ] },
+              offset: [ 0, -14 ],
+              position: 'insideEndTop',
+              rotate: 0,
+              show: true
+            },
+            lineStyle: { color: 'rgb(217,45,58)', type: 'dashed' },
+            name: 'High limit',
+            xAxis: 6
+          }
+        ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        precision: -1,
+        silent: true,
+        symbol: [ 'none', 'none' ]
+      },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 6, width: 20, x: -20, y: 194 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } },
+          { args: 1, result: { shape: { height: 0, width: 25, x: 0, y: 200 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } },
+          {
+            args: 2,
+            result: {
+              shape: { height: 42, width: 25, x: 25, y: 158 },
+              style: { fill: 'visual:color', lineWidth: 1.5, stroke: 'rgb(20,40,160)' },
+              transition: [ 'shape' ],
+              type: 'rect'
+            }
+          },
+          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } }
+        ]
+      },
+      type: 'custom'
+    },
+    {
+      data: [
+        {
+          label: {
+            fontSize: 12,
+            formatter: '{status|■}',
+            position: 'top',
+            rich: {
+              status: {
+                backgroundColor: 'rgb(255,255,255)',
+                borderColor: 'rgb(217,45,58)',
+                borderRadius: 2,
+                borderWidth: 1,
+                color: 'rgb(217,45,58)',
+                fontSize: 12,
+                padding: [ 0, 2 ]
+              }
+            },
+            show: true
+          },
+          value: [ 3.75, 21 ]
+        }
+      ],
+      id: 'histogram-status',
+      silent: true,
+      symbolSize: 0,
+      tooltip: { show: false },
+      type: 'scatter',
+      z: 3
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2–0 s · 개수: 3 · 9.1%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0–2.5 s · 개수: 0 · 0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5 s · 개수: 21 · 63.6% · ■ Over' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5–7.5 s · 개수: 9 · 27.3% · ■ Over' },
+        { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    animation: false,
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: 7.5,
+    min: -3.2,
+    name: 'Synthetic unit with a very long name that no narrow panel can print whole (s)',
+    nameGap: 32,
+    nameLocation: 'middle',
+    splitLine: { show: false },
+    splitNumber: 5,
+    type: 'value'
+  },
+  yAxis: {
+    animation: false,
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: 33.3,
+    min: 0,
+    minInterval: 1,
+    name: '개수',
+    nameGap: 32,
+    nameLocation: 'middle',
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  }
+}"
+`;
+
+exports[`scatter 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1, color: 'rgba(20,40,160,0.1)' },
+    brushType: 'rect',
+    inBrush: {},
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 56, containLabel: true, left: 48, right: 40, top: 32 },
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: [ 0, 0 ] },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: [ -3.5, 7.123 ] }
+      ],
+      emphasis: { focus: 'none' },
+      markLine: {
+        data: undefined,
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      symbol: 'circle',
+      type: 'scatter'
+    },
+    {
+      data: [ { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, value: [ 2, -1.5 ] } ],
+      emphasis: { focus: 'none' },
+      markLine: undefined,
+      symbol: 'rect',
+      type: 'scatter'
+    },
+    {
+      data: [ { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' }, value: [ 1, 2 ] } ],
+      emphasis: { focus: 'none' },
+      markLine: undefined,
+      symbol: 'triangle',
+      type: 'scatter'
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0 mm · Depth 0 min' },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · A: Width -3.5 mm · Depth 7.123 min'
+        },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 1 } ],
+          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2 mm · Depth -1.5 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1 mm · Depth 2 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', showMaxLabel: false, showMinLabel: false },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: {
+      calls: [
+        { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
+        { args: [ { max: 0, min: -4.25 } ], result: 0.21250000000000002 },
+        { args: [ { max: 0, min: 0 } ], result: 0.05 }
+      ]
+    },
+    min: {
+      calls: [ { args: [ { max: 9.37, min: 2 } ], result: 1.6315 }, { args: [ { max: 0, min: -4.25 } ], result: -4.4625 }, { args: [ { max: 0, min: 0 } ], result: -0.05 } ]
+    },
+    name: 'Width (mm)',
+    nameGap: 32,
+    nameLocation: 'middle',
+    scale: true,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, showMaxLabel: false, showMinLabel: false },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: {
+      calls: [
+        { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
+        { args: [ { max: 0, min: -4.25 } ], result: 0.21250000000000002 },
+        { args: [ { max: 0, min: 0 } ], result: 0.05 }
+      ]
+    },
+    min: {
+      calls: [ { args: [ { max: 9.37, min: 2 } ], result: 1.6315 }, { args: [ { max: 0, min: -4.25 } ], result: -4.4625 }, { args: [ { max: 0, min: 0 } ], result: -0.05 } ]
+    },
+    name: 'Depth (min)',
+    scale: true,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  }
+}"
+`;
+
+exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
+"{
+  brush: {
+    brushStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1, color: 'rgba(20,40,160,0.1)' },
+    brushType: 'rect',
+    inBrush: {},
+    outOfBrush: {},
+    toolbox: [],
+    xAxisIndex: 0,
+    yAxisIndex: 0
+  },
+  grid: { bottom: 56, containLabel: true, left: 48, right: 40, top: 32 },
+  series: [
+    {
+      data: [
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)', opacity: 0.45 }, value: [ 0, 0 ] },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)', opacity: 0.45 }, value: [ -3.5, 7.123 ] }
+      ],
+      emphasis: { focus: 'none' },
+      markArea: {
+        data: [
+          [
+            {
+              itemStyle: { color: 'rgb(55,65,81)', opacity: 0.12 },
+              label: { color: 'rgb(55,65,81)', fontSize: 12, position: 'insideTopLeft', show: true },
+              name: 'Usual',
+              yAxis: 1
+            },
+            { yAxis: 3 }
+          ]
+        ],
+        silent: true
+      },
+      markLine: {
+        data: [
+          { label: { offset: [ 0, 8 ], position: 'end', rotate: 0, verticalAlign: 'top' }, name: 'X limit', xAxis: 5 },
+          { label: { color: 'rgb(217,45,58)' }, lineStyle: { color: 'rgb(217,45,58)' }, name: 'Y limit', yAxis: 9 }
+        ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      symbol: 'circle',
+      symbolSize: 6,
+      type: 'scatter'
+    },
+    {
+      data: [ { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)', opacity: 0.45 }, value: [ 2, -1.5 ] } ],
+      emphasis: { focus: 'none' },
+      markLine: undefined,
+      symbol: 'circle',
+      symbolSize: 6,
+      type: 'scatter'
+    },
+    {
+      data: [ { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)', opacity: 0.45 }, value: [ 1, 2 ] } ],
+      emphasis: { focus: 'none' },
+      markLine: undefined,
+      symbol: 'circle',
+      symbolSize: 6,
+      type: 'scatter'
+    }
+  ],
+  toolbox: { show: false },
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0 mm · Depth ~0.00 min' },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 0 } ],
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · A: Width -3.5 mm · Depth ~7.12 min'
+        },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 1 } ],
+          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2 mm · Depth ~-1.50 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1 mm · Depth ~2.00 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', showMaxLabel: false, showMinLabel: false },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: {
+      calls: [
+        { args: [ { max: 9.37, min: 2 } ], result: 9.738499999999998 },
+        { args: [ { max: 0, min: -4.25 } ], result: 5.4625 },
+        { args: [ { max: 0, min: 0 } ], result: 5.25 }
+      ]
+    },
+    min: {
+      calls: [ { args: [ { max: 9.37, min: 2 } ], result: 1.6315 }, { args: [ { max: 0, min: -4.25 } ], result: -4.7125 }, { args: [ { max: 0, min: 0 } ], result: -0.25 } ]
+    },
+    name: 'Width (mm)',
+    nameGap: 32,
+    nameLocation: 'middle',
+    scale: true,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true, showMaxLabel: false, showMinLabel: false },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
+    max: {
+      calls: [
+        { args: [ { max: 9.37, min: 2 } ], result: 9.788499999999999 },
+        { args: [ { max: 0, min: -4.25 } ], result: 9.6625 },
+        { args: [ { max: 0, min: 0 } ], result: 9.45 }
+      ]
+    },
+    min: {
+      calls: [ { args: [ { max: 9.37, min: 2 } ], result: 0.5815 }, { args: [ { max: 0, min: -4.25 } ], result: -4.9125 }, { args: [ { max: 0, min: 0 } ], result: -0.45 } ]
+    },
+    name: 'Depth (min)',
+    scale: true,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    type: 'value'
+  }
+}"
+`;
+
+exports[`top N 1`] = `
+"{
+  grid: { bottom: 12, containLabel: true, left: 16, right: 24, top: 12 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' },
+          label: { color: 'rgb(255,255,255)' },
+          labelText: '337.46666666666664 min',
+          value: 337.46666666666664
+        },
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' },
+          label: { color: 'rgb(255,255,255)' },
+          labelText: '8.04 min',
+          value: 8.04
+        },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' }, label: { color: 'rgb(16,24,40)' }, labelText: '0 min', value: 0 }
+      ],
+      itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
+      label: {
+        formatter: { calls: [ { args: 'datum', result: '337.46666666666664 min' }, { args: 'datum', result: '8.04 min' }, { args: 'datum', result: '0 min' } ] },
+        position: 'insideRight',
+        show: true
+      },
+      type: 'bar'
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.46666666666664 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 8.04 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Zero · 0 min' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { show: false },
+    min: 0,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    splitNumber: 4,
+    type: 'value'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', interval: 0, overflow: 'truncate', width: 112 },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' }, onZero: false },
+    data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', 'B', 'Zero' ],
+    inverse: true,
+    type: 'category'
+  }
+}"
+`;
+
+exports[`top N: selection, other and marks 1`] = `
+"{
+  grid: { bottom: 12, containLabel: true, left: 16, right: 24, top: 12 },
+  series: [
+    {
+      data: [
+        {
+          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' },
+          label: { color: 'rgb(255,255,255)' },
+          labelText: '337.46666666666664 min',
+          value: 337.46666666666664
+        },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, label: { color: 'rgb(16,24,40)' }, labelText: '8.04 min', value: 8.04 }
+      ],
+      itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
+      label: { formatter: { calls: [ { args: 'datum', result: '337.46666666666664 min' }, { args: 'datum', result: '8.04 min' } ] }, position: 'insideRight', show: true },
+      markLine: {
+        data: [ { name: 'Limit', xAxis: 400 } ],
+        label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
+        lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
+        silent: true,
+        symbol: 'none'
+      },
+      type: 'bar'
+    }
+  ],
+  tooltip: {
+    backgroundColor: 'rgb(255,255,255)',
+    borderColor: 'rgb(229,234,240)',
+    confine: true,
+    extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
+    formatter: {
+      calls: [
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.46666666666664 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '기타 (2개 범주 묶음) · 8.04 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' }
+      ]
+    },
+    renderMode: 'html',
+    textStyle: { color: 'rgb(16,24,40)' }
+  },
+  xAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
+    axisLine: { show: false },
+    min: 0,
+    splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
+    splitNumber: 4,
+    type: 'value'
+  },
+  yAxis: {
+    axisLabel: { color: 'rgb(55,65,81)', interval: 0, overflow: 'truncate', width: 112 },
+    axisLine: { lineStyle: { color: 'rgb(102,112,131)' }, onZero: false },
+    data: [ 'Synthetic unit with a very long name that no narrow panel can print whole', '기타' ],
+    inverse: true,
+    type: 'category'
+  }
+}"
+`;

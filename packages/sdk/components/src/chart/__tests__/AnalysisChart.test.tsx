@@ -147,7 +147,7 @@ const clickPlot = (index: number) => act(() => plot.onEvents?.click?.({ componen
 const brushPlot = (indices: number[]) => act(() => plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: indices }] }] }, {} as never));
 const selection = () => screen.getByRole('region', { name: '선택 요약' });
 
-it.each<{ scale: import('../AnalysisChart').HeatmapSpec['scale']; values: number[]; tokens: ThemeColorToken[] }>([
+it.each<{ scale: import('../heatmapOption').HeatmapSpec['scale']; values: number[]; tokens: ThemeColorToken[] }>([
   { scale: { type: 'sequential', domain: [0, 100] }, values: [0, 25, 50, 75, 100], tokens: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-2', 'chart-heat-seq-3', 'chart-heat-seq-4'] },
   { scale: { type: 'diverging', pivot: 10, domain: [-30, 20] }, values: [-30, -10, 10, 30, 50], tokens: ['chart-heat-div-0', 'chart-heat-div-1', 'chart-heat-div-2', 'chart-heat-div-3', 'chart-heat-div-4'] },
   { scale: { type: 'diverging', pivot: 10, domain: [-30, 20], lowerIsBetter: false }, values: [-30, 10, 50], tokens: ['chart-heat-div-4', 'chart-heat-div-2', 'chart-heat-div-0'] },

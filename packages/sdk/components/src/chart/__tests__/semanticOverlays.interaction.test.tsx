@@ -12,7 +12,7 @@ import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
 import { EChart, type EChartProps } from '../EChart';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import { heatmapStatusOutlines, type ChartStatus } from '../chartStatus';
 import { scatterExtras } from '../scatterCategories';
 
