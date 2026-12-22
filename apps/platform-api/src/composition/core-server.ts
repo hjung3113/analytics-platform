@@ -17,6 +17,7 @@ import { createOwnerRecoveryRecorder } from '../modules/dashboard/truth.js';
 import { createOutcomeRecoveryRecorder } from '../modules/surveys/recovery-presentation.js';
 import { vocClusterSuggestionsRoutes } from '../modules/voc/cluster-suggestions/routes.js';
 import { createVocClusterSuggestionsService } from '../modules/voc/cluster-suggestions/service.js';
+import { vocFollowUpReader } from '../modules/voc/follow-up-reader.js';
 
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -523,6 +524,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
       attachmentParents,
       providers: opts.entityLinkProviders ?? [],
     }),
+    vocFollowUp: vocFollowUpReader,
   });
   await app.register(entityLinksRoutes, {
     sessionService,

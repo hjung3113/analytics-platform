@@ -3,7 +3,7 @@ import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { assertScopeNarrowing, requestScope, requestedScopeFields, grantedScopeFields, scopeFields } from './site-scope-policy.js';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import type { RecoveryRecorder } from '../../db/recovery-recorder.js';
 // Permission-request decision application service. Decisions mint the actual
 // grant/deny rows consumed by check-service; they never execute the originally
 // blocked domain action.

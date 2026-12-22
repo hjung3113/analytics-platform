@@ -1,7 +1,7 @@
 import type { EntityLinkStatus, EntityLinkVisibility } from '@ap/feature-shared/enums';
 import { stateLiteral } from '../../db/schema/check-values.js';
 import type { EntityLinkEntityType, EntityLinkRelationType } from '@ap/feature-shared';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -13,6 +13,7 @@ import {
   selectActiveLinksForEndpoint as selectActiveLinksForEndpointRepo,
   selectActiveLinksForEndpoints as selectActiveLinksForEndpointsRepo,
   selectEligibleVocLinksForReleasedTask as selectEligibleVocLinksForReleasedTaskRepo,
+  selectOrderedEntityLinks as selectOrderedEntityLinksRepo,
 } from './repo.js';
 
 /**
@@ -146,4 +147,9 @@ export async function readRecoveryDependencies(
       WHERE a.depth < 3
     ) SELECT DISTINCT type,id FROM affected WHERE type IN ('voc','finding','task') ORDER BY type,id`);
   return rows.rows;
+}
+
+/** Entity Link rows of an owner's selection (`SELECT el.*` over `core.entity_links_app`), oldest first. */
+export async function readOrderedEntityLinks(db: Tx, linksSql: SQL): Promise<EntityLinkRow[]> {
+  return selectOrderedEntityLinksRepo(db, linksSql);
 }

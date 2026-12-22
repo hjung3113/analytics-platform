@@ -22,10 +22,10 @@ function useSettledLine(visible: boolean, dragging: boolean) {
   return dragging ? settled : visible;
 }
 
-type Reason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
+export type NoticeReason = 'hierarchy' | 'trend' | 'summary' | 'sourceRange' | 'held' | 'scatter' | 'detached' | 'conditions' | 'history';
 
 export function SelectionNotice({ reason, link, equipment, requestedRange }: {
-  reason: Reason;
+  reason: NoticeReason;
   link?: MotionRangeLink;
   equipment: boolean;
   requestedRange: boolean;

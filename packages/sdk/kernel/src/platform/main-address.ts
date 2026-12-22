@@ -12,6 +12,8 @@ import {
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
+import { windowTabId } from './tab-id';
+import { readTabStamp, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 
 export type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
@@ -24,7 +26,8 @@ export type Arrival = ReadArrival & {
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol };
+/** `stamp`: what the browser's entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). */
+export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -43,7 +46,12 @@ function isAnalysisUndo(event: KeyboardEvent) {
   return !Array.from(document.querySelectorAll(openOverlay)).some(node => !node.closest('[hidden], [aria-hidden="true"]'));
 }
 
+/** One person on one deployment; `id` is their `historyOwner`. */
+export type TabOwner = { id: string; userId: string };
+
 type AddressEnvironment = WriteEnvironment & {
+  /** The person of this commit; absent in a host without tabs. */
+  tabOwner?: TabOwner;
   location: PlatformLocation;
   registry: AppValue['pub']['registry'];
   addressState: AppValue['internal']['addressState'];
@@ -66,6 +74,7 @@ type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
 function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOptions, 'addressState' | 'addressPolicy'>) {
   let entry = initial;
   let { addressState: decorator, addressPolicy: adoptedPolicy } = policy;
+  const opening = initial.stamp;
   const memos = createEntryMemos();
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
@@ -73,6 +82,21 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
+  /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on. */
+  const homeTab = ({ id, userId }: TabOwner) => (opening?.owner === id ? opening.tab : windowTabId(userId));
+  /**
+   * Whose tab entries count now: the person of the committed session. Nobody while the adapter already reports another session, and
+   * nobody in a host without tabs. Ask at each use; never keep the answer.
+   */
+  const ownerNow = () => (environment?.originProofs.isCurrentGeneration() ? environment.tabOwner : undefined);
+  /** What `stamp` means now: the owner's own as it is, anything else their home tab without side screens. */
+  const seenTab = (stamp: TabStamp | undefined): TabStamp | undefined => {
+    const owner = ownerNow();
+    if (!owner) return;
+    if (stamp?.owner === owner.id) return stamp;
+    return { owner: owner.id, tab: homeTab(owner), side: [] };
+  };
+  const seen = (): MainAddressEntry => ({ ...entry, stamp: seenTab(entry.stamp) });
 
   function report(name: string, defer?: 'until-layout') {
     const error = new Error(name);
@@ -94,6 +118,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
+  function announce() {
+    for (const listener of listeners) listener();
+  }
+
   function publishVia(via: MainUsageVia | null, env: AddressEnvironment | undefined = environment) {
     if (env) env.usageNav.current.via = via;
   }
@@ -103,11 +131,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
       env.guard.dropRequest();
+    } else if (plan.move.kind === 'stamp') {
+      // The history position moved, so a waiting question no longer replays the move it was asked about.
+      env.guard.dropRequest();
     } else if (plan.move.via !== undefined) {
       publishVia(plan.move.via, env);
     }
     applyMemos(plan.memos, env.originProofs);
-    entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
+    // The stamp was taken from the browser's entry when that was written or arrived at.
+    entry = { ...plan.entry, stamp: entry.stamp, ...(plan.move.kind === 'traversal' && { traversed: plan.entry.arrival.generation }) };
     switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
@@ -117,11 +149,17 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'write':
         env.settlePick(plan.move.pick, plan.move.keepsPick);
         break;
+      case 'stamp': break;
     }
-    for (const listener of listeners) listener();
+    announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
 
+  function holdStamp(state: unknown) {
+    entry = { ...entry, stamp: readTabStamp(state) };
+  }
+
+  /** Every history call of the main screen. A write leaves in memory the stamp the browser's entry has after it. */
   function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {
     switch (call.kind) {
       case 'replace': location.replace(call.url, { keepFragment: call.keepFragment, state: call.state }); break;
@@ -129,14 +167,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (call.state !== undefined) location.push(call.url, call.state);
         else location.push(call.url);
         break;
-      case 'go': location.go?.(call.delta); break;
+      case 'go': location.go?.(call.delta); return;
     }
+    holdStamp(location.readState ? location.readState() : call.state);
   }
 
   function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
     switch (focus.kind) {
       case 'advance': navigation.advance(focus.url, focus.focus); break;
       case 'materialize': navigation.materialize(focus.url); break;
+      case 'activate': navigation.activate(focus.url); break;
       case 'redirect': navigation.redirect(focus.url); break;
     }
   }
@@ -150,22 +190,27 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: true };
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return { kind: 'refused', cancelFocus: false, report: false };
-    const target = prepareWrite(entry, request, raw, env);
-    const change = { from: location.read() ?? '', to: target.url };
-    if (isSameWrite(entry, request, target, change.from)) {
+    const from = seen();
+    const asked = prepareWrite(from, request, raw, env);
+    const { url, quiet, guarded } = asked;
+    const change = { from: location.read() ?? '', to: url, ...(quiet === 'tab' && { tabChanged: true }) };
+    if (isSameWrite(from, request, asked, change.from)) {
       return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: false };
     }
-    if (target.guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
+    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
 
     // The host runs only after a confirmed leave. It can cancel or move the live history (#2061).
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return { kind: 'refused', cancelFocus: true, report: false };
     }
     if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
-    if (addressState && !addressState.allowsWrite(addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
-    const stamping = location.readState !== undefined;
-    const state = location.readState?.();
-    const departure = location.read();
+    // It can also commit another Registry or address mode, so what the write means and whether it is allowed are asked again.
+    const now = environment ?? env;
+    const target = options.run ? prepareWrite(seen(), request, raw, now) : asked;
+    if (now.addressState && !now.addressState.allowsWrite(now.addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
+    const stamping = now.location.readState !== undefined;
+    const state = now.location.readState?.();
+    const departure = now.location.read();
     const here = readHistoryIdx(state);
     const hereSeg = here === null ? null : readHistorySeg(state);
     // Rebase an unstamped departure in a fresh segment so older positions never match (R2-1).
@@ -178,7 +223,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     };
   }
 
-  function perform(plan: Plan, env: AddressEnvironment): boolean {
+  /** `startedBy`: whose origins the operation began under; a write records none when that owner was replaced on the way. */
+  function perform(plan: Plan, env: AddressEnvironment, startedBy = env.originProofs): boolean {
     const { guard, usageNav, pageNavigation, location } = env;
     switch (plan.kind) {
       case 'none': return false;
@@ -205,7 +251,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         for (const call of plan.calls) executeHistory(location, call);
         const written = { url: location.read(), state: location.readState?.() };
         accept(plan.nextEntry(written, {
-          ...env, currentGeneration: env.originProofs.isCurrentGeneration(), generation: Symbol(),
+          ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll });
         plan.onWritten?.();
         return true;
@@ -218,14 +264,19 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const raw = location.read() ?? '';
         const state = location.readState?.();
         const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
-        if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withHiddenState(state, arrived.hidden) });
-        const seg = idx === null ? null : readHistorySeg(location.readState?.());
+        const stamp = seenTab(readTabStamp(state));
+        const from = seen();
+        if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp) });
+        const shown = location.readState?.();
+        const seg = idx === null ? null : readHistorySeg(shown);
         const record = idx === null ? undefined : memos.origin(seg, idx, { url: arrived.url, owner: env.originProofs });
-        accept(planPopArrival(entry, { idx, seg }, arrived, record, { ...env, generation: Symbol() }), env);
+        const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
+        holdStamp(shown);
+        accept(arrival, env);
         return false;
       }
       case 'compensate': {
-        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus } = plan;
+        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus, tab } = plan;
         const authority = env.originProofs.isCurrentGeneration;
         traversal = trackTraversal(traversal, { compensating: originIndex });
         try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
@@ -240,7 +291,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
             traversal = trackTraversal(traversal, { replaying: undefined });
             report('NavGuardHistoryError');
             // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop', authority } } });
+            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, tab, kind: 'failed-pop', authority } } });
           }
         } });
         return false;
@@ -274,8 +325,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return { kind: 'arrive', idx };
       case 'fresh': {
         const url = location.read() ?? '';
-        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url) };
-        return planPop(entry, browser, { blocked: guard.shouldBlock(popChange(entry, browser)), hasGo });
+        const from = seen();
+        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp: seenTab(readTabStamp(state)) };
+        return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }
   }
@@ -285,7 +337,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'write': {
         const { request } = operation;
         const admission = admitWrite(request, env);
-        return planWrite(entry, request, admission);
+        return planWrite(seen(), request, admission);
       }
       case 'pop': return readPop(env);
       case 'undo': {
@@ -301,13 +353,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'rewrite-arrival':
       case 'rewrite-legacy':
         if (!isCurrentRewrite(entry, operation)) return { kind: 'none' };
-        return planRewrite(entry, operation, env.location.readState?.());
+        return planRewrite(seen(), operation, env.location.readState?.());
     }
   }
 
   function dispatch(operation: Operation) {
-    const env = environment;
-    return env ? perform(decide(operation, env), env) : false;
+    if (!environment) return false;
+    const { originProofs } = environment;
+    const plan = decide(operation, environment);
+    // Deciding a write runs the host's code, which can commit: the plan is made for the environment after it.
+    return perform(plan, environment, originProofs);
   }
 
   return {
@@ -316,14 +371,20 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
       const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
       let read: { base: MainAddressEntry; admitted: MainAddressEntry } | undefined;
+      /** The read stands while the arrival it was made for does; whatever else a write changed in the entry is kept. */
+      const current = () => {
+        if (read?.base.arrival !== entry.arrival) return entry;
+        if (read.base !== entry) read = { base: entry, admitted: { ...entry, arrival: read.admitted.arrival } };
+        return read.admitted;
+      };
       if (decorator !== addressState || raw !== entry.arrival.url) {
         const generation = Symbol();
         read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation, visitKey: generation } } };
       }
       return {
-        getSnapshot: () => read?.base === entry ? read.admitted : entry,
+        getSnapshot: current,
         adopt() {
-          if (read?.base === entry) entry = read.admitted;
+          entry = current();
           decorator = addressState;
           adoptedPolicy = addressPolicy;
           // React can retain the snapshot reader until its next subscription check.
@@ -346,6 +407,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       for (const error of earlyRefusals.splice(0)) next(error);
     },
     publishVia,
+    /** What keys the screen drawn for `owner`: the tab id of an entry of theirs, empty on their home tab and for any other entry. */
+    screenKey: (owner: TabOwner) => (entry.stamp?.owner === owner.id && entry.stamp.tab !== homeTab(owner) ? entry.stamp.tab : ''),
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };
@@ -369,7 +432,7 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
     const generation = Symbol();
-    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg }, { addressState, addressPolicy });
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg, stamp: readTabStamp(state) }, { addressState, addressPolicy });
   });
   const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
     [store, location, addressState, addressPolicy, arrive]);

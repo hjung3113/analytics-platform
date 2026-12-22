@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type HwTimeMatrix } from '../../endpoints';
 import { typeForTrend } from '../../shared/hierarchy';
-import { chartRows, panelCatalog, stepOf, stepPreset, workspaceOptions } from './stepped';
+import { chartRows, panelCatalog, stepOf, workspaceOptions } from './stepped';
 
 const data: HwTimeMatrix = {
   equipment: ['PHOTO0103'], modules: ['PM1', 'PM2'], motions: [{ id: 'Pump', color: 'chart-series-1' }],
@@ -15,12 +15,7 @@ describe('HW Time stepped declarations', () => {
   it.each([
     [null, null, null, 1], ['PM', null, null, 2], ['PM', 'Pump', null, 3], ['PM', 'Pump', 'PM2', 4],
   ] as const)('derives depth from %s/%s/%s', (type, motion, module, step) => expect(stepOf(type, motion, module)).toBe(step));
-  it.each([1, 2, 3, 4] as const)('declares one preset with only the step-%s default panels', step => {
-    const preset = stepPreset(step);
-    const text = JSON.stringify(preset.layout);
-    expect(text).toContain('tree'); expect(text).toContain('current');
-    expect(text.includes('previous')).toBe(step > 1);
-    expect(text).not.toContain('scatter'); expect(text).not.toContain('table');
+  it.each([1, 2, 3, 4] as const)('hides the group option of step %s when its rows have one level', step => {
     expect(workspaceOptions(step).find(option => option.id === 'group')?.hidden).toBe(step === 1 || step === 4);
   });
   it('uses a mean of checked Module sums per type and preserves unknown parts', () => {

@@ -35,6 +35,7 @@ import {
   type VocReadService,
   createVocReadService,
 } from '../read-service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -59,6 +60,7 @@ describe.skipIf(!runIntegration)('resolveVocReference mapping (#378)', () => {
       checkService,
       auditService: createAuditService(),
       providers: buildEntityLinkProviders(),
+      vocFollowUp: vocFollowUpReader,
     });
     vocReadService = createVocReadService({
       db: dbHandle.db,

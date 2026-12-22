@@ -1,0 +1,25 @@
+import { useContext, useSyncExternalStore } from 'react';
+import { MainTabContext } from './contexts';
+
+const noSubscribe = () => () => {};
+const noTab = () => '';
+
+/**
+ * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
+ * `mainTabs`. An outlet keys the screen by it. Inside a board pane it is still the main screen's key, not the pane's: a reader that can be
+ * drawn in one uses it only where `paneId` is null.
+ */
+export function useTabKey(): string {
+  const tabs = useContext(MainTabContext);
+  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
+}
+
+/**
+ * The main screen's live tab, in a host that passes `mainTabs` to `PlatformProvider`; it throws in any other.
+ * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
+ */
+export function useMainTab() {
+  const tabs = useContext(MainTabContext);
+  if (!tabs) throw new Error('useMainTab needs a PlatformProvider with mainTabs');
+  return { screenKey: useTabKey(), activate: tabs.activate };
+}

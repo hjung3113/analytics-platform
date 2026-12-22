@@ -125,7 +125,7 @@ export interface GetStorageOptions {
   /**
    * Structured job log (FO ADR-0013). Honored only on the call that CREATES the
    * cached singleton — later `getStorage()` calls return the same proxy and
-   * ignore their opts. Production wiring (src/index.ts) therefore passes
+   * ignore their opts. Production wiring (entrypoints/run-core-server.ts) therefore passes
    * `{ log: jobLog }` on the FIRST call (before buildServer's bare
    * `getStorage()`), so the `storage: materialized` line lands on the root
    * logger.

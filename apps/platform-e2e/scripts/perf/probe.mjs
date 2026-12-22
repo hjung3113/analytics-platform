@@ -4,6 +4,24 @@
 // No per-frame forced layout reads (`stamp`), no MessageChannel paint stamps, no `setTimeout` wrapper.
 export const QUIET_MS = 300;
 
+/**
+ * Keeps the first script errors of a document for a page without the `Runtime` domain: uncaught errors, unhandled
+ * rejections and `console.error`. In-page code: every constant lives inside this function.
+ */
+export function installErrorLog() {
+  const log = [];
+  const add = parts => {
+    if (log.length >= 5) return;
+    // A value that cannot become a string must not break the page's own call.
+    try { log.push(parts.map(String).join(' ').slice(0, 200)); } catch { log.push('unprintable error'); }
+  };
+  window.__perfErrors = log;
+  window.addEventListener('error', event => add([event.error ?? event.message]));
+  window.addEventListener('unhandledrejection', event => add([event.reason]));
+  const consoleError = console.error;
+  console.error = (...args) => { add(args); consoleError.apply(console, args); };
+}
+
 export function installProbe() {
   // In-page code: cannot read module scope, so every constant lives inside this function.
   const INPUTS = ['pointerdown', 'keydown', 'wheel', 'mousemove', 'input', 'popstate', 'touchstart'];

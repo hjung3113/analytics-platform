@@ -24,8 +24,22 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The CPU throttle is in force only while an action runs: `recordAction` sets the run's rate before the action's first step and parks a warm page at rate 1 when it ends, because Chromium keeps a throttled renderer busy (most of a core) even while its page is idle, and idle warm pages would add CPU contention to the measured action. A warm context that cannot be parked (the page no longer answers a body or screenshot read, or the reset fails or does not reply within its time bound) is closed instead, so a hung reset cannot replace the action's own outcome with an attempt timeout.
 
+- First and repeat opens (`open.*.first`, `open.*.repeat`) run on a page Playwright does not own (`raw-page.mjs`), on mock and production builds alike, and nothing may send `Runtime.enable` to it. Playwright enables the DevTools `Runtime` domain on every page it owns, and with it V8 parses the start module a second time inside the measured window, which no user pays for. `launch.live.mjs` fails when the domain is on. Playwright still drives every other action, so in-app opens and all other actions keep that tool share.
+
+- First and repeat opens are not comparable with in-app opens, nor with a first or repeat open recorded before `raw-page.mjs` existed: those values contain the tool share. A run states its conditions (`conditions` in `results.json`, the header of `results.md`); compare two results only when both state the same ones.
+
+- A first visit runs on the `--net` line: `10mbit` (default), `lan` or `none`, defined once in `conditions.mjs` with the viewport and the locale. A repeat open has no limit: its hashed files come from the cache, but the HTML revalidates and a production build's session request is not cached, so those two run without the line's delay.
+
+- A production site runs first and repeat opens only; any other selected action is refused before a worker starts, because no data stands behind the screens. The harness serves the signed-in session with every permission the snapshot declares and every menu's primary one, and answers any other `/api/` or `/auth/` path with a plain 404 after the same `--server-ms`, so the final screen is the menu's frame with its data requests refused, not a screen with data. A detail screen whose heading comes from data never shows it there and fails with a stop timeout. The build kind is read from the dist directory (only a non-mock build contains `menu-declarations.snapshot.json`); `--build name=kind` states what the caller expects and fails on a difference. What the loaded app asks for is the evidence of its build, on both page kinds: a site taken for a mock build that asks for the server session, or one taken for a production build that never does, fails the attempt, so the wrong build is never timed. A dist built with a base path is not supported.
+
+- The page's DevTools transport (`raw-page.mjs`) has timers only for commands that carry a limit of their own; it drops their late replies, and every other wait is a between-poll deadline or the supervisor's. A page crash or a lost session rejects every open command and the wait for the trace's end, so an attempt ends with that reason.
+
+- The error list of a first or repeat open is narrower than Playwright's: Chromium's log errors for the whole attempt, but uncaught errors, unhandled rejections and `console.error` only from the last document, and only while it still answers. Errors inside workers and the details of cross-origin script errors are not seen. Requests made inside a web worker of a first or repeat open are not in the origin ledger (no shipped screen starts a worker while it opens; Excel export does, on demand).
+
 ## Files
 
+- `conditions.mjs`: viewport, locale, `--net` lines and the stated run conditions. `raw-page.mjs`: the page of first and repeat opens and its state table. `serve.mjs`: static server, build kind, production session.
+
 - `record.mjs` (`guardedLaunchOptions`, `defaultChromiumExecutable`), `launch-browser.sh`: guarded browser launch.
-- `launch.live.mjs`: C15 binary check (real browser). `record.test.mjs`: C18 resolver paths and the warm-context throttle, no browser.
+- `launch.live.mjs`: C15 binary check, `Runtime` check and crash teardown of the open page (real browser). `record.test.mjs`: C18 resolver paths, the warm-context throttle and the open page, no browser.
 - `analyze.mjs`, `measure.mjs`, `trace-contract.mjs`, `supervise.mjs`, `origin.mjs`: analyzer, benchmark, trace contract, supervisor, ledger.
