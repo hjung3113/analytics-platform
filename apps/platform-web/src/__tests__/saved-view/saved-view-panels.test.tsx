@@ -32,7 +32,7 @@ const declared = (id: string): PanelInstance => ({ id, source: { kind: 'declared
 type Content = { page: [string, string][]; panels: PanelInstance[] | null; period?: { from: string; to: string } };
 type Menu = {
   address: string; view: { menuId: string; menuSchemaVersion: number; context: SavedViewContext };
-  /** The dock ids these tests put on screen or store; the menu's default panels are left out of every comparison. */
+  /** The dock ids these tests put on screen or store; the menu's default panels are left out of `shown` and `stored`. */
   tracked: readonly string[];
   /** By name; no name starts with another. */
   views: Record<string, Content>;
@@ -302,7 +302,7 @@ it.each(BOTH)('%s: an overwrite holds the panels of the click; a panel added rig
 
   const save = page.hold('update');
   await page.saveMenu('현재 뷰에 저장');
-  // Before the store call is waited for: panels read any later than the click would include this one.
+  // Before the store call is waited for: panels read after this edit would include this one.
   await menu.add(late);
   await act(() => save.arrived);
   await save.answer();
@@ -311,7 +311,7 @@ it.each(BOTH)('%s: an overwrite holds the panels of the click; a panel added rig
   expect(page.shown()).toEqual([...saved, late]);
   expect(await page.status()).toEqual({ selected: view, modified: true });
 
-  // The stored copy brings back everything that was on screen at the click, not only the panels compared above.
+  // The stored copy brings back the tracked panels of the click and, on Configuration, the original HW Time trend.
   await page.saveMenu(REVERT);
   await waitFor(() => expect(page.shown()).toEqual(saved));
   await settle();
