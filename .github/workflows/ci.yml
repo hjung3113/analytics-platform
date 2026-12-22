@@ -632,7 +632,9 @@ jobs:
             const cs = await import('@ap/contract-schemas');
             const fs = await import('@ap/feature-shared');
             const en = await import('@ap/feature-shared/enums');
-            for (const [name, mod] of Object.entries({ cs, fs, en })) {
+            const co = await import('@ap/feature-shared/core');
+            const ae = await import('@ap/feature-shared/audit-events');
+            for (const [name, mod] of Object.entries({ cs, fs, en, co, ae })) {
               if (Object.keys(mod).length === 0) throw new Error(name + ' has no exports');
             }
             for (const dev of ['@ap/contracts', '@ap/http-adapter', '@ap/server-conformance', 'vitest', 'typescript']) {

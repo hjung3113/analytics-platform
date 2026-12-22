@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { requestedPermissionScopeFields, grantedPermissionScopeFields, permissionScopeFields } from './scope-kinds.js';
 import { permissionScopeCandidateSchema } from './submit-more-info.js';
-import { ROLE_LEVEL_VALUES } from '../enums/index.js';
+import { ROLE_LEVEL_VALUES } from '../enums/actors.js';
 import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
 import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '../enums/permissions.js';
 

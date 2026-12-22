@@ -23,20 +23,20 @@ import { z } from 'zod';
 import {
   ACTOR_ROLE_AUDIT_EVENT_DETAIL_SCHEMAS,
   ACTOR_ROLE_AUDIT_EVENT_TYPES,
-} from '../audit/actor-role.js';
-import { API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS, API_TOKEN_AUDIT_EVENT_TYPES } from '../audit/api-token.js';
+} from '../core/audit/actor-role.js';
+import { API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS, API_TOKEN_AUDIT_EVENT_TYPES } from '../core/audit/api-token.js';
 import {
   ANALYTICS_AREA_AUDIT_EVENT_DETAIL_SCHEMAS,
   ANALYTICS_AREA_AUDIT_EVENT_TYPES,
-} from '../audit/analytics-area.js';
+} from '../core/audit/analytics-area.js';
 import {
   ATTACHMENT_AUDIT_EVENT_DETAIL_SCHEMAS,
   ATTACHMENT_AUDIT_EVENT_TYPES,
-} from '../audit/attachments.js';
+} from '../core/audit/attachments.js';
 import {
   ENTITY_LINK_AUDIT_EVENT_DETAIL_SCHEMAS,
   ENTITY_LINK_AUDIT_EVENT_TYPES,
-} from '../audit/entity-link.js';
+} from '../core/audit/entity-link.js';
 import {
   FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_DETAIL_SCHEMAS,
   FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_TYPES,
@@ -50,7 +50,7 @@ import {
 import {
   MANAGED_SYSTEM_AUDIT_EVENT_DETAIL_SCHEMAS,
   MANAGED_SYSTEM_AUDIT_EVENT_TYPES,
-} from '../audit/managed-system.js';
+} from '../core/audit/managed-system.js';
 import {
   MILESTONE_AUDIT_EVENT_DETAIL_SCHEMAS,
   MILESTONE_AUDIT_EVENT_TYPES,
@@ -58,11 +58,11 @@ import {
 import {
   PLATFORM_NOTICE_AUDIT_EVENT_DETAIL_SCHEMAS,
   PLATFORM_NOTICE_AUDIT_EVENT_TYPES,
-} from '../audit/platform-notice.js';
+} from '../core/audit/platform-notice.js';
 import {
   PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS,
   PERMISSION_AUDIT_EVENT_TYPES,
-} from '../audit/permission.js';
+} from '../core/audit/permission.js';
 import { SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS, SURVEY_AUDIT_EVENT_TYPES } from '../audit/survey.js';
 import {
   TASK_REQUEST_AUDIT_EVENT_DETAIL_SCHEMAS,
@@ -84,16 +84,16 @@ import {
 import {
   WORKSPACE_SETTINGS_AUDIT_EVENT_DETAIL_SCHEMAS,
   WORKSPACE_SETTINGS_AUDIT_EVENT_TYPES,
-} from '../audit/workspace-settings.js';
+} from '../core/audit/workspace-settings.js';
 
 import {
   PLATFORM_SHARE_SNAPSHOT_AUDIT_EVENT_DETAIL_SCHEMAS,
   PLATFORM_SHARE_SNAPSHOT_AUDIT_EVENT_TYPES,
-} from '../audit/platform-share-snapshot.js';
+} from '../core/audit/platform-share-snapshot.js';
 import {
   PLATFORM_SAVED_VIEW_AUDIT_EVENT_DETAIL_SCHEMAS,
   PLATFORM_SAVED_VIEW_AUDIT_EVENT_TYPES,
-} from '../audit/platform-saved-view.js';
+} from '../core/audit/platform-saved-view.js';
 import {
   LOG_KNOWLEDGE_CATALOG_AUDIT_EVENT_DETAIL_SCHEMAS,
   LOG_KNOWLEDGE_CATALOG_AUDIT_EVENT_TYPES,

@@ -1,8 +1,7 @@
 // API token application service (ADR-0116, #1442): issue, list, revoke, authenticate.
 // The token value exists only in the issue response; storage, audit, logs, errors and lists carry the prefix at most.
 
-import type { RoleLevel } from '@ap/feature-shared/enums';
-import { DECLARED_CAPABILITY_PREFIX, isTokenOnlyScope } from '@ap/feature-shared';
+import { type RoleLevel, DECLARED_CAPABILITY_PREFIX, isTokenOnlyScope } from '@ap/feature-shared/core';
 import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';

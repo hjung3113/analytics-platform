@@ -1,6 +1,6 @@
 // Feature-client parsers for the existing ADR-0116 v0 REST contract. Wire authority: contract-schemas/api-token.
 import { z } from 'zod';
-import { API_TOKEN_KINDS } from './enums/core.js';
+import { API_TOKEN_KINDS } from './core/enums/core.js';
 
 export const apiTokenItemSchema = z.object({
   id: z.string().uuid(), kind: z.enum(API_TOKEN_KINDS), name: z.string().min(1).max(100),

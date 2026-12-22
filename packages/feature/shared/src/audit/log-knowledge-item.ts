@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 
-import { attachmentDeletedDetail } from './attachments.js';
+import { attachmentDeletedDetail } from '../core/audit/attachments.js';
 
 import { KNOWLEDGE_ITEM_FILES_PER_ATTACH } from '../knowledge-item-activity.js';
 

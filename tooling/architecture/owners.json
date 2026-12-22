@@ -138,7 +138,7 @@
       "allowPeer": [],
       "allowedPeerExternals": [],
       "allowedEntryFields": ["exports", "main", "sideEffects", "types"],
-      "allowedExports": [".", "./enums"]
+      "allowedExports": [".", "./audit-events", "./core", "./enums"]
     },
     "host-app-host": {
       "description": "Generic browser composition shell hosting assemblies.",
@@ -606,19 +606,38 @@
     "roles": {
       "server-log-eqv": {
         "description": "Log and visualization product server module.",
-        "allow": ["server-log-eqv", "server-mixed", "server-platform"]
+        "allow": [
+          "@ap/feature-shared",
+          "@ap/feature-shared/core",
+          "@ap/feature-shared/enums",
+          "server-log-eqv",
+          "server-mixed",
+          "server-platform"
+        ]
       },
       "server-mixed": {
         "description": "Mixed-role server module pending extraction of product contributions.",
-        "allow": ["server-mixed", "server-platform"]
+        "allow": [
+          "@ap/feature-shared/audit-events",
+          "@ap/feature-shared/core",
+          "server-mixed",
+          "server-platform"
+        ]
       },
       "server-platform": {
         "description": "Platform-centered server module.",
-        "allow": ["server-platform"]
+        "allow": ["@ap/feature-shared/audit-events", "@ap/feature-shared/core", "server-platform"]
       },
       "server-reference": {
         "description": "Reference-product server module.",
-        "allow": ["server-mixed", "server-platform", "server-reference"]
+        "allow": [
+          "@ap/feature-shared",
+          "@ap/feature-shared/core",
+          "@ap/feature-shared/enums",
+          "server-mixed",
+          "server-platform",
+          "server-reference"
+        ]
       }
     },
     "modules": {

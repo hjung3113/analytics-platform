@@ -5,11 +5,10 @@
 //   { submissionId, opinions: [{ itemKey, grade, mark?, note?, evidence?: [{ fileRef, line, fileSha256 }], inputRevision?, producer? }] }
 // The per-attempt totals (rows, note bytes) need the database and are judged by `judgeAttemptTotals`.
 
-import type { OpinionEvidence, OpinionScale } from '@ap/feature-shared';
+import { cleanText, oneLine, type OpinionEvidence, type OpinionScale } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { cleanText, oneLine } from '../../../lib/secret-text.js';
 
 export const OPINION_NOTE_MAX = 1000;
 export const OPINION_TEXT_MAX = 200;

@@ -1,4 +1,4 @@
-import type { CapabilityName, PermissionScopeCatalogCandidate } from '@ap/feature-shared';
+import type { CapabilityName, PermissionScopeCatalogCandidate } from '@ap/feature-shared/core';
 import { and, eq, or } from 'drizzle-orm';
 import { permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';

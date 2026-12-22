@@ -1,5 +1,18 @@
-import { OPEN_PERMISSION_REQUEST_STATUSES } from '@ap/feature-shared';
-import { PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '@ap/feature-shared/enums';
+import type { AuditEventType } from '@ap/feature-shared/audit-events';
+import {
+  OPEN_PERMISSION_REQUEST_STATUSES,
+  PERMISSION_REQUEST_STATUSES,
+  type PermissionRequestStatus,
+  type CancelPermissionRequest,
+  type CancelPermissionRequestResult,
+  type CapabilityName,
+  type CreatePermissionRequestBatch,
+  type SubmitMoreInfoPermissionRequestBatch,
+  PERMISSION_REQUESTS_MINE_ALL_LIMIT,
+  type SubmitMoreInfoPermissionRequest,
+  type SubmitMoreInfoPermissionRequestResult,
+  isDeclaredCapabilityId,
+} from '@ap/feature-shared/core';
 import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { findCoveringSiteGrant, requestScope, requestedScopeFields, scopeFields, scopeCatalogCandidates } from './site-scope-policy.js';
@@ -34,19 +47,6 @@ import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
-
-import {
-  type AuditEventType,
-  type CancelPermissionRequest,
-  type CancelPermissionRequestResult,
-  type CapabilityName,
-  type CreatePermissionRequestBatch,
-  type SubmitMoreInfoPermissionRequestBatch,
-  PERMISSION_REQUESTS_MINE_ALL_LIMIT,
-  type SubmitMoreInfoPermissionRequest,
-  type SubmitMoreInfoPermissionRequestResult,
-  isDeclaredCapabilityId,
-} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';

@@ -4,7 +4,7 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 
 ## Pieces
 
-- `check-boundaries.mjs` checks `apps/platform-api` and the feature packages: import boundaries, approved cross-module surfaces (rule 12), table ownership (rule 13), module direction (rule 14), new source import cycles (rule 15) and package ownership (rule 16).
+- `check-boundaries.mjs` checks `apps/platform-api` and the feature packages: import boundaries, approved cross-module surfaces (rule 12), table ownership (rule 13), module direction, including the feature shared package's entries (rule 14), new source import cycles (rule 15), package ownership (rule 16) and the direction of the shared package's `src/core/` (rule 17).
 - `check-schema-ownership.mjs` is its rule 13 helper (Drizzle declarations identify tables, views and writes).
 - `baseline.mjs` holds the shrink-only baseline helpers and the merge-base growth gate.
 - `check-boundaries.surfaces.json`, `check-boundaries.schema-owners.json`: the reviewed surface and owner lists.
@@ -16,7 +16,7 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 
 ## Running
 
-- `pnpm --filter @ap/platform-api-ops check:boundaries` runs rules 1–16 (also run by that package's `lint`).
+- `pnpm --filter @ap/platform-api-ops check:boundaries` runs rules 1–17 (also run by that package's `lint`).
 - `node tooling/architecture/check-boundaries.test.mjs` runs the rule fixtures; run it when you change a rule or a helper.
 - `node --test tooling/architecture/owners.test.mjs tooling/architecture/check-gate.test.mjs tooling/architecture/gen-menu.test.mjs` runs the other self-tests.
 - Changing a rule: [docs](../../apps/platform-api/docs/02-domain-module-boundaries.md) describes how to add a surface entry and a fixture case.
@@ -24,7 +24,7 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 ## Invariants
 
 - Baselines only shrink. A pair added since the merge-base fails unless a commit in the range carries `Boundary-Baseline-Growth: #<issue> <reason>`; the schema baseline never accepts the trailer.
-- A module import follows the `serverModules` roles in `owners.json`; a surface entry does not excuse it. A recorded cycle also covers a smaller one inside it, so breaking a cycle is shrink, not growth.
+- A module import follows the `serverModules` roles in `owners.json`; a surface entry does not excuse it. A role's `allow` also names the `@ap/feature-shared` entries it may import; `apps/platform-api/src/lib/` and a schema file with a table of a server-platform module follow `server-platform`. A recorded cycle also covers a smaller one inside it, so breaking a cycle is shrink, not growth.
 - The policy files are reviewed as JSON diffs. The gate's growth summary (a new role, a wider `allow`, a new surface entry or baseline row, an owner added or changed) is for the reviewer and never fails the job.
 - Provenance failures (HEAD mismatch, dirty tracked tree, shallow history, ambiguous merge-base, symlinked pin/script/policy/fixture, `.nvmrc` mismatch against merge checkout or runtime) fail closed with exit `2` before running fixtures. Fixture children do not inherit `NODE_TEST_CONTEXT` or `GITHUB_STEP_SUMMARY`. `--root` must be the running CLI's checkout.
 - The baseline growth check reads the merge-base's baseline at this folder and, only on proven absence from a successful `ls-tree`, at `ops/platform-api/scripts/`. A read or decode failure of a present file stays terminal. Drop that fallback once no open branch predates the move.

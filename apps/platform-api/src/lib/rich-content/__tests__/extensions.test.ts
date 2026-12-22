@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TipTapDoc } from '@ap/feature-shared';
-import { sanitizeTipTap } from '../sanitize.js';
+import { sanitizeTipTap } from './_surfaces.js';
 const id = '11111111-1111-4111-8111-111111111111';
 const doc = (node: unknown) => ({ type: 'doc', content: [node] }) as TipTapDoc;
 describe('opt-in rich editor security boundary', () => {

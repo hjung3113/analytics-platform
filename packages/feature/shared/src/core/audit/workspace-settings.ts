@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
 
-import { COVERAGE_METRIC_IDS, coverageThresholdPairSchema } from '../dashboard.js';
+import { COVERAGE_METRIC_IDS, coverageThresholdPairSchema } from '../coverage-thresholds.js';
 
 const coverageChangesSchema = z
   .object(

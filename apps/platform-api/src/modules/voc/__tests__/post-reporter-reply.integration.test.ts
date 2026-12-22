@@ -297,6 +297,26 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/reporter-replies (#16 C5)', () 
     expect(res.statusCode).toBe(201);
   });
 
+  it('body with a heading (internal surfaces only) → 422 disallowed_node', async () => {
+    const msId = await insertMsDirectly(
+      dbHandle,
+      WORKSPACE_ID,
+      `${uid(SLUG_PREFIX)}-heading`,
+      'Heading MS',
+    );
+    const voc = await insertVoc(msId, 'Heading VOC');
+
+    const res = await postReporterReply(reporterCookie, voc.id, {
+      body_rich_content: {
+        type: 'doc',
+        content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'x' }] }],
+      },
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json<{ code: string }>().code).toBe('rich_content.disallowed_node');
+  });
+
   // ── Sanitizer attr-injection (#23) ────────────────────────────────────
 
   it('body with attachmentRef.attrs disallowed_attr_key → 422 disallowed_attr_key', async () => {
