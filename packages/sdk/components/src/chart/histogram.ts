@@ -2,7 +2,8 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './analysisChartData';
-import { histogramBinKey, percent, type KindProjection } from './analysisChartShared';
+import { histogramBinKey, type KindProjection } from './analysisChartShared';
+import { sharePrecision, sharesRound, shareText, stepPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { buildHistogramOption } from './histogramOption';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
@@ -89,8 +90,12 @@ export function histogramBins(spec: HistogramSpec): HistogramBin[] {
 export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   const bins = histogramBins(spec);
   const total = bins.reduce((sum, bin) => sum + bin.count, 0);
-  const rows = bins.map(bin => ({ key: histogramBinKey(bin),
-    label: `${bin.start}–${bin.end}`, value: bin.count, share: total ? bin.count / total * 100 : 0,
+  const shares = bins.map(bin => total ? bin.count / total * 100 : 0);
+  const precision = sharePrecision(shares);
+  const edgeText = valueWriter(spec.valueFormat, stepPrecision(bins.flatMap(bin => [bin.start, bin.end])), lang);
+  const countText = (value: number) => valueText(value, WHOLE, lang);
+  const rows = bins.map((bin, i) => ({ key: histogramBinKey(bin),
+    label: `${edgeText(bin.start)}–${edgeText(bin.end)}`, value: bin.count, share: itemAt(shares, i),
     status: spec.binStatus?.(bin), color: 'chart-series-1' } satisfies ChartRow));
   const statuses = distinctStatuses(rows.map(row => row.status));
   const hasStatuses = statuses.length > 0;
@@ -98,12 +103,12 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   const count = text('chartHistogramCount');
   const headers = [`${text('chartHistogramStart')} (${spec.xUnit})`, `${text('chartHistogramEnd')} (${spec.xUnit})`, count, text('chartHistogramShare')];
   return {
-    rows, total, empty: !bins.length,
-    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total, xLabel: spec.xLabel, xUnit: spec.xUnit }),
+    rows, total, empty: !bins.length, tableRounds: sharesRound(shares, precision),
+    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: spec.xLabel, xUnit: spec.xUnit }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
     tableValues: bins.map((bin, i) => {
       const { share, status } = itemAt(rows, i);
-      return [`${bin.start} ${spec.xUnit}`, `${bin.end} ${spec.xUnit}`, String(bin.count), percent(share), ...(hasStatuses ? [statusText(status)] : [])];
+      return [`${edgeText(bin.start)} ${spec.xUnit}`, `${edgeText(bin.end)} ${spec.xUnit}`, countText(bin.count), shareText(share, precision, lang), ...(hasStatuses ? [statusText(status)] : [])];
     }),
     wrapColumns: hasStatuses ? [headers.length] : undefined,
     csvHeaders: [...headers, ...(hasStatuses ? [text('chartHeaderStatus'), text('chartHeaderReason')] : [])],
@@ -114,6 +119,7 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
     }),
     legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
     seriesKeys: [spec.selectedBin === undefined ? [] : rows.map(row => row.key), []],
-    option: active => buildHistogramOption({ spec, bins, rows, countLabel: count, selectedKey: active[0] }),
+    option: active => buildHistogramOption({ spec, bins, rows, countLabel: count, selectedKey: active[0], tooltipLines: rows.map(row =>
+      [`${row.label} ${spec.xUnit}`, `${count}: ${countText(row.value)}`, shareText(row.share, precision, lang), row.status ? statusText(row.status) : undefined]) }),
   };
 }

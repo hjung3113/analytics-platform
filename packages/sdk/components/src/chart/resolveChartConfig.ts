@@ -1,6 +1,7 @@
-import { CHART_CONFIG_COLORS, canClientSum, formatNumber, wallClockEpochMs, type ChartConfig, type ChartValueFormat, type Reaggregation } from '@ap/contracts';
+import { CHART_CONFIG_COLORS, canClientSum, wallClockEpochMs, type ChartConfig, type ChartValueFormat, type Reaggregation } from '@ap/contracts';
 import { itemAt } from '../itemAt';
 import type { AnalysisChartFrameProps, AnalysisChartVerticalOptions, ChartSeries } from './AnalysisChartFrame';
+import { storedPrecision, valueText } from './chartNumbers';
 
 /** What the menu knows about one field of its rows: display name, unit and, for measures, how values may be recombined. */
 export type ChartFieldMeta = { label: string; unit?: string; reaggregation?: Reaggregation; metricVersion?: string };
@@ -11,7 +12,7 @@ export type ChartConfigRow = Readonly<Record<string, string | number | null | un
  * The Chart Frame props a config decides. Identity, title, trust and callbacks stay with the menu. A horizontal config
  * sets no orientation options; a vertical one sets only `vertical.rightAxis`, when a measure is on the right axis.
  */
-export type ResolvedChartFrame = Pick<AnalysisChartFrameProps, 'series' | 'unit' | 'xType' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'metricVersion'> & (
+export type ResolvedChartFrame = Pick<AnalysisChartFrameProps, 'series' | 'unit' | 'xType' | 'stackMode' | 'areaFill' | 'reaggregation' | 'valueFormat' | 'decimals' | 'metricVersion'> & (
   | { orientation: 'horizontal'; vertical?: never }
   | { orientation: 'vertical'; vertical?: Pick<AnalysisChartVerticalOptions, 'rightAxis'> }
 );
@@ -34,11 +35,15 @@ export type ChartConfigProblem = { code: 'unknown-field' | 'missing-unit' | 'mix
 
 export type ResolveChartConfigResult = { status: 'ok'; frame: ResolvedChartFrame } | { status: 'problem'; problem: ChartConfigProblem };
 
-/** The Frame appends the series unit to a formatted value; a percent format's values are already scaled to percent points. */
-function formatter(format: ChartValueFormat | undefined, lang: 'ko' | 'en'): ((v: number) => string) | undefined {
-  if (!format) return undefined;
-  const options = format.decimals === undefined ? {} : { decimals: format.decimals };
-  return v => formatNumber(v, lang, options);
+/**
+ * The Frame appends the series unit to a formatted value; a percent format's values are already scaled to percent points.
+ * A format without decimals («자동») returns nothing, so the chart's own digits apply.
+ */
+function numberFormat(format: ChartValueFormat | undefined, lang: 'ko' | 'en') {
+  const decimals = format?.decimals;
+  if (decimals === undefined) return undefined;
+  const precision = storedPrecision(decimals);
+  return { decimals, valueFormat: (v: number) => valueText(v, precision, lang) };
 }
 
 type Key = { label: string; raw: 'string' | 'number' };
@@ -156,7 +161,7 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
     }
   }
 
-  const valueFormat = formatter(config.valueFormat, lang);
+  const stored = numberFormat(config.valueFormat, lang);
   const versions = new Set(measures.map(m => m.field.metricVersion));
   const metricVersion = versions.size === 1 ? [...versions][0] : undefined;
   return {
@@ -169,12 +174,12 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
         ? { orientation: 'horizontal' }
         : {
           orientation: 'vertical',
-          ...(rightMeasure ? { vertical: { rightAxis: { unit: unitOf(rightMeasure.unit), ...(valueFormat ? { valueFormat } : {}) } } } : {}),
+          ...(rightMeasure ? { vertical: { rightAxis: { unit: unitOf(rightMeasure.unit), ...(stored ? { valueFormat: stored.valueFormat } : {}) } } } : {}),
         }),
       stackMode,
       ...(config.areaFill === undefined ? {} : { areaFill: config.areaFill }),
       ...(reaggregation ? { reaggregation } : {}),
-      ...(valueFormat ? { valueFormat } : {}),
+      ...stored,
       ...(metricVersion ? { metricVersion } : {}),
     },
   };

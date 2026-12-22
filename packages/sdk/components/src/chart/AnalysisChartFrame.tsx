@@ -42,8 +42,9 @@ import { chartFrameWarnings, FILL_MIN_FLOOR } from './chartFrameWarnings';
 import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
-import { categoryOtherBlocked, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { clampRowPitch, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
+import { categoryOtherBlocked, projectCategoryBars, validCategoryTopN, type CategoryTopN } from './categoryTopN';
+import { roundingShows, seriesPrecision, seriesSharePrecision, sharesRound, storedPrecision, valuesByX, valueText, valueWriter } from './chartNumbers';
+import { clampRowPitch, projectStackShares, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS, chartAxisFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
 
@@ -173,7 +174,7 @@ export type AnalysisChartVerticalOptions = {
   boundLabels?: ChartBoundLabels;
   /** Fit the left value axis for line-only charts. Omit to keep the zero baseline. */
   yFit?: boolean;
-  /** A second value axis on the right for series with `axis: 'right'`: its own scale from 0, this unit in the axis name, in the tooltip, the table and CSV headers (`name (unit)`), and `valueFormat` for tooltip, point selector and table values (default: the Frame's `valueFormat`). With stacking, every series is drawn on the left, with a dev warning. `markLines` stay on the left axis. */
+  /** A second value axis on the right for series with `axis: 'right'`: its own scale from 0, this unit in the axis name, in the tooltip, the table and CSV headers (`name (unit)`), and `valueFormat` for tooltip, point selector and table values (default: the Frame's `valueFormat`, else this axis' own digits). With stacking, every series is drawn on the left, with a dev warning. `markLines` stay on the left axis. */
   rightAxis?: { unit: string; valueFormat?: (v: number) => string };
 };
 
@@ -212,7 +213,7 @@ export type AnalysisChartHorizontalOptions = {
    * `null`, points `isPointSelectable` rejects, hidden series and series with fewer than 2 measured rows are left out.
    */
   minMax?: boolean;
-  /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the short value inside each segment that fits; `total`: one total per row; `both`. Absent = no labels. */
+  /** Requires a stacked category chart; otherwise ignored with a dev warning. `segment`: the value inside each segment that fits, as the tooltip and table write it; `total`: one total per row; `both`. Absent = no labels. */
   valueLabels?: ValueLabels;
   /** Append the resolved axis unit to bar-end total labels when `valueLabels` is `total` or `both`. Defaults to false. */
   totalUnit?: boolean;
@@ -268,7 +269,10 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   /** `size="fill"` only. Full/minimal: plot floor (default 320). Standard: initial unmeasured height (default 320), then the plot fits the remaining space but never below this value (default 160 when omitted); when the space runs short the card grows and the panel body scrolls (#2869). Values below 160 are raised to 160 with a dev warning. */
   fillMin?: number;
   unit: string;
+  /** The text of every value in the chart: segment and total labels, tooltip, table, point picker and summary. Omit it to let the loaded values decide one digit count per axis (06 §16). */
   valueFormat?: (v: number) => string;
+  /** The fraction digits `valueFormat` prints, so the chart can say when rounded parts miss their total. Without `valueFormat`, the chart writes every value with these digits. */
+  decimals?: number;
   /** Category axes only. 'axis' (default) shows the row; 'item' shows the hovered point or segment. */
   tooltipMode?: 'axis' | 'item';
   height?: number; size?: ChartSize;
@@ -751,11 +755,33 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     menu, pointEntries, selectedPoint, selectedActions, actionsFor, brushMode, openPointMenu,
     measureMenuPlot, menuPointIndex, measureBasis,
   });
-  const formatNumberValue = (v: number) => formatNumber(v, lang, { maximumFractionDigits: 1 });
-  const format = p.valueFormat ?? formatNumberValue;
+  // One precision per axis, from every loaded value: hiding a series or zooming never changes the digits (#4578).
+  const { decimals } = p;
+  // Top N adds an "Other" row whose sums are printed too.
+  const loadedRows = useMemo(() => categoryTopN && xType === 'category'
+    ? projectCategoryBars([...new Set(sourcePoints?.map(([x]) => x))], allSeries, categoryTopN, lang).displayed : allSeries,
+  [categoryTopN, xType, sourcePoints, allSeries, lang]);
+  const printsSums = wantsTotal && mayClientSum;
+  const precision = useMemo(() => {
+    if (decimals !== undefined) { const stored = storedPrecision(decimals); return { left: stored, right: stored }; }
+    const on = (side: 'left' | 'right') => [...new Set([...allSeries, ...loadedRows])].filter(s => (rightActive && s.axis === 'right' ? 'right' : 'left') === side);
+    return {
+      left: seriesPrecision(on('left'), { stack: printsSums ? loadedRows : undefined, others: [
+        ...[...boundsProp?.values() ?? []].flatMap(bound => [bound.lower, bound.upper]), ...markDeclaration?.byCategory.values() ?? [], ...wantsTotal ? serverTotals?.values() ?? [] : [],
+      ] }),
+      right: seriesPrecision(on('right')),
+    };
+  }, [decimals, allSeries, loadedRows, rightActive, printsSums, boundsProp, markDeclaration, wantsTotal, serverTotals]);
+  const sharesAt = useMemo(() => {
+    if (!percent) return undefined;
+    const loaded = projectStackShares(loadedRows);
+    return seriesSharePrecision([...loaded.kind === 'shares' ? loaded.displayed : [], ...tableSeries]);
+  }, [percent, loadedRows, tableSeries]);
+  const format = valueWriter(p.valueFormat, precision.left, lang);
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
-  const plotFormat = percent ? formatNumberValue : format;
-  const rightFormat = verticalOptions?.rightAxis?.valueFormat ?? format;
+  // The share axis appends its unit where it prints one, so the number stands alone here.
+  const plotFormat = sharesAt ? (v: number) => valueText(v, sharesAt, lang) : format;
+  const rightFormat = valueWriter(verticalOptions?.rightAxis?.valueFormat ?? p.valueFormat, precision.right, lang);
   const fmtOf = (s: ChartSeries) => (isRight(s) ? rightFormat : format);
   const unitOf = (s: ChartSeries) => s.unit?.trim() || ((isRight(s) ? rightUnit : undefined) ?? p.unit);
   const tooltipSeries = useMemo(() => new Map(plotSeries.map(series => [series.id, series])), [plotSeries]);
@@ -835,7 +861,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       return isNotApplicable(s, x, value) ? notApplicableText : value;
     })] as const);
   }, [tableSeries, xType, tableCategories, notApplicableText]);
-  const tableFormat = (s: ChartSeries) => percent ? formatNumberValue : fmtOf(s);
+  const tableFormat = (s: ChartSeries) => percent ? plotFormat : fmtOf(s);
   const rows = useMemo(() => showTable ? chartRows() : undefined, [showTable, chartRows]);
 
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
@@ -916,7 +942,21 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // The total text and its grid room come from this render's formatter (the lazy one lags a layout effect); keyed by the text so an unchanged text keeps the option.
   const totalTextKey = plotTotals ? JSON.stringify([...plotTotals].map(([x, t]) => [x, format(t.value)])) : '';
   const totalText = useMemo(() => (totalTextKey ? new Map<string, string>(JSON.parse(totalTextKey) as [string, string][]) : undefined), [totalTextKey]);
-  const anyPartial = !!totals && [...totals.values()].some(t => t.partial);
+  // Segment labels are painted text as well, so they follow the same rule.
+  const showsSegments = valueLabels === 'segment' || valueLabels === 'both';
+  const segmentTextKey = showsSegments ? JSON.stringify([...new Set(plotSeries.flatMap(s => s.points.flatMap(([, value]) => value === null || !Number.isFinite(value) ? [] : [value])))]
+    .map(value => [value, plotFormat(value)])) : '';
+  const segmentText = useMemo(() => (segmentTextKey ? new Map<number, string>(JSON.parse(segmentTextKey) as [number, string][]) : undefined), [segmentTextKey]);
+  // A reader can add up the parts only where parts and total are both written. A menu's own function hides its digits, so it gets no note.
+  const roundedParts = useMemo(() => {
+    if (!showsSegments && !showTable) return false;
+    if (sharesAt) return [...valuesByX(tableSeries).values()].some(shares => sharesRound(shares, sharesAt));
+    if (!totals || (p.valueFormat && decimals === undefined)) return false;
+    const parts = valuesByX(tableSeries);
+    return [...totals].some(([x, total]) => roundingShows(parts.get(x) ?? [], total.value, precision.left));
+  }, [showsSegments, showTable, sharesAt, tableSeries, totals, p.valueFormat, decimals, precision]);
+  const roundingNoteId = useId();
+  const anyPartial = !!totals &&[...totals.values()].some(t => t.partial);
   const totalName = mayClientSum && anyHidden ? m('chartShownTotal') : m('chartTotal');
   // Said once per chart, not per row: what the number is, or why there is none.
   const totalNote = !wantsTotal ? null
@@ -983,7 +1023,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void engineMounted; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, brushMode, selection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, segmentText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
       barStackMeta,
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
@@ -992,7 +1032,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       tooltipRowLabel: liveTooltipRowLabel,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [plotEmpty, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, brushMode, selection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, lang, stacked, explicitStack, areaFill, valueFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, segmentText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
     if (plotEmpty) {
       chart.current = null;
@@ -1596,6 +1636,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     {!plotEmpty && hideEmptyCategories && <p role="status" className={hiddenCategories ? 'px-2 py-0.5 text-xs text-text-secondary' : 'sr-only'}>
       {hiddenCategories && m(hiddenCategories.size === 1 ? 'chartEmptyRowHidden' : 'chartEmptyRowsHidden', { count: formatNumber(hiddenCategories.size, lang) })}
     </p>}
+    {!plotEmpty && roundedParts && <p id={roundingNoteId} className="px-2 py-0.5 text-xs text-text-secondary">{m('chartRoundingNote')}</p>}
     {!previewMode && !selection && chosenPoints.length > 0 && <p aria-live="polite" className="px-2 py-0.5 text-xs text-text-secondary break-keep">
       {chosenPoints.map(entry => {
         const { point, series } = entry;
@@ -1606,7 +1647,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       }).join(' / ')}
     </p>}
 
-    {rows && <FrameTable rows={rows} titleId={titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
+    {rows && <FrameTable rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
       columnName={columnName} totals={totals} totalName={totalName} bounds={bounds} statusEnabled={statusEnabled}
       categoryValueMarks={categoryValueMarks} rowLabels={rowLabels} categoryTableLabel={categoryTableLabel} tableFormat={tableFormat}
       emptyLabels={emptyLabels} format={format} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}

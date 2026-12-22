@@ -1,5 +1,3 @@
-import { formatNumber } from '@ap/contracts';
-import type { Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
@@ -36,11 +34,6 @@ export function segmentLabelStyle(fill: ThemeColorToken): { text: 'text-primary'
 /** ECharts label style of a value inside a bar piece: the resolved text colour, on a `surface` chip when `segmentLabelStyle` asks for one. */
 export function insideLabelStyle(text: { color: string; chip: boolean }, surface: string) {
   return { color: text.color, ...(text.chip ? { backgroundColor: surface, borderRadius: 2, padding: 0 } : {}) };
-}
-
-/** Segment label: grouped digits, no compact notation (1,234 / 12.3), so it reads like the uncompacted numbers beside it; the exact value stays in the tooltip. */
-export function shortNumber(v: number, lang: Lang): string {
-  return formatNumber(v, lang, { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 1 });
 }
 
 /** Average glyph advance of a bold total plus its padding; sizes the grid room for the widest total. */

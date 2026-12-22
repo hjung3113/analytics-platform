@@ -1,7 +1,8 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { percent as pct, rowKey, type KindProjection } from './analysisChartShared';
+import { rowKey, type KindProjection } from './analysisChartShared';
+import { chartPrecision, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, unique, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
@@ -37,7 +38,12 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const cumulative = rows.map(row => { sum += row.value; return total ? sum / total * 100 : 0; });
   let originalSum = 0;
   const reached = total ? items.findIndex(item => { originalSum += item.value; return originalSum >= total * target; }) + 1 : 0;
-  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${row.value} ${unit}`, pct(itemAt(cumulative, i))]);
+  const values = rows.map(row => row.value);
+  const precision = chartPrecision([...values, total]);
+  const text = valueWriter(spec.valueFormat, precision, lang);
+  const shares = sharePrecision(cumulative);
+  const targetText = shareText(target * 100, sharePrecision([target * 100]), lang);
+  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang)]);
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
@@ -46,9 +52,11 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const cumulativeLabel = formatText(COMPONENTS_MESSAGES.chartCumulativePct, lang);
   return {
     rows, total, empty: total === 0,
+    // A menu format's digits are unknown here, so only the chart's own digits can be checked.
+    tableRounds: !spec.valueFormat && roundingShows(values, total, precision),
     summary: total
-      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total, unit, reached, pct: pct(target * 100) })
-      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total, unit }),
+      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: text(total), unit, reached, pct: targetText })
+      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: text(total), unit }),
     headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel], tableValues,
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), `${valueHeader} (${unit})`, cumulativeLabel],
     csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value, itemAt(cumulative, i)]),
@@ -65,7 +73,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },
-            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: pct(target * 100), kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
+            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: targetText, kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
         ],
       };
     },

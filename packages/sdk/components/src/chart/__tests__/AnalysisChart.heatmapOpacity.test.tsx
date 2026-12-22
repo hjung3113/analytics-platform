@@ -1000,9 +1000,9 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           break;
         }
         case 'ramp-narrow': {
-          const legend = screen.getByRole('group', { name: /0 s.*12\.5 s.*100 s/ });
-          expect(within(legend).getByText('0 s')).toBeVisible();
-          expect(within(legend).getByText('100 s')).toBeVisible();
+          const legend = screen.getByRole('group', { name: /0\.0 s.*12\.5 s.*100\.0 s/ });
+          expect(within(legend).getByText('0.0 s')).toBeVisible();
+          expect(within(legend).getByText('100.0 s')).toBeVisible();
           expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
           expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
           break;
@@ -1174,7 +1174,7 @@ it('keeps Shift+click from triggering the native keyboard focus frame on the hea
 it('draws five solid numeric legend steps at the actual rounding boundaries with units', async () => {
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /0 s.*100 s/ });
+  const legend = screen.getByRole('group', { name: /0\.0 s.*100\.0 s/ });
   for (const boundary of ['12.5 s', '37.5 s', '62.5 s', '87.5 s']) expect(legend).toHaveTextContent(boundary);
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
@@ -1184,9 +1184,9 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(32);
   mount({ kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 25 }], scale: { type: 'sequential', domain: [0, 100] } });
   await screen.findByRole('img');
-  const legend = screen.getByRole('group', { name: /0 s.*12.5 s.*100 s/ });
-  expect(within(legend).getByText('0 s')).toBeVisible();
-  expect(within(legend).getByText('100 s')).toBeVisible();
+  const legend = screen.getByRole('group', { name: /0\.0 s.*12\.5 s.*100\.0 s/ });
+  expect(within(legend).getByText('0.0 s')).toBeVisible();
+  expect(within(legend).getByText('100.0 s')).toBeVisible();
   expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
 });
@@ -1315,7 +1315,8 @@ it.each([
   };
   mount(spec);
   await screen.findByRole('img');
-  expect(screen.getByText(`${cut} s`)).toBeInTheDocument();
+  // Six decimals at most, so cuts closer than that read alike.
+  expect(screen.getAllByText(`${Number(cut.toFixed(6)) === cut ? cut : cut.toFixed(6)} s`).length).toBeGreaterThan(0);
   expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual([
     readColorToken(colors[0]), readColorToken(colors[1]), readColorToken(colors[1]),
   ]);

@@ -8,6 +8,7 @@ import type { KindProjection } from './analysisChartShared';
 import { chartTheme, token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
+import { chartPrecision, valueWriter } from './chartNumbers';
 import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
@@ -47,7 +48,8 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
     if (!isThemeColorToken(entry.colorToken) || !items.some(item => item.colorToken === entry.colorToken) || legendSeen.has(entry.colorToken)) return false;
     legendSeen.add(entry.colorToken); return true;
   }).map(entry => ({ label: unit ? `${entry.label} (${unit})` : entry.label, color: entry.colorToken, symbol: 'rect' }));
-  const tableValues = rows.map(row => [row.groupLabel ?? row.label, `${row.value} ${unit}`.trim()]);
+  const text = valueWriter(spec.valueFormat, chartPrecision(rows.map(row => row.value)), resolved);
+  const tableValues = rows.map(row => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`.trim()]);
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,

@@ -38,9 +38,10 @@ export type KindProjection = {
   option: (active: string[], fittedSplit?: FittedSplit) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
+  /** Rounding makes the parts, which only the table shows, miss the total. */
+  tableRounds?: boolean;
 };
 export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
-export const percent = (value: number) => `${Number(value.toFixed(1))}%`;
 export const unknownLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartUnknown, lang);
 export const isBrushableKind = (kind: CategoryChartSpec['kind']) => kind === 'heatmap' || kind === 'scatter';
 export const isSingleSelectKind = (kind: CategoryChartSpec['kind']) => kind === 'donut' || kind === 'boxPlot' || kind === 'histogram';

@@ -36,15 +36,15 @@ exports[`Pareto 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'C · 8 min · 100%' },
-        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: 'Zero · 0 min · 100%' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'C · 8.0 min · 100.0%' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: 'Zero · 0.0 min · 100.0%' },
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98%' },
-        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: 'C · 8 min · 100%' },
-        { args: [ { dataIndex: 3, seriesIndex: 1 } ], result: 'Zero · 0 min · 100%' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: 'C · 8.0 min · 100.0%' },
+        { args: [ { dataIndex: 3, seriesIndex: 1 } ], result: 'Zero · 0.0 min · 100.0%' },
         { args: [ { dataIndex: 4, seriesIndex: 1 } ], result: '' }
       ]
     },
@@ -115,13 +115,13 @@ exports[`Pareto: selection, other, target and marks 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '기타 · 8 min · 100%' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 60.1 min · 98.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '기타 · 8.0 min · 100.0%' },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.4667 min · 83.2%' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98%' },
-        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '기타 · 8 min · 100%' },
+        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min · 83.2%' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'B · 60.1 min · 98.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '기타 · 8.0 min · 100.0%' },
         { args: [ { dataIndex: 3, seriesIndex: 1 } ], result: '' }
       ]
     },
@@ -201,23 +201,38 @@ exports[`box plot 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 0 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 1 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 1 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 2 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 3 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
       ]
     },
@@ -301,23 +316,38 @@ exports[`box plot: selection and marks 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 0 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 1 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        {
+          args: [ { dataIndex: 1, seriesIndex: 1 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 2, seriesIndex: 1 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 2 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1 min · Q1: 2 min · 중앙값: 3.123 min · Q3: 4 min · Max: 5 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: '그룹: A · Min: -2 min · Q1: 0 min · 중앙값: 1.5 min · Q3: 4 min · Max: 9 min · n: 40 · 이상치: -7.25 min; 14 min' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 3 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
         { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
       ]
     },
@@ -377,9 +407,9 @@ exports[`donut 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: 0 min · 0%' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole: 33.333 min · 73.5%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: 12 min · 26.5%' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: 0.0 min · 0.0%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole: 33.3 min · 73.5%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: 12.0 min · 26.5%' },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' }
       ]
     },
@@ -418,9 +448,9 @@ exports[`donut: selection, valueFormat, unclassified rest 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: ~0.00 min · 0%' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Zero: ~0.00 min · 0.0%' },
         { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole: ~33.33 min · 55.6%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: ~12.00 min · 20%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Own colour: ~12.00 min · 20.0%' },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '미분류: ~14.67 min · 24.4%' },
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' }
       ]
@@ -473,9 +503,9 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -493,8 +523,8 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -577,8 +607,8 @@ exports[`heatmap 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -724,8 +754,8 @@ exports[`heatmap 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -733,17 +763,17 @@ exports[`heatmap 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -812,9 +842,9 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -832,8 +862,8 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -916,8 +946,8 @@ exports[`heatmap: categories 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1028,8 +1058,8 @@ exports[`heatmap: categories 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정 · 정상' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min · 이상' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min · 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min · 이상' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min · 미확인' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · 정상 · ◆ Watch · near the limit'
@@ -1037,14 +1067,14 @@ exports[`heatmap: categories 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · 이상 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · 미확인 · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · 미확인 · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정 · 정상' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min · 이상' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min · 이상' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정 · 정상' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min · 이상' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min · 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min · 이상' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min · 미확인' },
         {
           args: [ { dataIndex: 3, seriesIndex: 2 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · 정상 · ◆ Watch · near the limit'
@@ -1113,9 +1143,9 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1133,8 +1163,8 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1217,8 +1247,8 @@ exports[`heatmap: diverging 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1364,8 +1394,8 @@ exports[`heatmap: diverging 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -1373,17 +1403,17 @@ exports[`heatmap: diverging 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -1452,9 +1482,9 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -1472,8 +1502,8 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1556,8 +1586,8 @@ exports[`heatmap: diverging, higher is better 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -1703,8 +1733,8 @@ exports[`heatmap: diverging, higher is better 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -1712,17 +1742,17 @@ exports[`heatmap: diverging, higher is better 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -2132,9 +2162,9 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2152,8 +2182,8 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2236,8 +2266,8 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2405,8 +2435,8 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: No reading' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -2414,23 +2444,23 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: No reading · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: No reading' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: No reading' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: No reading' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
         },
         { args: [ { dataIndex: 0, seriesIndex: 4 } ], result: 'X1 · Y1: No reading' },
-        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: 'X2 · Y1: 0 min' }
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: 'X2 · Y1: 0.0 min' }
       ]
     },
     renderMode: 'html',
@@ -2495,9 +2525,9 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2515,8 +2545,8 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2599,8 +2629,8 @@ exports[`heatmap: threshold 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2746,8 +2776,8 @@ exports[`heatmap: threshold 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -2755,17 +2785,17 @@ exports[`heatmap: threshold 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -2834,9 +2864,9 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '0 min' },
-                { args: [ 120, 60 ], result: '0 min' },
-                { args: [ 40, 24 ], result: '0 min' },
+                { args: null, result: '0.0 min' },
+                { args: [ 120, 60 ], result: '0.0 min' },
+                { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
               ]
@@ -2854,8 +2884,8 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '-12.345 min' },
-                { args: [ 120, 60 ], result: '-12.345 min' },
+                { args: null, result: '-12.3 min' },
+                { args: [ 120, 60 ], result: '-12.3 min' },
                 { args: [ 40, 24 ], result: '' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -2938,8 +2968,8 @@ exports[`heatmap: threshold out of order 1`] = `
             fontSize: 12,
             formatter: {
               calls: [
-                { args: null, result: '17.25 min\\n{statusGap| }\\n{status|■}' },
-                { args: [ 120, 60 ], result: '17.25 min\\n{statusGap| }\\n{status|■}' },
+                { args: null, result: '17.3 min\\n{statusGap| }\\n{status|■}' },
+                { args: [ 120, 60 ], result: '17.3 min\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
                 { args: [ 22, 22 ], result: '' },
                 { args: [ 6, 6 ], result: '' }
@@ -3085,8 +3115,8 @@ exports[`heatmap: threshold out of order 1`] = `
     formatter: {
       calls: [
         { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 0 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -3094,17 +3124,17 @@ exports[`heatmap: threshold out of order 1`] = `
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: 'X2 · Synthetic unit with a very long name that no narrow panel can print whole: 미측정 · ○ Hold' },
         {
           args: [ { dataIndex: 5, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.25 min · ■ Over · Checked · by hand'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · Synthetic unit with a very long name that no narrow panel can print whole: 17.3 min · ■ Over · Checked · by hand'
         },
         { args: [ { dataIndex: 6, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: 'X2 · Y1: 0.0 min' },
         { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         { args: [ { dataIndex: 0, seriesIndex: 3 } ], result: 'X1 · Y1: 미측정' },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.345 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: 'X2 · Y1: 0.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 3 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · Y1: -12.3 min' },
         {
           args: [ { dataIndex: 3, seriesIndex: 3 } ],
           result: 'X1 · Synthetic unit with a very long name that no narrow panel can print whole: 48.5 min · ◆ Watch · near the limit'
@@ -3200,10 +3230,10 @@ exports[`histogram 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2–0 s · 개수: 3 · 9.1%' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0–2.5 s · 개수: 0 · 0%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5 s · 개수: 21 · 63.6% · ■ Over' },
-        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5–7.5 s · 개수: 9 · 27.3% · ■ Over' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2.0–0.0 s · 개수: 3 · 9.1%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0.0–2.5 s · 개수: 0 · 0.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5.0 s · 개수: 21 · 63.6% · ■ Over' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5.0–7.5 s · 개수: 9 · 27.3% · ■ Over' },
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '' },
         { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' }
@@ -3359,10 +3389,10 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2–0 s · 개수: 3 · 9.1%' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0–2.5 s · 개수: 0 · 0%' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5 s · 개수: 21 · 63.6% · ■ Over' },
-        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5–7.5 s · 개수: 9 · 27.3% · ■ Over' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: '-2.0–0.0 s · 개수: 3 · 9.1%' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '0.0–2.5 s · 개수: 0 · 0.0%' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '2.5–5.0 s · 개수: 21 · 63.6% · ■ Over' },
+        { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '5.0–7.5 s · 개수: 9 · 27.3% · ■ Over' },
         { args: [ { dataIndex: 4, seriesIndex: 0 } ], result: '' },
         { args: [ { dataIndex: 0, seriesIndex: 1 } ], result: '' },
         { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' }
@@ -3452,18 +3482,18 @@ exports[`scatter 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0 mm · Depth 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0.0 mm · Depth 0.00 min' },
         {
           args: [ { dataIndex: 1, seriesIndex: 0 } ],
-          result: 'Synthetic unit with a very long name that no narrow panel can print whole · A: Width -3.5 mm · Depth 7.123 min'
+          result: 'Synthetic unit with a very long name that no narrow panel can print whole · A: Width -3.5 mm · Depth 7.12 min'
         },
         { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 1 } ],
-          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2 mm · Depth -1.5 min'
+          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2.0 mm · Depth -1.50 min'
         },
         { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1 mm · Depth 2 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1.0 mm · Depth 2.00 min' },
         { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: '' }
       ]
     },
@@ -3583,7 +3613,7 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0 mm · Depth ~0.00 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'p1 · A: Width 0.0 mm · Depth ~0.00 min' },
         {
           args: [ { dataIndex: 1, seriesIndex: 0 } ],
           result: 'Synthetic unit with a very long name that no narrow panel can print whole · A: Width -3.5 mm · Depth ~7.12 min'
@@ -3591,10 +3621,10 @@ exports[`scatter: selection, valueFormat, quiet and marks 1`] = `
         { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 1 } ],
-          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2 mm · Depth ~-1.50 min'
+          result: 'p4 · Synthetic unit with a very long name that no narrow panel can print whole: Width 2.0 mm · Depth ~-1.50 min'
         },
         { args: [ { dataIndex: 1, seriesIndex: 1 } ], result: '' },
-        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1 mm · Depth ~2.00 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 2 } ], result: 'p5 · 기본 그룹: Width 1.0 mm · Depth ~2.00 min' },
         { args: [ { dataIndex: 1, seriesIndex: 2 } ], result: '' }
       ]
     },
@@ -3651,20 +3681,15 @@ exports[`top N 1`] = `
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' },
           label: { color: 'rgb(255,255,255)' },
-          labelText: '337.46666666666664 min',
+          labelText: '337.5 min',
           value: 337.46666666666664
         },
-        {
-          itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' },
-          label: { color: 'rgb(255,255,255)' },
-          labelText: '8.04 min',
-          value: 8.04
-        },
-        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' }, label: { color: 'rgb(16,24,40)' }, labelText: '0 min', value: 0 }
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, label: { color: 'rgb(255,255,255)' }, labelText: '8.0 min', value: 8.04 },
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(200,105,10)' }, label: { color: 'rgb(16,24,40)' }, labelText: '0.0 min', value: 0 }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
       label: {
-        formatter: { calls: [ { args: 'datum', result: '337.46666666666664 min' }, { args: 'datum', result: '8.04 min' }, { args: 'datum', result: '0 min' } ] },
+        formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' }, { args: 'datum', result: '0.0 min' } ] },
         position: 'insideRight',
         show: true
       },
@@ -3678,9 +3703,9 @@ exports[`top N 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.46666666666664 min' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 8.04 min' },
-        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Zero · 0 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: 'B · 8.0 min' },
+        { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: 'Zero · 0.0 min' },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' }
       ]
     },
@@ -3714,13 +3739,13 @@ exports[`top N: selection, other and marks 1`] = `
         {
           itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' },
           label: { color: 'rgb(255,255,255)' },
-          labelText: '337.46666666666664 min',
+          labelText: '337.5 min',
           value: 337.46666666666664
         },
-        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, label: { color: 'rgb(16,24,40)' }, labelText: '8.04 min', value: 8.04 }
+        { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(148,163,184)' }, label: { color: 'rgb(16,24,40)' }, labelText: '8.0 min', value: 8.04 }
       ],
       itemStyle: { borderRadius: [ 0, 3, 3, 0 ] },
-      label: { formatter: { calls: [ { args: 'datum', result: '337.46666666666664 min' }, { args: 'datum', result: '8.04 min' } ] }, position: 'insideRight', show: true },
+      label: { formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' } ] }, position: 'insideRight', show: true },
       markLine: {
         data: [ { name: 'Limit', xAxis: 400 } ],
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
@@ -3738,8 +3763,8 @@ exports[`top N: selection, other and marks 1`] = `
     extraCssText: 'box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:anywhere',
     formatter: {
       calls: [
-        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.46666666666664 min' },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '기타 (2개 범주 묶음) · 8.04 min' },
+        { args: [ { dataIndex: 0, seriesIndex: 0 } ], result: 'Synthetic unit with a very long name that no narrow panel can print whole · 337.5 min' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '기타 (2개 범주 묶음) · 8.0 min' },
         { args: [ { dataIndex: 2, seriesIndex: 0 } ], result: '' }
       ]
     },

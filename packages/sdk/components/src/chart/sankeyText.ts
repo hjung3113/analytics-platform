@@ -1,6 +1,5 @@
-import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
-import { percent } from './analysisChartShared';
+import { chartPrecision, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
@@ -21,10 +20,16 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const m = (key: Key, params?: TextParams) => formatText(SANKEY_MESSAGES[key], lang, params);
   const labels = new Map([...spec.items].reverse().map(({ id, label }) => [id, label]));
   const item = (id: string | undefined) => labels.get(id ?? '') ?? id ?? '';
-  const number = (value: number) => spec.valueFormat?.(value) ?? formatNumber(value, lang);
+  // Every drawn or listed part, so folding a step does not change the digits.
+  const allNodes = [...graph.all.nodes, ...graph.nodes];
+  const values = [...allNodes, ...graph.all.links, ...graph.links, ...graph.paths.values()].map(({ value }) => value)
+    .concat(allNodes.flatMap(node => [node.ended, ...node.members.values(), ...node.visits.values()]));
+  const shareOf = (value: number) => graph.total ? value / graph.total * 100 : 0;
+  const sharesAt = sharePrecision(values.map(shareOf));
+  const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
   const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
-  const share = (value: number) => percent(graph.total ? value / graph.total * 100 : 0);
+  const share = (value: number) => shareText(shareOf(value), sharesAt, lang);
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });
   /** Empty when every unit is here for the first time. */

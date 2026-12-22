@@ -9,7 +9,7 @@ import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
 import { useBrushDrag } from './brushDrag';
-import { percent, unknownLabel, brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
+import { unknownLabel,brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
@@ -29,6 +29,7 @@ import { buildHeatmapOption, heatmapRamp, type HeatmapCell, type HeatmapSpec } f
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
+import { chartPrecision, roundingShows, sharePrecision, sharesRound, shareText, stepPrecision, valueWriter } from './chartNumbers';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
@@ -120,7 +121,7 @@ export type ScatterPoint = {
 };
 export type ScatterSpec = ChartReferenceOptions & {
   kind: 'scatter'; points: ScatterPoint[]; xUnit: string; xLabel: string; yLabel: string;
-  /** Display text for a non-null y reading, without its unit. Coordinates, bounds, status and CSV stay raw. */
+  /** Display text for a non-null y reading, without its unit. The x reading and the bounds keep the chart's own digits; status and CSV stay raw. */
   valueFormat?: (v: number) => string;
   selectedId?: string | null;
   /** Opt-in calmer dense scatter; table, CSV and summary remain unchanged. */
@@ -149,6 +150,8 @@ export type BoxPlotSpec = ChartReferenceOptions & {
   selectedId?: string | null;
   /** Changes the description and validates endpoints; never infers observations or quartiles. */
   whisker: 'minMax' | 'tukey'; referenceLines?: { value: number; label: string }[];
+  /** Display text for a statistic or outlier, without its unit. Without it the chart decides the digits; `n` and CSV stay whole and raw. */
+  valueFormat?: (v: number) => string;
   onGroupClick?: (id: string) => void;
 };
 export type ParetoSpec = ChartReferenceOptions & {
@@ -161,6 +164,8 @@ export type ParetoSpec = ChartReferenceOptions & {
   cumulativeTarget?: number;
   /** Total displayed cap including Other; floors and clamps to at least 2, default 10. */
   maxItems?: number; onItemClick?: (id: string) => void;
+  /** Display text for a value or the total, without its unit. Without it the chart decides the digits; shares and CSV do not use it. */
+  valueFormat?: (v: number) => string;
 };
 export type TopNBarItem = { id: string; label: string; value: number; colorToken: ThemeColorToken };
 export type TopNBarSpec = ChartReferenceOptions & {
@@ -169,6 +174,8 @@ export type TopNBarSpec = ChartReferenceOptions & {
   /** Set to 'sum' to allow categoryTopN to group omitted values. */
   reaggregation?: Reaggregation;
   legend?: { label: string; colorToken: ThemeColorToken }[];
+  /** Display text for a value, without its unit. Without it the chart decides the digits; CSV stays raw. */
+  valueFormat?: (v: number) => string;
   topN?: number; expanded?: boolean; defaultExpanded?: boolean;
   onExpandedChange?: (next: boolean) => void; hideWhenEmpty?: boolean;
   onItemClick?: (id: string) => void;
@@ -183,6 +190,8 @@ export type TopNBarSpec = ChartReferenceOptions & {
 export type HistogramBin = { start: number; end: number; count: number };
 export type HistogramSpec = ChartReferenceOptions & {
   kind: 'histogram'; xUnit: string; xLabel: string;
+  /** Display text for a bin edge, without its unit. Without it the bins' own step decides the digits; counts and CSV do not use it. */
+  valueFormat?: (v: number) => string;
   /** Minimum count-axis ceiling. Useful when comparing subsets on a common count scale. */
   yMax?: number;
   /** Retain marks with stable identities across compatible updates. Geometry draws at its final value. */
@@ -446,7 +455,21 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       return old.includes(key) ? old.filter(k => k !== key) : singleSelect ? [key] : [...old, key];
     }, commit);
   };
-  const format = useCallback((v: number) => ('valueFormat' in spec ? spec.valueFormat?.(v) : undefined) ?? String(v), [spec]);
+  const { format, shareOf, rounds } = useMemo(() => {
+    const values = rows.map(row => row.value);
+    const pivot = spec.kind === 'heatmap' && spec.scale?.type === 'diverging' ? spec.scale.pivot : null;
+    const donut = spec.kind === 'donut';
+    const precision = chartPrecision([...values, donut ? total : pivot]);
+    const shares = donut ? rows.map(row => row.share ?? 0) : [];
+    const sharesAt = sharePrecision(shares);
+    return {
+      format: valueWriter(spec.valueFormat, precision, lang),
+      shareOf: (row: ChartRow) => shareText(row.share ?? 0, sharesAt, lang),
+      // A menu format's digits are unknown here, so only the chart's own digits can be checked.
+      rounds: donut && (sharesRound(shares, sharesAt)
+        || (!spec.valueFormat && roundingShows(values.filter(value => value !== null), total, precision))),
+    };
+  }, [spec, rows, total, lang]);
   const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : unknownLabel(lang);
   const valueText = useCallback((v: number | null) => v === null ? nullLabel : `${format(v)} ${p.unit}`, [nullLabel, format, p.unit]);
   // A held option can outlive the render that built its tooltip. Hover uses the latest formatter after commit.
@@ -458,13 +481,15 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     if (scale?.type === 'threshold' && validThreshold) return undefined;
     return heatmapRamp({ scale, validThreshold, cells });
   }, [spec, scale, validThreshold, cells]);
+  // The colour cuts are finer than the readings, so they take the digits of their own step.
+  const cutFormat = useMemo(() => valueWriter(spec.valueFormat, stepPrecision(ramp?.ticks.map(tick => tick.value) ?? []), lang), [spec, ramp, lang]);
   const positionTooltip = useCallback((point: number[], _params: unknown, _element: unknown, _rect: unknown,
     size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const { builtOption, formatTooltip } = useMemo(() => {
     void themeRevision;
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap'
       ? buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText })
-      : buildDonutOption({ rows, activeSet, valueText });
+      : buildDonutOption({ rows, activeSet, valueText, share: shareOf });
     // Each kind builds this single tooltip through kindItemTooltip.
     const tooltip = option.tooltip as { formatter: (params: unknown) => string };
     const builtOption = { ...option, tooltip: {
@@ -477,7 +502,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The option does not read the height: the engine follows it through its own size (`height` prop), so a height that settles after
   // the first draw does not rebuild the option (#4426).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
-  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
+  }, [spec, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, shareOf, size, lang, rowFloor,themeRevision, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, lang);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
@@ -555,7 +580,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const showHeatmapStatusColumn = hasStatuses || cells.some(cell => cell.reading !== undefined);
   const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(showHeatmapStatusColumn ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
   const tableValues = extended?.tableValues ?? rows.map(row => {
-    if (spec.kind !== 'heatmap') return [row.groupLabel ?? row.label, valueText(row.value), percent(row.share ?? 0)];
+    if (spec.kind !== 'heatmap') return [row.groupLabel ?? row.label, valueText(row.value), shareOf(row)];
     const values = [row.x, row.y, valueText(row.value)];
     if (categorical) values.push(row.categoryLabel);
     if (showHeatmapStatusColumn) {
@@ -581,6 +606,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     return [{ key: row.key, content }];
   }) : [];
   const inlineSummaryDetail = summaryRows.length === 1 && summaryRows[0]?.reading ? summaryDetails[0] : undefined;
+  // A donut's legend shows the parts; the other kinds show theirs only in the table.
+  const roundingNote = !empty && (rounds || (table && extended?.tableRounds)) ? m('chartRoundingNote') : null;
   const numericColumns = extended?.numericColumns ?? (spec.kind === 'donut' ? [1, 2] : []);
   // #3655: short columns stay on one line; columns of unbounded free text (outlier list, status reason) wrap so they do not widen the table.
   const wrapColumns = extended?.wrapColumns ?? (spec.kind === 'heatmap' && showHeatmapStatusColumn ? [headers.length - 1] : []);
@@ -614,12 +641,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
-        })}</div> : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={format} pivot={pivotLabel} />)}
+        })}</div> : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={cutFormat} pivot={pivotLabel} />)}
         <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
         {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</li>)}</ul>}</>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {valueText(row.value)} · {shareOf(row)}</li>)}</ul>}</>;
   const standardLegend = <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
@@ -628,13 +655,13 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
-      }) : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={format} pivot={pivotLabel} inline />)}
+      }) : ramp && <HeatmapRamp scale={ramp} unit={p.unit} format={cutFormat} pivot={pivotLabel} inline />)}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
       <ChartStatusLegend statuses={statusLegend} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
     {spec.kind === 'donut' && rows.map(row => <span key={row.key} className="inline-flex min-w-0 max-w-full items-center gap-1">
-      <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {percent(row.share ?? 0)}</ChartLegendLabel>
+      <Swatch color={row.color === undefined ? undefined : token(row.color)} fixed rounded /><ChartLegendLabel name={row.label}>{row.label} · {valueText(row.value)} · {shareOf(row)}</ChartLegendLabel>
     </span>)}
   </>;
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
@@ -836,10 +863,11 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
           <p>{selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')}</p>
           <p className="t-card-title">{valueText(selectedRows[0]?.value ?? total)}</p>
-          {selectedRows[0] && <p>{percent(selectedRows[0].share ?? 0)}</p>}
+          {selectedRows[0] && <p>{shareOf(selectedRows[0])}</p>}
         </div>}
       </div>}
       </ChartLegendLayout>
+      {roundingNote && <p className="px-2 py-0.5 text-xs text-text-secondary">{roundingNote}</p>}
       {!preview && topN && expanded && <ChartGestureHint compact={compactChrome} point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
       {!preview && selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
@@ -848,7 +876,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}
       {/* Narrow panels (#3655): the chart tables' cell spacing (`FrameTable`'s `px-3`) and one line per cell except the long-text columns (`wrapColumns`); the table scrolls sideways instead of wrapping. No vertical padding, so wide panels keep their row height. */}
-      {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}</caption>
+      {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}{roundingNote && ` · ${roundingNote}`}</caption>
         <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((row, i) => <tr key={row.key}>{itemAt(tableValues, i).map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
           {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: tableSelectionLabel(row) })} checked={activeSet.has(row.key)}

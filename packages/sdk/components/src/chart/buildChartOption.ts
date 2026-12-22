@@ -27,7 +27,7 @@ import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { chartTextLineHeight, measureChartText } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
-import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
+import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { fittedValueAxisTicks } from './valueAxisTicks';
@@ -185,6 +185,8 @@ export type ChartOptionInput = {
   totals?: ReadonlyMap<string, RowTotal>;
   /** Each total's text under the render's own formatter: the text and the grid room are built from it, not from the lazy `valueFormat`. */
   totalText?: ReadonlyMap<string, string>;
+  /** Each segment value's text under the render's own formatter, for the same reason. */
+  segmentText?: ReadonlyMap<number, string>;
   /** Precomputed stacked-bar sign and outer-segment metadata for selection-only redraws. */
   barStackMeta?: BarStackMeta;
   /** Vertical, unstacked charts only (the Frame resolves that). Set = a second value axis on the right; a series with `axis: 'right'` is drawn on it with this unit and format in its tooltip. Absent = one axis and the option is unchanged. */
@@ -611,7 +613,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       : [...(header === undefined ? [] : [header]), ...rows.map(row => row.html), ...fixed];
     return lines.join('<br/>');
   }
-  const formatSegment = (value: number) => i.percent ? `${i.valueFormat(value)}${SHARE_UNIT}` : shortNumber(value, lang);
+  const formatSegment = (value: number) => `${i.segmentText?.get(value) ?? i.valueFormat(value)}${i.percent ? SHARE_UNIT : ''}`;
   const shareAxis = i.percent ? { max: SHARE_MAX } : {};
   const fitY = i.yFit && !horizontal && i.displayed.every(series => (series.kind ?? 'line') === 'line');
   /** The only shown series is a solid line: it gets a light area (#2725). */
