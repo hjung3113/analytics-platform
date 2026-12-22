@@ -242,8 +242,9 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
         const note = readFileSync('wait', 'utf8');
         const pids = note === 'runner' ? [process.pid, process.ppid] : [];
         if (note === 'helper') {
-          // Lives until the test ends it; the two minutes only bound a run that wrongly waits for it.
-          const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
+          // Lives until the test ends it by PID, or ends itself if this runner dies before publishing the PID; the two minutes only bound a run that wrongly waits for it.
+          const source = "setTimeout(() => {}, 120_000); process.on('disconnect', () => { if (!require('node:fs').existsSync(process.argv[1])) process.exit(); })";
+          const helper = spawn(process.execPath, ['-e', source, ${JSON.stringify(owned)}], { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
           pids.push(helper.pid);
         }
         if (pids.length) {
