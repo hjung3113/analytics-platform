@@ -1,3 +1,4 @@
+import { VOC_VIEW_MENUS } from '@ap/feature-screens/global-screens/core';
 import { operatorRoute, routeHere, routeSearch } from './operator-route';
 import { UUID_PATTERN } from './uuid';
 
@@ -5,19 +6,14 @@ import { UUID_PATTERN } from './uuid';
 export const inboxRoute = operatorRoute({
   screenPath: '/vocs',
   screenFixed: { view: 'inbox' },
-  menuId: 'inbox',
-  keys: {
-    selected: 'focus', q: 'q', tab: 'tab', sort: 'sort', 'filter.severity': 'severity', 'filter.reporterStatus': 'reporterStatus',
-    'filter.owner': 'owner', 'filter.analytics_area': 'area', managedSystem: 'managedSystem',
-  },
+  ...VOC_VIEW_MENUS.inbox,
 });
 
 /** Triage: `/vocs?view=triage`; its inline workbench panel selects through `focus` as well (761 plan D7). */
 export const triageRoute = operatorRoute({
   screenPath: '/vocs',
   screenFixed: { view: 'triage' },
-  menuId: 'triage',
-  keys: { selected: 'focus', tab: 'tab', managedSystem: 'managedSystem', 'filter.analytics_area': 'area' },
+  ...VOC_VIEW_MENUS.triage,
 });
 
 /**

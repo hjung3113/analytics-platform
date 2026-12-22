@@ -1,3 +1,4 @@
+import { VOC_VIEW_MENUS } from '@ap/feature-screens/global-screens/core';
 import { UUID_PATTERN } from './uuid';
 
 export const VOC_ID = UUID_PATTERN;
@@ -22,5 +23,5 @@ export function vocListTarget(to: string): { menuId: string } | null {
   if (to.includes('#')) return null;
   const [path, query = ''] = to.split('?') as [string, string?];
   const search = new URLSearchParams(query);
-  return path === '/vocs' && [...search.keys()].join() === 'view' && search.get('view') === 'my' ? { menuId: 'voc' } : null;
+  return path === '/vocs' && [...search.keys()].join() === 'view' && search.get('view') === 'my' ? { menuId: VOC_VIEW_MENUS.my.menuId } : null;
 }
