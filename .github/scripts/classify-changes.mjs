@@ -56,8 +56,20 @@ export function sdkChanged({ event, files }) {
   return files.some((f) => isSdkPath(f) && !docsOnly(f)) ? 'true' : 'false';
 }
 
-// The architecture gate, its path map, the menu generator its self-test runs, and the workflow that runs them.
-const ARCH_PATHS = /^(?:tooling\/(?:architecture|gen-menu)\/|ops\/platform-api\/paths\.mjs$|\.github\/workflows\/ci\.yml$)/;
+// The architecture gate, the menu generator its self-test runs, and the workflow that runs them; then, by exact path, what
+// they read outside those folders: the checkers' imports, the files the generator rewrites, and this classifier.
+const ARCH_PATHS = new RegExp(`^(?:tooling/(?:architecture|gen-menu)/|(?:${[
+  'ops/platform-api/paths.mjs',
+  'tooling/eslint/src/feature-packages.js',
+  'tooling/eslint/src/prefix.js',
+  'apps/platform-web/src/menus.ts',
+  'apps/platform-web/src/dev/mock-assembly.tsx',
+  'apps/platform-web/src/style.css',
+  'apps/platform-web/package.json',
+  '.github/CODEOWNERS',
+  '.github/workflows/ci.yml',
+  '.github/scripts/classify-changes.mjs',
+].map((path) => path.replaceAll('.', '\\.')).join('|')})$)`);
 
 /** 'false' only for a pull request with a known diff that changes none of ARCH_PATHS; anything else runs the gate's self-tests. */
 export function archChanged({ event, files }) {
@@ -383,6 +395,16 @@ function selfTest() {
   for (const f of ['tooling/architecture/owners.json', 'tooling/gen-menu/src/generate.ts', 'ops/platform-api/paths.mjs', '.github/workflows/ci.yml']) {
     check(`arch: pr ${f} → true`, arch('pull_request', [f]), T);
   }
+  // Inputs the generator fixture rewrites, and what the checkers and this classifier are built from (#4464).
+  for (const f of [
+    'apps/platform-web/src/menus.ts', 'apps/platform-web/src/dev/mock-assembly.tsx', 'apps/platform-web/src/style.css',
+    'apps/platform-web/package.json', '.github/CODEOWNERS',
+    'tooling/eslint/src/feature-packages.js', 'tooling/eslint/src/prefix.js', '.github/scripts/classify-changes.mjs',
+  ]) check(`arch: pr ${f} → true`, arch('pull_request', [f]), T);
+  check('arch: pr neighbours of the inputs → false', arch('pull_request', [
+    'apps/platform-web/src/main.tsx', 'apps/platform-web/src/menus.tsx', 'tooling/eslint/src/index.js', '.github/scripts/select-e2e.mjs',
+    'menus/mars/hw-time/package.json', 'x/.github/CODEOWNERS',
+  ]), F);
   check('arch: pr product source → false', arch('pull_request', ['apps/platform-api/src/a.ts', 'menus/mars/hw-time/src/x.ts']), F);
   check('arch: pr gate guide only → false', arch('pull_request', ['tooling/architecture/AGENTS.md']), F);
   check('arch: pr diff unknown → true', arch('pull_request', null), T);

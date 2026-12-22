@@ -188,7 +188,7 @@ function policyPr(mutate, envExtra = {}) {
 }
 function extractCiStep() {
   const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const marker = '      - name: Architecture gate (verified head and approval)\n';
+  const marker = '      - name: Architecture gate (verified head)\n';
   const i = ci.indexOf(marker);
   assert.ok(i >= 0, 'ci.yml missing Architecture gate step');
   const runIdx = ci.indexOf('        run: |\n', i);

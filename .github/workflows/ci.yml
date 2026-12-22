@@ -139,7 +139,7 @@ jobs:
       # the checkout is the event head and print what the policy files newly allow. The gate's own fixtures run only
       # when ARCH_SELF_TESTS is not 'false'. The live checks are `pnpm lint` below (check-boundaries.mjs).
       # YAML only provides the checkout, operands, runtime, regular-file preflight and exit status.
-      - name: Architecture gate (verified head and approval)
+      - name: Architecture gate (verified head)
         if: ${{ env.DOCS_ONLY != 'true' }}
         env:
           ARCH_EVENT: ${{ github.event_name }}
