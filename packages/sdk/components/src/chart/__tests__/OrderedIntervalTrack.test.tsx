@@ -429,6 +429,30 @@ it('selects a hit, cancels pointer drags, and offers pointer brush alongside key
   fireEvent.pointerUp(canvas, { clientX: 350, clientY: 12 });
   expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
 });
+it.each([true, false])('drops the held drag on Escape, so its release neither pans nor selects (range selection on: %s) (#4531)', brush => {
+  const onRangeRequest = vi.fn(async () => items);
+  const onSelect = vi.fn();
+  mount({ onRangeRequest, onSelect });
+  // Zoomed in, so a pan has room to move.
+  for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: '확대' }));
+  if (brush) fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  const canvas = screen.getByRole('img');
+  const track = screen.getByRole('region', { name: 'Track' });
+  onRangeRequest.mockClear();
+  fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0 });
+  fireEvent.pointerMove(canvas, { clientX: 260, clientY: 12 });
+  fireEvent.keyDown(track, { key: 'Escape' });
+  expect(onSelect).toHaveBeenLastCalledWith(null);
+  onSelect.mockClear();
+  fireEvent.pointerUp(canvas, { clientX: 260, clientY: 12 });
+  expect(onRangeRequest, 'the view stays').not.toHaveBeenCalled();
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: '선택 구간 확대' })).toBeNull();
+
+  fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 260, clientY: 12 });
+  expect(onRangeRequest, 'the next drag pans').toHaveBeenCalledOnce();
+});
 it('retries a consumer error with the current range without an onRetry callback', async () => {
   const loader = vi.fn(async () => items);
   mount({ state: { kind: 'error', title: 'Consumer failure' }, onRangeRequest: loader });

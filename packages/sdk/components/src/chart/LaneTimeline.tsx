@@ -182,7 +182,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
       } else if (event.key === 'Enter' && focused) {
         event.preventDefault(); setLocalSelection(focused.segment.id); props.onSelectedChange?.(focused.segment.id);
       } else if (event.key === 'Escape') {
-        event.preventDefault(); setLocalSelection(null); props.onSelectedChange?.(null); engine.current?.clearHover(); setHover(null);
+        event.preventDefault(); engine.current?.dropDrag(); setLocalSelection(null); props.onSelectedChange?.(null); engine.current?.clearHover(); setHover(null);
         if (brushOn) brush.clear();
       } else if (event.key === '+' || event.key === '=') { event.preventDefault(); engine.current?.zoom(0.8); }
       else if (event.key === '-') { event.preventDefault(); engine.current?.zoom(1.25); }

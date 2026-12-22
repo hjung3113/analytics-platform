@@ -10,6 +10,7 @@ import { boundSeries, boundText, projectChartBounds, type ChartBounds, type Char
 import { lineStatusSeries } from './linePointStatus';
 import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
 import { rowSelectionLabel } from './rowSelectionLabel';
+import { selectionBand } from './selectionBand';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
 import { toMs, unknownLabel, percent } from './analysisChartShared';
 import { itemAt, lastAt } from '../itemAt';
@@ -659,9 +660,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     from: { [selectionAxis]: xValue(i.selection.from) },
     to: { [selectionAxis]: xValue(i.selection.to) },
   } : null;
+  const selectedEnds = i.selection ? [i.selection.from, i.selection.to].map(x => (xType === 'time' ? toMs(x) : categories.indexOf(x))) as [number, number] : null;
+  const selectedRange = selectedEnds?.every(end => Number.isFinite(end) && (xType === 'time' || end >= 0)) ? selectedEnds : null;
   const areas = [
-    // The band stays under the marks; its label is drawn by the raised layer below (#4522).
-    ...(selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { show: false } }, selectionSpan.to]] : []),
     ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).from : itemAt(categories, itemAt(i.noteSpans, n).from), itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, itemAt(i.noteLevels, n) * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).to : itemAt(categories, itemAt(i.noteSpans, n).to) }]),
   ];
   // A segment label is hidden (ECharts' label layout has no hide switch: a zero font size draws nothing) when ECharts' own resolved boxes say it does not fit (width and height).
@@ -1028,6 +1029,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ...(plotEmptyLabels?.size ? [emptyCategorySeries(categories, plotEmptyLabels, theme.axisLabel.color)] : []),
       ...(groups && groupLayout ? [rowGroupSeries(groups.header, groupLayout, theme.axisLabel.color, theme.separator, takenSeriesIds)] : []),
       ...(groups && groupLayout?.rowCut ? [rowLabelSeries(groups, groupLayout, categories, theme.axisLabel.color, takenSeriesIds, axisLabel)] : []),
+      // The band stays under the marks; its label is drawn by the raised layer below (#4522).
+      ...(selectionSpan || i.markContinuity ? [{
+        id: helperSeriesId('__selectionBand', takenSeriesIds),
+        ...selectionBand(selectedRange, { horizontal, category: xType !== 'time' }, { fill: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }),
+      }] : []),
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
         markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { isThemeColorToken, readColorToken, type ThemeColorToken } from '@ap/ui/theme';
@@ -40,6 +40,8 @@ type PlotProps = Pick<
   brush: AxisRange | null;
   focusedLane: number;
   laneReveal: number;
+  /** Counts the presses of Escape: each one drops the held gesture. */
+  gestureClears: number;
   onHover: (item: OrderedTrackItem | null, x: number, y: number) => void;
   onSelect: (item: OrderedTrackItem) => void;
   onView: (view: [number, number]) => void;
@@ -102,6 +104,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; order: number; pointer: number } | null>(null);
+  useLayoutEffect(() => { drag.current = null; }, [props.gestureClears]);
   const windowCache = useRef<{
     items: readonly OrderedTrackItem[];
     lanes: PlotProps['lanes'];
