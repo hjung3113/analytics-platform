@@ -1,0 +1,143 @@
+import { chartTextLineHeight, measureChartText, type ChartTextFont } from './chartTextMeasure';
+
+/**
+ * The one rule for chart text that has less room than it needs (chart contract §16 (15)). A value is whole or absent. In order: name, value
+ * and share; no share; the name on two lines, where there is height; a shorter name that still names one thing; no value; names thinned
+ * evenly, with a dot where each hidden one was.
+ */
+
+/** What stands in the place of a name that is not drawn, so the reader sees that there is one. */
+export const HIDDEN_NAME = '·';
+/** Between a name and its value. */
+export const VALUE_GAP = '  ';
+/** Between a value and its share, and between a name and its note. */
+export const PART_GAP = ' · ';
+const ELLIPSIS = '…';
+/** Fewer letters than this name nothing. */
+const LEAST_LETTERS = 3;
+const MAX_LINES = 2;
+/** Least px along the axis for one name: the width of a line under a column, the height of a row. */
+const LEAST_PITCH = { column: 36, row: 16 } as const;
+/** Free px between the names of neighbouring columns. */
+const NAME_GAP = 4;
+
+const widthOf = measureChartText;
+
+/** The least a name is shortened to, without its ellipsis: what a layout keeps free beside a value. */
+export const leastName = (name: string) => new RegExp(`^(?:\\s*\\S){0,${LEAST_LETTERS}}`, 'u').exec(name)?.[0] ?? '';
+const namesNothing = (kept: string) => [...kept.replace(/\s/gu, '')].length < LEAST_LETTERS;
+export const ellipsisWidth = (font: ChartTextFont) => widthOf(ELLIPSIS, font);
+
+/** The largest count from `least` to `most` whose text fits, by halving; 0 when none does. */
+function longestFit(least: number, most: number, words: (count: number) => string, width: number, font: ChartTextFont): number {
+  let [low, high] = [least - 1, most];
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (widthOf(words(middle), font) <= width) low = middle; else high = middle - 1;
+  }
+  return low < least ? 0 : low;
+}
+
+/** The start of a text with an ellipsis; empty when too few letters fit. */
+function fitStart(text: string, width: number, font: ChartTextFont): string {
+  const letters = [...text];
+  const words = (count: number) => `${letters.slice(0, count).join('').trimEnd()}${ELLIPSIS}`;
+  const count = longestFit(LEAST_LETTERS, letters.length - 1, words, width, font);
+  return count && !namesNothing(letters.slice(0, count).join('')) ? words(count) : '';
+}
+
+/** Whether what is kept of a name fits another name too. */
+const ambiguous = (name: string, others: readonly string[], head: string, tail = '') => others.some(other => other !== name && other.startsWith(head) && other.endsWith(tail));
+
+/**
+ * A name in `width`: whole, else its start, else, where that start fits another of `others`, its start and end. Empty when each of those
+ * fits another name too, or has no room. `keepEnd` keeps the end always, for names whose start says only what kind of thing they are.
+ */
+export function fitName(name: string, width: number, others: readonly string[], font: ChartTextFont, { keepEnd = false } = {}): string {
+  if (widthOf(name, font) <= width) return name;
+  if (!keepEnd) {
+    const start = fitStart(name, width, font);
+    if (!start || !ambiguous(name, others, start.slice(0, -ELLIPSIS.length))) return start;
+  }
+  const letters = [...name];
+  const ends = (count: number) => [letters.slice(0, Math.ceil(count / 2)).join('').trimEnd(), letters.slice(letters.length - Math.floor(count / 2)).join('').trimStart()] as const;
+  const count = longestFit(LEAST_LETTERS, letters.length - 1, kept => ends(kept).join(ELLIPSIS), width, font);
+  if (!count) return '';
+  const [head, tail] = ends(count);
+  return namesNothing(head + tail) || ambiguous(name, others, head, tail) ? '' : `${head}${ELLIPSIS}${tail}`;
+}
+
+export type ChartTextParts = {
+  name: string;
+  /** Tells repeats of one name apart, so it is cut last: the number of a visit. */
+  note?: string;
+  value: string;
+  /** Leave it out where the marks beside this one have no room for theirs. */
+  share?: string;
+};
+/** `value` holds the share too when that is shown, and is empty when the value is dropped. */
+export type FittedParts = { name: string; value: string };
+
+const wholeParts = ({ name, note, value, share }: ChartTextParts): FittedParts => ({ name: note ? name + PART_GAP + note : name, value: share ? value + PART_GAP + share : value });
+const joined = ({ name, value }: FittedParts) => value ? name + VALUE_GAP + value : name;
+
+/** Whether a mark's words fit on one line with nothing dropped. */
+export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => widthOf(joined(wholeParts(parts)), font) <= width;
+
+/** The words of one mark on one line. */
+export function fitParts(parts: ChartTextParts, width: number, others: readonly string[], font: ChartTextFont, options?: { keepEnd?: boolean }): FittedParts {
+  const { name, value } = parts;
+  if (parts.share && partsFit(parts, width, font)) return wholeParts(parts);
+  const plain = wholeParts({ ...parts, share: undefined });
+  if (widthOf(joined(plain), font) <= width) return plain;
+  const note = plain.name.slice(name.length);
+  const beside = value && fitName(name, width - widthOf(note + VALUE_GAP + value, font), others, font, options);
+  if (beside) return { name: beside + note, value };
+  const alone = fitName(name, width - widthOf(note, font), others, font, options);
+  if (alone) return { name: alone + note, value: '' };
+  // The note alone takes the room: it is cut, or where the cut falls in the name, left out.
+  const cut = note && fitStart(plain.name, width, font);
+  const last = cut.length > name.length + ELLIPSIS.length ? cut : fitName(name, width, others, font, options);
+  return { name: last || (widthOf(HIDDEN_NAME, font) <= width ? HIDDEN_NAME : ''), value: '' };
+}
+
+/** A name may go on to the next line after a space, `-`, `_` or `/`, and between two letters of a script that is written without spaces. */
+const breaksBetween = (before: string, after: string) => /[-_/\s]/u.test(before) || /\s/u.test(after) || (/[\u1100-\uffff]/u.test(before) && /[\u1100-\uffff]/u.test(after));
+
+/** The whole name on two lines; empty when it does not fit them. */
+function wrapName(name: string, width: number, font: ChartTextFont): string {
+  const letters = [...name];
+  let count = longestFit(1, letters.length - 1, kept => letters.slice(0, kept).join('').trimEnd(), width, font);
+  while (count > 0 && !breaksBetween(letters[count - 1] ?? '', letters[count] ?? '')) count -= 1;
+  const rest = letters.slice(count).join('').trimStart();
+  return count && widthOf(rest, font) <= width ? `${letters.slice(0, count).join('').trimEnd()}\n${rest}` : '';
+}
+
+/** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */
+export type AxisCell = { axis: 'column' | 'row'; width: number; height: number };
+
+/**
+ * The names of an axis, one for each place. Which are shown is arithmetic: only those are measured, so the cost follows the room and not the
+ * number of names. A dot that a neighbouring name would cover is left out.
+ */
+export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont): string[] {
+  const pitch = axis === 'column' ? width : height;
+  if (!names.length || !(width > 0 && height > 0)) return names.map(() => '');
+  const every = Math.ceil(LEAST_PITCH[axis] / pitch);
+  const dot = every > 1 ? widthOf(HIDDEN_NAME, font) : 0;
+  // Between the dots on its two sides, or, where they stand too close for a name, up to the next name.
+  const between = every > 1 ? 2 * width - dot - 2 * NAME_GAP : width - NAME_GAP;
+  const room = axis === 'row' ? width : between >= LEAST_PITCH.column - NAME_GAP || every === 1 ? between : every * width - NAME_GAP;
+  const covers = axis === 'row' ? 0 : (room + dot) / 2;
+  const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor(height / chartTextLineHeight(font)));
+  return names.map((name, index) => {
+    const after = index % every;
+    if (after) {
+      const next = index - after + every;
+      const nearest = next < names.length ? Math.min(after, next - index) : after;
+      return nearest * width < covers ? '' : HIDDEN_NAME;
+    }
+    if (widthOf(name, font) <= room) return name;
+    return (lines > 1 && wrapName(name, room, font)) || fitName(name, room, names, font) || HIDDEN_NAME;
+  });
+}

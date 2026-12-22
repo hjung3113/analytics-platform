@@ -37,6 +37,31 @@ describe('sankey layout', () => {
   it('grows past a height that cannot hold the labels', () => {
     expect(layoutSankey(graphOf(Array.from({ length: 8 }, (_, i): [number, string] => [1, `i${i}`])), 100).height).toBeGreaterThan(8 * SANKEY_LABEL.line);
   });
+  describe('in a panel whose height it cannot grow past', () => {
+    const nine = graphOf(Array.from({ length: 9 }, (_, i): [number, string, string] => [i + 1, `i${i}`, 'i9']));
+    it.each([[320, 0], [170, 0], [100, 4], [50, 6], [40, 6]])('keeps nine items inside %spx with %s names left out', (height, hidden) => {
+      const layout = layoutSankey(nine, height, { bounded: true });
+      expect(layout.height).toBe(height);
+      for (const { y, height: own } of layout.nodes.values()) { expect(y).toBeGreaterThanOrEqual(0); expect(y + own).toBeLessThanOrEqual(height + 1e-6); }
+      expect(layout.hidden.size).toBe(hidden);
+      const shown = nine.nodes.filter(node => node.column === 0 && !layout.hidden.has(node.key));
+      expect(shown[0]!.item).toBe(nine.nodes[0]!.item);
+      shown.slice(1).forEach((node, i) => { expect(label(layout, node.key)[0]).toBeGreaterThanOrEqual(label(layout, shown[i]!.key)[1] - 1e-6); });
+    });
+    it('hides no name where the height holds them all', () => {
+      expect(layoutSankey(nine, 320, { bounded: true })).toEqual(layoutSankey(nine, 320));
+    });
+    it.each([1, 2, 3, 4, 5, 6])('keeps the name of a split item clear of the %s names above it and of its parts', above => {
+      const graph = graphOf([...Array.from({ length: above }, (_, i): [number, string, string] => [1, 'i0', `i${i + 1}`]), ...([['1', 40], ['2', 30], ['3', 20]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i8', part }])], [nodeRef(2, 'i8')]);
+      const layout = layoutSankey(graph, 90, { bounded: true });
+      expect(layout.height).toBe(90);
+      const { name } = layout.groups[0]!;
+      for (const node of graph.nodes.filter(node => node.column === 1 && !layout.hidden.has(node.key))) {
+        const [top, bottom] = label(layout, node.key);
+        expect(bottom <= name - SANKEY_LABEL.line / 2 + 1e-6 || top >= name + SANKEY_LABEL.line / 2 - 1e-6, node.key).toBe(true);
+      }
+    });
+  });
   it('leaves every other column where it was when a node splits', () => {
     const more: [number, ...SankeyVisit[]][] = [...parts, [30, 'i0', 'i2', 'i3'], [25, 'i4', 'i2', 'i5']];
     const before = graphOf(more); const after = graphOf(more, [nodeRef(2, 'i1')]);

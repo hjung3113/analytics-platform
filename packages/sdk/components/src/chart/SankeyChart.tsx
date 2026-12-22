@@ -10,7 +10,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { useElementSize } from '../state/useElementSize';
 import { safeFileName } from '../table/download';
-import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
+import { DeclaredQueryPanelContext, WorkspacePanelVisibleContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
 import { usePanelPreview } from '../workspace/panelPreview';
 import type { AnalysisChartProps } from './AnalysisChart';
 import { downloadChartCsv } from './analysisChartCsv';
@@ -32,7 +32,7 @@ import { EChart } from './EChart';
 import { layoutSankey } from './sankeyLayout';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
-import { SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyOption } from './sankeyOption';
+import { SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyLabels, sankeyLeastColumn, sankeyOption, type SankeyLabels, type SankeyMark } from './sankeyOption';
 import type { SankeySpec } from './sankeySpec';
 import { sankeyText, type SankeyRow, type SankeyRows } from './sankeyText';
 
@@ -43,8 +43,9 @@ const UNMEASURED_WIDTH = 960;
 const REVEAL_MARGIN = 24;
 /** The side padding (`px-2`) of what stands around the plot in a panel. */
 const COMPACT_INSET = 8;
+const NO_LABELS: SankeyLabels = new Map();
 
-type PlotEvent = { componentType?: string; dataType?: string; dataIndex: number; event?: { offsetX?: number; offsetY?: number; event?: PointerGesture & { preventDefault?: () => void } } };
+type PlotEvent = SankeyMark & { event?: { offsetX?: number; offsetY?: number; event?: PointerGesture & { preventDefault?: () => void } } };
 type TableKind = keyof SankeyRows;
 const FIRST_PAGES: Record<TableKind, number> = { paths: 0, items: 0, flows: 0 };
 
@@ -166,20 +167,32 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     // No event tells where the pointer goes while there is no plot.
     if (!node) unpoint();
   }, [measureBox, unpoint]);
-  const boxHeight = box.height === null ? null : Math.round(box.height);
+  // A hidden panel has no size. The drawing keeps the last one, so hiding and showing it at the same size measures and draws nothing.
+  const [plotSize, setPlotSize] = useState<{ width: number; height: number | null } | null>(null);
+  if (box.width !== null && box.width > 0 && (plotSize?.width !== box.width || plotSize.height !== box.height)) setPlotSize({ width: box.width, height: box.height });
+  const boxHeight = plotSize ? plotSize.height === null ? null : Math.round(plotSize.height) : box.height === null ? null : Math.round(box.height);
   const askedHeight = p.height ?? (size === 'fill' && boxHeight !== null
     ? chrome === 'standard' ? Math.max(0, boxHeight) : fillChartHeight(boxHeight)
     : analysisChartHeight(size, CHART_HEIGHTS.hero));
-  const layout = useMemo(() => layoutSankey(graph, Math.max(0, askedHeight - sankeyHead(graph) - SANKEY_FOOT)), [graph, askedHeight]);
+  // Only in a filled panel, once measured, does the height end at an edge; elsewhere the card grows with the drawing.
+  const bounded = size === 'fill' && p.height === undefined && plotSize !== null;
+  const layout = useMemo(() => layoutSankey(graph, Math.max(0, askedHeight - sankeyHead(graph) - SANKEY_FOOT), { bounded }), [graph, askedHeight, bounded]);
   const canvasHeight = Math.ceil(layout.height) + sankeyHead(graph) + SANKEY_FOOT;
-  const width = box.width === null || box.width <= 0 ? UNMEASURED_WIDTH : Math.floor(box.width);
-  const columns = useMemo(() => sankeyColumns(graph, width, compactChrome ? COMPACT_INSET : undefined), [graph, width, compactChrome]);
+  const width = plotSize ? Math.floor(plotSize.width) : UNMEASURED_WIDTH;
+  const inset = compactChrome ? COMPACT_INSET : undefined;
+  const visible = useContext(WorkspacePanelVisibleContext);
+  const [mountedHidden] = useState(!visible);
+  /** Mounted in a panel that has not been shown: there is no width to fit text to. */
+  const unseen = mountedHidden && plotSize === null;
+  const least = useMemo(() => { void fontGeneration; return unseen ? 0 : sankeyLeastColumn(graph, layout, text, inset); }, [graph, layout, text, inset, unseen, fontGeneration]);
+  const columns = useMemo(() => sankeyColumns(graph, width, inset, least), [graph, width, inset, least]);
+  const labels = useMemo(() => { void fontGeneration; return unseen ? NO_LABELS : sankeyLabels({ graph, layout, columns, text }); }, [graph, layout, columns, text, unseen, fontGeneration]);
 
   const colorOf = useMemo(() => sankeyColors(spec), [spec]);
   const built = useMemo(() => {
     void themeRevision; void fontGeneration;
     return sankeyOption({
-      graph, layout, columns, text, colorOf, ribbon: spec.ribbonColor ?? 'quiet', highlight,
+      graph, layout, columns, text, labels, colorOf, ribbon: spec.ribbonColor ?? 'quiet', highlight,
       litKey: lit, activeKey: active, pinnedKey: pinned, focusKey: focused,
       overlap: key => {
         const target = byKey.get(key);
@@ -188,7 +201,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
         return shared ? m('pinnedShare', { value: text.amount(shared) }) : undefined;
       },
     });
-  }, [graph, layout, columns, text, colorOf, spec.ribbonColor, highlight, lit, active, pinned, focused, byKey, pinnedFlow, m, themeRevision, fontGeneration]);
+  }, [graph, layout, columns, text, labels, colorOf, spec.ribbonColor, highlight, lit, active, pinned, focused, byKey, pinnedFlow, m, themeRevision, fontGeneration]);
   // A held option can outlive the render that built it, so its tooltip reads the latest one.
   const live = useRef(built);
   useLayoutEffect(() => { live.current = built; }, [built]);
@@ -254,9 +267,13 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     const host = plotBox.current;
     const place = layout.nodes.get(node.key);
     if (!host || !place) return;
-    const [left, top] = [columns.left + columns.x(node.column), sankeyHead(graph) + place.y];
+    const top = sankeyHead(graph) + place.y;
     const within = (at: number, length: number, start: number, room: number) => at < start + REVEAL_MARGIN ? at - REVEAL_MARGIN : at + length > start + room ? at + length - room : start;
-    host.scrollLeft = within(left, columns.label + REVEAL_MARGIN, host.scrollLeft, host.clientWidth);
+    if (columns.shown < columns.count) {
+      const shown = Math.max(1, Math.floor((host.clientWidth - columns.left) / columns.step + 0.01));
+      const first = Math.round(host.scrollLeft / columns.step);
+      host.scrollLeft = Math.min(node.column, Math.max(first, node.column - shown + 1)) * columns.step;
+    }
     host.scrollTop = within(top, place.height, host.scrollTop, host.clientHeight);
   };
   const focusNode = (node: SankeyNode | undefined) => { if (node) { setHover(null); setTarget(node.key); setRinged(true); reveal(node); } };
@@ -401,7 +418,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     </div>}
   </section>;
 
-  const focusedReading = focused === null ? '' : [...text.describe(focused), focused === pinned ? c('chartSelect') : text.offer(focused)].filter(Boolean).join(' · ');
+  // The words over the parts of a split item have no mark of their own for the keyboard, so its parts read them.
+  const focusedNode = focused === null ? undefined : byKey.get(focused);
+  const focusedWhole = focusedNode?.part ? graph.wholes.get(focusedNode.ref ?? '') : undefined;
+  const focusedReading = focused === null ? '' : [...text.describe(focused), focusedWhole && `${text.name(focusedWhole)} ${text.amount(focusedWhole.value)}`, focused === pinned ? c('chartSelect') : text.offer(focused)].filter(Boolean).join(' · ');
   const title = typeof p.title === 'string' ? p.title : p.chartId;
   return <section role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined}
     onKeyDown={event => {
@@ -429,9 +449,12 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
             onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setTarget(null); setRinged(false); }} onKeyDown={move} onClick={finishPress}
-            className={cn('relative overflow-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
+            className={cn('relative overflow-auto scrollbar-panel', columns.shown < columns.count && 'snap-x snap-mandatory', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}
-            <div style={{ width: columns.width > width ? columns.width : undefined }}>
+            <div className="relative" style={{ width: columns.shown < columns.count ? columns.width : undefined }}>
+              {/* The plot scrolls by whole columns, so no item is cut at its edge. */}
+              {/* eslint-disable-next-line shadcn/no-inline-styles -- where each column starts depends on the width of the plot */}
+              {Array.from({ length: columns.count - columns.shown + (columns.shown < columns.count ? 1 : 0) }, (_, column) => <span key={column} aria-hidden data-column-stop className="pointer-events-none absolute top-0 h-px w-px snap-start" style={{ left: column * columns.step }} />)}
               <EChart onReady={ready} option={option} height={canvasHeight} ariaLabel={title} onEvents={{
                 mouseover: point,
                 mousemove: point,

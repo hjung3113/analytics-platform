@@ -3,6 +3,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { token } from './EChart';
 import { CHART_MARKS, chartFontFamily, chartMarkFontSize, selectionRing, timelineCorners } from './chartMarks';
+import { ellipsisWidth, fitParts, HIDDEN_NAME, leastName, PART_GAP, partsFit, VALUE_GAP, type FittedParts } from './chartTextFit';
 import { measureChartText } from './chartTextMeasure';
 import { kindItemTooltip } from './kindItemTooltip';
 import { SANKEY_LABEL, type SankeyLayout } from './sankeyLayout';
@@ -18,13 +19,17 @@ const NODE_WIDTH = 12;
 const CARD_INSET = 16;
 const LABEL_SPACE = 6;
 const MAX_LABEL = 200;
-/** Narrower columns cannot hold a name and its value; the plot scrolls sideways instead. */
-const MIN_COLUMN = 124;
+/** Free px after a label, before the next node. */
+const LABEL_END = 4;
+/** Least px of a column for its ribbons, the space around the label included. */
+const FLOW_ROOM = 24;
 /* eslint-disable shadcn/no-raw-colors -- theme token names for token(), not classes */
 /** Fill of a ribbon at rest and lit. On the card, axis-label text keeps 4.5:1 over one lit ribbon of any series colour; where two cross only `text-primary` does. */
 const RIBBON = { quiet: 0.2, colored: 0.28, lit: 0.45 } as const;
 /** Half way to `blurOpacity`: what is off the flow under the pointer, which comes and goes. A ribbon is already a tint, so it stops here for a selection too; at `blurOpacity` its shape would be gone. */
 const HALF_BLUR = (1 + CHART_MARKS.blurOpacity) / 2;
+/** What ECharts says of the mark under the pointer. */
+export type SankeyMark = { componentType?: string; dataType?: string; dataIndex: number; /** Of a `graphic` element: the key of the split item it names. */ name?: string };
 type Ribbon = { link: SankeyLink; value: number; state: 'rest' | 'on' | 'off' };
 const AUTO_COLORS: readonly ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4', 'chart-series-5'];
 
@@ -34,44 +39,83 @@ export function sankeyColors(spec: SankeySpec) {
   return (node: SankeyNode): ThemeColorToken => (node.item === undefined ? undefined : colors.get(node.item)) ?? REMAINDER_COLOR;
 }
 
-/** Columns share the width they are given, down to `MIN_COLUMN` each. `inset` is the side padding of the card. */
-export function sankeyColumns(graph: SankeyGraph, available: number, inset: number = CARD_INSET) {
+/** Every word in the plot has the size and weight of an axis label. */
+const labelFont = () => ({ fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
+/** The canvas breaks a line at a control character, and `{}|` are its rich-text marks. Spaces around a name are no part of it. */
+const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ').trim();
+const itemName = (text: SankeyText, node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
+
+/** The least width of a column that keeps every value whole beside three letters of its name. A value past `MAX_LABEL` has no room in any column. */
+export function sankeyLeastColumn(graph: SankeyGraph, layout: SankeyLayout, text: SankeyText, inset: number = CARD_INSET): number {
+  const font = labelFont();
+  const drawn = [...graph.nodes.filter(({ key }) => !layout.hidden.has(key)), ...layout.groups.flatMap(({ key }) => graph.wholes.get(key) ?? [])];
+  const widest = Math.max(0, ...drawn.map(node => {
+    const name = node.part?.kind === 'named' ? oneLine(node.part.id) : node.part ? oneLine(text.part(node.part, node.members.size)) : itemName(text, node);
+    return measureChartText(leastName(name) + VALUE_GAP + oneLine(text.amount(node.value)), font);
+  }));
+  return NODE_WIDTH + Math.max(FLOW_ROOM, LABEL_SPACE + Math.max(LABEL_END, inset) + ellipsisWidth(font)) + Math.min(MAX_LABEL, widest);
+}
+
+/**
+ * Columns share the width they are given, down to `least` each. Where they do not all fit, the plot scrolls by whole columns: `shown` of them
+ * take the width, the next one starts at its edge, and a label ends before the edge it scrolls to. `inset` is the side padding of the card.
+ */
+export function sankeyColumns(graph: SankeyGraph, available: number, inset: number = CARD_INSET, least = 0) {
   const count = Math.max(0, ...graph.nodes.map(node => node.column)) + 1;
-  const width = Math.max(available, count * MIN_COLUMN);
-  const label = Math.min(MAX_LABEL, (width - inset * 2) / count - NODE_WIDTH - LABEL_SPACE - 4);
-  const plot = width - inset * 2 - label - LABEL_SPACE;
-  return { count, width, label, plot, left: inset, x: (column: number) => count < 2 ? 0 : column * (plot - NODE_WIDTH) / (count - 1) };
+  const inner = available - inset * 2;
+  const fits = count * least <= inner;
+  const shown = fits ? count : Math.min(count, Math.max(1, Math.floor((available - inset) / least)));
+  const step = (available - inset) / shown;
+  const width = fits ? available : inset + count * step;
+  const label = Math.max(0, Math.min(MAX_LABEL, fits ? inner / count - NODE_WIDTH - LABEL_SPACE - LABEL_END : step - NODE_WIDTH - LABEL_SPACE - Math.max(LABEL_END, inset)));
+  const plot = fits ? inner - label - LABEL_SPACE : (count - 1) * step + NODE_WIDTH;
+  return { count, shown, step, width, label, plot, left: inset, x: (column: number) => count < 2 ? 0 : column * (plot - NODE_WIDTH) / (count - 1) };
 }
 export type SankeyColumns = ReturnType<typeof sankeyColumns>;
 
-/** Every word in the plot has the size and weight of an axis label. */
-const labelFont = () => ({ fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
-const widthOf = (words: string) => measureChartText(words, labelFont());
-/** The canvas breaks a line at a control character, and `{}|` are its rich-text marks. Spaces around a name are no part of it. */
-const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ').trim();
-/** The start of a text that fits with an ellipsis; empty when not even one letter does. */
-function start(text: string, width: number): string {
-  const letters = [...text];
-  while (letters.length && widthOf(`${letters.join('').trimEnd()}…`) > width) letters.pop();
-  return letters.join('').trimEnd();
-}
-/** Whether what is kept of a name fits another name too. */
-const ambiguous = (name: string, others: readonly string[], head: string, tail = '') => others.some(other => other !== name && other.startsWith(head) && other.endsWith(tail));
-/** A name that fits: whole, else its start, else its start and end. `end` keeps the end always, where that is what tells it apart. Empty when each of those fits another of the names, or has no room. */
-function shorten(name: string, width: number, others: readonly string[], end = false): string {
-  if (widthOf(name) <= width) return name;
-  const kept = start(name, width);
-  if (!kept || (!end && !ambiguous(name, others, kept))) return kept && `${kept}…`;
-  const letters = [...name];
-  for (let count = letters.length - 1; count > 1; count -= 1) {
-    const head = letters.slice(0, Math.ceil(count / 2)).join('').trimEnd();
-    const tail = letters.slice(letters.length - Math.floor(count / 2)).join('').trimStart();
-    if (widthOf(`${head}…${tail}`) <= width) return ambiguous(name, others, head, tail) ? '' : `${head}…${tail}`;
-  }
-  return '';
+/** The words beside each node, and over the parts of each split one, by node key. They depend on the room and the font alone, not on what is lit. */
+export type SankeyLabels = ReadonlyMap<string, FittedParts>;
+
+export function sankeyLabels({ graph, layout, columns, text }: { graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText }): SankeyLabels {
+  const font = labelFont();
+  const nameOf = (node: SankeyNode) => itemName(text, node);
+  const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
+  const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
+  /** The full name of every part beside this one, those grouped as the rest too. */
+  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
+  const fullNames = new Set(graph.nodes.flatMap(node => [nameOf(node), ...(node.part ? [fullPart(node, node.part)] : [])]));
+  /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
+  const partNames = new Map(graph.nodes.flatMap(node => {
+    if (!node.part) return [];
+    const name = fullPart(node, node.part);
+    const id = node.part.kind === 'named' && !layout.hidden.has(node.key) && measureChartText(name, font) > columns.label ? oneLine(node.part.id) : name;
+    return [[node.key, fullNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
+  }));
+  const visitsOf = (node: SankeyNode) => node.part ? '' : oneLine(text.visits(node));
+  const wholes = layout.groups.flatMap(({ key }) => graph.wholes.get(key) ?? []);
+  const places = [...graph.nodes.filter(node => !node.part), ...wholes].map(node => ({ name: nameOf(node), visited: [nameOf(node), visitsOf(node)].filter(Boolean).join(PART_GAP) }));
+  /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part beside it. */
+  const otherNames = (node: SankeyNode) => [...new Set([
+    ...places.filter(({ name }) => node.part || name !== nameOf(node)).flatMap(({ name, visited }) => [name, visited]),
+    ...partNames.values(), ...(node.part ? fullParts(node) : []),
+  ])];
+  const partsOf = (node: SankeyNode) => ({ name: partNames.get(node.key) ?? nameOf(node), note: visitsOf(node), value: oneLine(text.amount(node.value)), share: text.share(node.value) });
+  const named = graph.nodes.filter(({ key }) => !layout.hidden.has(key));
+  // A share beside only some parts of an item would read as missing on the others.
+  const tightItems = new Set(named.filter(node => node.part && !partsFit(partsOf(node), columns.label, font)).map(node => node.ref));
+  const fitted = (node: SankeyNode) => {
+    const { share, ...parts } = partsOf(node);
+    // What every part is called is no name, so a part with it keeps the end of its id.
+    const keepEnd = node.part?.kind === 'named' && parts.name !== oneLine(node.part.id);
+    return fitParts(node.part && tightItems.has(node.ref) ? parts : { ...parts, share }, columns.label, otherNames(node), font, { keepEnd });
+  };
+  return new Map([
+    ...[...named, ...wholes].map(node => [node.key, fitted(node)] as const),
+    ...[...layout.hidden].map(key => [key, { name: HIDDEN_NAME, value: '' }] as const),
+  ]);
 }
 
-export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap }: {
+export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap, labels = sankeyLabels({ graph, layout, columns, text }) }: {
   graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText;
   colorOf: (node: SankeyNode) => ThemeColorToken;
   ribbon: NonNullable<SankeySpec['ribbonColor']>;
@@ -80,7 +124,9 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   litKey: string | null; activeKey: string | null; pinnedKey: string | null; focusKey: string | null;
   /** Value of the pinned flow in the item under the pointer. */
   overlap: (key: string) => string | undefined;
-}): { option: EChartsCoreOption; keyAt: (params: { componentType?: string; dataType?: string; dataIndex: number }) => string | null } {
+  /** Held by the caller between drawings that differ only in what is lit, so those measure nothing. */
+  labels?: SankeyLabels;
+}): { option: EChartsCoreOption; keyAt: (params: SankeyMark) => string | null } {
   const nodes = new Map(graph.nodes.map(node => [node.key, node]));
   const itemOf = (key: string | null) => key === null ? undefined : (graph.wholes.get(key) ?? nodes.get(key))?.item;
   const [litItem, activeItem] = [itemOf(litKey), itemOf(activeKey)];
@@ -101,60 +147,9 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const corners = (node: SankeyNode) => timelineCorners(NODE_WIDTH, node.value * layout.scale, { start: !entered.has(node.key), end: !left.has(node.key) }) ?? 0;
 
   const styled = (style: 'name' | 'value', words: string) => words && `{${style}|${words}}`;
-  const itemName = (node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
-  const amount = (node: SankeyNode) => `  ${oneLine(text.amount(node.value))}`;
-  const amountShare = (node: SankeyNode) => `${amount(node)} · ${text.share(node.value)}`;
-  const fits = (words: string) => widthOf(words) <= columns.label;
-  const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
-  const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  /** The full name of every part beside this one, those grouped as the rest too. */
-  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
-  const fullNames = new Set(graph.nodes.flatMap(node => [itemName(node), ...(node.part ? [fullPart(node, node.part)] : [])]));
-  /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
-  const partNames = new Map(graph.nodes.flatMap(node => {
-    if (!node.part) return [];
-    const name = fullPart(node, node.part);
-    const id = node.part.kind === 'named' && !fits(name) ? oneLine(node.part.id) : name;
-    return [[node.key, fullNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
-  }));
-  const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
-  const visitsOf = (node: SankeyNode) => { const visits = oneLine(text.visits(node)); return visits && ` · ${visits}`; };
-  const places = [...graph.nodes.filter(node => !node.part), ...[...graph.wholes].filter(([key]) => graph.nodes.some(node => node.part && node.ref === key)).map(([, whole]) => whole)].map(node => ({ name: itemName(node), visited: itemName(node) + visitsOf(node) }));
-  /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part beside it. */
-  const otherNames = (node: SankeyNode) => [...new Set([
-    ...places.filter(({ name }) => node.part || name !== itemName(node)).flatMap(({ name, visited }) => [name, visited]),
-    ...partNames.values(), ...(node.part ? fullParts(node) : []),
-  ])];
-  // A share beside only some parts of an item would read as missing on the others.
-  const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
-  /** A part keeps its name; the share gives way, then the value. What every part is called is no name, so a name with it keeps the end of the id. */
-  const partWords = (node: SankeyNode): [string, string] => {
-    const name = partName(node);
-    const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, otherNames(node), node.part?.kind === 'named' && name !== oneLine(node.part.id)), ''];
-  };
-  /** An item keeps its value: the share gives way, then the end of the name while what is left names nothing else, then the value. The visit number stays longest, as it tells repeats apart. */
-  const itemWords = (node: SankeyNode): [string, string] => {
-    const name = itemName(node);
-    const suffix = visitsOf(node);
-    const tail = [amountShare(node), amount(node)].find(words => fits(name + suffix + words));
-    if (tail !== undefined) return [name + suffix, tail];
-    const others = otherNames(node);
-    const kept = start(name, columns.label - widthOf(suffix + amount(node)));
-    if (kept && !ambiguous(name, others, kept)) return [`${kept}…${suffix}`, amount(node)];
-    const room = columns.label - widthOf(suffix);
-    if (widthOf(name) <= room || start(name, room)) {
-      const short = shorten(name, room, others);
-      return [short && short + suffix, ''];
-    }
-    // The visits alone take the room: they are cut, or where the cut falls in the name, left out.
-    const cut = start(name + suffix, columns.label);
-    return [cut.length > name.length ? `${cut}…` : shorten(name, columns.label, others), ''];
-  };
-  /** One line, never wider than its room. */
   const label = (node: SankeyNode) => {
-    const [name, tail] = node.part ? partWords(node) : itemWords(node);
-    return `${styled(isLit(node) ? 'value' : 'name', name)}${styled(dimmed(node) ? 'name' : 'value', tail)}`;
+    const { name, value } = labels.get(node.key) ?? { name: '', value: '' };
+    return `${styled(isLit(node) ? 'value' : 'name', name)}${styled(dimmed(node) ? 'name' : 'value', value && VALUE_GAP + value)}`;
   };
 
   // A ribbon that only some lit units use is drawn as two that lie side by side in its place, so the lit width is their real share.
@@ -181,18 +176,19 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   // The roles of a bar chart's row name and of the value beside its bar. Text is never faded: `text-muted` is under 4.5:1 on a ribbon. A lit name takes the colour of its value, as lit ribbons can cross under it.
   const rich = (color: ThemeColorToken) => ({ fill: token(color), color: token(color), lineHeight: SANKEY_LABEL.line, ...labelFont() });
   const styles = { name: rich('text-secondary'), value: rich('text-primary') };
-  const keyAt = (params: { componentType?: string; dataType?: string; dataIndex: number }) => params.componentType !== undefined && params.componentType !== 'series' ? null
+  const keyAt = (params: SankeyMark) => params.componentType === 'graphic' ? (params.name !== undefined && graph.wholes.has(params.name) ? params.name : null)
+    : params.componentType !== undefined && params.componentType !== 'series' ? null
     : (params.dataType === 'edge' ? drawn[params.dataIndex]?.link.key : graph.nodes[params.dataIndex]?.key) ?? null;
 
   const headings = Array.from({ length: columns.count }, (_, column) => ({
     type: 'text', id: `step-${column}`, silent: true, x: columns.left + columns.x(column), y: 4,
     style: { text: text.column(column), fill: token('text-secondary'), ...labelFont() },
   }));
-  // The name of a split item over its parts, which stand closer together than items do.
+  // The name of a split item over its parts, which stand closer together than items do. No node stands for the whole, so the name itself answers the pointer.
   const groups = layout.groups.flatMap(group => {
     const whole = graph.wholes.get(group.key);
     return whole ? [{
-      type: 'text', id: `name-${group.key}`, silent: true, z: 3, x: columns.left + columns.x(group.column) + NODE_WIDTH + LABEL_SPACE, y: head + group.name,
+      type: 'text', id: `name-${group.key}`, name: group.key, tooltip: {}, z: 3, x: columns.left + columns.x(group.column) + NODE_WIDTH + LABEL_SPACE, y: head + group.name,
       style: { text: label(whole), verticalAlign: 'middle', rich: styles },
     }] : [];
   });
@@ -201,7 +197,7 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     keyAt,
     option: {
       animation: false,
-      tooltip: { trigger: 'item', ...kindItemTooltip<{ componentType?: string; dataType?: string; dataIndex: number }>(params => {
+      tooltip: { trigger: 'item', ...kindItemTooltip<SankeyMark>(params => {
         const key = keyAt(params);
         return key === null ? undefined : [...text.describe(key), overlap(key), key === pinnedKey ? undefined : text.offer(key)];
       }) },

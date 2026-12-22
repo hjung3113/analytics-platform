@@ -1,0 +1,91 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fitAxisNames, fitName, fitParts, leastName } from '../chartTextFit';
+import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
+
+const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
+/** 10px a letter, so a width reads as a number of letters. */
+let measured: string[] = [];
+beforeEach(() => { measured = []; setChartTextMeasurer(text => { measured.push(text); return [...text].length * 10; }); });
+afterEach(() => { setChartTextMeasurer(undefined); });
+
+describe('fitName', () => {
+  it.each([
+    ['whole', 'Packing', 70, [], 'Packing'],
+    ['its start', 'Final inspection', 80, ['Packing'], 'Final i…'],
+    ['its start and end where the start names another too', 'Final inspection North', 80, ['Final inspection South'], 'Fina…rth'],
+    ['nothing where start and end name another too', 'Final A inspection', 70, ['Final B inspection'], ''],
+    ['three letters at least', 'Packing', 40, [], 'Pac…'],
+    ['nothing under three letters', 'Packing', 30, [], ''],
+    ['nothing where a space makes up the third letter', 'AB CDEF', 40, [], ''],
+  ])('keeps %s', (_, name, width, others, shown) => {
+    expect(fitName(name, width, [name, ...others], font)).toBe(shown);
+  });
+  it('keeps the end where the caller says the start names a kind', () => {
+    expect(fitName('Chamber 17', 80, [], font, { keepEnd: true })).toBe('Cham…17');
+  });
+  it('halves its way to the length instead of measuring each letter', () => {
+    fitName('x'.repeat(1000), 500, [], font);
+    expect(measured.length).toBeLessThanOrEqual(12);
+  });
+  it('says the least a name is shortened to', () => {
+    expect([leastName('Packing'), leastName('AB CDEF'), leastName('AB')]).toEqual(['Pac', 'AB C', 'AB']);
+  });
+});
+
+describe('fitParts gives way in one order', () => {
+  const parts = { name: 'Inspection', value: '1,234 ea', share: '33.9%' };
+  it.each([
+    [280, 'Inspection', '1,234 ea · 33.9%'],
+    [270, 'Inspection', '1,234 ea'],
+    [200, 'Inspection', '1,234 ea'],
+    [190, 'Inspecti…', '1,234 ea'],
+    [140, 'Ins…', '1,234 ea'],
+    [130, 'Inspection', ''],
+    [90, 'Inspecti…', ''],
+    [30, '·', ''],
+    [5, '', ''],
+  ])('at %spx', (width, name, value) => {
+    expect(fitParts(parts, width, ['Inspection', 'Repair'], font)).toEqual({ name, value });
+  });
+  it('drops the value for a name that would read as another beside it', () => {
+    expect(fitParts({ name: 'Line one north', value: '1,234' }, 130, ['Line two north'], font)).toEqual({ name: 'Line one nor…', value: '' });
+  });
+  it('cuts the note last, and never draws part of a value', () => {
+    const noted = { name: 'Inspection', note: '2nd', value: '1,234 ea', share: '33.9%' };
+    expect(fitParts(noted, 200, [], font)).toEqual({ name: 'Ins… · 2nd', value: '1,234 ea' });
+    for (let width = 0; width <= 400; width += 5) expect(['', '1,234 ea', '1,234 ea · 33.9%']).toContain(fitParts(noted, width, [], font).value);
+  });
+});
+
+describe('fitAxisNames', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `N${i} ab cd`);
+  it('writes a whole name on two lines where the strip has the height, and shortens it where not', () => {
+    expect(fitAxisNames(['Final inspection'], { axis: 'column', width: 114, height: 24 }, font)).toEqual(['Final\ninspection']);
+    expect(fitAxisNames(['Final inspection'], { axis: 'column', width: 114, height: 12 }, font)).toEqual(['Final insp…']);
+    expect(fitAxisNames(['가나다라마바'], { axis: 'column', width: 44, height: 24 }, font)).toEqual(['가나다라\n마바']);
+  });
+  it('thins columns under 36px evenly from the first, with a dot for each hidden name', () => {
+    expect(fitAxisNames(ten, { axis: 'column', width: 35, height: 24 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name.replace(' cd', '\ncd')));
+  });
+  it('leaves out only the dots a name would cover', () => {
+    setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 10);
+    expect(fitAxisNames(ten.map(name => name.slice(0, 2)), { axis: 'column', width: 10, height: 12 }, font)).toEqual(['N0', '', '·', '', 'N4', '', '·', '', 'N8', '']);
+  });
+  it('thins rows under 16px and keeps every row of 16px', () => {
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
+  });
+  it('measures only the names that will show', () => {
+    fitAxisNames(Array.from({ length: 10_000 }, (_, i) => `N${i}`), { axis: 'column', width: 0.05, height: 24 }, font);
+    expect(measured.length).toBeLessThan(100);
+  });
+  it('gives ten names five places at 340px and ten at 550px', () => {
+    setChartTextMeasurer(text => [...text].length * 6);
+    const shown = (width: number) => fitAxisNames(ten, { axis: 'column', width: (width - 40) / 10, height: 28 }, font).filter(name => name !== '·');
+    expect([shown(340).length, shown(550).length]).toEqual([5, 10]);
+  });
+  it('draws nothing in an axis without a size', () => {
+    expect(fitAxisNames(['a'], { axis: 'row', width: 0, height: 0 }, font)).toEqual(['']);
+    expect(measured).toEqual([]);
+  });
+});
