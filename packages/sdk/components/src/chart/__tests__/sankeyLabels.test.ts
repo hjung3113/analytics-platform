@@ -7,6 +7,21 @@ import { sankeyColors, sankeyColumns, sankeyOption } from '../sankeyOption';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
 
+const plain = (words: string) => words.replace(/\{\w+\|([^}]*)\}/g, '$1');
+const widthOf = (words: string) => measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
+type Drawing = { split?: (item: string) => boolean; width?: number; maxSteps?: number };
+const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width = 0, maxSteps = 60 }: Drawing = {}) => {
+  const spec = { kind: 'sankey', ...given } as SankeySpec;
+  const graph = buildSankey(readSankey(spec), { maxSteps, maxItems: 8, minShare: 0, isSplit: ({ item }) => split(item) });
+  const columns = sankeyColumns(graph, width);
+  const text = sankeyText(graph, spec, 'ko', '건');
+  const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text, colorOf: sankeyColors(spec),
+    ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
+  const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
+  const names = (option.graphic as { id: string; style: { text: string } }[]).filter(({ id }) => id.startsWith('name-')).map(({ style }) => plain(style.text));
+  return { graph, text, room: columns.label, names, at: (column: number) => data.filter(({ depth }) => depth === column).map(node => plain(node.label.formatter)), all: data.map(node => plain(node.label.formatter)) };
+};
+
 const labels = (label: string, lang: 'ko' | 'en') => {
   const spec: SankeySpec = { kind: 'sankey', items: [{ id: 'hub', label: '허브' }, { id: 'out', label: '출하' }], parts: { label },
     paths: ['1', '3', '12'].map(part => ({ steps: [{ item: 'hub', part }, 'out', 'hub', 'out', 'hub', 'out'], value: 1_234_567 })) };
@@ -26,5 +41,52 @@ describe('sankey labels in the narrowest column', () => {
   });
   it('falls back to the id when what a part is called takes the room', () => {
     expect(labels('Processing chamber', 'en').map(name => name.split(' ')[0])).toEqual(['1', '3', '12']);
+  });
+});
+
+describe('sankey labels: one bounded line', () => {
+  it('bounds a long list of visits in the last column and keeps the whole list in words', () => {
+    const steps = (repeats: number) => [...Array.from({ length: repeats }, () => 'a'), ...Array.from({ length: 31 - repeats }, () => 'x'), 'a'];
+    const { graph, text, room, at } = draw({ items: [{ id: 'a', label: 'A' }, { id: 'x', label: 'X' }], paths: Array.from({ length: 16 }, (_, i) => ({ steps: steps(i * 2), value: 1 })) });
+    const [label = ''] = at(31);
+    expect(widthOf(label), label).toBeLessThanOrEqual(room);
+    expect(label).toMatch(/^A · .*…$/);
+    const last = graph.nodes.find(node => node.column === 31)!;
+    expect(text.name(last)).toMatch(/29.*번째$/);
+    expect(text.describe(last.key).join(' ')).toContain(text.name(last));
+  });
+  it('draws one line whatever line breaks the host gives', () => {
+    const { all, names } = draw({ items: [{ id: 'a', label: '가람\n둘째 줄' }, { id: 'b', label: '나루\r\n끝' }], parts: { label: 'Slot\n번호' }, valueFormat: value => `${value}\n`,
+      paths: [{ steps: [{ item: 'a', part: '1\n2' }, 'b'], value: 3 }, { steps: [{ item: 'a', part: '3' }, 'b'], value: 3 }] }, { split: item => item === 'a', width: 900 });
+    expect([...all, ...names].join('|')).not.toMatch(/[\n\r]/);
+    expect(names).toEqual([expect.stringContaining('가람 둘째 줄')]);
+  });
+  it('draws no label where not one letter fits', () => {
+    const spec = { kind: 'sankey', items: [{ id: 'a', label: '가람' }], paths: [{ steps: ['a'], value: 1 }] } as SankeySpec;
+    const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
+    const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns: { ...sankeyColumns(graph, 0), label: 10 }, text: sankeyText(graph, spec, 'ko', '건'), colorOf: sankeyColors(spec),
+      ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
+    expect((option.series as [{ data: { label: { formatter: string } }[] }])[0].data.map(({ label }) => label.formatter)).toEqual(['']);
+  });
+});
+
+describe('sankey labels: what gives way', () => {
+  const long = '누리 정밀 후처리 보조 구간';
+  const two = (second: string) => draw({ items: [{ id: 'a', label: long }, { id: 'b', label: second }], paths: [{ steps: ['a', 'b'], value: 59 }] });
+  it('shortens the end of an item name to keep its value', () => {
+    expect(two('출하').at(0)).toEqual([expect.stringMatching(/^누리.*…  59건$/)]);
+  });
+  it('keeps the name and drops the value when the short form fits another item', () => {
+    const [label] = two('누리 정밀 검사 구간').at(0);
+    expect(label).toMatch(/^누리 정밀 후.*…$/);
+    expect(label).not.toContain('59건');
+  });
+  it('shows a share on every part of an item or on none', () => {
+    const split = (width: number) => draw({ items: [{ id: 'a', label: '가람' }, { id: 'b', label: '나루' }], parts: { label: 'Slot' },
+      paths: [['1', 86_000], ['2', 5], ['3', 46_000]].map(([id, value]) => ({ steps: [{ item: 'a', part: String(id) }, 'b'], value: Number(value) })) }, { split: item => item === 'a', width }).at(0).map(label => label.includes('%'));
+    expect(split(900)).toEqual([true, true, true]);
+    const seen = Array.from({ length: 40 }, (_, i) => split(250 + i * 10));
+    expect(seen.some(shares => shares.every(shown => !shown))).toBe(true);
+    for (const shares of seen) expect(new Set(shares).size).toBe(1);
   });
 });

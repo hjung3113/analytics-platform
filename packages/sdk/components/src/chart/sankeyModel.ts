@@ -186,7 +186,6 @@ export const nodeRef = (place: SankeyPlaceId, item: string | undefined) => JSON.
 const partKey = (place: SankeyPlaceId, item: string, part: SankeyPart) => JSON.stringify(['part', place, item, part.kind, part.kind === 'named' ? part.id : null]);
 const add = <K>(map: Map<K, number>, key: K, value: number) => { map.set(key, (map.get(key) ?? 0) + value); };
 const sum = (values: Iterable<number>) => { let total = 0; for (const value of values) total += value; return total; };
-const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(a, b);
 
 /**
  * What an item, or a part of it, is worth in one column. A path is there once and counts on both sides. A total is one side only, and what
@@ -196,10 +195,14 @@ const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(a, b);
 class Tally {
   arrived = 0;
   left = 0;
+  counts = 0;
+  integers = true;
   get worth() { return Math.max(this.arrived, this.left); }
   /** Units seen here first: what left beyond what arrived. */
   get entered() { return Math.max(0, this.left - this.arrived); }
   count(value: number, side: 'both' | 'arrived' | 'left') {
+    this.counts += 1;
+    this.integers &&= Number.isSafeInteger(value);
     if (side !== 'left') this.arrived += value;
     if (side !== 'arrived') this.left += value;
   }
@@ -223,9 +226,17 @@ function tallySankey({ flows, form, columns }: Pick<SankeyInput, 'flows' | 'form
   return tallies;
 }
 
+/** Whether the parts hold exactly the item's units. Integers add without error; each addition of other numbers can be off by the last digit of the sum. */
+function conserved({ whole, parts }: ItemTally): boolean {
+  const divided = sum([...parts.values()].map(part => part.worth));
+  const exact = whole.integers && Number.isSafeInteger(whole.worth) && Number.isSafeInteger(divided);
+  const rounding = exact ? 0 : (whole.counts + parts.size) * Number.EPSILON * Math.max(divided, whole.worth);
+  return Math.abs(divided - whole.worth) <= rounding;
+}
+
 function partsOf({ whole, parts }: ItemTally): SankeyNode['parts'] {
   if (parts.size === 1 && parts.has(undefined)) return 'none';
-  return same(sum([...parts.values()].map(part => part.worth)), whole.worth) ? 'splittable' : 'uneven';
+  return conserved({ whole, parts }) ? 'splittable' : 'uneven';
 }
 
 export type SankeyLimits = {
@@ -255,7 +266,7 @@ export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, 
     // A group of one takes the same row and hides a name.
     const other = small.length > 1 ? group(JSON.stringify(['other', place ?? `layer ${column}`]), small, {}) : undefined;
     if (other) nodes.set(other.key, other);
-    return new Map([...items].map(([item, tally]): [string, (part: string | undefined) => { node: SankeyNode; whole?: SankeyNode }] => {
+    return new Map([...items].map(([item, tally]): [string, (part: string | undefined) => { node: SankeyNode | undefined; whole?: SankeyNode }] => {
       if (other?.members.has(item)) return [item, () => ({ node: other })];
       const parts = partsOf(tally);
       const ref = nodeRef(place, item);
@@ -281,15 +292,15 @@ export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, 
       const unnamed = tally.parts.get(undefined);
       if (unnamed) byPart.set(undefined, partNode({ kind: 'none' }, unnamed.worth));
       for (const own of byPart.values()) nodes.set(own.key, own);
-      return [item, part => ({ node: byPart.get(part) ?? whole, whole })];
+      return [item, part => ({ node: byPart.get(part), whole })];
     }));
   });
 
   const paths = new Map<string, SankeyPathRow>();
   const chains = flows.map(({ stops, value }): Omit<Trace, 'links'> => {
     const passed = stops.flatMap(stop => {
-      const found = drawnAs[stop.column]?.get(stop.item)?.(stop.part);
-      return found ? [{ stop, ...found }] : [];
+      const { node, whole } = drawnAs[stop.column]?.get(stop.item)?.(stop.part) ?? {};
+      return node ? [{ stop, node, whole }] : [];
     });
     passed.forEach(({ stop, node, whole }, index) => {
       for (const target of whole ? [node, whole] : [node]) {

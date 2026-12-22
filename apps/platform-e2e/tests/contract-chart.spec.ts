@@ -386,7 +386,7 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
       const { width, height } = target;
       const { data } = target.getContext('2d')!.getImageData(0, 0, width, height);
       const probe = document.body.appendChild(document.createElement('i'));
-      probe.style.color = 'rgb(var(--chart-series-5))';
+      probe.style.color = 'rgb(var(--chart-series-4))';
       const color = getComputedStyle(probe).color.match(/\d+/g)!.map(Number);
       probe.remove();
       // The canvas is transparent, so a dimmed mark differs from a lit one in alpha only.

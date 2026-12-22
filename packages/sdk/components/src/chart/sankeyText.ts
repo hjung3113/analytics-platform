@@ -1,7 +1,7 @@
 import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
 import { percent } from './analysisChartShared';
-import { sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
+import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
 
@@ -36,7 +36,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     switch (node.kind) {
       case 'other': return m('other', { n: node.members.size });
       case 'end': return m('end');
-      case 'rest': return m('later', { n: range(...graph.hidden ?? [0, 0]) });
+      case 'rest': return m(graph.arrangement === 'steps' ? 'later' : 'laterColumns', { n: range(...graph.hidden ?? [0, 0]) });
       case 'item': return [item(node.item), node.part && part(node.part, node.members.size)].filter(Boolean).join(' ');
     }
   };
@@ -77,9 +77,10 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     const step = graph.columns[node.column]?.step;
     return step === undefined ? '' : m('step', { n: step });
   };
-  /** Said where the reader meets an item, before it is selected. */
+  /** What a press leads to, said where the reader meets the node. */
   const offer = (key: string) => {
     const node = nodes.get(key);
+    if (node?.kind === 'rest') return node.column < SANKEY_STEP_CEILING ? m(graph.arrangement === 'steps' ? 'opensSteps' : 'opensColumns') : undefined;
     return spec.parts && node?.parts === 'splittable' && !node.part ? m('canSplit', { part: spec.parts.label }) : undefined;
   };
 
@@ -106,7 +107,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
 
-  /** One projection for the table view and the CSV, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select. */
+  /** One projection for the table view and the CSV, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
   function rows(): SankeyRows {
     const numbers = (value: number) => [number(value), share(value)];
     const raw = (value: number) => [value, graph.total ? Number((value / graph.total * 100).toFixed(1)) : 0];
@@ -122,7 +123,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
         const called = node.kind === 'end' ? endOf(node) : name(node);
         const label = held.length ? `${called} (${held.join(', ')})` : called;
         const place = placed(rowPlace(node));
-        return { key: node.key, pinnable: drawn.has(node.key), cells: [...place, label, ...numbers(node.value)], csv: [m('rowItem'), ...place, label, '', '', '', ...raw(node.value)] };
+        return { key: node.key, pinnable: drawn.has(node.key) && node.kind !== 'other' && node.part?.kind !== 'other', cells: [...place, label, ...numbers(node.value)], csv: [m('rowItem'), ...place, label, '', '', '', ...raw(node.value)] };
       }),
       flows: graph.all.links.map(link => ({ link, from: nodes.get(link.source) })).sort((a, b) => (a.from?.column ?? 0) - (b.from?.column ?? 0) || b.link.value - a.link.value).map(({ link, from }) => {
         // Without an order every flow leaves the first side, so only the items name a side.

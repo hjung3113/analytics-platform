@@ -83,7 +83,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const [splits, setSplits] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [pin, setPin] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [focus, setFocus] = useState<string | null>(null);
+  /** The mark Enter and Space act on: a node the keyboard reached, or what the pointer pressed last. */
+  const [target, setTarget] = useState<string | null>(null);
+  /** The keyboard is in use, so its target is ringed, lit and read. */
+  const [ringed, setRinged] = useState(false);
 
   const input = useMemo(() => readSankey(spec), [spec]);
   const graph = useMemo(() => buildSankey(input, {
@@ -134,7 +137,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   };
 
   const byKey = useMemo(() => new Map(graph.nodes.map(node => [node.key, node])), [graph]);
-  const focused = focus !== null && byKey.has(focus) ? focus : null;
+  const focused = ringed && target !== null && byKey.has(target) ? target : null;
   const hovered = hover !== null && highlightSankey(graph, hover) ? hover : null;
   const active = hovered ?? focused ?? pinned;
   // The selected flow stays lit while the pointer reads other items, so the picture and the tooltip's share of it agree.
@@ -197,9 +200,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const ctrlPress = useCtrlPrimaryPress();
   const pointer = useRef(false);
   const keyAt = (params: PlotEvent) => built.keyAt(params);
+  /** A press of the pointer on a mark, which the keyboard then goes on from. */
+  const pick = (key: string) => { setTarget(key); press(key); };
   const click = (params: PlotEvent) => {
     const key = keyAt(params);
-    if (key !== null) press(key);
+    if (key !== null) pick(key);
   };
   // Lighting a flow replaces the shapes. ECharts drops a click whose press and release met different shapes, though they are the same mark; the
   // browser's own click arrives after ECharts' and finishes that press.
@@ -207,26 +212,27 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const finishPress = () => {
     const last = pressed.current;
     pressed.current = null;
-    if (last?.released && last.key !== null && !ctrlPress.tail()) press(last.key);
+    if (last?.released && last.key !== null && !ctrlPress.tail()) pick(last.key);
   };
   /** Brings a node the keyboard reached into the scrolled plot. */
   const reveal = (node: SankeyNode) => {
     const host = plotBox.current;
     const place = layout.nodes.get(node.key);
     if (!host || !place) return;
-    const [left, top] = [columns.x(node.column), sankeyHead(graph) + place.y];
+    const [left, top] = [columns.left + columns.x(node.column), sankeyHead(graph) + place.y];
     const within = (at: number, length: number, start: number, room: number) => at < start + REVEAL_MARGIN ? at - REVEAL_MARGIN : at + length > start + room ? at + length - room : start;
     host.scrollLeft = within(left, columns.label + REVEAL_MARGIN, host.scrollLeft, host.clientWidth);
     host.scrollTop = within(top, place.height, host.scrollTop, host.clientHeight);
   };
-  const focusNode = (node: SankeyNode | undefined) => { if (node) { setHover(null); setFocus(node.key); reveal(node); } };
+  const focusNode = (node: SankeyNode | undefined) => { if (node) { setHover(null); setTarget(node.key); setRinged(true); reveal(node); } };
   const startNode = () => (pinned !== null ? byKey.get(pinned) ?? graph.nodes.find(node => node.ref === pinned) : undefined) ?? graph.nodes[0];
   const move = (event: KeyboardEvent) => {
-    const at = focused === null ? undefined : byKey.get(focused);
+    const at = target === null ? undefined : byKey.get(target);
     if (event.key === 'Enter' || event.key === ' ') {
-      if (!at) return;
+      if (target === null || (!at && !graph.links.some(link => link.key === target))) return;
       event.preventDefault();
-      press(at.key);
+      setRinged(true);
+      press(target);
       return;
     }
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
@@ -300,18 +306,19 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const allShown = stepsLeft !== null && stepsLeft.shown >= stepsLeft.all;
   const stepsToggle = useRef<HTMLButtonElement>(null);
   const toggleSteps = () => { setSteps(allShown ? null : graph.longest); };
-  const stepsName = allShown ? m('firstSteps', { n: firstSteps }) : m('allSteps');
+  const stepsName = allShown ? m(stepped ? 'firstSteps' : 'firstColumns', { n: firstSteps }) : m(stepped ? 'allSteps' : 'allColumns');
+  const stepsShown = stepsLeft && m(stepped ? 'stepsShown' : 'columnsShown', { shown: stepsLeft.shown, longest: graph.longest });
   const stepControl = stepsLeft && (compactChrome
-    ? <Button type="button" size="icon-xs" variant={chartToolVariant(true)} aria-label={stepsName} title={`${stepsName} (${m('stepsShown', { shown: stepsLeft.shown, longest: graph.longest })})`} onClick={toggleSteps}>
+    ? <Button type="button" size="icon-xs" variant={chartToolVariant(true)} aria-label={stepsName} title={`${stepsName} (${stepsShown})`} onClick={toggleSteps}>
         {allShown ? <ChevronsLeft className="size-3.5" aria-hidden /> : <ChevronsRight className="size-3.5" aria-hidden />}
       </Button>
     : <div className="ml-4 flex items-center gap-1">
-        <span className="t-caption tabular whitespace-nowrap">{m('stepsShown', { shown: stepsLeft.shown, longest: graph.longest })}</span>
+        <span className="t-caption tabular whitespace-nowrap">{stepsShown}</span>
         {!allShown && <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => {
           // The last press removes this button; focus moves to the one beside it, which stays.
           if (nextSteps >= lastStep) stepsToggle.current?.focus();
           extendSteps();
-        }}><span className="t-chart-tool">{m('moreSteps')}</span></Button>}
+        }}><span className="t-chart-tool">{m(stepped ? 'moreSteps' : 'moreColumns')}</span></Button>}
         <Button ref={stepsToggle} type="button" size="toolbar" variant={chartToolVariant(false)} onClick={toggleSteps}><span className="t-chart-tool">{stepsName}</span></Button>
       </div>);
 
@@ -339,8 +346,11 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const canSplit = pinnedNode?.parts === 'splittable' && spec.parts !== undefined;
   const isSplit = canSplit && graph.nodes.some(node => node.part && node.ref === pinnedNode.ref);
   const offersSplit = spec.parts !== undefined && graph.nodes.some(node => node.parts === 'splittable');
+  const hint = m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals');
+  const splitHint = offersSplit && m('hintSplit', { part: partLabel });
+  // The compact card shows two lines before it scrolls, so what the pointer alone does not reveal comes first.
   const reading = pinned === null
-    ? [compactChrome && facts, m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals')].filter(Boolean).join(' · ') + (offersSplit ? ` ${m('hintSplit', { part: partLabel })}` : '')
+    ? (compactChrome ? [splitHint, `${facts} · ${hint}`] : [hint, splitHint]).filter(Boolean).join(' ')
     : [
       ...text.describe(pinned),
       ...(pinnedNode?.parts === 'uneven' && spec.parts ? [m('uneven', { part: partLabel })] : []),
@@ -382,8 +392,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill'} placement={p.legendPlacement} legend={<KindLegend compact singleLine items={legend} />} caption={p.legendCaption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
-            onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setFocus(null); }} onPointerUp={() => { pointer.current = false; }}
-            onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setFocus(null); }} onKeyDown={move} onClick={finishPress}
+            onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
+            onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setTarget(null); setRinged(false); }} onKeyDown={move} onClick={finishPress}
             className={cn('relative overflow-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}
             <div style={{ width: columns.width > width ? columns.width : undefined }}>

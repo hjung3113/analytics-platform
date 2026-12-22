@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChart, type AnalysisChartProps } from '../AnalysisChart';
-import { CHART_MARKS } from '../chartMarks';
+import { CHART_HEIGHTS, CHART_MARKS } from '../chartMarks';
 import type { EChartProps } from '../EChart';
 import type { SankeySelection, SankeySpec } from '../sankeySpec';
 import { mount } from './test-support';
@@ -180,6 +180,46 @@ describe('AnalysisChart sankey', () => {
     expect(ringed()).toBe(0);
   });
 
+  it.each(['Enter', ' '])('keeps the keyboard target through a press of the pointer, so «%s» still acts on it', async key => {
+    const onSelectedChange = vi.fn();
+    standalone({ ...rework, onSelectedChange }); await ready();
+    act(() => { plotBox().focus(); });
+    fireEvent.keyDown(plotBox(), { key: 'ArrowRight' });
+    fireEvent.pointerDown(plotBox()); fireEvent.pointerUp(plotBox());
+    fireEvent.keyDown(plotBox(), { key });
+    expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'hub', step: 2 });
+  });
+
+  it.each([
+    ['item', () => node('나루', 0), { kind: 'item', item: 'b', step: 1 }],
+    ['ribbon', () => link('가람', '허브'), { kind: 'flow', from: { item: 'a', step: 1 }, to: { item: 'hub', step: 2 } }],
+  ] as const)('makes the %s the pointer picked the keyboard target', async (_, mark, selection) => {
+    const onSelectedChange = vi.fn();
+    standalone({ ...rework, onSelectedChange }); await ready();
+    act(() => { plotBox().focus(); });
+    fireEvent.pointerDown(plotBox());
+    fire('mousedown', mark()); fire('mouseup', mark()); fire('click', mark());
+    fireEvent.pointerUp(plotBox());
+    fireEvent.keyDown(plotBox(), { key: 'Enter' });
+    expect(onSelectedChange).toHaveBeenLastCalledWith(null);
+    fireEvent.keyDown(plotBox(), { key: 'Enter' });
+    expect(onSelectedChange).toHaveBeenLastCalledWith(selection);
+  });
+
+  it('brings the whole label of the item the keyboard reached into view', async () => {
+    standalone({ kind: 'sankey', items, paths: [{ steps: Array.from({ length: 12 }, (_, i) => (i % 2 ? 'a' : 'b')), value: 3 }], maxSteps: 12 }); await ready();
+    const box = plotBox();
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 300 });
+    act(() => { box.focus(); });
+    for (let i = 0; i < 6; i += 1) fireEvent.keyDown(box, { key: 'ArrowRight' });
+    const { left, width, data, nodeWidth } = (plot.option as { series: [{ left: number; width: number; nodeWidth: number; data: { localX: number }[] }] }).series[0];
+    const start = left + (data[6]?.localX ?? 0) * width;
+    const canvas = 12 * 124;
+    // The label budget ends at the side padding in the last column.
+    const label = canvas - left - (left + width);
+    expect(box.scrollLeft + 300).toBeGreaterThanOrEqual(start + nodeWidth + label);
+  });
+
   it('extends the steps and Reset folds them again', async () => {
     standalone({ ...rework, maxSteps: 2 }); await ready();
     const headings = () => (plot.option as { graphic: { style: { text?: string } }[] }).graphic.map(g => g.style.text);
@@ -244,6 +284,27 @@ describe('AnalysisChart sankey table and CSV', () => {
     const tableRows = screen.getAllByRole('table').reduce((sum, table) => sum + within(table).getAllByRole('row').length - 1, 0);
     expect(lines).toHaveLength(2 + tableRows);
     expect(lines.slice(2, 5).map(line => line.split(',').slice(-3))).toEqual([['가람 → 허브 → 출하', '180', '64.3'], ['나루 → 수리 → 출하', '95', '33.9'], ['가람 → 허브 → 수리 → 허브 → 출하', '5', '1.8']]);
+  });
+});
+
+describe('AnalysisChart sankey rows of a group', () => {
+  it('lists «기타» without a checkbox, and still picks a named item and a path from their rows', async () => {
+    const onSelectedChange = vi.fn();
+    standalone({ kind: 'sankey', items, onSelectedChange, paths: [{ steps: ['a'], value: 98 }, { steps: ['b'], value: 1 }, { steps: ['hub'], value: 1 }] }); await ready();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const row = (table: string, name: RegExp) => within(screen.getByRole('table', { name: table })).getByRole('row', { name });
+    expect(within(row('단계별 항목', /기타 2개/)).queryByRole('checkbox')).toBeNull();
+    fireEvent.click(within(row('단계별 항목', /가람/)).getByRole('checkbox'));
+    expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1 });
+    fireEvent.click(within(row('경로 분포', /나루/)).getByRole('checkbox'));
+    expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'path', steps: [{ item: 'b', step: 1 }] });
+  });
+
+  it('lists the grouped parts of a split item without a checkbox', async () => {
+    standalone({ kind: 'sankey', items, maxItemsPerStep: 2, parts: { label: 'Slot', split: [{ item: 'a' }] }, paths: ['1', '2', '3', '4'].map((part, i) => ({ steps: [{ item: 'a', part }], value: 10 - i })) }); await ready();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const rows = within(screen.getByRole('table', { name: '단계별 항목' })).getAllByRole('row').slice(1);
+    expect(rows.map(own => [/기타/.test(own.textContent ?? ''), within(own).queryByRole('checkbox') !== null])).toEqual([[false, true], [false, true], [true, false]]);
   });
 });
 
@@ -399,6 +460,40 @@ describe('AnalysisChart sankey wording and controls', () => {
     expect(view.container).not.toHaveTextContent('단계');
     const [shown] = screen.getAllByRole('table');
     expect(within(shown as HTMLElement).getAllByRole('columnheader').map(cell => cell.textContent)[0]).toBe('항목');
+  });
+
+  it('does not speak of steps where columns without an order are folded', async () => {
+    const deep: SankeySpec = { kind: 'sankey', items, maxSteps: 2, totals: [{ from: 'a', to: 'b', value: 7 }, { from: 'b', to: 'hub', value: 7 }, { from: 'hub', to: 'fix', value: 7 }, { from: 'fix', to: 'out', value: 7 }] };
+    const view = standalone(deep); await ready();
+    const rest = nodeAt('이후 3열');
+    expect(tip({ dataType: 'node', dataIndex: rest })).toContain('누르면 열을 더 펼칩니다');
+    expect(tip({ dataType: 'node', dataIndex: rest })).not.toContain('단계');
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    for (const name of ['열 더 보기', '모든 열']) {
+      expect(view.container).not.toHaveTextContent('단계');
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+    expect(screen.getByRole('button', { name: '처음 2열' })).toBeVisible();
+    expect(view.container).not.toHaveTextContent('단계');
+    view.update(deep, { chrome: 'standard', size: 'fill' });
+    expect(view.container.innerHTML).not.toContain('단계');
+  });
+
+  it('says that pressing the later steps shows more, and does not where no more can be drawn', async () => {
+    const view = standalone({ ...rework, maxSteps: 2 }); await ready();
+    expect(tip(node('이후'))).toContain('누르면 단계를 더 펼칩니다');
+    view.update({ kind: 'sankey', items, maxSteps: 60, paths: [{ steps: Array.from({ length: 80 }, (_, i) => (i % 2 ? 'a' : 'b')), value: 1 }] });
+    expect(tip(node('이후'))).not.toContain('펼칩니다');
+  });
+
+  it('puts the split sentence first in the compact card', async () => {
+    standalone(slots(), { chrome: 'standard', size: 'fill' }); await ready();
+    expect(summary().textContent).toMatch(/^일부 항목은 선택한 뒤 Slot별로 나눌 수 있습니다\. 서로 다른 경로 \d개/);
+  });
+
+  it('takes the shared height when the menu asks for none', async () => {
+    standalone({ kind: 'sankey', items: Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, label: `I${i}` })), minShare: 0, paths: Array.from({ length: 8 }, (_, i) => ({ steps: [`i${i}`], value: i ? 1 : 1000 })) }); await ready();
+    expect(plot.height).toBe(CHART_HEIGHTS.hero);
   });
 
   it('files units that ended under the step they ended after', async () => {

@@ -67,8 +67,18 @@ describe('sankey look', () => {
       const formatter = data.find(node => node.name === other)!.label.formatter;
       expect(formatter).toContain('{name|A}');
       // The value goes to the calmer role with its node.
+      expect(formatter).toMatch(/\{name\|  61 wafers[^}]*\}/);
       expect(formatter).not.toContain('{value|');
     }
+  });
+
+  it('writes the names on the lit flow in the colour of their values', () => {
+    const label = (at: At, key: string) => draw(paths, at).data.find(node => node.name === key)!.label.formatter;
+    for (const at of [{ hover: firstC }, { pinned: firstC }]) {
+      expect(label(at, firstC)).toMatch(/^\{value\|C\}\{value\|/);
+      expect(label(at, laterC)).toMatch(/^\{name\|C/);
+    }
+    expect(label({}, firstC)).toMatch(/^\{name\|C\}\{value\|/);
   });
 
   it('rounds a node only on a side no ribbon meets, and not at all when it is thin', () => {
@@ -86,7 +96,7 @@ describe('sankey look', () => {
     expect(draw(paths).top).toBeGreaterThan(SANKEY_FOOT);
   });
 
-  it('holds eight labelled nodes in a column at the shared chart height', () => {
+  it('holds eight labelled nodes in a column at the height of a chart that asks for none', () => {
     const eight: SankeySpec = { kind: 'sankey', items: Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, label: `I${i}` })), paths: Array.from({ length: 8 }, (_, i) => ({ steps: [`i${i}`], value: i ? 1 : 1000 })) };
     const { graph } = draw(eight);
     const room = CHART_HEIGHTS.hero - sankeyHead(graph) - SANKEY_FOOT;

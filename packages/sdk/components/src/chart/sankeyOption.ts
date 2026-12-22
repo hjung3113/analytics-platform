@@ -6,7 +6,7 @@ import { CHART_MARKS, chartFontFamily, chartMarkFontSize, selectionRing, timelin
 import { measureChartText } from './chartTextMeasure';
 import { kindItemTooltip } from './kindItemTooltip';
 import { SANKEY_LABEL, type SankeyLayout } from './sankeyLayout';
-import type { SankeyGraph, SankeyHighlight, SankeyLink, SankeyNode } from './sankeyModel';
+import type { SankeyGraph, SankeyHighlight, SankeyLink, SankeyNode, SankeyPart } from './sankeyModel';
 import type { SankeySpec } from './sankeySpec';
 import type { SankeyText } from './sankeyText';
 
@@ -21,7 +21,7 @@ const MAX_LABEL = 200;
 /** Narrower columns cannot hold a name and its value; the plot scrolls sideways instead. */
 const MIN_COLUMN = 124;
 /* eslint-disable shadcn/no-raw-colors -- theme token names for token(), not classes */
-/** Fill of a ribbon at rest and lit. On the card, axis-label text keeps 4.5:1 over a lit ribbon of any series colour. */
+/** Fill of a ribbon at rest and lit. On the card, axis-label text keeps 4.5:1 over one lit ribbon of any series colour; where two cross only `text-primary` does. */
 const RIBBON = { quiet: 0.2, colored: 0.28, lit: 0.45 } as const;
 /** Half way to `blurOpacity`: what is off the flow under the pointer, which comes and goes. A ribbon is already a tint, so it stops here for a selection too; at `blurOpacity` its shape would be gone. */
 const HALF_BLUR = (1 + CHART_MARKS.blurOpacity) / 2;
@@ -47,11 +47,18 @@ export type SankeyColumns = ReturnType<typeof sankeyColumns>;
 /** Every word in the plot has the size and weight of an axis label. */
 const labelFont = () => ({ fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
 const widthOf = (words: string) => measureChartText(words, labelFont());
+/** The canvas breaks a line at a control character, and `{}|` are its rich-text marks. */
+const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ');
+/** The start of a text that fits with an ellipsis; empty when not even one letter does. */
+function start(text: string, width: number): string {
+  const letters = [...text];
+  while (letters.length && widthOf(`${letters.join('').trimEnd()}…`) > width) letters.pop();
+  return letters.join('').trimEnd();
+}
 function ellipsize(text: string, width: number): string {
   if (widthOf(text) <= width) return text;
-  const letters = [...text];
-  while (letters.length > 1 && widthOf(`${letters.join('').trimEnd()}…`) > width) letters.pop();
-  return `${letters.join('').trimEnd()}…`;
+  const kept = start(text, width);
+  return kept && `${kept}…`;
 }
 
 export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap }: {
@@ -69,8 +76,10 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const [litItem, activeItem] = [itemOf(litKey), itemOf(activeKey)];
   const neutral = token('border-control');
   const isUnder = (node: SankeyNode, key: string | null) => key !== null && (node.key === key || node.ref === key);
+  const litItems = new Set(graph.nodes.filter(node => node.part && highlight?.nodes.has(node.key)).map(node => node.ref));
+  const isLit = (node: SankeyNode) => highlight !== null && (highlight.nodes.has(node.key) || (!node.part && litItems.has(node.key)));
   // The other places of an item keep their full colour while the rest is quieter; that and the repeated name say it is the same item.
-  const dimmed = (node: SankeyNode) => highlight !== null && !highlight.nodes.has(node.key) && (node.item === undefined || (node.item !== litItem && node.item !== activeItem));
+  const dimmed = (node: SankeyNode) => highlight !== null && !isLit(node) && (node.item === undefined || (node.item !== litItem && node.item !== activeItem));
   const nodeOpacity = (node: SankeyNode) => !dimmed(node) ? 1 : pinnedKey === null ? HALF_BLUR : CHART_MARKS.blurOpacity;
 
   const ring = (node: SankeyNode) => {
@@ -81,17 +90,41 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const [entered, left] = [new Set(graph.links.map(link => link.target)), new Set(graph.links.map(link => link.source))];
   const corners = (node: SankeyNode) => timelineCorners(NODE_WIDTH, node.value * layout.scale, { start: !entered.has(node.key), end: !left.has(node.key) }) ?? 0;
 
-  const styled = (style: 'name' | 'value', words: string) => `{${style}|${words.replace(/[{}|]/g, ' ')}}`;
-  /** One line, name first: the share gives way, then the value, then the end of the name. The visit number stays, as it tells repeats apart. */
-  const label = (node: SankeyNode) => {
-    const whole = node.part ? text.part(node.part, node.members.size) : text.base(node);
-    // The part's own id tells it apart; what every part is called does not.
-    const name = node.part?.kind === 'named' && widthOf(whole) > columns.label ? node.part.id : whole;
-    const visits = node.part ? '' : text.visits(node);
+  const styled = (style: 'name' | 'value', words: string) => words && `{${style}|${words}}`;
+  const itemName = (node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
+  const drawnNames = new Set(graph.nodes.map(itemName));
+  const amount = (node: SankeyNode) => `  ${oneLine(text.amount(node.value))}`;
+  const amountShare = (node: SankeyNode) => `${amount(node)} · ${text.share(node.value)}`;
+  const fits = (words: string) => widthOf(words) <= columns.label;
+  /** The part's own id tells it apart; what every part is called does not. */
+  const partName = (node: SankeyNode, part: SankeyPart) => {
+    const name = oneLine(text.part(part, node.members.size));
+    return part.kind === 'named' && !fits(name) ? oneLine(part.id) : name;
+  };
+  // A share beside only some parts of an item would read as missing on the others.
+  const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node, node.part) + amountShare(node))).map(node => node.ref));
+  /** A part keeps its name; the share gives way, then the value. */
+  const partWords = (node: SankeyNode, part: SankeyPart): [string, string] => {
+    const name = partName(node, part);
+    const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
+    return fits(name + tail) ? [name, tail] : [ellipsize(name, columns.label), ''];
+  };
+  /** An item keeps its value: the share gives way, then the end of the name while what is left names no other item. The visit number stays longest, as it tells repeats apart. */
+  const itemWords = (node: SankeyNode): [string, string] => {
+    const name = itemName(node);
+    const visits = oneLine(text.visits(node));
     const suffix = visits && ` · ${visits}`;
-    const room = columns.label - widthOf(name + suffix);
-    const tail = [`  ${text.amount(node.value)} · ${text.share(node.value)}`, `  ${text.amount(node.value)}`].find(words => widthOf(words) <= room);
-    return `${styled('name', ellipsize(name, columns.label - widthOf(suffix)) + suffix)}${tail ? styled(dimmed(node) ? 'name' : 'value', tail) : ''}`;
+    const tail = [amountShare(node), amount(node)].find(words => fits(name + suffix + words));
+    if (tail !== undefined) return [name + suffix, tail];
+    const kept = start(name, columns.label - widthOf(suffix + amount(node)));
+    if (kept && ![...drawnNames].some(other => other !== name && other.startsWith(kept))) return [`${kept}…${suffix}`, amount(node)];
+    const short = ellipsize(name, columns.label - widthOf(suffix));
+    return [short ? short + suffix : ellipsize(name + suffix, columns.label), ''];
+  };
+  /** One line, never wider than its room. */
+  const label = (node: SankeyNode) => {
+    const [name, tail] = node.part ? partWords(node, node.part) : itemWords(node);
+    return `${styled(isLit(node) ? 'value' : 'name', name)}${styled(dimmed(node) ? 'name' : 'value', tail)}`;
   };
 
   // A ribbon that only some lit units use is drawn as two that lie side by side in its place, so the lit width is their real share.
@@ -114,7 +147,7 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
 
   const head = sankeyHead(graph);
   const boxHeight = layout.scale * Math.max(0, ...Array.from({ length: columns.count }, (_, column) => graph.nodes.filter(n => n.column === column).reduce((sum, n) => sum + n.value, 0)));
-  // The roles of a bar chart's row name and of the value beside its bar. Text is never faded: `text-muted` is under 4.5:1 on a ribbon.
+  // The roles of a bar chart's row name and of the value beside its bar. Text is never faded: `text-muted` is under 4.5:1 on a ribbon. A lit name takes the colour of its value, as lit ribbons can cross under it.
   const rich = (color: ThemeColorToken) => ({ fill: token(color), color: token(color), lineHeight: SANKEY_LABEL.line, ...labelFont() });
   const styles = { name: rich('text-secondary'), value: rich('text-primary') };
   const keyAt = (params: { componentType?: string; dataType?: string; dataIndex: number }) => params.componentType !== undefined && params.componentType !== 'series' ? null

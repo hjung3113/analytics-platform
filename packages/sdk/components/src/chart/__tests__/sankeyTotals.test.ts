@@ -37,6 +37,32 @@ describe('sankey totals: what an item is worth', () => {
     const graph = draw(spec, { split: item => item === 'b' });
     expect(graph.nodes.filter(({ item }) => item === 'b').map(({ value }) => value)).toEqual([0.1, 0.2, 0.3]);
   });
+  it.each([['with steps', true], ['without steps', false]])('keeps an item whole when its parts miss an integer amount by one in a billion, %s', (_, stepped) => {
+    const moves: Total[] = [{ from: 'a', to: part('b', '1'), value: 1_000_000_000, step: 1 }, { from: part('b', '1'), to: 'c', value: 999_999_999, step: 2 }, { from: part('b', '2'), to: 'c', value: 1, step: 2 }];
+    const spec = specOf({ totals: stepped ? moves : moves.map(({ from, to, value }) => ({ from, to, value })) });
+    const graph = draw(spec, { split: item => item === 'b' });
+    expect(graph.unsplit).toEqual(['b']);
+    expect(worth(graph, 1, 'b')).toBe(1_000_000_000);
+    expect(table(graph, spec).nodes.filter(({ words }) => /\bB\b/.test(words)).map(({ value }) => value)).toEqual([1_000_000_000]);
+  });
+  it('compares integers exactly up to the largest one a number can hold', () => {
+    const large = 4_000_000_000_000_000;
+    const spec = specOf({ totals: [{ from: 'a', to: part('b', '1'), value: large }, { from: part('b', '1'), to: 'c', value: large - 1 }, { from: part('b', '2'), to: 'c', value: 1 }] });
+    expect(draw(spec, { split: item => item === 'b' }).unsplit).toEqual(['b']);
+  });
+  it('splits when the parts differ from the item by no more than adding fractions can', () => {
+    // 0.1 and 0.7 have no exact binary form, so summing them by part and as a whole ends in different last digits.
+    const spec = specOf({ totals: Array.from({ length: 300 }, (_, i) => ({ from: 'a', to: part('b', String(i % 3)), value: i % 2 ? 0.1 : 0.7 })) });
+    const graph = draw(spec, { split: item => item === 'b' });
+    const parts = graph.nodes.filter(({ item }) => item === 'b');
+    expect(parts).toHaveLength(3);
+    expect(sum(parts.map(({ value }) => value))).not.toBe(graph.wholes.get(parts[0]?.ref ?? '')?.value);
+    expect(sum(table(graph, spec).nodes.filter(({ words }) => words.includes('B Slot')).map(({ value }) => value))).toBeCloseTo(120, 9);
+  });
+  it('keeps an item whole when fractions miss by more than adding them can', () => {
+    const spec = specOf({ totals: [{ from: 'a', to: part('b', '1'), value: 1000.5 }, { from: part('b', '1'), to: 'c', value: 1000.4999999 }, { from: part('b', '2'), to: 'c', value: 0.0000001 }] });
+    expect(draw(spec, { split: item => item === 'b' }).unsplit).toEqual(['b']);
+  });
   it('gives a group the sum of its members when one receives and another sends', () => {
     const spec = specOf({ totals: [{ from: 'a', to: 'b', step: 1, value: 1000 }, { from: 'a', to: 'c', step: 1, value: 10 }, { from: 'd', to: 'e', step: 2, value: 10 }, { from: 'b', to: 'e', step: 2, value: 1000 }] });
     const other = draw(spec, { minShare: 0.03 }).nodes.find(({ kind }) => kind === 'other');

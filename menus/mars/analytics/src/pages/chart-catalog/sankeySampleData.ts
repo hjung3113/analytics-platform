@@ -8,10 +8,9 @@ type Item = { id: Name; color?: SankeySpec['items'][number]['color'] };
 type Input = Pick<SankeySpec, 'maxSteps'> & ({ paths: SankeyPath[] } | { totals: { from: string; to: string; value: number }[] });
 export type SankeySample = { title: Name; unit: Name; items: Item[]; input: Input; parts?: boolean };
 
-/** What every unit passes is the calmest mark; the items that differ take the series colours in order. A sixth joins the remainder colour, as an overflow group of a scatter does. */
+/** What every unit passes is the calmest mark; the items that differ take the series colours in order. None takes the remainder colour, which the chart keeps for «기타», «이후» and «종료». */
 /* eslint-disable shadcn/no-raw-colors -- theme token names for the chart spec, not classes */
 const NEUTRAL = 'accent-neutral';
-const SIXTH = 'chart-remainder';
 /* eslint-enable shadcn/no-raw-colors */
 
 const path = (value: number, ...steps: Name[]): SankeyPath => ({ value, steps });
@@ -52,33 +51,33 @@ export const SANKEY_SAMPLES: Record<SankeySampleId, SankeySample> = {
       { id: 'daon', color: 'chart-series-3' }, { id: 'unload', color: NEUTRAL }, { id: 'hold', color: 'chart-series-4' },
     ],
   },
-  /** Units cross one shared item between almost every step, 7 to 12 steps long. */
+  /** Units cross one shared item between almost every step, 7 to 11 steps long. */
   hub: {
     title: 'hubTitle', unit: 'cases',
     items: [
       { id: 'hall', color: NEUTRAL }, { id: 'garam', color: 'chart-series-1' }, { id: 'nuri', color: 'chart-series-2' }, { id: 'daon', color: 'chart-series-3' },
-      { id: 'raon', color: 'chart-series-4' }, { id: 'maru', color: 'chart-series-5' }, { id: 'bada', color: SIXTH },
+      { id: 'raon', color: 'chart-series-4' }, { id: 'maru', color: 'chart-series-5' },
     ],
     input: { paths: [
       path(42, 'garam', 'hall', 'nuri', 'hall', 'daon', 'hall', 'raon', 'hall', 'maru'),
-      path(31, 'nuri', 'hall', 'daon', 'hall', 'garam', 'hall', 'maru', 'hall', 'raon', 'hall', 'bada'),
+      path(31, 'nuri', 'hall', 'daon', 'hall', 'garam', 'hall', 'maru', 'hall', 'raon'),
       path(24, 'garam', 'hall', 'daon', 'hall', 'nuri', 'hall', 'raon'),
       path(19, 'daon', 'hall', 'raon', 'hall', 'garam', 'hall', 'nuri', 'hall', 'maru', 'hall', 'daon'),
       path(17, 'garam', 'hall', 'nuri', 'hall', 'garam', 'hall', 'daon', 'hall'),
       path(14, 'raon', 'hall', 'maru', 'hall', 'nuri', 'hall', 'garam', 'hall', 'daon'),
       path(12, 'nuri', 'hall', 'garam', 'daon', 'hall', 'raon', 'hall', 'maru'),
-      path(11, 'daon', 'hall', 'garam', 'hall', 'maru', 'hall', 'bada', 'hall'),
+      path(11, 'daon', 'hall', 'garam', 'hall', 'maru', 'hall'),
       path(9, 'maru', 'hall', 'raon', 'hall', 'daon', 'hall', 'nuri'),
-      path(8, 'garam', 'hall', 'bada', 'hall', 'raon', 'hall', 'daon', 'hall', 'nuri', 'hall'),
-      path(4, 'bada', 'hall', 'garam', 'hall', 'nuri', 'hall', 'maru', 'hall'),
+      path(8, 'garam', 'hall', 'raon', 'hall', 'daon', 'hall', 'nuri', 'hall'),
+      path(4, 'garam', 'hall', 'nuri', 'hall', 'maru', 'hall'),
     ] },
   },
   /** Two returns to earlier items and units that drop out. */
   rework: {
     title: 'reworkTitle', unit: 'cases',
     items: [
-      { id: 'receive', color: 'chart-series-1' }, { id: 'make', color: 'chart-series-2' }, { id: 'inspect', color: 'chart-series-3' },
-      { id: 'repair', color: 'chart-series-4' }, { id: 'ship', color: 'chart-series-5' }, { id: 'scrap', color: SIXTH },
+      { id: 'receive', color: NEUTRAL }, { id: 'make', color: 'chart-series-1' }, { id: 'inspect', color: 'chart-series-2' },
+      { id: 'repair', color: 'chart-series-3' }, { id: 'ship', color: 'chart-series-4' }, { id: 'scrap', color: 'chart-series-5' },
     ],
     input: { paths: [
       path(610, 'receive', 'make', 'inspect', 'ship'), path(180, 'receive', 'make', 'inspect', 'make', 'inspect', 'ship'),

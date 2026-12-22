@@ -20,7 +20,7 @@ export const ANALYTICS_SANKEY = {
   units: { ko: '매', en: 'units' }, cases: { ko: '건', en: 'cases' }, hours: { ko: '시간', en: 'h' },
   load: { ko: '들임', en: 'Load' }, unload: { ko: '내보냄', en: 'Unload' }, hold: { ko: '보류', en: 'Hold' },
   hall: { ko: '허브', en: 'Hub' }, garam: { ko: '가람', en: 'Garam' }, nari: { ko: '나리', en: 'Nari' }, daon: { ko: '다온', en: 'Daon' },
-  raon: { ko: '라온', en: 'Raon' }, maru: { ko: '마루', en: 'Maru' }, bada: { ko: '바다', en: 'Bada' },
+  raon: { ko: '라온', en: 'Raon' }, maru: { ko: '마루', en: 'Maru' },
   nuri: { ko: '누리 정밀 후처리 보조 구간', en: 'Nuri precision finishing support area' },
   receive: { ko: '접수', en: 'Receive' }, make: { ko: '가공', en: 'Make' }, inspect: { ko: '검사', en: 'Inspect' },
   repair: { ko: '수리', en: 'Repair' }, ship: { ko: '출하', en: 'Ship' }, scrap: { ko: '폐기', en: 'Scrap' },
