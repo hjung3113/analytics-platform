@@ -7,7 +7,7 @@ import { seriesColors, unknownLabel } from './analysisChartShared';
 import { scatterData, boxPlotData, paretoData, type KindProjection } from './analysisChartKinds';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { statusLabel, type ChartStatus } from './chartStatus';
-import type { ChartSpec, HeatmapCell, HeatmapSpec } from './AnalysisChart';
+import type { CategoryChartSpec, HeatmapCell, HeatmapSpec } from './AnalysisChart';
 import { categoryOtherBlocked, otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 
 export type ChartRow = { groupLabel?: string; status?: ChartStatus; reading?: HeatmapCell['reading']; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
@@ -55,7 +55,7 @@ export function readCategoryTopN(options: CategoryTopN | undefined, reaggregatio
 const donutSeriesColors = [...seriesColors, 'chart-series-5'] as const;
 
 /** One projection for plot, table, selection and CSV. Synthetic aggregate rows never invent drill IDs. */
-export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: HeatmapCell[]; rows: ChartRow[]; total: number; extended?: KindProjection } {
+export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cells: HeatmapCell[]; rows: ChartRow[]; total: number; extended?: KindProjection } {
   if (spec.kind === 'histogram') { const extended = histogramData(spec, lang); return { cells: [], rows: extended.rows, total: extended.total, extended }; }
   if (spec.kind === 'topNBar') { const extended = topNData(spec, lang, unit); return { cells: [], rows: extended.rows, total: extended.total, extended }; }
   if (spec.kind === 'scatter') { const extended = scatterData(spec, lang, unit); return { cells: [], rows: extended.rows, total: extended.total, extended }; }

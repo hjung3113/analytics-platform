@@ -329,6 +329,8 @@ export const ANALYTICS_MESSAGES = {
   supportBoxPlot: { ko: "상자그림", en: "Box plot" },
   supportPareto: { ko: "파레토", en: "Pareto" },
   supportBreakdownBar: { ko: "분해 막대", en: "Breakdown bar" },
+  supportSankey: { ko: "생키", en: "Sankey" },
+  supportSplitAnItemByItsParts: { ko: "부분이 있는 항목을 선택해 부분별로 나누기", en: "Select an item that has parts and split it" },
   supportSupported: { ko: "지원", en: "Supported" },
   supportConditional: { ko: "조건부", en: "Conditional" },
   supportUnsupported: { ko: "미지원", en: "Unsupported" },

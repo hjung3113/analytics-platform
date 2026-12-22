@@ -33,7 +33,7 @@ export function IntervalTable({ title, columns, count, rows, page, onPage, capti
     <p className="px-4 py-2 t-caption">{title} · {current + 1}/{pages}</p>
     <div className="mx-4 mb-2 overflow-x-auto rounded-md border border-border-subtle tabular">
       <Table density="compact" aria-describedby={describedBy}>
-        {caption != null && <TableCaption className="text-left">{caption}</TableCaption>}
+        {caption != null ? <TableCaption className="text-left">{caption}</TableCaption> : <TableCaption srOnly>{title}</TableCaption>}
         <TableHeader><TableRow>
           {columns.map(column => <TableHead key={column.label} scope="col" align={column.numeric ? 'end' : undefined}>{column.label}</TableHead>)}
         </TableRow></TableHeader>
