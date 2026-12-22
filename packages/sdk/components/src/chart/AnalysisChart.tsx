@@ -483,15 +483,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
   }, [spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, valueText, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
-  /** The cell a hover last outlined, until the pointer leaves it. */
-  const pointedCell = useRef<HeatmapCell>(undefined);
-  // An arrived font rebuilds the option under a pointer that may rest, so no move will outline its cell again. The plot has drawn by now.
-  useEffect(() => {
-    const cell = pointedCell.current;
-    const plot = chart.current?.getDom?.();
-    if (cell && plot && !brushMode && !isOutlinedKey(keyOf(cell.x, cell.y))) heatmapHoverByDom.get(plot)?.([cell.x, cell.y]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- only a font arrival comes without a pointer move or a reason to drop the outline
-  }, [fontGeneration]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
@@ -701,10 +692,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
     if (!cell || brushMode) return;
     if (isOutlinedKey(keyOf(cell.x, cell.y))) return;
-    pointedCell.current = cell;
     heatmapHoverByDom.get(instance.getDom())?.([cell.x, cell.y]);
   };
-  const leaveCell = (_: unknown, instance: ECharts) => { pointedCell.current = undefined; heatmapHoverByDom.get(instance.getDom())?.(); };
+  const leaveCell = (_: unknown, instance: ECharts) => { heatmapHoverByDom.get(instance.getDom())?.(); };
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
     const cell = activatingCell('click', params);

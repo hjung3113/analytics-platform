@@ -247,15 +247,66 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     expectClear(labels(main));
   });
 
-  it('ends with the outline on the cell under a resting pointer', async () => {
-    const { main, plot } = await mount(heatmap({}, 4));
-    const outlines = () => main.getZr().storage.getDisplayList(true).filter(mark => mark.type === 'rect' && (mark as unknown as { z: number }).z === 4).length;
-    const [clientX, clientY] = main.convertToPixel('grid', [COLUMNS[4]!, 'EQ2']) as [number, number];
-    fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX, clientY });
-    expect(outlines()).toBe(1);
+  /** The hover outlines in the scene, by the canvas range each covers. */
+  const outlines = (chart: ECharts) => chart.getZr().storage.getDisplayList(true).flatMap(mark => {
+    const { z, shape } = mark as unknown as { z: number; shape: { x: number; y: number; width: number; height: number } };
+    return mark.type === 'rect' && z === 4 ? [{ left: shape.x, right: shape.x + shape.width, top: shape.y, bottom: shape.y + shape.height }] : [];
+  });
+  function pointAt(chart: ECharts, plot: HTMLElement, column: string, row: string) {
+    const [x, y] = chart.convertToPixel('grid', [column, row]) as [number, number];
+    const move = (dx = 0) => { fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX: x + dx, clientY: y }); };
+    const expectOutlined = () => {
+      const [outline, ...others] = outlines(chart);
+      expect(others).toEqual([]);
+      expect(outline).toBeDefined();
+      expect(outline!.left).toBeLessThan(x);
+      expect(outline!.right).toBeGreaterThan(x);
+      expect(outline!.top).toBeLessThan(y);
+      expect(outline!.bottom).toBeGreaterThan(y);
+    };
+    return { move, expectOutlined };
+  }
+
+  it.each(['an arrived font', 'new values'])('drops the hover outline for %s and draws it on the cell under the pointer at the next move', async cause => {
+    const { main, plot, rerender } = await mount(heatmap({}, 4));
+    const { move, expectOutlined } = pointAt(main, plot, COLUMNS[4]!, 'EQ2');
+    move();
+    expectOutlined();
+    if (cause === 'an arrived font') await arrive();
+    else rerender(<I18nProvider>{heatmap({ cells: ['EQ1', 'EQ2', 'EQ3', 'EQ4'].flatMap(y => COLUMNS.map(x => ({ x, y, value: 2 }))) }, 4)}</I18nProvider>);
+    await frames();
+    expect(outlines(main)).toEqual([]);
+    move(1);
+    expectOutlined();
+  });
+
+  // The columns under a resting pointer change here, so an outline kept from before would sit on a cell the pointer is not on.
+  it.each([
+    { change: 'enter', from: [], to: ['Total', 'Summary', 'Other'] },
+    { change: 'leave', from: ['Total', 'Summary', 'Other'], to: [] },
+  ])('leaves no outline under a resting pointer and paints once when names that are no times $change', async ({ from, to }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const hours = COLUMNS.slice(0, 12);
+    const chart = (names: string[]) => {
+      const xLabels = [...names, ...hours];
+      return heatmap({ xLabels, cells: Array.from({ length: 28 }, (_, row) => xLabels.map(x => ({ x, y: `EQ${row + 1}`, value: 1 }))).flat() });
+    };
+    const { main, plot, rerender } = await mount(chart(from));
     await arrive();
     await frames();
-    expect(outlines()).toBe(1);
+    const { move, expectOutlined } = pointAt(main, plot, hours[2]!, 'EQ2');
+    move();
+    expectOutlined();
+    await frames();
+    const { painter } = main.getZr();
+    const refresh = painter.refresh;
+    let paints = 0;
+    painter.refresh = function (...args) { paints += 1; return refresh.apply(this, args); };
+    rerender(<I18nProvider>{chart(to)}</I18nProvider>);
+    await frames();
+    expect({ outlines: outlines(main), paints }).toEqual({ outlines: [], paints: 1 });
+    move(1);
+    expectOutlined();
   });
 });
 

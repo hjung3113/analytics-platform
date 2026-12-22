@@ -250,7 +250,7 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
   });
 
   // A heatmap redraw replaces its engine models. An arrived font is an ordinary redraw, so it costs what new values cost and no more.
-  it('keeps the outline and scroll position when a font arrives, and treats the Brush area and tooltip as new values do', async () => {
+  it('keeps the scroll position when a font arrives, and treats the outline, Brush area and tooltip as new values do', async () => {
     const { main, plot, container, update } = await mount(heatmap(THREE_HOURS, { rows: 28 }), { width: 550 });
     await frames();
     const viewport = container.querySelector<HTMLElement>('[data-heatmap-column-axis]')!.parentElement!;
@@ -275,12 +275,12 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     expect(ticks(main).length).toBeLessThan(count);
     await frames();
     const arrived = state();
-    expect(arrived).toEqual({ outlines: 1, areas: [], tooltip: '', scroll: 40 });
+    expect(arrived).toEqual({ outlines: 0, areas: [], tooltip: '', scroll: 40 });
     point();
     expect(state()).toEqual(before);
     update(heatmap(THREE_HOURS, { rows: 28, value: 2 }));
     await frames();
-    expect({ areas: arrived.areas, tooltip: arrived.tooltip }).toEqual({ areas: state().areas, tooltip: state().tooltip });
+    expect(state()).toEqual(arrived);
   });
 
   it.each(['an arrived font', 'new values'])('ends a running Brush drag for %s, and the next drag selects', async cause => {
