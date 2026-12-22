@@ -1,0 +1,669 @@
+{
+  "schemaVersion": 1,
+  "devToolRoles": ["tooling"],
+  "roles": {
+    "app-e2e": {
+      "description": "End-to-end verification harness.",
+      "allow": [],
+      "allowDev": ["app-platform-web"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": [],
+      "allowedExports": []
+    },
+    "app-platform-api": {
+      "description": "Platform Fastify server assembly.",
+      "allow": ["sdk-contract-schemas", "feature-shared", "eqv-core"],
+      "allowDev": ["sdk-contracts", "host-http-adapter", "host-server-conformance"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["main"],
+      "allowedExports": []
+    },
+    "app-platform-web": {
+      "description": "Public reference web composition root.",
+      "allow": [
+        "sdk-contracts",
+        "sdk-contract-schemas",
+        "sdk-ui",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-shell",
+        "host-app-host",
+        "host-http-adapter",
+        "host-mock-server",
+        "feature-shared",
+        "feature-screens",
+        "feature-bridge",
+        "eqv-core",
+        "eqv-renderer",
+        "eqv-replay",
+        "eqv-ui",
+        "eqv-views",
+        "eqv-editor",
+        "menu",
+        "menu-feature-bridge",
+        "menu-eqv",
+        "platform-core",
+        "platform-feature"
+      ],
+      "allowDev": ["host-server-conformance"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": [],
+      "allowedExports": []
+    },
+    "eqv-core": {
+      "description": "Equipment visualization domain model and validation.",
+      "allow": [],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": ["."]
+    },
+    "eqv-editor": {
+      "description": "Equipment visualization layout editor.",
+      "allow": ["eqv-core", "eqv-renderer", "eqv-ui", "sdk-ui"],
+      "allowDev": ["eqv-replay", "eqv-views"],
+      "allowPeer": ["sdk-ui"],
+      "allowedPeerExternals": ["react"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css"]
+    },
+    "eqv-renderer": {
+      "description": "Equipment visualization renderer.",
+      "allow": ["eqv-core"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react"],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": ["."]
+    },
+    "eqv-replay": {
+      "description": "Equipment visualization replay engine.",
+      "allow": ["eqv-core", "eqv-ui", "sdk-ui"],
+      "allowDev": [],
+      "allowPeer": ["sdk-ui"],
+      "allowedPeerExternals": ["react"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css"]
+    },
+    "eqv-ui": {
+      "description": "Equipment visualization shared UI components.",
+      "allow": ["eqv-core", "sdk-ui"],
+      "allowDev": [],
+      "allowPeer": ["sdk-ui"],
+      "allowedPeerExternals": ["react"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css", "./theme.css"]
+    },
+    "eqv-views": {
+      "description": "Equipment visualization composite views.",
+      "allow": ["eqv-core", "eqv-renderer", "eqv-replay", "eqv-ui", "sdk-ui"],
+      "allowDev": [],
+      "allowPeer": ["sdk-ui"],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css"]
+    },
+    "feature-bridge": {
+      "description": "Adapter bridging Host slots to reference-product screens.",
+      "allow": [
+        "feature-shared",
+        "feature-screens",
+        "sdk-contracts",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-ui"
+      ],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css", "./testing"]
+    },
+    "feature-screens": {
+      "description": "Reference-product UI, hooks, and HTTP client.",
+      "allow": ["feature-shared", "sdk-ui"],
+      "allowDev": ["sdk-contracts"],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": ["./styles.css"]
+    },
+    "feature-shared": {
+      "description": "Reference-product shared contracts.",
+      "allow": [],
+      "allowDev": ["sdk-contracts"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports", "main", "sideEffects", "types"],
+      "allowedExports": [".", "./enums"]
+    },
+    "host-app-host": {
+      "description": "Generic browser composition shell hosting assemblies.",
+      "allow": ["sdk-contracts", "sdk-kernel", "sdk-components", "sdk-shell", "sdk-ui"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": [".", "./styles.css"]
+    },
+    "host-http-adapter": {
+      "description": "HTTP transport implementing PlatformAdapter.",
+      "allow": ["sdk-contracts"],
+      "allowDev": ["sdk-contract-schemas"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": ["."]
+    },
+    "host-mock-server": {
+      "description": "Synthetic transport adapter for local and mock runs.",
+      "allow": ["sdk-contracts"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": ["."]
+    },
+    "host-server-conformance": {
+      "description": "Transport conformance test harness.",
+      "allow": ["sdk-contracts"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["vitest"],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": [".", "./datasets"]
+    },
+    "menu": {
+      "description": "Standard SDK menu package (no peer menu imports).",
+      "allow": ["sdk-contracts", "sdk-kernel", "sdk-components", "sdk-ui", "host-mock-server"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["ap", "exports", "sideEffects"],
+      "allowedExports": [".", "./mock", "./styles.css"]
+    },
+    "menu-eqv": {
+      "description": "Equipment visualization menu package (no peer menu imports).",
+      "allow": [
+        "sdk-contracts",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-ui",
+        "host-mock-server",
+        "eqv-core",
+        "eqv-renderer",
+        "eqv-replay",
+        "eqv-ui",
+        "eqv-views",
+        "eqv-editor"
+      ],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["ap", "exports", "sideEffects"],
+      "allowedExports": [".", "./mock", "./styles.css"]
+    },
+    "menu-feature-bridge": {
+      "description": "Menu package using the feature-bridge screen preset (no peer menu imports).",
+      "allow": [
+        "sdk-contracts",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-ui",
+        "host-mock-server",
+        "feature-screens"
+      ],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["ap", "exports", "sideEffects"],
+      "allowedExports": [".", "./mock", "./styles.css"]
+    },
+    "ops": {
+      "description": "Deployment, database recovery, and release operations.",
+      "allow": [],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": [],
+      "allowedExports": []
+    },
+    "platform-core": {
+      "description": "Core-facing platform UI consumer package.",
+      "allow": ["sdk-contracts", "sdk-kernel", "sdk-components", "sdk-ui", "host-mock-server"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["ap", "exports", "sideEffects"],
+      "allowedExports": [".", "./mock", "./styles.css"]
+    },
+    "platform-feature": {
+      "description": "Reference-product workflow consumer package under platform/.",
+      "allow": [
+        "sdk-contracts",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-ui",
+        "host-mock-server",
+        "feature-bridge",
+        "feature-screens"
+      ],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["ap", "exports", "sideEffects"],
+      "allowedExports": [".", "./mock", "./styles.css"]
+    },
+    "sdk-components": {
+      "description": "Reusable table, chart, and layout presentations encapsulating engines.",
+      "allow": ["sdk-contracts", "sdk-kernel", "sdk-ui"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom", "vitest"],
+      "allowedEntryFields": ["exports", "peerDependenciesMeta", "sideEffects"],
+      "allowedExports": [".", "./dock", "./host", "./styles.css", "./testing", "./testing/engines"]
+    },
+    "sdk-contract-schemas": {
+      "description": "Runtime wire validation emitted from canonical contract policy.",
+      "allow": [],
+      "allowDev": ["sdk-contracts"],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports"],
+      "allowedExports": ["."]
+    },
+    "sdk-contracts": {
+      "description": "Domain-neutral wire vocabulary and rules.",
+      "allow": [],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["exports", "files", "publishConfig"],
+      "allowedExports": [".", "./build", "./testing/saved-view-panels", "./vocab.json"]
+    },
+    "sdk-kernel": {
+      "description": "Registry, URL/Context, routing policy, and query coordination.",
+      "allow": ["sdk-contracts"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./host", "./testing"]
+    },
+    "sdk-shell": {
+      "description": "Generic platform navigation and layout chrome.",
+      "allow": ["sdk-contracts", "sdk-kernel", "sdk-ui", "sdk-components"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": [".", "./styles.css"]
+    },
+    "sdk-ui": {
+      "description": "Design tokens and domain-free React primitives.",
+      "allow": ["sdk-contracts"],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": ["react", "react-dom"],
+      "allowedEntryFields": ["exports", "sideEffects"],
+      "allowedExports": ["."]
+    },
+    "site": {
+      "description": "Introductory presentation site and decks.",
+      "allow": [],
+      "allowDev": [],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": [],
+      "allowedExports": []
+    },
+    "tooling": {
+      "description": "Repository development, build, and verification tooling.",
+      "allow": [],
+      "allowDev": [
+        "tooling",
+        "sdk-contracts",
+        "sdk-ui",
+        "sdk-kernel",
+        "sdk-components",
+        "sdk-shell"
+      ],
+      "allowPeer": [],
+      "allowedPeerExternals": [],
+      "allowedEntryFields": ["bin", "exports", "files"],
+      "allowedExports": ["."]
+    }
+  },
+  "ownerPublicEntries": {
+    "menus/log-dev/log-analysis": [".", "./mock", "./styles.css", "./view"],
+    "menus/log-dev/log-cross": [".", "./mock", "./styles.css", "./vf-item-slot"],
+    "menus/log-dev/log-knowledge": [".", "./mock", "./model-topview-slot", "./styles.css"],
+    "menus/log-dev/log-models": [
+      ".",
+      "./mock",
+      "./round-source-slot",
+      "./start-board-review-slot",
+      "./styles.css",
+      "./vf-item-view"
+    ],
+    "menus/log-dev/log-my-work": [
+      ".",
+      "./mock",
+      "./start-board-review",
+      "./styles.css",
+      "./vf-item-slot"
+    ],
+    "menus/mars/hw-time": [".", "./lent-panels", "./mock", "./styles.css"],
+    "menus/tools/topview": [".", "./mock", "./mock-data", "./model-topview", "./styles.css"],
+    "packages/eqv/core": [
+      ".",
+      "./alias-metadata.schema.json",
+      "./alias-rules.schema.json",
+      "./bindings.schema.json",
+      "./layout.schema.json",
+      "./mapping-version.schema.json",
+      "./observed-inventory.schema.json",
+      "./occurrence-batch.schema.json",
+      "./scene-state.schema.json",
+      "./type-dictionary.schema.json"
+    ],
+    "packages/feature/bridge": [
+      ".",
+      "./access-request-slot",
+      "./feature-api",
+      "./home-todo-page",
+      "./home-todo-slot",
+      "./nav-counts",
+      "./notifications-slot",
+      "./saved-views",
+      "./scope-control",
+      "./styles.css",
+      "./testing",
+      "./voc-compose-page",
+      "./voc-compose-slot"
+    ],
+    "packages/feature/screens": [
+      "./global-screens",
+      "./global-screens/core",
+      "./global-screens/inbox-panel",
+      "./global-screens/saved-views",
+      "./operator-screens/admin-search",
+      "./operator-screens/analytics-areas",
+      "./operator-screens/coverage",
+      "./operator-screens/dashboard",
+      "./operator-screens/department-rules",
+      "./operator-screens/entity-links",
+      "./operator-screens/evidence",
+      "./operator-screens/finding-detail",
+      "./operator-screens/findings",
+      "./operator-screens/findings-search",
+      "./operator-screens/integration-dashboard",
+      "./operator-screens/integration-search",
+      "./operator-screens/log-datasets",
+      "./operator-screens/log-lifecycle",
+      "./operator-screens/log-lifecycle/decision-codes",
+      "./operator-screens/managed-systems",
+      "./operator-screens/milestones",
+      "./operator-screens/permission-grants",
+      "./operator-screens/permission-groups",
+      "./operator-screens/permission-requests",
+      "./operator-screens/scope-picker",
+      "./operator-screens/settings",
+      "./operator-screens/survey-builder",
+      "./operator-screens/survey-detail",
+      "./operator-screens/survey-follow-up",
+      "./operator-screens/survey-results",
+      "./operator-screens/surveys",
+      "./operator-screens/surveys-search",
+      "./operator-screens/task-board",
+      "./operator-screens/task-detail",
+      "./operator-screens/task-list",
+      "./operator-screens/task-requests",
+      "./operator-screens/tasks-search",
+      "./operator-screens/voc-clusters",
+      "./operator-screens/voc-detail",
+      "./operator-screens/voc-inbox",
+      "./operator-screens/voc-search",
+      "./operator-screens/voc-triage",
+      "./styles.css"
+    ],
+    "packages/sdk/contract-schemas": [
+      ".",
+      "./address-state-policy",
+      "./app-relative-path",
+      "./data-file-policy",
+      "./log-archive-inspector",
+      "./rich-content",
+      "./row-reference",
+      "./saved-view-policy",
+      "./share-snapshot-policy",
+      "./source"
+    ],
+    "packages/sdk/ui": [
+      ".",
+      "./styles.css",
+      "./styles/compat.css",
+      "./styles/semantic.css",
+      "./styles/sources.css",
+      "./styles/theme.css",
+      "./styles/themes.css",
+      "./styles/tokens.css",
+      "./theme",
+      "./theme-tokens.json"
+    ],
+    "platform/home": [".", "./launcher", "./mock", "./styles.css"],
+    "platform/improvement-items": [
+      ".",
+      "./analysis-actions",
+      "./home-todo-slot",
+      "./mock",
+      "./styles.css"
+    ],
+    "tooling/tsconfig": ["./base.json", "./sdk-dist-env.d.ts"]
+  },
+  "owners": {
+    "apps/platform-api": "app-platform-api",
+    "apps/platform-e2e": "app-e2e",
+    "apps/platform-web": "app-platform-web",
+    "menus/bravo/metrics": "menu",
+    "menus/clas/clas": "menu",
+    "menus/log-dev/log-analysis": "menu-feature-bridge",
+    "menus/log-dev/log-cross": "menu",
+    "menus/log-dev/log-knowledge": "menu-feature-bridge",
+    "menus/log-dev/log-models": "menu-feature-bridge",
+    "menus/log-dev/log-my-work": "menu",
+    "menus/log-dev/log-rules": "menu-feature-bridge",
+    "menus/mars/analytics": "menu",
+    "menus/mars/configuration": "menu",
+    "menus/mars/equipment": "menu",
+    "menus/mars/hw-time": "menu",
+    "menus/mars/master-data": "menu",
+    "menus/mars/mcc": "menu",
+    "menus/mars/rcc": "menu",
+    "menus/mars/wafer-runs": "menu",
+    "menus/mars/wpt": "menu",
+    "menus/tools/topview": "menu-eqv",
+    "menus/tools/topview-studio": "menu-eqv",
+    "ops": "ops",
+    "ops/platform-api": "ops",
+    "packages/eqv/core": "eqv-core",
+    "packages/eqv/editor": "eqv-editor",
+    "packages/eqv/renderer": "eqv-renderer",
+    "packages/eqv/replay": "eqv-replay",
+    "packages/eqv/ui": "eqv-ui",
+    "packages/eqv/views": "eqv-views",
+    "packages/feature/bridge": "feature-bridge",
+    "packages/feature/screens": "feature-screens",
+    "packages/feature/shared": "feature-shared",
+    "packages/host/app-host": "host-app-host",
+    "packages/host/http-adapter": "host-http-adapter",
+    "packages/host/mock-server": "host-mock-server",
+    "packages/host/server-conformance": "host-server-conformance",
+    "packages/sdk/components": "sdk-components",
+    "packages/sdk/contract-schemas": "sdk-contract-schemas",
+    "packages/sdk/contracts": "sdk-contracts",
+    "packages/sdk/kernel": "sdk-kernel",
+    "packages/sdk/shell": "sdk-shell",
+    "packages/sdk/ui": "sdk-ui",
+    "platform/access": "platform-feature",
+    "platform/admin": "platform-core",
+    "platform/dashboard": "platform-feature",
+    "platform/feature-admin": "platform-feature",
+    "platform/findings": "platform-feature",
+    "platform/home": "platform-core",
+    "platform/improvement-items": "platform-core",
+    "platform/integration": "platform-feature",
+    "platform/my-activity": "platform-feature",
+    "platform/notice-voc": "platform-core",
+    "platform/surveys": "platform-feature",
+    "platform/systems": "platform-feature",
+    "platform/tasks": "platform-feature",
+    "platform/voc": "platform-feature",
+    "site": "site",
+    "tooling": "tooling",
+    "tooling/css-selectors": "tooling",
+    "tooling/eslint": "tooling",
+    "tooling/gen-menu": "tooling",
+    "tooling/menu-spec": "tooling",
+    "tooling/storybook": "tooling",
+    "tooling/tsconfig": "tooling"
+  },
+  "rootManifest": {
+    "role": "tooling",
+    "disposition": "workspace-root",
+    "allowedFields": [
+      "devDependencies",
+      "engines",
+      "name",
+      "packageManager",
+      "private",
+      "scripts",
+      "type",
+      "version"
+    ]
+  },
+  "supportedContexts": {
+    "ops": {
+      "owner": "ops",
+      "disposition": "non-package-root",
+      "reason": "Deployment, database recovery, and release operations scripts."
+    },
+    "packages/eqv/assets": {
+      "owner": "packages/eqv/core",
+      "disposition": "asset-dir",
+      "reason": "Static synthetic visualization assets shared by EV packages."
+    },
+    "packages/eqv/fixtures": {
+      "owner": "packages/eqv/core",
+      "disposition": "fixture-dir",
+      "reason": "Static synthetic visualization fixtures shared by EV tests."
+    },
+    "packages/sdk/changes": {
+      "owner": "packages/sdk/contracts",
+      "disposition": "changelog-dir",
+      "reason": "Per-issue SDK changelog fragments consumed by release tooling."
+    },
+    "site": {
+      "owner": "site",
+      "disposition": "non-package-root",
+      "reason": "Static introductory site and presentation decks."
+    },
+    "tooling": {
+      "owner": "tooling",
+      "disposition": "non-package-root",
+      "reason": "Shared repository tooling, gates, and developer scripts."
+    }
+  },
+  "nonWorkspaceManifestDispositions": {
+    "tooling/eslint/src/fixtures": "fixture-manifest",
+    "tooling/sdk/fixtures": "fixture-manifest"
+  },
+  "ignoredTopLevelDirs": [
+    ".agents",
+    ".claude",
+    ".githooks",
+    ".github",
+    ".grok",
+    ".omp",
+    ".opencode",
+    ".planning",
+    "docs",
+    "patches"
+  ],
+  "packageShapedPrefixes": ["apps/", "menus/", "packages/", "platform/"],
+  "devMockRoots": {
+    "directories": ["apps/platform-web/src/dev"],
+    "menuMockSubdir": "src/mock",
+    "reason": "Development assembly and menu mock handlers remain visible separately from production owners."
+  },
+  "allowedExternalAliases": [
+    {
+      "importer": "tooling/tsconfig",
+      "dep": "typescript7",
+      "spec": "npm:typescript@7.0.2",
+      "reason": "Pinned TypeScript 7 compiler binary used by the ap-tsc wrapper."
+    }
+  ],
+  "serverModules": {
+    "root": "apps/platform-api/src/modules",
+    "roles": {
+      "server-log-eqv": {
+        "description": "Log and visualization product server module.",
+        "allow": ["server-log-eqv", "server-mixed", "server-platform"]
+      },
+      "server-mixed": {
+        "description": "Mixed-role server module pending extraction of product contributions.",
+        "allow": ["server-mixed", "server-platform"]
+      },
+      "server-platform": {
+        "description": "Platform-centered server module.",
+        "allow": ["server-platform"]
+      },
+      "server-reference": {
+        "description": "Reference-product server module.",
+        "allow": ["server-mixed", "server-platform", "server-reference"]
+      }
+    },
+    "modules": {
+      "analytics-areas": "server-reference",
+      "api-tokens": "server-platform",
+      "attachments": "server-mixed",
+      "auth": "server-platform",
+      "core": "server-platform",
+      "dashboard": "server-reference",
+      "entity-links": "server-mixed",
+      "eqv": "server-log-eqv",
+      "findings": "server-reference",
+      "improvement-items": "server-log-eqv",
+      "log-datasets": "server-log-eqv",
+      "log-explorer": "server-log-eqv",
+      "log-knowledge": "server-log-eqv",
+      "log-lifecycle": "server-log-eqv",
+      "log-rules": "server-log-eqv",
+      "managed-systems": "server-platform",
+      "menu-dispatch": "server-platform",
+      "menu-query": "server-platform",
+      "milestones": "server-reference",
+      "nav": "server-reference",
+      "notifications": "server-mixed",
+      "permissions": "server-mixed",
+      "platform-address-states": "server-platform",
+      "platform-entity-read": "server-platform",
+      "platform-notices": "server-platform",
+      "platform-port": "server-mixed",
+      "platform-saved-views": "server-platform",
+      "platform-share-snapshots": "server-platform",
+      "saved-views": "server-reference",
+      "surveys": "server-reference",
+      "task-requests": "server-reference",
+      "tasks": "server-reference",
+      "voc": "server-reference",
+      "voc-clusters": "server-reference",
+      "workspace-settings": "server-platform"
+    }
+  }
+}
