@@ -532,6 +532,20 @@
     "tooling/storybook": "tooling",
     "tooling/tsconfig": "tooling"
   },
+  "rootManifest": {
+    "role": "tooling",
+    "disposition": "workspace-root",
+    "allowedFields": [
+      "devDependencies",
+      "engines",
+      "name",
+      "packageManager",
+      "private",
+      "scripts",
+      "type",
+      "version"
+    ]
+  },
   "supportedContexts": {
     "ops": {
       "owner": "ops",

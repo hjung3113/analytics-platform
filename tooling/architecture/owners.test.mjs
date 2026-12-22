@@ -1,7 +1,15 @@
 // Fixtures for owner reconciliation, manifest role rules, and live repository check (#4464 PR 3).
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -10,6 +18,7 @@ import {
   OWNERS_REL,
   collectOwnershipObservations,
   decodeOwnersPolicy,
+  diffOwnersPolicy,
   evaluateOwnership,
 } from './owners.mjs';
 import { openSnapshot } from './snapshot.mjs';
@@ -61,12 +70,17 @@ const cloneTpl = () => {
   cpSync(TPL, d, { recursive: true });
   return d;
 };
-const runGate = (cwd, args) => {
-  const res = spawnSync(process.execPath, [join(ARCH_DIR, 'check-gate.mjs'), ...args], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: '1' },
-  });
+const runGate = (cwd, args, extraEnv = {}) => {
+  const { GITHUB_STEP_SUMMARY: _summary, NODE_TEST_CONTEXT: _testCtx, ...env } = process.env;
+  const res = spawnSync(
+    process.execPath,
+    [join(cwd, 'tooling/architecture/check-gate.mjs'), ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { ...env, ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: '1', ...extraEnv },
+    },
+  );
   return { ...res, output: `${res.stdout ?? ''}${res.stderr ?? ''}` };
 };
 const printDigest = (cwd, base, head) => {
@@ -240,6 +254,11 @@ const SYNTH_POLICY = {
     ops: { owner: 'ops', disposition: 'non-package-root', reason: 'Ops.' },
     tooling: { owner: 'tooling', disposition: 'non-package-root', reason: 'Tooling.' },
   },
+  rootManifest: {
+    role: 'tooling',
+    disposition: 'workspace-root',
+    allowedFields: ['name', 'private'],
+  },
   nonWorkspaceManifestDispositions: {},
   ignoredTopLevelDirs: [],
   packageShapedPrefixes: ['apps/', 'menus/', 'packages/', 'platform/'],
@@ -353,8 +372,8 @@ test('live repository satisfies owners.json with platform-entity-read as server-
   assert.deepEqual(res.findings, []);
   assert.ok(res.devMockRoots.some((r) => r.path === 'apps/platform-web/src/dev'));
   assert.ok(res.devMockRoots.some((r) => r.kind === 'menu-mock'));
-  assert.equal(res.summary.workspaceMembers, 63);
-  assert.equal(res.summary.serverModules, 35);
+  assert.equal(res.summary.workspaceMembers, observations.workspaceMembers.length);
+  assert.equal(res.summary.serverModules, Object.keys(policy.serverModules.modules).length);
 });
 
 test('positive controls pass: registered platform module, App Host -> components, EQV peer with order, declared runtime dependency', () => {
@@ -393,6 +412,8 @@ test('positive controls pass: registered platform module, App Host -> components
   assert.deepEqual(res.devMockRoots, [
     { path: 'menus/alpha/one/src/mock', kind: 'menu-mock', owner: 'menus/alpha/one' },
   ]);
+  assert.equal(res.summary.workspaceMembers, 14);
+  assert.equal(res.summary.serverModules, 1);
 });
 
 test('reconciliation faults fail: manifestless menu, unassigned/unexpected owner, server module, missing/duplicate workspace name, unowned root', () => {
@@ -517,6 +538,67 @@ test('declaration faults fail: peer-menu dep, EQV order, disguised local alias, 
       (f) => f.rule === 'disallowed-public-entry' && f.operands.entry === './internal',
     ),
   );
+
+  // C5: root manifest disposition rejects peer/runtime deps without covering child directories.
+  const rootPeer = makeSynthFixture(({ observations }) => {
+    observations.manifests['.'].peerDependencies = {
+      '@synth/menus-alpha-one': 'workspace:*',
+    };
+    observations.manifests['.'].dependencies = {
+      lodash: '^4.17.21',
+    };
+    observations.trackedPaths.push('unowned-root-child/file.ts');
+  });
+  assert.ok(
+    rootPeer.findings.some(
+      (f) =>
+        f.rule === 'disallowed-peer-dependency' &&
+        f.context === 'package.json' &&
+        f.operands.dep === '@synth/menus-alpha-one',
+    ),
+  );
+  assert.ok(
+    rootPeer.findings.some(
+      (f) =>
+        f.rule === 'disallowed-manifest-field' &&
+        f.context === 'package.json' &&
+        f.operands.field === 'dependencies',
+    ),
+  );
+  assert.ok(
+    rootPeer.findings.some(
+      (f) => f.rule === 'unowned-candidate' && f.context === 'unowned-root-child',
+    ),
+  );
+
+  // C1: diffOwnersPolicy compares effective public entries for surviving owners.
+  const overrideBase = structuredClone(SYNTH_POLICY);
+  overrideBase.ownerPublicEntries['menus/alpha/one'] = ['.', './mock', './extra'];
+  overrideBase.ownerPublicEntries['menus/alpha/two'] = ['./subpath'];
+  const decodedOverrideBase = decodeOwnersPolicy(JSON.stringify(overrideBase), OWNERS_REL);
+
+  const genuineShrink = structuredClone(overrideBase);
+  const { 'menus/alpha/one': _dropOne, ...shrinkEntries } = overrideBase.ownerPublicEntries;
+  genuineShrink.ownerPublicEntries = shrinkEntries;
+  assert.deepEqual(
+    diffOwnersPolicy(
+      decodedOverrideBase,
+      decodeOwnersPolicy(JSON.stringify(genuineShrink), OWNERS_REL),
+    ),
+    [],
+  );
+
+  const widenViaFallback = structuredClone(overrideBase);
+  const { 'menus/alpha/two': _dropTwo, ...fallbackEntries } = overrideBase.ownerPublicEntries;
+  widenViaFallback.ownerPublicEntries = fallbackEntries;
+  const fallbackDiff = diffOwnersPolicy(
+    decodedOverrideBase,
+    decodeOwnersPolicy(JSON.stringify(widenViaFallback), OWNERS_REL),
+  );
+  assert.deepEqual(fallbackDiff, [
+    { file: OWNERS_REL, kind: 'public-entry-add:menus/alpha/two', key: '.' },
+    { file: OWNERS_REL, kind: 'public-entry-add:menus/alpha/two', key: './mock' },
+  ]);
 });
 
 test('decoder rejects duplicate keys, unknown roles, and wrong serverModules.root', () => {
@@ -540,64 +622,255 @@ test('check-gate.mjs enforces owners policy (exit 1) and Architecture-Policy-Gro
   const repo = cloneTpl();
   const base = commit(repo, 'base');
 
-  // Permitted positive run.
-  const ok = runGate(repo, ['--root', repo, '--event', 'push', '--head', base]);
-  assert.equal(ok.status, 0, ok.output);
-  assert.match(ok.output, /devMockRoots=1/);
+  // Permitted positive run and GITHUB_STEP_SUMMARY isolation (C9).
+  const summaryFile = join(tmp('owners-sum-'), 'summary.md');
+  const prevSummary = process.env.GITHUB_STEP_SUMMARY;
+  process.env.GITHUB_STEP_SUMMARY = summaryFile;
+  try {
+    const ok = runGate(repo, ['--root', repo, '--event', 'push', '--head', base]);
+    assert.equal(ok.status, 0, ok.output);
+    assert.match(ok.output, /devMockRoots=1/);
+    assert.equal(existsSync(summaryFile), false);
+  } finally {
+    if (prevSummary === undefined) Reflect.deleteProperty(process.env, 'GITHUB_STEP_SUMMARY');
+    else process.env.GITHUB_STEP_SUMMARY = prevSummary;
+  }
 
-  // Red faults through the public CLI (exit 1, expected rule & operands).
+  // Four named positives through the public CLI in PR mode (using actual EQV peer direction).
+  git(repo, 'checkout', '-b', 'positives', base);
+  write(repo, 'packages/host/app-host/package.json', {
+    name: '@synth/packages-host-app-host',
+    private: true,
+    dependencies: { '@synth/packages-sdk-components': 'workspace:*' },
+  });
+  write(repo, 'packages/eqv/ui/package.json', {
+    name: '@synth/packages-eqv-ui',
+    private: true,
+    peerDependencies: { '@synth/packages-sdk-ui': 'workspace:*', react: '^19.0.0' },
+  });
+  write(repo, 'menus/alpha/one/package.json', {
+    name: '@synth/menus-alpha-one',
+    private: true,
+    dependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
+  });
+  const posHead = commit(repo, 'four named positives');
+  const posRes = runGate(repo, [
+    '--root',
+    repo,
+    '--event',
+    'pull_request',
+    '--base',
+    base,
+    '--head',
+    posHead,
+  ]);
+  assert.equal(posRes.status, 0, posRes.output);
+  assert.match(posRes.output, /serverModules=1/);
+  assert.match(posRes.output, /devMockRoots=1/);
+
+  // Red faults through the public CLI (exit 1, expected rule & operands) + repaired green twins in PR mode.
+  const menuOneBase = { name: '@synth/menus-alpha-one', private: true };
+  const menuTwoBase = { name: '@synth/menus-alpha-two', private: true };
+  const rootPkgBase = { name: 'owners-gate-test', private: true };
   const cases = [
     [
       'manifestless menu',
       (r) => write(r, 'menus/alpha/orphan/src/index.ts', 'export {};\n'),
-      /\[manifestless-package\]/,
+      (r) => rmSync(join(r, 'menus/alpha/orphan'), { recursive: true, force: true }),
+      [/\[manifestless-package\]/, /menus\/alpha\/orphan/, /menus\/alpha\/orphan\/src\/index\.ts/],
     ],
     [
       'unassigned module',
       (r) => write(r, 'apps/platform-api/src/modules/stray-mod/index.ts', 'export {};\n'),
-      /\[unassigned-server-module\]/,
+      (r) =>
+        rmSync(join(r, 'apps/platform-api/src/modules/stray-mod'), {
+          recursive: true,
+          force: true,
+        }),
+      [
+        /\[unassigned-server-module\]/,
+        /apps\/platform-api\/src\/modules\/stray-mod/,
+        /serverModules\.modules\["stray-mod"\]/,
+      ],
     ],
     [
       'peer-menu dep',
       (r) =>
         write(r, 'menus/alpha/one/package.json', {
-          name: '@synth/menus-alpha-one',
-          private: true,
+          ...menuOneBase,
           dependencies: { '@synth/menus-alpha-two': 'workspace:*' },
         }),
-      /\[disallowed-dependency\]/,
+      (r) =>
+        write(r, 'menus/alpha/one/package.json', {
+          ...menuOneBase,
+          dependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
+        }),
+      [
+        /\[disallowed-dependency\]/,
+        /menus\/alpha\/one\/package\.json \(dependencies\)/,
+        /@synth\/menus-alpha-two/,
+        /\(menu\)/,
+      ],
     ],
     [
       'disguised local alias',
       (r) =>
         write(r, 'menus/alpha/one/package.json', {
-          name: '@synth/menus-alpha-one',
-          private: true,
+          ...menuOneBase,
           dependencies: { alias: 'npm:@synth/menus-alpha-two@0.0.1' },
         }),
-      /\[disallowed-local-alias\]/,
+      (r) =>
+        write(r, 'menus/alpha/one/package.json', {
+          ...menuOneBase,
+          dependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
+        }),
+      [
+        /\[disallowed-local-alias\]/,
+        /menus\/alpha\/one\/package\.json \(dependencies\)/,
+        /'alias'/,
+        /npm:@synth\/menus-alpha-two@0\.0\.1/,
+        /menus\/alpha\/two/,
+      ],
     ],
     [
       'forbidden peer declaration',
       (r) =>
         write(r, 'menus/alpha/one/package.json', {
-          name: '@synth/menus-alpha-one',
-          private: true,
+          ...menuOneBase,
           peerDependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
         }),
-      /\[disallowed-peer-dependency\]/,
+      (r) =>
+        write(r, 'menus/alpha/one/package.json', {
+          ...menuOneBase,
+          dependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
+        }),
+      [
+        /\[disallowed-peer-dependency\]/,
+        /menus\/alpha\/one\/package\.json \(peerDependencies\)/,
+        /@synth\/packages-sdk-ui/,
+        /\(sdk-ui\)/,
+      ],
+    ],
+    [
+      'missing workspace name',
+      (r) => write(r, 'menus/alpha/one/package.json', { private: true }),
+      (r) => write(r, 'menus/alpha/one/package.json', menuOneBase),
+      [/\[missing-workspace-name\]/, /menus\/alpha\/one/],
+    ],
+    [
+      'duplicate workspace name',
+      (r) =>
+        write(r, 'menus/alpha/two/package.json', { name: '@synth/menus-alpha-one', private: true }),
+      (r) => write(r, 'menus/alpha/two/package.json', menuTwoBase),
+      [
+        /\[duplicate-workspace-name\]/,
+        /menus\/alpha\/two/,
+        /@synth\/menus-alpha-one/,
+        /menus\/alpha\/one/,
+      ],
+    ],
+    [
+      'root manifest peer dependency',
+      (r) =>
+        write(r, 'package.json', {
+          ...rootPkgBase,
+          peerDependencies: { '@synth/menus-alpha-one': 'workspace:*' },
+        }),
+      (r) => write(r, 'package.json', rootPkgBase),
+      [
+        /\[disallowed-peer-dependency\]/,
+        /package\.json \(peerDependencies\)/,
+        /@synth\/menus-alpha-one/,
+        /\[disallowed-manifest-field\]/,
+      ],
     ],
   ];
-  for (const [label, mutate, expected] of cases) {
-    const r = cloneTpl();
-    const b = commit(r, `base ${label}`);
-    git(r, 'checkout', '-b', 'fault');
-    mutate(r);
-    const h = commit(r, `fault ${label}`);
-    const res = runGate(r, ['--root', r, '--event', 'pull_request', '--base', b, '--head', h]);
+  for (let i = 0; i < cases.length; i++) {
+    const [label, mutate, repair, expectedPatterns] = cases[i];
+    git(repo, 'checkout', '-b', `fault-${i}`, base);
+    mutate(repo);
+    const h = commit(repo, `fault ${label}`);
+    const res = runGate(repo, [
+      '--root',
+      repo,
+      '--event',
+      'pull_request',
+      '--base',
+      base,
+      '--head',
+      h,
+    ]);
     assert.equal(res.status, 1, `${label}:\n${res.output}`);
-    assert.match(res.output, expected, label);
+    for (const pat of expectedPatterns) assert.match(res.output, pat, `${label} pattern ${pat}`);
+
+    repair(repo);
+    const fixed = commit(repo, `repair ${label}`);
+    const fixedRes = runGate(repo, [
+      '--root',
+      repo,
+      '--event',
+      'pull_request',
+      '--base',
+      base,
+      '--head',
+      fixed,
+    ]);
+    assert.equal(fixedRes.status, 0, `${label} repaired:\n${fixedRes.output}`);
   }
+
+  // Unexpected owner fault (approved owners.json change isolates unexpected-owner) + repaired twin.
+  git(repo, 'checkout', '-b', 'fault-unexpected-owner', base);
+  const extraOwner = structuredClone(SYNTH_POLICY);
+  extraOwner.owners['menus/alpha/deleted'] = 'menu';
+  write(repo, OWNERS_REL, extraOwner);
+  const uHead = commit(repo, 'add unexpected owner');
+  const uDigest = printDigest(repo, base, uHead);
+  git(
+    repo,
+    'commit',
+    '--amend',
+    '--allow-empty',
+    '-m',
+    `unexpected owner\n\n${TRAILER_KEY}: #4464 v2 ${uDigest} test`,
+  );
+  const uApproved = git(repo, 'rev-parse', 'HEAD');
+  const uRes = runGate(repo, [
+    '--root',
+    repo,
+    '--event',
+    'pull_request',
+    '--base',
+    base,
+    '--head',
+    uApproved,
+  ]);
+  assert.equal(uRes.status, 1, uRes.output);
+  assert.match(uRes.output, /\[unexpected-owner\]/);
+  assert.match(uRes.output, /menus\/alpha\/deleted/);
+  assert.match(uRes.output, /'menu'/);
+  write(repo, OWNERS_REL, SYNTH_POLICY);
+  const uFixed = commit(repo, 'remove unexpected owner');
+  const uFixedRes = runGate(repo, [
+    '--root',
+    repo,
+    '--event',
+    'pull_request',
+    '--base',
+    uApproved,
+    '--head',
+    uFixed,
+  ]);
+  assert.equal(uFixedRes.status, 0, uFixedRes.output);
+
+  // Missing ownership evidence witness (invalid pnpm output) fails exit 2.
+  const fakeBin = tmp('owners-bin-');
+  const pnpmShim = join(fakeBin, 'pnpm');
+  writeFileSync(pnpmShim, '#!/bin/sh\necho "not-json"\n', { mode: 0o755 });
+  const evRes = runGate(repo, ['--root', repo, '--event', 'push', '--head', uFixed], {
+    PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+  });
+  assert.equal(evRes.status, 2, evRes.output);
+  assert.match(evRes.output, /\[pnpm-list-invalid\]/);
 
   // Growth in owners.json requires v2 approval trailer; formatting and shrink stay free.
   const gRepo = cloneTpl();
@@ -664,6 +937,83 @@ test('check-gate.mjs enforces owners policy (exit 1) and Architecture-Policy-Gro
       approvedHead,
       '--head',
       sHead,
+    ]).status,
+    0,
+  );
+
+  // C1 CLI proof: genuine override shrink passes free; override removal widening via fallback needs v2 approval.
+  const c1Policy = structuredClone(SYNTH_POLICY);
+  c1Policy.ownerPublicEntries['menus/alpha/one'] = ['.', './mock', './extra'];
+  c1Policy.ownerPublicEntries['menus/alpha/two'] = ['./subpath'];
+  write(gRepo, OWNERS_REL, c1Policy);
+  const c1Base = commit(gRepo, 'c1 override base');
+  const c1Digest = printDigest(gRepo, sHead, c1Base);
+  git(
+    gRepo,
+    'commit',
+    '--amend',
+    '--allow-empty',
+    '-m',
+    `c1 base\n\n${TRAILER_KEY}: #4464 v2 ${c1Digest} c1`,
+  );
+  const c1BaseSha = git(gRepo, 'rev-parse', 'HEAD');
+
+  git(gRepo, 'checkout', '-b', 'c1-shrink', c1BaseSha);
+  const c1Shrink = structuredClone(c1Policy);
+  const { 'menus/alpha/one': _dropC1One, ...c1ShrinkEntries } = c1Policy.ownerPublicEntries;
+  c1Shrink.ownerPublicEntries = c1ShrinkEntries;
+  write(gRepo, OWNERS_REL, c1Shrink);
+  const c1ShrinkHead = commit(gRepo, 'genuine shrink via override removal');
+  const c1ShrinkRes = runGate(gRepo, [
+    '--root',
+    gRepo,
+    '--event',
+    'pull_request',
+    '--base',
+    c1BaseSha,
+    '--head',
+    c1ShrinkHead,
+  ]);
+  assert.equal(c1ShrinkRes.status, 0, c1ShrinkRes.output);
+
+  git(gRepo, 'checkout', '-b', 'c1-widen', c1BaseSha);
+  const c1Widen = structuredClone(c1Policy);
+  const { 'menus/alpha/two': _dropC1Two, ...c1WidenEntries } = c1Policy.ownerPublicEntries;
+  c1Widen.ownerPublicEntries = c1WidenEntries;
+  write(gRepo, OWNERS_REL, c1Widen);
+  const c1WidenHead = commit(gRepo, 'widen via fallback');
+  const c1WidenRes = runGate(gRepo, [
+    '--root',
+    gRepo,
+    '--event',
+    'pull_request',
+    '--base',
+    c1BaseSha,
+    '--head',
+    c1WidenHead,
+  ]);
+  assert.equal(c1WidenRes.status, 1, c1WidenRes.output);
+  assert.match(c1WidenRes.output, /missing-trailer/);
+  const c1WidenDigest = printDigest(gRepo, c1BaseSha, c1WidenHead);
+  git(
+    gRepo,
+    'commit',
+    '--amend',
+    '--allow-empty',
+    '-m',
+    `c1 widen\n\n${TRAILER_KEY}: #4464 v2 ${c1WidenDigest} c1`,
+  );
+  const c1WidenApproved = git(gRepo, 'rev-parse', 'HEAD');
+  assert.equal(
+    runGate(gRepo, [
+      '--root',
+      gRepo,
+      '--event',
+      'pull_request',
+      '--base',
+      c1BaseSha,
+      '--head',
+      c1WidenApproved,
     ]).status,
     0,
   );

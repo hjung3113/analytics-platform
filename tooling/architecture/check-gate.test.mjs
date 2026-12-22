@@ -55,6 +55,11 @@ const BASE_OWNERS = {
   },
   ownerPublicEntries: {},
   owners: { 'apps/web': 'web' },
+  rootManifest: {
+    role: 'web',
+    disposition: 'workspace-root',
+    allowedFields: ['name', 'private'],
+  },
   supportedContexts: {},
   nonWorkspaceManifestDispositions: {},
   ignoredTopLevelDirs: ['ops', 'tooling'],
@@ -460,15 +465,13 @@ test('partial base absence fails exit 2 and joint-absence bootstrap requires app
   assert.equal(pRes.runs.length, 1);
 
   const bRepo = clone();
-  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE, OWNERS])
-    unlinkSync(join(bRepo, f));
+  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE]) unlinkSync(join(bRepo, f));
   const bBase = commit(bRepo, 'empty base');
   git(bRepo, 'checkout', '-b', 'boot');
   write(bRepo, SURFACES, BASE_SURFACES);
   write(bRepo, BASELINE, BASE_BASELINE);
   write(bRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
   write(bRepo, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
-  write(bRepo, OWNERS, BASE_OWNERS);
   const bHead = commit(bRepo, 'bootstrap');
   const noTr = runPr(bRepo, bBase, bHead);
   assert.equal(noTr.status, 1);
@@ -476,6 +479,23 @@ test('partial base absence fails exit 2 and joint-absence bootstrap requires app
   const d = printDigest(bRepo, bBase, bHead);
   assert.equal(
     runPr(bRepo, bBase, amend(bRepo, `boot\n\n${TRAILER_KEY}: #4464 v2 ${d} boot`)).status,
+    0,
+  );
+
+  // Owners-only base absence bootstraps independently of the legacy four-file set.
+  const oRepo = clone();
+  unlinkSync(join(oRepo, OWNERS));
+  const oBase = commit(oRepo, 'owners absent base');
+  git(oRepo, 'checkout', '-b', 'owners-boot');
+  write(oRepo, OWNERS, BASE_OWNERS);
+  const oHead = commit(oRepo, 'owners bootstrap');
+  const oNoTr = runPr(oRepo, oBase, oHead);
+  assert.equal(oNoTr.status, 1, oNoTr.output);
+  assert.match(oNoTr.output, /missing-trailer/);
+  const oDigest = printDigest(oRepo, oBase, oHead);
+  assert.equal(
+    runPr(oRepo, oBase, amend(oRepo, `owners boot\n\n${TRAILER_KEY}: #4464 v2 ${oDigest} boot`))
+      .status,
     0,
   );
 

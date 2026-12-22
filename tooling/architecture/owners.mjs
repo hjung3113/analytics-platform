@@ -35,6 +35,7 @@ const ALLOWED_DISPOSITIONS = new Set([
   'changelog-dir',
 ]);
 const ALLOWED_MANIFEST_DISPOSITIONS = new Set(['fixture-manifest']);
+const ALLOWED_ROOT_DISPOSITIONS = new Set(['workspace-root']);
 const DOC_NAMES = new Set(['AGENTS.md', 'CLAUDE.md', 'CHANGELOG.md', 'README.md']);
 const TOP_KEYS = new Set([
   'schemaVersion',
@@ -42,6 +43,7 @@ const TOP_KEYS = new Set([
   'roles',
   'ownerPublicEntries',
   'owners',
+  'rootManifest',
   'supportedContexts',
   'nonWorkspaceManifestDispositions',
   'ignoredTopLevelDirs',
@@ -50,6 +52,7 @@ const TOP_KEYS = new Set([
   'allowedExternalAliases',
   'serverModules',
 ]);
+const ROOT_MANIFEST_KEYS = new Set(['role', 'disposition', 'allowedFields']);
 const ROLE_KEYS = new Set([
   'description',
   'allow',
@@ -187,6 +190,27 @@ export function decodeOwnersPolicy(text, label = OWNERS_REL) {
       `${label}.ownerPublicEntries.${dir}`,
     );
   }
+
+  if (!isRec(p.rootManifest)) bad('invalid-policy', `${label}.rootManifest: expected object`);
+  checkKeys(p.rootManifest, ROOT_MANIFEST_KEYS, `${label}.rootManifest`);
+  if (!isLine(p.rootManifest.role) || !Object.hasOwn(roles, p.rootManifest.role))
+    bad(
+      'invalid-policy',
+      `${label}.rootManifest.role: unknown role '${String(p.rootManifest.role)}'`,
+    );
+  if (!ALLOWED_ROOT_DISPOSITIONS.has(p.rootManifest.disposition))
+    bad(
+      'invalid-policy',
+      `${label}.rootManifest.disposition: invalid disposition '${String(p.rootManifest.disposition)}'`,
+    );
+  const rootManifest = {
+    role: p.rootManifest.role,
+    disposition: p.rootManifest.disposition,
+    allowedFields: decodeStringList(
+      p.rootManifest.allowedFields,
+      `${label}.rootManifest.allowedFields`,
+    ),
+  };
 
   if (!isRec(p.supportedContexts))
     bad('invalid-policy', `${label}.supportedContexts: expected object`);
@@ -328,6 +352,7 @@ export function decodeOwnersPolicy(text, label = OWNERS_REL) {
     roles,
     ownerPublicEntries,
     owners,
+    rootManifest,
     supportedContexts,
     nonWorkspaceManifestDispositions,
     ignoredTopLevelDirs,
@@ -373,15 +398,39 @@ export function diffOwnersPolicy(base, head) {
     diffSet(`role-export-add:${name}`, b.allowedExports, h.allowedExports);
   }
 
+  const bOwners = base?.owners ?? Object.create(null);
   const bPub = base?.ownerPublicEntries ?? Object.create(null);
+  const effectiveExports = (policy, dir) =>
+    Object.hasOwn(policy.ownerPublicEntries, dir)
+      ? policy.ownerPublicEntries[dir]
+      : (policy.roles[policy.owners[dir]]?.allowedExports ?? []);
+  const seenPub = new Set();
   for (const [dir, entries] of Object.entries(head.ownerPublicEntries)) {
-    diffSet(`public-entry-add:${dir}`, bPub[dir], entries);
+    seenPub.add(dir);
+    const prev = base && Object.hasOwn(bOwners, dir) ? effectiveExports(base, dir) : bPub[dir];
+    diffSet(`public-entry-add:${dir}`, prev, entries);
+  }
+  if (base) {
+    for (const dir of Object.keys(bOwners)) {
+      if (seenPub.has(dir) || !Object.hasOwn(head.owners, dir)) continue;
+      diffSet(`public-entry-add:${dir}`, effectiveExports(base, dir), effectiveExports(head, dir));
+    }
   }
 
-  const bOwners = base?.owners ?? Object.create(null);
   for (const [dir, role] of Object.entries(head.owners)) {
     if (!Object.hasOwn(bOwners, dir)) push('owner-add', dir);
     else if (bOwners[dir] !== role) push('owner-modify', dir);
+  }
+  if (base) {
+    if (base.rootManifest.role !== head.rootManifest.role)
+      push('root-manifest-role-modify', head.rootManifest.role);
+    if (base.rootManifest.disposition !== head.rootManifest.disposition)
+      push('root-manifest-disposition-modify', head.rootManifest.disposition);
+    diffSet(
+      'root-manifest-field-add',
+      base.rootManifest.allowedFields,
+      head.rootManifest.allowedFields,
+    );
   }
 
   const bCtx = base?.supportedContexts ?? Object.create(null);
@@ -745,9 +794,29 @@ export function evaluateOwnership({ policy, observations }) {
   const aliasMap = new Map(policy.allowedExternalAliases.map((a) => [`${a.importer}|${a.dep}`, a]));
   const devToolRoles = new Set(policy.devToolRoles);
 
-  for (const dir of nonRootMemberDirs) {
-    if (!Object.hasOwn(policy.owners, dir) || !Object.hasOwn(manifests, dir)) continue;
-    const roleName = policy.owners[dir];
+  const rootAllowedFields = new Set(policy.rootManifest.allowedFields);
+  const manifestTargets = [
+    ...(Object.hasOwn(manifests, '.')
+      ? [
+          {
+            dir: '.',
+            manifestRel: 'package.json',
+            roleName: policy.rootManifest.role,
+            isRoot: true,
+          },
+        ]
+      : []),
+    ...nonRootMemberDirs
+      .filter((dir) => Object.hasOwn(policy.owners, dir) && Object.hasOwn(manifests, dir))
+      .map((dir) => ({
+        dir,
+        manifestRel: `${dir}/package.json`,
+        roleName: policy.owners[dir],
+        isRoot: false,
+      })),
+  ];
+
+  for (const { dir, manifestRel, roleName, isRoot } of manifestTargets) {
     const role = policy.roles[roleName];
     const pkg = manifests[dir];
     const allowedEntryFields = new Set(role.allowedEntryFields);
@@ -761,54 +830,69 @@ export function evaluateOwnership({ policy, observations }) {
     const allowPeer = new Set(role.allowPeer);
     const allowPeerExternals = new Set(role.allowedPeerExternals);
 
-    // 7a. Entry/exposure manifest fields.
-    for (const field of CONTROLLED_ENTRY_FIELDS) {
-      if (Object.hasOwn(pkg, field) && !allowedEntryFields.has(field)) {
-        add(
-          'disallowed-manifest-field',
-          `${dir}/package.json`,
-          { owner: dir, role: roleName, field },
-          `${dir}/package.json: field '${field}' is not allowed for role '${roleName}'`,
-        );
-      }
-    }
-    if (isRec(pkg.publishConfig)) {
-      for (const field of CONTROLLED_ENTRY_FIELDS) {
-        if (Object.hasOwn(pkg.publishConfig, field) && !allowedEntryFields.has(field)) {
+    // 7a. Entry/exposure manifest fields (root manifest uses its explicit permitted field list).
+    if (isRoot) {
+      for (const field of Object.keys(pkg).sort(cmp)) {
+        if (!rootAllowedFields.has(field)) {
           add(
             'disallowed-manifest-field',
-            `${dir}/package.json`,
-            { owner: dir, role: roleName, field: `publishConfig.${field}` },
-            `${dir}/package.json: field 'publishConfig.${field}' is not allowed for role '${roleName}'`,
+            manifestRel,
+            { owner: dir, role: roleName, disposition: policy.rootManifest.disposition, field },
+            `${manifestRel}: field '${field}' is not allowed for root manifest (disposition '${policy.rootManifest.disposition}', role '${roleName}')`,
           );
+        }
+      }
+    } else {
+      for (const field of CONTROLLED_ENTRY_FIELDS) {
+        if (Object.hasOwn(pkg, field) && !allowedEntryFields.has(field)) {
+          add(
+            'disallowed-manifest-field',
+            manifestRel,
+            { owner: dir, role: roleName, field },
+            `${manifestRel}: field '${field}' is not allowed for role '${roleName}'`,
+          );
+        }
+      }
+      if (isRec(pkg.publishConfig)) {
+        for (const field of CONTROLLED_ENTRY_FIELDS) {
+          if (Object.hasOwn(pkg.publishConfig, field) && !allowedEntryFields.has(field)) {
+            add(
+              'disallowed-manifest-field',
+              manifestRel,
+              { owner: dir, role: roleName, field: `publishConfig.${field}` },
+              `${manifestRel}: field 'publishConfig.${field}' is not allowed for role '${roleName}'`,
+            );
+          }
         }
       }
     }
 
     // 7b. Public exports and publishConfig.exports subpaths.
-    for (const [label, fieldVal] of [
-      ['exports', pkg.exports],
-      ['publishConfig.exports', isRec(pkg.publishConfig) ? pkg.publishConfig.exports : undefined],
-    ]) {
-      if (fieldVal === undefined) continue;
-      const keys = extractExportKeys(fieldVal);
-      if (keys === null) {
-        add(
-          'disallowed-public-entry',
-          `${dir}/package.json`,
-          { owner: dir, role: roleName, field: label, entry: '<malformed>' },
-          `${dir}/package.json: ${label} has an unsupported shape for role '${roleName}'`,
-        );
-        continue;
-      }
-      for (const entry of keys) {
-        if (!allowedExports.has(entry)) {
+    if (!isRoot || rootAllowedFields.has('exports')) {
+      for (const [label, fieldVal] of [
+        ['exports', pkg.exports],
+        ['publishConfig.exports', isRec(pkg.publishConfig) ? pkg.publishConfig.exports : undefined],
+      ]) {
+        if (fieldVal === undefined) continue;
+        const keys = extractExportKeys(fieldVal);
+        if (keys === null) {
           add(
             'disallowed-public-entry',
-            `${dir}/package.json`,
-            { owner: dir, role: roleName, field: label, entry },
-            `${dir}/package.json: ${label} entry '${entry}' is not allowed for '${dir}' (role '${roleName}')`,
+            manifestRel,
+            { owner: dir, role: roleName, field: label, entry: '<malformed>' },
+            `${manifestRel}: ${label} has an unsupported shape for role '${roleName}'`,
           );
+          continue;
+        }
+        for (const entry of keys) {
+          if (!allowedExports.has(entry)) {
+            add(
+              'disallowed-public-entry',
+              manifestRel,
+              { owner: dir, role: roleName, field: label, entry },
+              `${manifestRel}: ${label} entry '${entry}' is not allowed for '${dir}' (role '${roleName}')`,
+            );
+          }
         }
       }
     }
@@ -820,9 +904,9 @@ export function evaluateOwnership({ policy, observations }) {
       if (!isRec(deps)) {
         add(
           'invalid-manifest-field',
-          `${dir}/package.json`,
+          manifestRel,
           { owner: dir, field },
-          `${dir}/package.json: '${field}' must be an object`,
+          `${manifestRel}: '${field}' must be an object`,
         );
         continue;
       }
@@ -831,9 +915,9 @@ export function evaluateOwnership({ policy, observations }) {
         if (typeof spec !== 'string' || spec.length === 0) {
           add(
             'invalid-manifest-field',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, field, dep },
-            `${dir}/package.json (${field}): '${dep}' must have a non-empty string specifier`,
+            `${manifestRel} (${field}): '${dep}' must have a non-empty string specifier`,
           );
           continue;
         }
@@ -842,9 +926,9 @@ export function evaluateOwnership({ policy, observations }) {
         if (spec.startsWith('link:') || spec.startsWith('file:') || spec.startsWith('portal:')) {
           add(
             'disallowed-local-alias',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, role: roleName, field, dep, spec },
-            `${dir}/package.json (${field}): local protocol '${spec}' for '${dep}' is disallowed`,
+            `${manifestRel} (${field}): local protocol '${spec}' for '${dep}' is disallowed`,
           );
           continue;
         }
@@ -853,7 +937,7 @@ export function evaluateOwnership({ policy, observations }) {
           if (realTarget && memberByName.has(realTarget)) {
             add(
               'disallowed-local-alias',
-              `${dir}/package.json`,
+              manifestRel,
               {
                 owner: dir,
                 role: roleName,
@@ -862,7 +946,7 @@ export function evaluateOwnership({ policy, observations }) {
                 spec,
                 target: memberByName.get(realTarget),
               },
-              `${dir}/package.json (${field}): npm alias '${dep}' -> '${spec}' targets workspace owner '${memberByName.get(realTarget)}'`,
+              `${manifestRel} (${field}): npm alias '${dep}' -> '${spec}' targets workspace owner '${memberByName.get(realTarget)}'`,
             );
             continue;
           }
@@ -870,9 +954,9 @@ export function evaluateOwnership({ policy, observations }) {
           if (!allowed || allowed.spec !== spec) {
             add(
               'disallowed-local-alias',
-              `${dir}/package.json`,
+              manifestRel,
               { owner: dir, role: roleName, field, dep, spec },
-              `${dir}/package.json (${field}): unapproved npm alias '${dep}' -> '${spec}'`,
+              `${manifestRel} (${field}): unapproved npm alias '${dep}' -> '${spec}'`,
             );
           }
           continue;
@@ -883,27 +967,27 @@ export function evaluateOwnership({ policy, observations }) {
         if (isWorkspaceSpec && spec !== 'workspace:*') {
           add(
             'disallowed-local-alias',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, role: roleName, field, dep, spec },
-            `${dir}/package.json (${field}): non-canonical workspace specifier '${spec}' for '${dep}' (use same-name 'workspace:*')`,
+            `${manifestRel} (${field}): non-canonical workspace specifier '${spec}' for '${dep}' (use same-name 'workspace:*')`,
           );
           continue;
         }
         if (isWorkspaceSpec && !isLocalName) {
           add(
             'disallowed-local-alias',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, role: roleName, field, dep, spec },
-            `${dir}/package.json (${field}): workspace specifier '${dep}' does not match any workspace member name`,
+            `${manifestRel} (${field}): workspace specifier '${dep}' does not match any workspace member name`,
           );
           continue;
         }
         if (isLocalName && !isWorkspaceSpec) {
           add(
             'disallowed-local-alias',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, role: roleName, field, dep, spec, target: memberByName.get(dep) },
-            `${dir}/package.json (${field}): local workspace package '${dep}' must use 'workspace:*', got '${spec}'`,
+            `${manifestRel} (${field}): local workspace package '${dep}' must use 'workspace:*', got '${spec}'`,
           );
           continue;
         }
@@ -918,34 +1002,34 @@ export function evaluateOwnership({ policy, observations }) {
             if (!allowPeer.has(targetRole)) {
               add(
                 'disallowed-peer-dependency',
-                `${dir}/package.json`,
+                manifestRel,
                 { owner: dir, role: roleName, field, dep, target: targetDir, targetRole },
-                `${dir}/package.json (peerDependencies): '${dir}' (${roleName}) may not declare local peer '${dep}' (${targetRole})`,
+                `${manifestRel} (peerDependencies): '${dir}' (${roleName}) may not declare local peer '${dep}' (${targetRole})`,
               );
             }
           } else if (field === 'devDependencies') {
             if (!allowDev.has(targetRole)) {
               add(
                 'disallowed-dependency',
-                `${dir}/package.json`,
+                manifestRel,
                 { owner: dir, role: roleName, field, dep, target: targetDir, targetRole },
-                `${dir}/package.json (devDependencies): '${dir}' (${roleName}) may not depend on '${dep}' (${targetRole})`,
+                `${manifestRel} (devDependencies): '${dir}' (${roleName}) may not depend on '${dep}' (${targetRole})`,
               );
             }
           } else if (!allowRuntime.has(targetRole)) {
             add(
               'disallowed-dependency',
-              `${dir}/package.json`,
+              manifestRel,
               { owner: dir, role: roleName, field, dep, target: targetDir, targetRole },
-              `${dir}/package.json (${field}): '${dir}' (${roleName}) may not depend on '${dep}' (${targetRole})`,
+              `${manifestRel} (${field}): '${dir}' (${roleName}) may not depend on '${dep}' (${targetRole})`,
             );
           }
         } else if (field === 'peerDependencies' && !allowPeerExternals.has(dep)) {
           add(
             'disallowed-peer-dependency',
-            `${dir}/package.json`,
+            manifestRel,
             { owner: dir, role: roleName, field, dep, spec },
-            `${dir}/package.json (peerDependencies): external peer '${dep}' is not allowed for '${dir}' (${roleName})`,
+            `${manifestRel} (peerDependencies): external peer '${dep}' is not allowed for '${dir}' (${roleName})`,
           );
         }
       }
