@@ -5,7 +5,7 @@ import type { RequestReads } from '../platform-port/permissions.js';
 // (check-boundaries rule 11, ADR-0073). A module contributes declarations; the dispatch engine
 // owns the judgment order (docs/integration/real-server-checklist.md §3) and never any business write.
 
-import type { CapabilityName } from '@ap/feature-shared';
+import type { CapabilityName } from '@ap/feature-shared/core';
 import type { ActionHandlerResult as TypedActionHandlerResult, EndpointResult as TypedEndpointResult } from './handler-results.js';
 
 import type { CapabilityRegistry } from '../permissions/check-service.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { listLimitSchema } from '../list-page.js';
+import { listLimitSchema } from '../core/list-page.js';
 import { listFindingsQuerySchema } from '../findings/index.js';
 import { listTaskRequestsQuerySchema } from '../task-requests/index.js';
 import { listTasksQuerySchema } from '../tasks/index.js';

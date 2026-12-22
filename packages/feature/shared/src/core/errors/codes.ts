@@ -5,8 +5,6 @@
 
 import { z } from 'zod';
 
-import { VOC_SIMILARITY_PREVIEW_PERIODS } from '../enums/voc.js';
-
 export const ERROR_CODES = [
   'conflict.permission_group_name_taken',
   // auth.* → 401
@@ -115,12 +113,3 @@ export interface ErrorEnvelope {
     reason_required?: boolean;
   };
 }
-
-/** Fixed UTC paid-preview budget denial (separate from abuse throttling). */
-export const similarityPreviewBudgetDetailSchema = z
-  .object({
-    budget_period: z.enum(VOC_SIMILARITY_PREVIEW_PERIODS),
-    retry_after_seconds: z.number().int().positive(),
-  })
-  .strict();
-export type SimilarityPreviewBudgetDetail = z.infer<typeof similarityPreviewBudgetDetailSchema>;

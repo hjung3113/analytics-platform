@@ -1,7 +1,8 @@
+import { cleanText } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
 import { generateToken } from '../../modules/api-tokens/token-format.js';
-import { cleanText, findSecretPattern } from '../secret-text.js';
+import { findSecretPattern } from '../secret-text.js';
 
 // The one list joins the two the server used to keep (log-lifecycle worker input and log-rules catalog reports).
 describe('findSecretPattern: one list for every free-text route', () => {

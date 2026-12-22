@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { VOC_SIMILARITY_PREVIEW_PERIODS } from '../enums/voc.js';
 import { createVocRequestSchema } from './create-request.js';
 
 export const similarityPreviewRequestSchema = createVocRequestSchema
@@ -45,3 +46,12 @@ export const similarityPreviewResponseSchema = z.discriminatedUnion('available',
     .strict(),
 ]);
 export type SimilarityPreviewResponse = z.infer<typeof similarityPreviewResponseSchema>;
+
+/** Fixed UTC paid-preview budget denial (separate from abuse throttling). */
+export const similarityPreviewBudgetDetailSchema = z
+  .object({
+    budget_period: z.enum(VOC_SIMILARITY_PREVIEW_PERIODS),
+    retry_after_seconds: z.number().int().positive(),
+  })
+  .strict();
+export type SimilarityPreviewBudgetDetail = z.infer<typeof similarityPreviewBudgetDetailSchema>;

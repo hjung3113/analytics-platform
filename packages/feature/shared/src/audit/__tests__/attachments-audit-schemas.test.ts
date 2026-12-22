@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { attachmentReadDetailSchema, attachmentUploadedDetailSchema } from '../attachments.js';
+import { attachmentReadDetailSchema, attachmentUploadedDetailSchema } from '../../core/audit/attachments.js';
 import { AUDIT_EVENT_TYPES, AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
 
 const U = '01919b8c-0000-7000-8000-000000000001';

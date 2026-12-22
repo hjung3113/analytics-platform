@@ -1,7 +1,7 @@
 // SQL for platform saved views. Reads and writes are workspace-fenced. The destination id check runs
 // after a scoped source check. Callers pass the transaction handle and own the policy.
 
-import type { ActorType } from '@ap/feature-shared/enums';
+import type { ActorType } from '@ap/feature-shared/core';
 import { checkValues, stateLiteral } from '../../db/schema/check-values.js';
 import { type SQL, getTableColumns, sql } from 'drizzle-orm';
 

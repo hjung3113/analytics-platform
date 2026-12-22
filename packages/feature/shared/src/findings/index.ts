@@ -7,7 +7,7 @@ import {
   EVIDENCE_HIGHLIGHT_IMPORTANCES,
 } from '../enums/findings.js';
 
-import { listLimitSchema, listPageSchema } from '../list-page.js';
+import { listLimitSchema, listPageSchema } from '../core/list-page.js';
 import { surveyTypeSchema } from '../surveys/dto.js';
 
 import { findingStatusSchema } from './status.js';

@@ -7,7 +7,7 @@
 // - returns `null`: not readable (missing, archived, and refused stay indistinguishable)
 // - throws: fault, rethrown to the caller (never swallowed as not readable)
 
-import type { RoleLevel } from '@ap/feature-shared';
+import type { RoleLevel } from '@ap/feature-shared/core';
 
 import { HttpError } from '../../lib/errors.js';
 

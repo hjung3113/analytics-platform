@@ -4,7 +4,7 @@ import type {
   EntityLinkTargetSummary,
   TaskReporterSummary,
   RoleLevel,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { CheckService } from '../permissions/check-service.js';

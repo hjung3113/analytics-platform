@@ -11,7 +11,7 @@ import type { Db } from '../../db/client.js';
 import { stateLiteral } from '../../db/schema/check-values.js';
 import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
-import type { ActorType, RoleLevel } from '@ap/feature-shared/enums';
+import type { ActorType, RoleLevel } from '@ap/feature-shared/core';
 
 export interface WorkspaceActor {
   id: string;

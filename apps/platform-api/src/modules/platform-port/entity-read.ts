@@ -12,7 +12,7 @@ import type {
 import { projectPlatformEntity } from '../platform-entity-read/index.js';
 import type { Outcome } from './envelope.js';
 import type { PlatformActor } from './permissions.js';
-import { ROLE_LEVEL_VALUES } from '@ap/feature-shared';
+import { ROLE_LEVEL_VALUES } from '@ap/feature-shared/core';
 
 export type EntityGate =
   | { ok: true; ref: { type: string; id: string }; entity: PlatformEntity }

@@ -8,7 +8,7 @@ import {
   declaredCapabilityItemSchema,
   directPermissionGrantSchema,
   permissionGrantedDetailSchema,
-} from '../../index.js';
+} from '../../../index.js';
 
 describe('capability names on the wire (ADR-0157)', () => {
   it.each(['workspace.read', 'ext.widget.annotate', 'ext.widget.sub_view'])('accepts %s', (name) => {

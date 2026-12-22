@@ -17,9 +17,9 @@ export type BootstrapRead =
 export type SessionLossDetails = { reason?: 'upload-interrupted' };
 export const UPLOAD_INTERRUPTED = { reason: 'upload-interrupted' } as const satisfies SessionLossDetails;
 
-/** One `GET bootstrap`. Never rejects: every failure is a value. */
-export async function readBootstrap(transport: Transport, timeoutMs: number): Promise<BootstrapRead> {
-  const raw = await transport.send({ method: 'GET', path: BOOTSTRAP_PATH, timeoutMs });
+/** One `GET bootstrap`, under a fresh id unless one is given. Never rejects: every failure is a value. */
+export async function readBootstrap(transport: Transport, timeoutMs: number, correlationId?: string): Promise<BootstrapRead> {
+  const raw = await transport.send({ method: 'GET', path: BOOTSTRAP_PATH, timeoutMs, correlationId });
   if (raw.kind === 'redirect' || (raw.kind === 'response' && raw.status === 401)) return { kind: 'login' };
   // 429: the rate limit is full — the host shows the wait instead of the "server unreachable" screen (#1179).
   if (raw.kind === 'response' && raw.status === 429) {

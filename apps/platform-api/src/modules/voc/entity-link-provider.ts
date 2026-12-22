@@ -1,9 +1,9 @@
-import { resolveVocEndpoint } from '../entity-links/index.js';
 import {
   type EntityLinkProvider,
   requireEndpointManagedSystemId,
 } from '../entity-links/provider-types.js';
 import { canReadVocAsSource } from './authorization.js';
+import { resolveVocEndpoint } from './link-queries.js';
 
 export const vocEntityLinkProvider: EntityLinkProvider = {
   entityType: 'voc',

@@ -44,6 +44,11 @@ export { VOC_JOB_QUEUES, registerVocJobs, type VocJobDeps } from './jobs/index.j
 export { insertVocScaleFixture, selectVocForUpdate } from './repo.js';
 export { permissionVocSourceSummary } from './permission-source-projection.js';
 
+export {
+  resolveVocEndpoint,
+  selectEligibleVocLinksForReleasedTask,
+  type ReleasedTaskVocLink,
+} from './link-queries.js';
 export { readVocEvidenceSources } from './evidence-projection.js';
 export {
   vocRecoveryProjection,
