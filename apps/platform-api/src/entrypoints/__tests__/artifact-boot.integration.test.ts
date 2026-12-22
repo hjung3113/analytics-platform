@@ -1,24 +1,58 @@
-// Bounded emitted-artifact boot test (#4466 slice 1): spawns the compiled
+// Bounded emitted-artifact boot test (#4466 slice 1): builds the package once
+// with its own `build` script in `beforeAll`, spawns the compiled
 // `dist/index.js` against the isolated migrated DB and a synthetic in-test
 // S3-compatible readiness stub (HeadBucket 200), verifies `/health/ready` 200
 // with all dependencies healthy and clean SIGTERM exit 0 — once with jobs
 // enabled and once with JOBS_DISABLED=true.
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
+const PACKAGE_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const DIST_ENTRY = fileURLToPath(new URL('../../../dist/index.js', import.meta.url));
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const STORAGE_BUCKET = 'syn-ready-bucket';
+const BUILD_CMD_TIMEOUT_MS = 170_000;
+const BUILD_HOOK_TIMEOUT_MS = 180_000;
+const execFileAsync = promisify(execFile);
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
+
+async function buildArtifact(): Promise<void> {
+  try {
+    await execFileAsync('pnpm', ['run', 'build'], {
+      cwd: PACKAGE_ROOT,
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: BUILD_CMD_TIMEOUT_MS,
+    });
+  } catch (err) {
+    const detail = err as {
+      message?: string;
+      code?: number | string | null;
+      signal?: string | null;
+      stdout?: string;
+      stderr?: string;
+    };
+    const parts = [
+      `pnpm --filter @ap/platform-api build failed (code=${String(detail.code ?? 'unknown')}, signal=${String(detail.signal ?? 'none')})`,
+      detail.message ?? '',
+      detail.stdout ? `stdout:\n${detail.stdout}` : '',
+      detail.stderr ? `stderr:\n${detail.stderr}` : '',
+    ].filter(Boolean);
+    throw new Error(parts.join('\n'));
+  }
+  if (!existsSync(DIST_ENTRY)) {
+    throw new Error(`pnpm --filter @ap/platform-api build succeeded but did not emit ${DIST_ENTRY}`);
+  }
+}
 
 async function startStorageStub(): Promise<{ endpoint: string; headBucketCount: () => number; close: () => Promise<void> }> {
   let count = 0;
@@ -94,11 +128,6 @@ async function waitForReady(
 }
 
 async function bootAndStop(extraEnv: Record<string, string>) {
-  if (!existsSync(DIST_ENTRY)) {
-    throw new Error(
-      `Missing compiled artifact ${DIST_ENTRY}. Build it first with: pnpm --filter @ap/platform-api build`,
-    );
-  }
   const port = await freePort();
   const storageStub = await startStorageStub();
   // Workspace-loader limitation: local package exports for @ap/feature-shared and @eqv/core
@@ -171,6 +200,8 @@ async function bootAndStop(extraEnv: Record<string, string>) {
 }
 
 describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 slice 1)', () => {
+  beforeAll(buildArtifact, BUILD_HOOK_TIMEOUT_MS);
+
   it('boots cleanly, answers /health/live 200 and /health/ready 200 with all checks ok, emits storage: materialized on root logger, and exits 0 on SIGTERM', async () => {
     const { exited, stdout } = await bootAndStop({ JOBS_DISABLED: 'false' });
     expect(exited).toEqual({ code: 0, signal: null });
