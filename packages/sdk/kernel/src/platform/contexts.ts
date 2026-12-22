@@ -17,6 +17,7 @@ import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
+import type { PaneScreen } from './PaneProviders';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
 export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
@@ -63,6 +64,8 @@ export type AppInternal = {
   addressPolicy: AddressStatePolicy;
   /** The Host's ahead-of-need download runner; absent, a rest on a menu link downloads nothing (#4380). */
   downloadAhead: DownloadAhead | undefined;
+  /** The host keeps live tabs on the main screen (ADR-0190). Fixed for the life of the Provider. */
+  mainTabs: boolean;
   recordVisit: (menuId: string, url: string) => void;
   rememberScope: (scopeId: string) => void;
   /** Former space id → current id for the per-space resume store (`PlatformProvider.spaceIdMigrations`). */
@@ -73,6 +76,14 @@ export type AppValue = { pub: AppState; internal: AppInternal };
 
 export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
+
+/** The main screen's live tabs (ADR-0190) for the person and deployment being drawn; null in a host that did not ask for `mainTabs`. */
+export type MainTabs = {
+  subscribe: (listener: () => void) => () => void;
+  screenKey: () => string;
+  activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+};
+export const MainTabContext = createContext<MainTabs | null>(null);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);

@@ -36,7 +36,8 @@ export type LeaveRequest = {
 
 type Entry = { read: () => UnsavedGuardOptions; seq: number; unloadOnly: boolean };
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
-export type AddressChange = { from: string; to: string; hiddenKeys?: readonly string[] };
+/** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left. */
+export type AddressChange = { from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean };
 
 const pathOf = (url: string): string => {
   const [beforeQuery = ''] = url.split('?');
@@ -87,6 +88,7 @@ export function createNavigationGuard() {
   };
 
   const blocks = (entry: Entry, change: AddressChange): boolean => {
+    if (change.tabChanged) return true;
     const leaves = entry.read().leaves ?? 'path';
     if (leaves === 'address') return addressOf(change.from) !== addressOf(change.to);
     if (pathOf(change.from) !== pathOf(change.to)) return true;
