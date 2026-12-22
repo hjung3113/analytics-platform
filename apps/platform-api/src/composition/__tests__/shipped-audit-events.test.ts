@@ -8,8 +8,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { type AuditEventTable, type AuditService, CORE_AUDIT_EVENTS, createAuditService, defineAuditEvents } from '../../modules/core/audit/index.js';
 import { LOG_LIFECYCLE_AUDIT_EVENTS, type LogLifecycleAuditEvent } from '../../modules/log-lifecycle/audit-events.js';
-import { shippedAuditEvents } from '../../server.js';
-import { SHIPPED_AUDIT_EVENTS } from '../../test-support/shipped-audit-events.js';
+import { SHIPPED_AUDIT_EVENT_TABLES, SHIPPED_AUDIT_EVENTS } from '../../test-support/shipped-audit-events.js';
 
 const EXPECTED_AUDIT_EVENT_TYPES = [
   'permission_group_created',
@@ -263,7 +262,7 @@ const modules = fileURLToPath(new URL('../../modules/', import.meta.url));
 /** Files under `src/modules` that declare a table, read from disk so a new module needs no edit here. */
 const declaringFiles = readdirSync(modules, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts') && !file.includes('__tests__') && !file.endsWith('core/audit/event-table.ts'))
-  .filter((file) => readFileSync(modules + file, 'utf8').includes('defineAuditEvents('))
+  .filter((file) => /defineAuditEvents\s*\(/.test(readFileSync(modules + file, 'utf8')))
   .sort();
 
 describe('shipped audit events', () => {
@@ -273,11 +272,11 @@ describe('shipped audit events', () => {
       const exported = Object.entries((await import(modules + file)) as Record<string, AuditEventTable>);
       expect(exported.map(([name]) => name), file).toEqual([expect.stringMatching(/_AUDIT_EVENTS$/)]);
       for (const [name, table] of exported) {
-        const contributed: readonly AuditEventTable[] = [CORE_AUDIT_EVENTS, ...shippedAuditEvents];
+        const contributed: readonly AuditEventTable[] = [CORE_AUDIT_EVENTS, ...SHIPPED_AUDIT_EVENT_TABLES];
         expect(contributed.includes(table), `${file} ${name} is not in the shipped assembly`).toBe(true);
       }
     }
-    expect(declaringFiles).toHaveLength(shippedAuditEvents.length + 1);
+    expect(declaringFiles).toHaveLength(SHIPPED_AUDIT_EVENT_TABLES.length + 1);
   });
 
   it('is exactly the recorded list of event types', () => {

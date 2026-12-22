@@ -52,7 +52,7 @@ describe('attachmentUploadedDetailSchema', () => {
   });
 });
 
-describe('AUDIT_EVENT_TYPES — attachment_uploaded', () => {
+describe('ATTACHMENT_AUDIT_EVENT_TYPES — attachment_uploaded', () => {
   it('includes attachment_uploaded', () => {
     expect(ATTACHMENT_AUDIT_EVENT_TYPES).toContain('attachment_uploaded');
   });
