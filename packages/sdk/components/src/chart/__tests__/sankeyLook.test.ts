@@ -25,7 +25,10 @@ const draw = (spec: SankeySpec, { hover, pinned, focus }: At = {}, maxSteps = 4)
     graph, layout: layoutSankey(graph, 330), columns: sankeyColumns(graph, 900), text: sankeyText(graph, spec, 'en', 'wafers'), colorOf: sankeyColors(spec), ribbon: 'quiet',
     highlight: lit === null ? null : highlightSankey(graph, lit), litKey: lit, activeKey: hover ?? focus ?? null, pinnedKey: pinned ?? null, focusKey: focus ?? null, overlap: () => undefined,
   });
-  const [{ data, links, top }] = option.series as [{ data: Node[]; links: Link[]; top: number }];
+  const [{ data: bars, links, top }, outlines] = option.series as [{ data: Node[]; links: Link[]; top: number }, { data: Node[]; silent: boolean }?];
+  // The outline of a bar is drawn by a silent copy of it.
+  if (outlines) expect(outlines.silent).toBe(true);
+  const data = bars.map((node, i): Node => { const { borderWidth = 0, borderColor } = outlines?.data[i]?.itemStyle ?? {}; return { ...node, itemStyle: { ...node.itemStyle, borderWidth, borderColor } }; });
   const style = (key: string) => data.find(node => node.name === key)!.itemStyle;
   return { graph, data, links, top, style, kind: (kind: string) => graph.nodes.filter(node => node.kind === kind).map(node => style(node.key)) };
 };

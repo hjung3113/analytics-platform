@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SankeyChart } from 'echarts/charts';
 import { GraphicComponent, TooltipComponent } from 'echarts/components';
@@ -224,6 +224,74 @@ describe('the pointer area of a thin bar', () => {
   });
 });
 
+describe('a whole CSS pixel for every bar, whatever is outlined', () => {
+  const values = Array.from({ length: 12 }, (_, i) => i === 3 ? 1_000_000 : i === 5 ? 2_000_000 : 1);
+  const stations = values.map((_, i) => ({ id: `i${i}`, label: `Station ${i}.` }));
+  const alone: SankeySpec = { kind: 'sankey', minShare: 0, maxItemsPerStep: 12, items: stations, paths: values.map((value, i) => ({ steps: [`i${i}`], value })) };
+  const flows: SankeySpec = { ...alone, items: [...stations, { id: 'end', label: 'Out' }], paths: values.map((value, i) => ({ steps: [`i${i}`, 'end'], value })) };
+  const parts: SankeySpec = { ...alone, items: [{ id: 'hub', label: 'Hub' }, ...stations.slice(0, 3)], parts: { label: 'Slot', split: [{ item: 'hub' }] },
+    paths: [...values.slice(0, 9).map((value, i) => ({ steps: [{ item: 'hub', part: `${i}` }], value })), ...[0, 1, 2].map(i => ({ steps: [`i${i}`], value: 1 }))] };
+  const data = () => (plot.option as unknown as { series: [{ data: { name: string }[] }] }).series[0].data;
+  /** Each bar of the first column answers at some whole pixel of its width as it does by itself. */
+  const allReached = (state: string) => {
+    const { bars, reads } = engine(plot.option, { mouse: true });
+    const tooltip = (plot.option as unknown as { tooltip: { formatter: (params: object) => string } }).tooltip;
+    const x = Math.round(bars[0]!.x);
+    const read = new Set(Array.from({ length: plot.height! }, (_, y) => reads(x, y)));
+    const own = document.createElement('div');
+    bars.forEach((bar, dataIndex) => {
+      if (Math.abs(bar.x - bars[0]!.x) > 1) return;
+      own.innerHTML = tooltip.formatter({ componentType: 'series', dataType: 'node', dataIndex });
+      expect(read.has(own.textContent!), `${state}: ${own.textContent}`).toBe(true);
+    });
+  };
+  const click = (dataType: 'node' | 'edge', dataIndex: number) => { act(() => { plot.onEvents?.click?.({ componentType: 'series', dataType, dataIndex }, {} as never); }); };
+
+  describe.each([['items', alone], ['items with ribbons', flows], ['the parts of a split item', parts]] as const)('%s', (_, spec) => {
+    const count = () => data().filter(({ name }) => !name.includes('"end"')).length;
+    it('at rest, and with each bar selected', async () => {
+      await mount(550, 70, spec);
+      allReached('rest');
+      for (let i = 0; i < count(); i += 1) { click('node', i); allReached(`${i} selected`); click('node', i); }
+    });
+    it('with each bar focused by the keyboard', async () => {
+      await mount(550, 70, spec);
+      act(() => { plotBox().focus(); });
+      for (let i = 0; i < count(); i += 1) { allReached(`${i} focused`); fireEvent.keyDown(plotBox(), { key: 'ArrowDown' }); }
+    });
+  });
+
+  it('with a split item selected as a whole', async () => {
+    await mount(550, 70, parts);
+    const { name } = (plot.option as unknown as { graphic: { id: string; name: string }[] }).graphic.find(({ id }) => id.startsWith('name-'))!;
+    act(() => { plot.onEvents?.click?.({ componentType: 'graphic', name }, {} as never); });
+    allReached('split item selected');
+  });
+
+  it('with each flow selected', async () => {
+    await mount(550, 70, flows);
+    for (let i = 0; i < values.length; i += 1) { click('edge', i); allReached(`flow ${i} selected`); click('edge', i); }
+  });
+
+  it('outlines a bar and a flow in the place, colour and strength of the mark itself', async () => {
+    await mount(550, 230, { ...flows, paths: flows.paths!.slice(0, 5).map(path => ({ ...path, value: 10 })) });
+    type Mark = { type: string; silent: boolean; shape: object; style: { stroke?: string; lineWidth: number; opacity: number; fill?: string }; z2: number; parent?: { parent?: { silent: boolean } } };
+    for (const [kind, colour] of [['node', 'selected'], ['edge', 'selected'], ['node', 'focused']] as const) {
+      if (colour === 'focused') act(() => { plotBox().focus(); }); else click(kind, 0);
+      engine(plot.option, { mouse: true });
+      const marks = (drawn.at(-1)!.chart.getZr().storage as unknown as { getDisplayList: (update: boolean) => Mark[] }).getDisplayList(true);
+      const ringed = marks.filter(({ style }) => style.stroke && style.lineWidth === 1.5);
+      expect(ringed, `${kind} ${colour}`).toHaveLength(1);
+      const [ring] = ringed;
+      const [mark] = marks.filter(other => other !== ring && other.style.fill !== 'transparent' && JSON.stringify(other.shape) === JSON.stringify(ring!.shape));
+      expect(mark, `${kind} ${colour}: the mark under its outline`).toBeDefined();
+      expect({ z2: ring!.z2, opacity: ring!.style.opacity }).toEqual({ z2: mark!.z2, opacity: mark!.style.opacity });
+      expect(marks.indexOf(ring!)).toBeGreaterThan(marks.indexOf(mark!));
+      if (colour === 'selected') click(kind, 0);
+    }
+  });
+});
+
 describe('the room a Sankey gives its text', () => {
   const ones = '1'.repeat(31);
   const line = 'production processing line for wafers '.repeat(3);
@@ -269,8 +337,25 @@ describe('the room a Sankey gives its text', () => {
     expect(headings.at(-1)!.right).toBeLessThanOrEqual(550 - 8 + 1e-6);
   });
 
-  // Four columns of 12 + 24 + «Rec» 21 + gap 14 + value 60, a last one of 12 + 6 + 102, and the padding of a full card on both sides.
-  it.each([['fit', 676, false], ['do not fit', 675, true]] as const)('scrolls five steps only where they %s', async (_, width, scrolled) => {
+  it('does not scroll for a value that is drawn neither way', async () => {
+    await mount(340, 230, { kind: 'sankey', minShare: 0, items: labelled({ a: 'ABC', b: 'DEF', c: 'XYZ' }), valueFormat: value => value === 2 ? '1'.repeat(100) : `${value}`, paths: [{ steps: ['a', 'b'], value: 1 }, { steps: ['c'], value: 2 }] });
+    const { bars, width } = engine();
+    expect(bars.map(({ label }) => label?.text)).toEqual([expect.stringMatching(/^ABC  1 건/), 'XYZ', expect.stringMatching(/^DEF  1 건/)]);
+    expect([width, scrolls()]).toEqual([340, false]);
+  });
+
+  it('scrolls for a value that only the wider columns of a scrolled plot hold', async () => {
+    const spec = (digits: number): SankeySpec => ({ kind: 'sankey', items: labelled({ a: 'Foundry line', b: 'Packing line' }), paths: [{ steps: ['a', 'b'], value: 1 }], valueFormat: () => '1'.repeat(digits) });
+    // «Fou…», the gap, the digits and the unit take 60 + 7 a digit; half the plot leaves 140, and one column at a time 306.
+    await mount(340, 230, spec(11));
+    expect([engine().bars.every(({ label }) => label!.text.includes('1'.repeat(11))), scrolls()]).toEqual([true, false]);
+    cleanup();
+    await mount(340, 230, spec(12));
+    expect([engine().bars.every(({ label }) => label!.text.includes('1'.repeat(12))), scrolls()]).toEqual([true, true]);
+  });
+
+  // In a fifth of the plot, 12 + 6 + «Rec…  22,221 건» 102 + 4, and the padding of a full card on both sides.
+  it.each([['fit', 652, false], ['do not fit', 651, true]] as const)('scrolls five steps only where they %s', async (_, width, scrolled) => {
     await mount(width, 400, { ...split, paths: split.paths!.slice(0, 2) }, '건', chart => chart, 'full');
     const { bars, starts, width: canvas } = engine();
     expect(scrolls()).toBe(scrolled);
@@ -279,6 +364,42 @@ describe('the room a Sankey gives its text', () => {
       expect(label?.text).toContain(`${value.toLocaleString('en-US')} 건`);
       expect(label!.right).toBeLessThanOrEqual((starts.find(start => start > x) ?? canvas - 16) + 1e-6);
     }
+  });
+});
+
+describe('the work of a resize', () => {
+  it('grows with the items and not with their square', async () => {
+    const visits = async (count: number) => {
+      // So high that every name is drawn.
+      await mount(550, 12_000, { kind: 'sankey', minShare: 0, maxItemsPerStep: count, items: Array.from({ length: count }, (_, i) => ({ id: `i${i}`, label: `Rework station number ${i + 1}` })), paths: Array.from({ length: count }, (_, i) => ({ steps: [`i${i}`], value: 1 })) });
+      let seen = 0;
+      const lists = (['filter', 'some', 'find', 'includes', 'map', 'flatMap'] as const).map(method => {
+        const original = Array.prototype[method] as (...args: unknown[]) => unknown;
+        return vi.spyOn(Array.prototype, method as 'map').mockImplementation(function (this: unknown[], ...args: unknown[]) { seen += this.length; return original.apply(this, args) as never; });
+      });
+      const { startsWith } = String.prototype;
+      const starts = vi.spyOn(String.prototype, 'startsWith').mockImplementation(function (this: string, ...args) { seen += 1; return startsWith.apply(this, args); });
+      resize(551, 12_000);
+      for (const spy of [...lists, starts]) spy.mockRestore();
+      cleanup();
+      return seen;
+    };
+    const [few, more, most] = [await visits(150), await visits(300), await visits(600)];
+    expect(few).toBeGreaterThan(150);
+    expect(more / few, `${few}, ${more}, ${most}`).toBeLessThan(2.6);
+    expect(most / more, `${few}, ${more}, ${most}`).toBeLessThan(2.6);
+  });
+
+  it('keeps the pointer areas and measures no text where only what is lit changes', async () => {
+    await mount(550, 70, { kind: 'sankey', minShare: 0, items: Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, label: `Station ${i}` })), paths: Array.from({ length: 8 }, (_, i) => ({ steps: [`i${i}`], value: 1 })) });
+    const areas = () => (plot.option as unknown as { graphic: { id: string; shape: object }[] }).graphic.filter(({ id }) => id.startsWith('area-')).map(({ shape }) => shape);
+    const [before, option] = [areas(), plot.option];
+    expect(before).toHaveLength(8);
+    measured = 0;
+    act(() => { plot.onEvents?.click?.({ componentType: 'series', dataType: 'node', dataIndex: 3 }, {} as never); });
+    expect(plot.option).not.toBe(option);
+    expect(areas().every((shape, i) => shape === before[i])).toBe(true);
+    expect(measured).toBe(0);
   });
 });
 

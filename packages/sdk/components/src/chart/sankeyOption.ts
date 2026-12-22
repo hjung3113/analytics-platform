@@ -3,10 +3,10 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { token } from './EChart';
 import { CHART_MARKS, chartFontFamily, chartMarkFontSize, selectionRing, timelineCorners } from './chartMarks';
-import { ellipsisWidth, fitParts, leastName, PART_GAP, partsFit, partsWidth, VALUE_GAP, wholeParts, type FittedParts } from './chartTextFit';
+import { fitParts, fittedWidth, leastParts, nameIndex, PART_GAP, partsFit, VALUE_GAP, wholeParts, type ChartTextParts, type FittedParts, type OtherNames } from './chartTextFit';
 import { measureChartText } from './chartTextMeasure';
 import { kindItemTooltip } from './kindItemTooltip';
-import { SANKEY_LABEL, thinned, type SankeyLayout } from './sankeyLayout';
+import { SANKEY_LABEL, thinned, type Box, type SankeyLayout } from './sankeyLayout';
 import type { SankeyGraph, SankeyHighlight, SankeyLink, SankeyNode, SankeyPart } from './sankeyModel';
 import type { SankeySpec } from './sankeySpec';
 import type { SankeyText } from './sankeyText';
@@ -20,16 +20,16 @@ const CARD_INSET = 16;
 const LABEL_SPACE = 6;
 /** The most px a value may ask of the width of its column. */
 const MAX_VALUE = 200;
+/** The same for the shortest form of a name that fits no other name. */
+const MAX_NAME = 120;
 /** Free px after a label, before the next node. */
 const LABEL_END = 4;
-/** Least px of a column for its ribbons, the space around the label included. */
+/** Least px between the bars of two columns, whatever words stand there. */
 const FLOW_ROOM = 24;
 /** A bar lower than this has a pointer area of this height around it, as far as the bars above and below leave it. */
 const POINTER_HEIGHT = 16;
 /** Rounding in the place of a column takes no room from a text that just fits. */
 const ROUNDING = 1e-6;
-/** How often the columns follow the words that were written in them. */
-const FIT_ROUNDS = 4;
 /* eslint-disable shadcn/no-raw-colors -- theme token names for token(), not classes */
 /** Fill of a ribbon at rest and lit. On the card, axis-label text keeps 4.5:1 over one lit ribbon of any series colour; where two cross only `text-primary` does. */
 const RIBBON = { quiet: 0.2, colored: 0.28, lit: 0.45 } as const;
@@ -52,42 +52,29 @@ const labelFont = () => ({ fontFamily: chartFontFamily(), fontSize: chartMarkFon
 const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ').trim();
 const itemName = (text: SankeyText, node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
 
-/** The px the words of a drawing ask for. */
-export type SankeyAsk = {
-  /** Least width of a column that has another one after it, where all columns fit. */
-  between: number;
-  /** Least room for a label of the last column. */
-  last: number;
-  /** Room in which every label of the last column, and the step name over it, is whole. */
-  lastWhole: number;
-  /** Least width of every column of a plot that scrolls: a label ends before the side padding there. */
-  scrolled: number;
-};
-const NO_ASK: SankeyAsk = { between: 0, last: 0, lastWhole: Infinity, scrolled: 0 };
-
 /**
- * Where all columns fit, the last one keeps free what its widest whole label needs, at most an equal share of the width, and the others share
- * the rest. Where they do not, the plot scrolls by whole columns: `shown` of them take the width, the next one starts at its edge, and a label
- * ends before the edge it scrolls to. `inset` is the side padding of the card.
+ * Where the columns stand. Without `shown` they all fit: the last one keeps `last` px free for its words, at most an equal share of the width,
+ * and the others share the rest. With it the plot scrolls by whole columns: `shown` of them take the width, the next one starts at its edge,
+ * and a label ends before the edge it scrolls to. `inset` is the side padding of the card.
  */
-export function sankeyColumns(graph: SankeyGraph, available: number, inset: number = CARD_INSET, ask: SankeyAsk = NO_ASK) {
+export function sankeyColumns(graph: SankeyGraph, available: number, inset: number = CARD_INSET, { last = Infinity, shown }: { last?: number; shown?: number } = {}) {
   const count = Math.max(0, ...graph.nodes.map(node => node.column)) + 1;
   const inner = available - inset * 2;
   const around = NODE_WIDTH + LABEL_SPACE + LABEL_END;
-  const free = count < 2 ? inner - around : Math.min(ask.lastWhole, inner / count - around, inner - NODE_WIDTH - LABEL_SPACE - (count - 1) * ask.between);
-  const fits = free + ROUNDING >= ask.last;
-  const shown = fits ? count : Math.min(count, Math.max(1, Math.floor((available - inset) / ask.scrolled)));
-  const step = (available - inset) / shown;
-  const width = fits ? available : inset + count * step;
-  const label = Math.max(0, fits ? free : step - NODE_WIDTH - LABEL_SPACE - Math.max(LABEL_END, inset));
-  const plot = fits ? inner - label - LABEL_SPACE : (count - 1) * step + NODE_WIDTH;
+  const view = shown ?? count;
+  const step = (available - inset) / view;
+  const width = shown === undefined ? available : inset + count * step;
+  const label = Math.max(0, shown === undefined ? Math.min(last, inner / count - around) : step - NODE_WIDTH - LABEL_SPACE - scrolledEnd(inset));
+  const plot = shown === undefined ? inner - label - LABEL_SPACE : (count - 1) * step + NODE_WIDTH;
   const pitch = count < 2 ? 0 : (plot - NODE_WIDTH) / (count - 1);
   return {
-    count, shown, step, width, plot, left: inset, x: (column: number) => column * pitch,
+    count, shown: view, step, width, plot, pitch, left: inset, x: (column: number) => column * pitch,
     /** Room for a label: in the last column, and in one that has a column after it. */
-    label, between: fits && count > 1 ? pitch - around : label,
+    label, between: shown === undefined && count > 1 ? pitch - around : label,
   };
 }
+/** Free px after a label of a plot that scrolls. */
+const scrolledEnd = (inset: number) => Math.max(LABEL_END, inset);
 export type SankeyColumns = ReturnType<typeof sankeyColumns>;
 const labelRoom = (columns: SankeyColumns, column: number) => (column < columns.count - 1 ? columns.between : columns.label) + ROUNDING;
 
@@ -99,127 +86,206 @@ export type SankeyLabels = {
   steps: readonly string[];
 };
 
-/** What the nodes are called, and what a short form of each must not fit. None of it depends on the room. */
-function sankeyNames(graph: SankeyGraph, layout: SankeyLayout, text: SankeyText) {
-  const nameOf = (node: SankeyNode) => itemName(text, node);
+/** Everything a node has to say, and what a short form of its name must not fit. */
+type NodeWords = {
+  node: SankeyNode;
+  parts: ChartTextParts;
+  /** The id of a part, where nothing else in the plot is called that: a shorter name. */
+  id?: string;
+  /** What every part is called is no name, so a part with it keeps the end of its id. */
+  keepEnd: boolean;
+  others: OtherNames;
+};
+/** The least room for the name of a node and for its value beside it, and the part of that room a value may not ask for. */
+type NodeNeed = { name: number; value: number; over: number };
+
+/** The words of a graph before there is a room for them, read and compared once: a fit looks each node up. Held by the caller between fits in one font. */
+export function sankeyNames(graph: SankeyGraph, text: SankeyText) {
+  const names = new Map([...graph.nodes, ...graph.wholes.values()].map(node => [node, itemName(text, node)]));
+  const nameOf = (node: SankeyNode) => names.get(node) ?? '';
   const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
-  const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  /** The full name of every part beside this one, those grouped as the rest too. */
-  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
+  /** The full name of every part of a split item, those grouped as the rest too. */
+  const beside = new Map<string | undefined, Set<string>>();
+  for (const node of graph.nodes) {
+    if (!node.part) continue;
+    const own = beside.get(node.ref) ?? new Set();
+    beside.set(node.ref, own);
+    for (const part of [node.part, ...[...node.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))]) own.add(fullPart(node, part));
+  }
+  const besideIndex = new Map([...beside].map(([ref, own]) => [ref, nameIndex(own)]));
   const fullNames = new Set(graph.nodes.flatMap(node => [nameOf(node), ...(node.part ? [fullPart(node, node.part)] : [])]));
-  type PartNames = { full: string; /** Its own id, where nothing else in the plot is called that. What every part is called tells none apart. */ id?: string };
-  const partNames = new Map(graph.nodes.flatMap((node): [string, PartNames][] => {
-    if (!node.part) return [];
-    const full = fullPart(node, node.part);
-    const id = node.part.kind === 'named' ? oneLine(node.part.id) : full;
-    return [[node.key, fullNames.has(id) || fullParts(node).includes(id) ? { full } : { full, id }]];
-  }));
+  const wholes = [...beside.keys()].flatMap(ref => graph.wholes.get(ref ?? '') ?? []);
+
+  /** Every name in the drawing, an item's with its visits too, with the item name it is a form of; null where it is of more than one, or of a part. */
+  const forms = new Map<string, string | null>();
+  const hold = (form: string, name: string | null) => { forms.set(form, !forms.has(form) || forms.get(form) === name ? name : null); };
+  const visited = new Map<string, Set<string>>();
   const visitsOf = (node: SankeyNode) => node.part ? '' : oneLine(text.visits(node));
-  const wholes = layout.groups.flatMap(({ key }) => graph.wholes.get(key) ?? []);
-  const places = [...graph.nodes.filter(node => !node.part), ...wholes].map(node => ({ name: nameOf(node), visited: [nameOf(node), visitsOf(node)].filter(Boolean).join(PART_GAP) }));
-  return {
-    wholes,
-    idOf: (node: SankeyNode) => partNames.get(node.key)?.id,
-    /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part beside it. */
-    others: (node: SankeyNode) => {
-      const own = partNames.get(node.key);
-      return [...new Set([
-        ...places.filter(({ name }) => node.part || name !== nameOf(node)).flatMap(({ name, visited }) => [name, visited]),
-        ...[...partNames.values()].flatMap(({ full, id }) => id === undefined ? [full] : [full, id]), ...(node.part ? fullParts(node) : []),
-      ])].filter(name => name !== own?.full && name !== own?.id);
-    },
-    parts: (node: SankeyNode) => ({
-      name: partNames.get(node.key)?.full ?? nameOf(node), note: visitsOf(node), value: oneLine(text.amount(node.value)), share: text.share(node.value),
-      repeats: places.filter(({ name }) => name === nameOf(node)).map(({ visited }) => visited),
-    }),
-  };
-}
-
-export function sankeyLabels({ graph, layout, columns, text, names = sankeyNames(graph, layout, text) }: {
-  graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText; names?: ReturnType<typeof sankeyNames>;
-}): SankeyLabels {
-  const font = labelFont();
-  const roomOf = (node: SankeyNode) => labelRoom(columns, node.column);
-  /** The words without the share, which goes first and so never decides whether there is a name. */
-  const fitted = (node: SankeyNode): FittedParts => {
-    const { share: _, ...parts } = names.parts(node);
-    const fit = (name: string, keepEnd = false) => fitParts({ ...parts, name }, roomOf(node), names.others(node), font, { keepEnd });
-    // What every part is called is no name, so a part with it keeps the end of its id.
-    const full = fit(parts.name, node.part?.kind === 'named' && parts.name !== oneLine(node.part.id));
-    const id = names.idOf(node);
-    const whole = full.name === parts.name;
-    if (id === undefined || id === parts.name || (whole && full.value)) return full;
-    // The id alone is a shorter name, so it is tried before the value goes.
-    const short = fit(id);
-    return short.value || (short.name && !full.value && !whole) ? short : full;
-  };
-  const marks = new Map(names.wholes.map(node => [node.key, fitted(node)]));
-  for (let column = 0; column < columns.count; column += 1) {
-    const nodes = new Map(graph.nodes.filter(node => node.column === column).map(node => [node.key, node]));
-    thinned([...layout.nodes].filter(([key]) => nodes.has(key)), key => {
-      const node = nodes.get(key);
-      const words = node && fitted(node);
-      if (words?.name) marks.set(key, words);
-      return !!words?.name;
-    });
+  for (const node of [...graph.nodes.filter(node => !node.part), ...wholes]) {
+    const [name, visits] = [nameOf(node), visitsOf(node)];
+    const form = [name, visits].filter(Boolean).join(PART_GAP);
+    hold(name, name); hold(form, name);
+    visited.set(name, (visited.get(name) ?? new Set()).add(form));
   }
-  // A share beside only some parts of an item would read as missing on the others, one without a name too.
-  const holdsShare = (node: SankeyNode) => !!marks.get(node.key)?.name && partsFit(names.parts(node), roomOf(node), font);
-  const tightItems = new Set(graph.nodes.filter(node => node.part && !holdsShare(node)).map(node => node.ref));
-  for (const node of [...graph.nodes, ...names.wholes]) {
-    if (node.part ? !tightItems.has(node.ref) : holdsShare(node)) marks.set(node.key, wholeParts(names.parts(node)));
-  }
-  const headings = Array.from({ length: columns.count }, (_, column) => oneLine(text.column(column)));
-  return { marks, steps: headings.map((name, column) => fitParts({ name, value: '' }, NODE_WIDTH + LABEL_SPACE + labelRoom(columns, column), headings, font).name) };
-}
+  const partId = (node: SankeyNode, part: SankeyPart) => {
+    const id = part.kind === 'named' ? oneLine(part.id) : undefined;
+    return id === undefined || fullNames.has(id) || beside.get(node.ref)?.has(id) ? undefined : id;
+  };
+  for (const node of graph.nodes) if (node.part) for (const name of [fullPart(node, node.part), partId(node, node.part)]) if (name !== undefined) hold(name, null);
+  const index = nameIndex(forms.keys());
+  const repeats = new Map([...visited].map(([name, own]) => [name, [...own]]));
 
-/** What the words of the `written` nodes ask for: every value of up to `MAX_VALUE` whole beside three letters of its name. */
-function askOf(written: readonly SankeyNode[], names: ReturnType<typeof sankeyNames>, graph: SankeyGraph, text: SankeyText, inset: number): SankeyAsk {
-  const font = labelFont();
-  const last = Math.max(0, ...graph.nodes.map(({ column }) => column));
-  const ask = { between: 0, last: 0, lastWhole: Math.max(0, measureChartText(oneLine(text.column(last)), font) - NODE_WIDTH - LABEL_SPACE), scrolled: 0 };
-  for (const node of written) {
-    const parts = names.parts(node);
-    const name = names.idOf(node) ?? parts.name;
-    const short = measureChartText(leastName(name) + VALUE_GAP, font) + Math.min(MAX_VALUE, measureChartText(parts.value, font));
-    // A name of three letters is whole and has no ellipsis.
-    const label = leastName(name) === name ? short : short + ellipsisWidth(font);
-    const column = (end: number) => NODE_WIDTH + Math.max(FLOW_ROOM + short, LABEL_SPACE + end + label);
-    ask.scrolled = Math.max(ask.scrolled, column(Math.max(LABEL_END, inset)));
-    if (node.column < last) ask.between = Math.max(ask.between, column(LABEL_END));
-    else {
-      ask.last = Math.max(ask.last, label);
-      ask.lastWhole = Math.max(ask.lastWhole, partsWidth(parts, font));
+  const wordsOf = (node: SankeyNode): NodeWords => {
+    const said = { note: visitsOf(node), value: oneLine(text.amount(node.value)), share: text.share(node.value) };
+    if (!node.part) {
+      const name = nameOf(node);
+      return { node, parts: { ...said, name, repeats: repeats.get(name) }, keepEnd: false, others: (head, tail, own) => index(head, tail, other => other === own || forms.get(other) === name) };
     }
-  }
-  return ask;
+    const [name, id] = [fullPart(node, node.part), partId(node, node.part)];
+    const others: OtherNames = (head, tail, own) => {
+      const itself = (other: string) => other === own || other === name || other === id;
+      return index(head, tail, itself) || !!besideIndex.get(node.ref)?.(head, tail, itself);
+    };
+    return { node, parts: { ...said, name }, id, keepEnd: node.part.kind === 'named' && name !== oneLine(node.part.id), others };
+  };
+  const columns: NodeWords[][] = Array.from({ length: Math.max(0, ...graph.nodes.map(node => node.column)) + 1 }, () => []);
+  for (const node of graph.nodes) columns[node.column]?.push(wordsOf(node));
+  let needs: Map<NodeWords, NodeNeed> | undefined;
+  const own = {
+    /** The nodes of each column, and the split items over their parts. */
+    columns, wholes: wholes.map(wordsOf),
+    steps: columns.map((_, column) => oneLine(text.column(column))),
+    /** Measured when a drawing first loses a word. */
+    need: (words: NodeWords) => {
+      needs ??= new Map([...columns.flat(), ...own.wholes].map(each => [each, needOf(each)]));
+      return needs.get(words) ?? needOf(words);
+    },
+  };
+  return own;
+}
+export type SankeyNames = ReturnType<typeof sankeyNames>;
+
+function needOf({ parts, id, keepEnd, others }: NodeWords): NodeNeed {
+  const font = labelFont();
+  const forms = [leastParts(parts, others, font, { keepEnd }), ...(id === undefined ? [] : [leastParts({ ...parts, name: id }, others, font)])];
+  return {
+    name: Math.min(...forms.map(({ name }) => name)), value: Math.min(...forms.map(({ value }) => value)),
+    over: Math.max(0, measureChartText(parts.value, font) - MAX_VALUE),
+  };
+}
+
+/** The words of a node in its room without the share, which goes first and so never decides whether there is a name. */
+function fitWords({ parts: { share: _, ...parts }, id, keepEnd, others }: NodeWords, room: number): FittedParts {
+  const font = labelFont();
+  const full = fitParts(parts, room, others, font, { keepEnd });
+  const whole = full.name === parts.name;
+  if (id === undefined || id === parts.name || (whole && full.value)) return full;
+  // The id alone is a shorter name, so it is tried before the value goes.
+  const short = fitParts({ ...parts, name: id }, room, others, font);
+  return short.value || (short.name && !full.value && !whole) ? short : full;
+}
+
+/** The places of the nodes of a column, from the top. */
+const boxesOf = (words: readonly NodeWords[], layout: SankeyLayout) => words.flatMap(({ node }): [string, Box][] => {
+  const box = layout.nodes.get(node.key);
+  return box ? [[node.key, box]] : [];
+}).sort(([, a], [, b]) => a.y - b.y);
+
+type ColumnWords = { marks: Map<string, FittedParts>; step: string };
+/** The words of one column in labels of `room` px. */
+function fitColumn(names: SankeyNames, layout: SankeyLayout, column: number, room: number): ColumnWords {
+  const font = labelFont();
+  const nodes = names.columns[column] ?? [];
+  const wholes = names.wholes.filter(({ node }) => node.column === column);
+  const byKey = new Map(nodes.map(words => [words.node.key, words]));
+  const marks = new Map(wholes.map(words => [words.node.key, fitWords(words, room)]));
+  thinned(boxesOf(nodes, layout), key => {
+    const own = byKey.get(key);
+    const words = own && fitWords(own, room);
+    if (words?.name) marks.set(key, words);
+    return !!words?.name;
+  });
+  // A share beside only some parts of an item would read as missing on the others, one without a name too.
+  const holdsShare = ({ node, parts }: NodeWords) => !!marks.get(node.key)?.name && partsFit(parts, room, font);
+  const shared = new Set([...nodes, ...wholes].filter(holdsShare));
+  const tightItems = new Set(nodes.filter(words => words.node.part && !shared.has(words)).map(({ node }) => node.ref));
+  for (const { node, parts } of shared) if (!node.part || !tightItems.has(node.ref)) marks.set(node.key, wholeParts(parts));
+  return { marks, step: fitParts({ name: names.steps[column] ?? '', value: '' }, NODE_WIDTH + LABEL_SPACE + room, names.steps, font).name };
+}
+const drawingOf = (columns: readonly ColumnWords[]): SankeyLabels => ({ marks: new Map(columns.flatMap(({ marks }) => [...marks])), steps: columns.map(({ step }) => step) });
+
+export function sankeyLabels({ graph, layout, columns, text, names = sankeyNames(graph, text) }: {
+  graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText; names?: SankeyNames;
+}): SankeyLabels {
+  return drawingOf(names.columns.map((_, column) => fitColumn(names, layout, column, labelRoom(columns, column))));
 }
 
 /**
- * The columns of a plot and the words in them. Only words that are written ask for room, and which are written depends on the room: the
- * columns follow what was written in them for as long as that loses no name and no value.
+ * How many columns a plot that scrolls shows at once: as many as keep every name and value that asks for room. A node asks for its shortest
+ * clear name with its value; without the value where no column can hold it, or only one wider than a value may ask for; and for nothing where
+ * the name has no room either, or gives way to a larger item's beside it.
  */
-export function fitSankey({ graph, layout, text, available, inset = CARD_INSET }: { graph: SankeyGraph; layout: SankeyLayout; text: SankeyText; available: number; inset?: number }): { columns: SankeyColumns; labels: SankeyLabels } {
-  const names = sankeyNames(graph, layout, text);
-  const nodes = [...graph.nodes, ...names.wholes];
-  const askFor = (written: (key: string) => boolean) => askOf(nodes.filter(({ key }) => written(key)), names, graph, text, inset);
-  const fitTo = (ask: SankeyAsk) => {
-    const columns = sankeyColumns(graph, available, inset, ask);
-    return { ask, columns, labels: sankeyLabels({ graph, layout, columns, text, names }) };
+function columnsShown(names: SankeyNames, layout: SankeyLayout, available: number, inset: number): number {
+  const atOnce = (label: number) => Math.floor((available - inset) / (NODE_WIDTH + Math.max(FLOW_ROOM, LABEL_SPACE + scrolledEnd(inset) + label)));
+  const holding = (words: NodeWords) => {
+    const { name, value, over } = names.need(words);
+    if (name > MAX_NAME) return 0;
+    const both = atOnce(value);
+    return both > 0 && both === atOnce(value - over) ? both : atOnce(name);
   };
-  let fit = fitTo(askFor(key => !layout.hidden.has(key)));
-  for (let round = 1; round < FIT_ROUNDS; round += 1) {
-    const { marks } = fit.labels;
-    const ask = askFor(key => !!marks.get(key)?.name);
-    if (Object.entries(ask).every(([part, px]) => px === fit.ask[part as keyof SankeyAsk])) break;
-    const next = fitTo(ask);
-    if ([...marks].some(([key, { name, value }]) => (name && !next.labels.marks.get(key)?.name) || (value && !next.labels.marks.get(key)?.value))) break;
-    fit = next;
-  }
-  return fit;
+  const asked = names.columns.flatMap(nodes => {
+    const held = new Map(nodes.map(words => [words.node.key, holding(words)]));
+    for (const key of thinned(boxesOf(nodes, layout), key => !!held.get(key))) held.delete(key);
+    return [...held.values()];
+  });
+  return Math.max(1, Math.min(atOnce(0), ...asked, ...names.wholes.map(holding).filter(Boolean)));
 }
 
-export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap, labels = sankeyLabels({ graph, layout, columns, text }) }: {
+/**
+ * The columns of a plot and the words in them, chosen between two finished drawings: one with all columns in view, and one that scrolls. The
+ * second is made only where the first lost a word, and taken only where it keeps more names and values.
+ */
+export function fitSankey({ graph, layout, text, available, inset = CARD_INSET, names = sankeyNames(graph, text) }: {
+  graph: SankeyGraph; layout: SankeyLayout; text: SankeyText; available: number; inset?: number; names?: SankeyNames;
+}): { columns: SankeyColumns; labels: SankeyLabels } {
+  const font = labelFont();
+  // The last column is written in its equal share. What it wrote is what it keeps free: in just that room the same words fit.
+  const even = sankeyColumns(graph, available, inset);
+  const end = even.count - 1;
+  const last = fitColumn(names, layout, end, labelRoom(even, end));
+  const lastWidth = Math.max(measureChartText(last.step, font) - NODE_WIDTH - LABEL_SPACE, ...[...last.marks.values()].map(words => fittedWidth(words, font)));
+  const flat = sankeyColumns(graph, available, inset, { last: lastWidth });
+  const inView = { columns: flat, labels: drawingOf(names.columns.map((_, column) => column === end ? last : fitColumn(names, layout, column, labelRoom(flat, column)))) };
+  const kept = ({ labels }: typeof inView) => [...labels.marks.values()].reduce((sum, { name, value }) => sum + (name ? 1 : 0) + (value ? 1 : 0), 0);
+  const clear = end < 1 || flat.pitch >= NODE_WIDTH + FLOW_ROOM;
+  if (clear && kept(inView) === 2 * (graph.nodes.length + names.wholes.length)) return inView;
+  const shown = columnsShown(names, layout, available, inset);
+  if (clear && shown >= even.count) return inView;
+  const columns = sankeyColumns(graph, available, inset, { shown: Math.min(shown, even.count) });
+  const scrolled = { columns, labels: sankeyLabels({ graph, layout, columns, text, names }) };
+  // Where the bars of all columns do not stand clear of each other there is only the drawing that scrolls.
+  return clear && kept(scrolled) <= kept(inView) ? inView : scrolled;
+}
+
+/** The pointer area around each low bar, as far as the bars above and below leave it. It depends on where the bars stand, not on what is lit. */
+export function sankeyAreas(graph: SankeyGraph, layout: SankeyLayout, columns: SankeyColumns) {
+  const head = sankeyHead(graph);
+  const bars: { key: string; top: number; bottom: number }[][] = Array.from({ length: columns.count }, () => []);
+  for (const { key, column } of graph.nodes) {
+    const box = layout.nodes.get(key);
+    if (box) bars[column]?.push({ key, top: box.y, bottom: box.y + box.height });
+  }
+  return bars.flatMap((own, column) => own.sort((a, b) => a.top - b.top).flatMap(({ key, top, bottom }, i) => {
+    if (bottom - top >= POINTER_HEIGHT) return [];
+    const middle = (top + bottom) / 2;
+    const [above, below] = [own[i - 1], own[i + 1]];
+    const from = Math.max(middle - POINTER_HEIGHT / 2, above ? (above.bottom + top) / 2 : -Infinity);
+    const to = Math.min(middle + POINTER_HEIGHT / 2, below ? (bottom + below.top) / 2 : Infinity);
+    return [{ key, shape: { x: columns.left + columns.x(column), y: head + from, width: NODE_WIDTH, height: to - from } }];
+  }));
+}
+
+export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap, labels = sankeyLabels({ graph, layout, columns, text }), areas = sankeyAreas(graph, layout, columns) }: {
   graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText;
   colorOf: (node: SankeyNode) => ThemeColorToken;
   ribbon: NonNullable<SankeySpec['ribbonColor']>;
@@ -230,6 +296,7 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   overlap: (key: string) => string | undefined;
   /** Held by the caller between drawings that differ only in what is lit, so those measure nothing. */
   labels?: SankeyLabels;
+  areas?: ReturnType<typeof sankeyAreas>;
 }): { option: EChartsCoreOption; keyAt: (params: SankeyMark) => string | null } {
   const nodes = new Map(graph.nodes.map(node => [node.key, node]));
   const itemOf = (key: string | null) => key === null ? undefined : (graph.wholes.get(key) ?? nodes.get(key))?.item;
@@ -271,7 +338,6 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     return {
       color: source && colored ? token(colorOf(source)) : neutral,
       opacity: state === 'on' ? RIBBON.lit : RIBBON[colored ? 'colored' : 'quiet'] * (state === 'off' ? HALF_BLUR : 1),
-      borderColor: token('chart-selection-outline'), borderWidth: selectionRing(link.key === pinnedKey),
     };
   };
 
@@ -309,20 +375,26 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   });
 
   // Under the series, so a bar, a ribbon or a word that is drawn there answers first.
-  const pointerAreas = Array.from({ length: columns.count }, (_, column) => graph.nodes.flatMap(node => {
-    const box = layout.nodes.get(node.key);
-    return node.column === column && box ? [{ key: node.key, top: box.y, bottom: box.y + box.height }] : [];
-  }).sort((a, b) => a.top - b.top)).flatMap((bars, column) => bars.flatMap(({ key, top, bottom }, i) => {
-    if (bottom - top >= POINTER_HEIGHT) return [];
-    const middle = (top + bottom) / 2;
-    const [above, below] = [bars[i - 1], bars[i + 1]];
-    const from = Math.max(middle - POINTER_HEIGHT / 2, above ? (above.bottom + top) / 2 : -Infinity);
-    const to = Math.min(middle + POINTER_HEIGHT / 2, below ? (bottom + below.top) / 2 : Infinity);
-    return [{
-      type: 'rect', id: `area-${key}`, name: key, tooltip: { formatter: tooltip.formatter }, z: 1, invisible: true,
-      shape: { x: columns.left + columns.x(column), y: head + from, width: NODE_WIDTH, height: to - from },
-    }];
+  const pointerAreas = areas.map(({ key, shape }) => ({ type: 'rect', id: `area-${key}`, name: key, tooltip: { formatter: tooltip.formatter }, z: 1, invisible: true, shape }));
+
+  const frame = {
+    type: 'sankey', left: columns.left, top: head, width: columns.plot, height: Math.max(boxHeight, 1),
+    // The layout is ours (sankeyLayout.ts): one scale without ECharts' uniform gap, and a place for each node.
+    nodeWidth: NODE_WIDTH, nodeGap: 0, nodeAlign: 'left', layoutIterations: 0, draggable: false,
+    emphasis: { disabled: true }, lineStyle: { curveness: 0.5 },
+  };
+  const placed = graph.nodes.map(node => ({
+    name: node.key, value: node.value, depth: node.column,
+    localX: columns.x(node.column) / columns.plot, localY: (layout.nodes.get(node.key)?.y ?? 0) / Math.max(boxHeight, 1),
   }));
+  const joined = drawn.map(({ link, value }) => ({ source: link.source, target: link.target, value }));
+  // An outline is wider than its mark, so it would take the pointer from a bar beside it. It is drawn by a silent copy of the marks without a
+  // fill, over the bars and under the words.
+  const outlines = pinnedKey === null && focusKey === null ? [] : [{
+    ...frame, id: 'sankey-outline', silent: true, label: { show: false },
+    data: graph.nodes.map((node, i) => ({ ...placed[i], itemStyle: { color: 'transparent', opacity: nodeOpacity(node), borderRadius: corners(node), ...ring(node) } })),
+    links: drawn.map((part, i) => ({ ...joined[i], lineStyle: { ...ribbonStyle(part), color: 'transparent', borderColor: token('chart-selection-outline'), borderWidth: selectionRing(part.link.key === pinnedKey) } })),
+  }];
 
   return {
     keyAt,
@@ -331,19 +403,10 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
       tooltip: { trigger: 'item', ...tooltip },
       graphic: [...headings, ...groups, ...pointerAreas],
       series: [{
-        id: 'sankey', type: 'sankey', left: columns.left, top: head, width: columns.plot, height: Math.max(boxHeight, 1),
-        // The layout is ours (sankeyLayout.ts): one scale without ECharts' uniform gap, and a place for each node.
-        nodeWidth: NODE_WIDTH, nodeGap: 0, nodeAlign: 'left', layoutIterations: 0, draggable: false,
-        emphasis: { disabled: true }, lineStyle: { curveness: 0.5 },
-        label: { position: 'right', distance: LABEL_SPACE, rich: styles },
-        data: graph.nodes.map(node => ({
-          name: node.key, value: node.value, depth: node.column,
-          localX: columns.x(node.column) / columns.plot, localY: (layout.nodes.get(node.key)?.y ?? 0) / Math.max(boxHeight, 1),
-          itemStyle: { color: token(colorOf(node)), opacity: nodeOpacity(node), borderRadius: corners(node), ...ring(node) },
-          label: { formatter: label(node) },
-        })),
-        links: drawn.map(ribbonPart => ({ source: ribbonPart.link.source, target: ribbonPart.link.target, value: ribbonPart.value, lineStyle: ribbonStyle(ribbonPart) })),
-      }],
+        ...frame, id: 'sankey', label: { position: 'right', distance: LABEL_SPACE, rich: styles },
+        data: graph.nodes.map((node, i) => ({ ...placed[i], itemStyle: { color: token(colorOf(node)), opacity: nodeOpacity(node), borderRadius: corners(node) }, label: { formatter: label(node) } })),
+        links: drawn.map((part, i) => ({ ...joined[i], lineStyle: ribbonStyle(part) })),
+      }, ...outlines],
     },
   };
 }

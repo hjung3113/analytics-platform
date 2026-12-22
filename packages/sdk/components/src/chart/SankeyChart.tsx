@@ -32,7 +32,7 @@ import { EChart } from './EChart';
 import { layoutSankey } from './sankeyLayout';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
-import { fitSankey, SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyOption, type SankeyLabels, type SankeyMark } from './sankeyOption';
+import { fitSankey, SANKEY_FOOT, sankeyAreas, sankeyColors, sankeyColumns, sankeyHead, sankeyNames, sankeyOption, type SankeyLabels, type SankeyMark } from './sankeyOption';
 import type { SankeySpec } from './sankeySpec';
 import { sankeyText, type SankeyRow, type SankeyRows } from './sankeyText';
 
@@ -185,16 +185,19 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const [mountedHidden] = useState(!visible);
   /** Mounted in a panel that has not been shown: there is no width to fit text to. */
   const unseen = mountedHidden && plotSize === null;
-  const { columns, labels } = useMemo(() => {
-    void fontGeneration;
-    return unseen ? { columns: sankeyColumns(graph, width, inset), labels: NO_LABELS } : fitSankey({ graph, layout, text, available: width, inset });
-  }, [graph, layout, text, width, inset, unseen, fontGeneration]);
+  // It keeps what it measured, so an arriving font starts another one.
+  const names = useMemo(() => { void fontGeneration; return sankeyNames(graph, text); }, [graph, text, fontGeneration]);
+  const { columns, labels } = useMemo(
+    () => unseen ? { columns: sankeyColumns(graph, width, inset), labels: NO_LABELS } : fitSankey({ graph, layout, text, available: width, inset, names }),
+    [graph, layout, text, width, inset, unseen, names],
+  );
+  const areas = useMemo(() => sankeyAreas(graph, layout, columns), [graph, layout, columns]);
 
   const colorOf = useMemo(() => sankeyColors(spec), [spec]);
   const built = useMemo(() => {
     void themeRevision; void fontGeneration;
     return sankeyOption({
-      graph, layout, columns, text, labels, colorOf, ribbon: spec.ribbonColor ?? 'quiet', highlight,
+      graph, layout, columns, text, labels, areas, colorOf, ribbon: spec.ribbonColor ?? 'quiet', highlight,
       litKey: lit, activeKey: active, pinnedKey: pinned, focusKey: focused,
       overlap: key => {
         const target = byKey.get(key);
@@ -203,7 +206,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
         return shared ? m('pinnedShare', { value: text.amount(shared) }) : undefined;
       },
     });
-  }, [graph, layout, columns, text, labels, colorOf, spec.ribbonColor, highlight, lit, active, pinned, focused, byKey, pinnedFlow, m, themeRevision, fontGeneration]);
+  }, [graph, layout, columns, text, labels, areas, colorOf, spec.ribbonColor, highlight, lit, active, pinned, focused, byKey, pinnedFlow, m, themeRevision, fontGeneration]);
   // A held option can outlive the render that built it, so its tooltip reads the latest one.
   const live = useRef(built);
   useLayoutEffect(() => { live.current = built; }, [built]);

@@ -16,7 +16,7 @@ const FIT_STEPS = 40;
 /** Kept free where a node can be split: its name line and the gaps between a few parts. */
 const SPLIT_ROOM = 24;
 
-type Box = { y: number; height: number };
+export type Box = { y: number; height: number };
 /** Room a ribbon needs in a column it passes without stopping. */
 type Lane = { lane: string; value: number };
 type Entry = SankeyNode | Lane;
@@ -28,8 +28,6 @@ export type SankeyLayout = {
   nodes: ReadonlyMap<string, Box>;
   /** Box around the parts of each split node, and the middle of its name line above. */
   groups: (Box & { key: string; column: number; name: number })[];
-  /** Nodes whose name has no room beside the names above and below it, were every name written. Which are written is known once they are fitted (`sankeyLabels`). */
-  hidden: ReadonlySet<string>;
 };
 
 /**
@@ -49,13 +47,13 @@ export function layoutSankey(graph: SankeyGraph, asked: number, { bounded = fals
     return whole ? [whole] : [];
   }))]);
   const fullest = Math.max(0, ...columns.map(nodes => nodes.reduce((sum, n) => sum + n.value, 0)));
-  if (!fullest) return { scale: 0, height: asked, nodes: new Map(), groups: [], hidden: new Set() };
+  if (!fullest) return { scale: 0, height: asked, nodes: new Map(), groups: [] };
   const roomy = Math.ceil(needed(columns, MIN_FLOW / fullest));
   if (bounded && roomy > asked) return tightLayout(columns, fullest, asked);
   const height = Math.max(asked, roomy);
   const room = graph.nodes.some(node => node.parts === 'splittable') ? SPLIT_ROOM : 0;
   const scale = Math.min(fit(columns, height, height / fullest), fit(joined, height - room, height / fullest));
-  return { scale, height, ...collect(columns.map(nodes => place(nodes, scale))), hidden: new Set() };
+  return { scale, height, ...collect(columns.map(nodes => place(nodes, scale))) };
 }
 
 /** Each column takes the widest spacing its own nodes allow, so a column of two keeps its names beside a column of nine. */
@@ -64,8 +62,7 @@ function tightLayout(columns: readonly Entry[][], fullest: number, asked: number
   const spacings = columns.map(nodes => TIGHT.find(spacing => place(nodes, least, spacing).end <= asked) ?? TIGHT.at(-1));
   const height = Math.max(asked, Math.ceil(needed(columns, least, spacings)));
   const scale = fit(columns, height, height / fullest, spacings);
-  const placed = columns.map((nodes, column) => place(nodes, scale, spacings[column]));
-  return { scale, height, ...collect(placed), hidden: new Set(placed.flatMap(({ boxes }) => thinned(boxes, () => true))) };
+  return { scale, height, ...collect(columns.map((nodes, column) => place(nodes, scale, spacings[column]))) };
 }
 
 const collect = (placed: readonly ReturnType<typeof place>[]) => ({ nodes: new Map(placed.flatMap(({ boxes }) => boxes)), groups: placed.flatMap(({ groups }) => groups) });
@@ -75,11 +72,14 @@ const collect = (placed: readonly ReturnType<typeof place>[]) => ({ nodes: new M
  * that stayed. One that cannot be `written` takes no place from another; it is asked only of names that have the place.
  */
 export function thinned(boxes: readonly (readonly [string, Box])[], written: (key: string) => boolean): string[] {
-  const kept: number[] = [];
+  const apart = SANKEY_LABEL.line - 1e-6;
+  /** The middles of the names that stayed, by the strip they are in: a strip holds one at most, so only the strips beside it can hold an overlap. */
+  const kept = new Map<number, number>();
   return [...boxes].sort(([, a], [, b]) => b.height - a.height).flatMap(([key, { y, height }]) => {
     const middle = y + height / 2;
-    if (kept.some(other => Math.abs(other - middle) < SANKEY_LABEL.line - 1e-6) || !written(key)) return [key];
-    kept.push(middle);
+    const strip = Math.floor(middle / apart);
+    if ([strip - 1, strip, strip + 1].some(near => Math.abs((kept.get(near) ?? Infinity) - middle) < apart) || !written(key)) return [key];
+    kept.set(strip, middle);
     return [];
   });
 }

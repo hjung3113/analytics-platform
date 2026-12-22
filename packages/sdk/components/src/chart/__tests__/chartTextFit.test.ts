@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fitAxisNames, fitName, fitParts, leastName } from '../chartTextFit';
+import { fitAxisNames, fitName, fitParts, leastNameWidth, leastParts, nameIndex } from '../chartTextFit';
 import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
 
 const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
@@ -28,7 +28,33 @@ describe('fitName', () => {
     expect(measured.length).toBeLessThanOrEqual(12);
   });
   it('says the least a name is shortened to', () => {
-    expect([leastName('Packing'), leastName('AB CDEF'), leastName('AB')]).toEqual(['Pac', 'AB C', 'AB']);
+    expect(['Packing', 'AB CDEF', 'AB'].map(name => leastNameWidth(name, [], font))).toEqual([40, 50, 20]);
+  });
+});
+
+describe('the least room for a name', () => {
+  const names = ['Final inspection North', 'Final inspection South', 'Final A inspection', 'Final B inspection', 'Rework 1', 'Rework 11', 'Rework 21', 'AB CDEF', 'Pack'];
+  it.each([false, true])('is where fitName starts to write it, and it writes it in every wider room (end kept: %s)', keepEnd => {
+    for (const name of names) {
+      const least = leastNameWidth(name, names, font, { keepEnd });
+      const written = Array.from({ length: 25 }, (_, i) => fitName(name, i * 10, names, font, { keepEnd }) !== '');
+      expect(written, name).toEqual(written.map((_, i) => i * 10 >= least));
+    }
+  });
+  it('is where fitParts starts to write the name, and the value beside it', () => {
+    const visits = ['visit 2', 'visit 12'].map(note => ({ name: 'Prep', note, value: '1 ea', repeats: ['Prep', 'Prep · visit 2', 'Prep · visit 12'] }));
+    for (const parts of [...visits, ...names.map(name => ({ name, value: '1,234 ea' }))]) {
+      const least = leastParts(parts, names, font);
+      const drawn = Array.from({ length: 40 }, (_, i) => fitParts(parts, i * 10, names, font));
+      expect(drawn.map(({ name }) => name !== ''), parts.name).toEqual(drawn.map((_, i) => i * 10 >= least.name));
+      expect(drawn.map(({ value }) => value !== ''), parts.name).toEqual(drawn.map((_, i) => i * 10 >= least.value));
+    }
+  });
+  it('gives the same answers from an index of the names as from the list', () => {
+    const index = nameIndex(names);
+    for (const name of names) for (let width = 0; width <= 250; width += 10) {
+      expect(fitName(name, width, (head, tail, own) => index(head, tail, other => other === own), font), `${name} ${width}`).toBe(fitName(name, width, names, font));
+    }
   });
 });
 

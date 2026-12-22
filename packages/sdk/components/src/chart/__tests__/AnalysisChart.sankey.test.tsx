@@ -29,7 +29,11 @@ afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
 type Data = { name: string; value: number; itemStyle: { color: string; borderColor?: string; borderWidth: number; opacity: number }; label: { formatter: string } };
 type Link = { source: string; target: string; value: number; lineStyle: { color: string; opacity: number } };
-const series = () => (plot.option as { series: { data: Data[]; links: Link[] }[] }).series[0] ?? { data: [], links: [] };
+/** The marks, each with the outline that a silent copy of it draws. */
+const series = () => {
+  const [marks = { data: [], links: [] }, outlines] = (plot.option as { series: { data: Data[]; links: Link[] }[] }).series;
+  return { ...marks, data: marks.data.map((mark, i): Data => { const { borderWidth = 0, borderColor } = outlines?.data[i]?.itemStyle ?? {}; return { ...mark, itemStyle: { ...mark.itemStyle, borderWidth, borderColor } }; }) };
+};
 /** Node at a column by the plain words of its label. */
 const words = (text: string) => text.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const nodeAt = (label: string, column?: number) => {
