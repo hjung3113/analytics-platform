@@ -19,6 +19,7 @@
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
 //   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
+//   packages/sdk/components/src/workspace/ source → also hw-time-motion-range and 4493-baseline-hwtime-geometry (#4493)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
@@ -67,6 +68,8 @@ const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
   // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with.
   { path: sdkSource('components/src/dock|shell/src/board'), specs: ['contract-board.spec.ts'] },
+  // #4493: a workspace-only change broke the HW Time screen on main, because no spec that opens a real workspace ran on the PR.
+  { path: sdkSource('components/src/workspace'), specs: ['hw-time-motion-range.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
@@ -307,6 +310,15 @@ function selfTest() {
     `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
+  // #4493: workspace code, also in nested folders, runs the HW Time workspace specs; every components source adds the two held-geometry specs.
+  const W = `${C}workspace/`;
+  const WORKSPACE_SPECS = '4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts';
+  for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${WORKSPACE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${W}__tests__/workspacePreferenceSeed.ts`, `${W}state/__tests__/main-drop.fixtures.json`, `${W}PanelWorkspace.test.tsx`, `${W}AGENTS.md`]) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  check('watch: workspace + dock → union', pr([`${W}state/placement.ts`, `${C}dock/DockEngine.tsx`], all),
+    sub(`4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${C}chart/EChartImpl.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
     sub(`contract-board.spec.ts contract-chart.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('contract-board.spec.ts'));
