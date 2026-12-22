@@ -31,7 +31,7 @@ const commitAt = ms => ({ ...recordedCommit, ts: win.start + ms * 1000, dur: 1 }
 /** A drawing of its own, unless `left` repeats another one's. */
 const layout = (ms, first, { dock = 'd1', left = ms } = {}) => mark('dock-layout', ms, { dock, first, groups: [{ box: { left } }] });
 const read = events => analyze(append(fixture, events), action);
-const FIELDS = ['gesture', 'edits', 'rangeDrawn', 'layouts', 'layoutCorrected'];
+const FIELDS = ['gesture', 'rangeDrawn', 'layouts', 'layoutCorrected'];
 const stopMs = (win.stopTs - win.start) / 1000;
 
 test('a build without the marks has null, and every other value of a record is the recorded one', () => {
@@ -44,16 +44,14 @@ test('a build without the marks has null, and every other value of a record is t
   assert.deepEqual(marked, base);
 });
 
-test('gestures and accepted edits are listed in time order; a refused edit leaves edits null', () => {
+test('gestures are listed in time order; an edit nobody took leaves layouts null', () => {
   const result = read([
     mark('dock-gesture', 3, { kind: 'split', boundary: 'x', outcome: 'refused' }),
     mark('dock-gesture', 1, { kind: 'split', boundary: 'x', outcome: 'edited' }),
-    mark('workspace-edit', 2, { commands: ['engineEdit:resize'] }),
-    mark('workspace-edit', 4, { commands: ['show', 'activate'] }),
   ]);
   assert.deepEqual(result.gesture, ['edited', 'refused']);
-  assert.deepEqual(result.edits, { count: 2, commands: ['engineEdit:resize', 'show+activate'] });
-  assert.equal(read([mark('dock-gesture', 1, { outcome: 'edited' })]).edits, null);
+  assert.equal(result.layouts, null);
+  assert.equal(read([mark('dock-gesture', 1, { outcome: 'edited' }), layout(2, false), commitAt(3)]).layouts, 1);
 });
 
 test('rangeDrawn is the last range drawn before the recording stopped; marks outside it do not count', () => {

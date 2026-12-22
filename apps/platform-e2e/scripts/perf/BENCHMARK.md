@@ -36,13 +36,15 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The error list of a first or repeat open is narrower than Playwright's: Chromium's log errors for the whole attempt, but uncaught errors, unhandled rejections and `console.error` only from the last document, and only while it still answers. Errors inside workers and the details of cross-origin script errors are not seen. Requests made inside a web worker of a first or repeat open are not in the origin ledger (no shipped screen starts a worker while it opens; Excel export does, on demand).
 
-- The app states its own facts (`platform:dock-gesture`, `workspace-edit`, `chart-range`, `dock-layout`) as marks only on a page that asked before the app loaded; `installProbe` asks on both page kinds. Read them as the owner of the fact words them: `edited` is an edit handed out, and only `edits` says the workspace took it: one entry per commit that changed the shown arrangement, stored or compact, naming every command sent for it (`show+activate`); `rangeDrawn` is a draw applied, not a presented frame.
+- The app states its own facts (`platform:dock-gesture`, `chart-range`, `dock-layout`) as marks only on a page that asked before the app loaded; `installProbe` asks on both page kinds. Read them as the owner of the fact words them: `edited` is an edit handed out; `rangeDrawn` is a draw applied, not a presented frame.
+
+- Whether an edit was taken: `gesture` says `edited` and `layouts` counts the drawing it led to; `layouts: null` beside it means the edit was not taken.
 
 - `layouts` and `layoutCorrected` count the drawings of a dock that were shown: a main-thread compositor `Commit` followed before that dock's next drawing and before `ap:stop`. That is not proof of a presented frame. A drawing replaced before any `Commit` was never shown, and its successor takes over its `first`.
 
 - The observation fields read `[t0, ap:stop]` through the same `clip` rule, because a gesture settles and a layout is corrected after W ends; every other metric keeps W.
 
-- `gesture`, `edits`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the recording holds no such mark (for the last two: no shown drawing) from t0 to `ap:stop`, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
+- `gesture`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the recording holds no such mark (for the last two: no shown drawing) from t0 to `ap:stop`, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
 
 - Compare builds with `compare.mjs` over one run of three sites: main, a second copy of the same main build, and the trial. A median difference `inside` the largest same-build difference shows no change; `outside` is a difference to explain, not a failure. Use five rounds or more: with fewer, two identical builds can fall outside by chance. It exits non-zero only when samples cannot be compared (missing or failed sample, failed run or origin check, `--profile`, different run conditions).
 

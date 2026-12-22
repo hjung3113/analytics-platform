@@ -135,7 +135,6 @@ function readObservations(events, { stopTs, ...measured }) {
   };
   return {
     gesture: orNull(stated('dock-gesture'), list => list.map(gesture => gesture.outcome)),
-    edits: orNull(stated('workspace-edit'), list => ({ count: list.length, commands: list.map(edit => edit.commands.join('+')) })),
     rangeDrawn: orNull(stated('chart-range'), list => round1((list.at(-1).ts - win.start) / US_PER_MS)),
     layouts: orNull(layouts, list => list.length),
     layoutCorrected: orNull(layouts.filter(layout => layout.first), firsts => firsts.some(corrected)),
