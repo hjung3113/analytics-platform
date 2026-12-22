@@ -151,6 +151,8 @@ export type ChartOptionInput = {
   palette: ChartPalette;
   /** Stable and live: the tooltip calls it when it opens, so a consumer's new `valueFormat` never rebuilds the option. */
   valueFormat: (v: number) => string;
+  /** The same for a declared bound, which keeps its own digits; `valueFormat` when omitted. */
+  boundFormat?: (v: number) => string;
   /** Read hover-only metadata from the current Frame by series ID or category key. */
   tooltipSeriesUnit?: (seriesId: string) => string | undefined;
   tooltipRowName?: (category: string) => string | undefined;
@@ -275,6 +277,11 @@ function rowEndLabels(
   });
 }
 
+/** The categories a zoomed category axis draws. */
+export const zoomedCategories = (categories: readonly string[], zoom: readonly [number, number]) => new Set(categories.slice(
+  zoomEndpoint(0, categories.length - 1, zoom[0]), zoomEndpoint(0, categories.length - 1, zoom[1]) + 1,
+));
+
 export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const { horizontal, xType, categories, palette, lang } = i;
   const markFontSize = chartMarkFontSize();
@@ -341,9 +348,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
   const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
-  const visibleCategories = zoomedAxis && xType === 'category' ? new Set(categories.slice(
-    zoomEndpoint(0, categories.length - 1, i.zoom[0]), zoomEndpoint(0, categories.length - 1, i.zoom[1]) + 1,
-  )) : undefined;
+  const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
   const timeBoundaries = timeBuckets?.boundaries;
   const timeWindow = zoomedAxis && timeBoundaries?.length
     ? i.zoom.map(percent => zoomEndpoint(itemAt(timeBoundaries, 0), lastAt(timeBoundaries), percent))
@@ -546,7 +551,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
   /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); the unknown label without one. */
   function seriesTooltipValue(s: ChartSeries, v: number | null | undefined) {
-    if (v === null || v === undefined) return unknownLabel(lang);
+    if (v == null || !Number.isFinite(v)) return unknownLabel(lang);
     const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
     const axis = right ?? i;
     const unit = i.tooltipSeriesUnit ? i.tooltipSeriesUnit(s.id) : s.unit?.trim();
@@ -576,7 +581,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const value = y === null && isAbsent(s, x) ? notApplicableText
         : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
-      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.valueFormat)}` : '';
+      const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, i.boundFormat ?? i.valueFormat)}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
       const e = y === null ? undefined : i.extremes?.get(s.id);
       const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';

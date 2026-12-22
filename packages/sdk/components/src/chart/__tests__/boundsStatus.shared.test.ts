@@ -34,12 +34,12 @@ describe('shared bounds and status projection (#2362)', () => {
     expect(p.legend.slice(-3).map(item => legendColor(item.color))).toEqual([color, color, color]);
     expect(p.legend.slice(-3).map(item => item.label)).toEqual(['Upper bound', 'Lower bound', 'Bound range']);
   });
-  it('uses Frame number formatting without a unit in scatter bound table cells', () => {
+  it('writes each declared scatter bound in its own digits without a unit in table cells', () => {
     const p = scatterData({ kind: 'scatter', xUnit: '', xLabel: 'Cell', yLabel: 'Value',
       points: [{ id: 'a', x: null, y: 3, category: 'a' }],
       xCategories: { order: ['a'], bounds: new Map([['a', { lower: 1000.25, upper: 2000.25 }]]) },
     }, 'en', 's');
-    expect(p.tableValues[0]?.slice(-2)).toEqual(['1,000', '2,000']);
+    expect(p.tableValues[0]?.slice(-2)).toEqual(['1,000.25', '2,000.25']);
     expect(p.csvValues[0]?.slice(-2)).toEqual([1000.25, 2000.25]);
   });
   it('uses the supplied statuses without invoking a point callback again', () => {

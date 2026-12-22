@@ -63,12 +63,12 @@ export function resolveRowTotals(i: {
     for (const s of i.displayed) {
       const y = s.points.find(([label]) => label === x)?.[1] ?? null;
       if (isNotApplicable(s, x, y)) continue;
-      if (y === null) missing.push(s.name); else { sum += y; measured++; }
+      if (y === null || !Number.isFinite(y)) missing.push(s.name); else { sum += y; measured++; }
     }
     if (measured === 0) continue;
     if (i.mayClientSum) { out.set(x, { value: sum, partial: missing.length > 0, missing }); continue; }
     const server = i.allShown ? i.serverTotals?.get(x) : undefined;
-    if (server !== undefined && server !== null) out.set(x, { value: server, partial: missing.length > 0, missing });
+    if (server != null && Number.isFinite(server)) out.set(x, { value: server, partial: missing.length > 0, missing });
   }
   return out;
 }

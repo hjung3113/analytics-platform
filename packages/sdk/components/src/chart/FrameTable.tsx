@@ -13,7 +13,7 @@ import { itemAt } from '../itemAt';
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
   rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, bounds, statusEnabled,
-  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, format, missingText, statusParts, formatMark, m, pointSelection,
+  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, format, formatBound, missingText, statusParts, formatMark, m, pointSelection,
 }: {
   rows: readonly (readonly [string, readonly (number | string | null)[]])[];
   titleId: string;
@@ -32,6 +32,8 @@ export function FrameTable({
   tableFormat: (series: ChartSeries) => (value: number) => string;
   emptyLabels: TableProjection['emptyLabels'];
   format: (value: number) => string;
+  /** Writes a declared bound. */
+  formatBound: (value: number) => string;
   missingText: (missing: readonly string[]) => string;
   statusParts: (x: string) => readonly { id: string; name: string; status: ChartStatus }[];
   formatMark: (value: number | undefined) => string;
@@ -58,7 +60,7 @@ export function FrameTable({
             : text}</td>;
         })}
         {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `≥ ${format(t.value)} (${missingText(t.missing)})` : format(t.value)) : '—'; })()}</td>}
-        {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : format(value)}</td>)}
+        {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : formatBound(value)}</td>)}
         {statusEnabled && <td className="px-3 py-1">{statusParts(x).map(({ id, name, status }) => <div key={id}>{name}: {statusText(status)}</div>)}</td>}
         {categoryValueMarks && <td className="px-3 py-1 text-right">{formatMark(categoryValueMarks.byCategory.get(x))}</td>}
         {rowLabels && <td className="px-3 py-1 text-right">{rowLabels.byCategory.get(x)}</td>}

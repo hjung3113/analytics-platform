@@ -4,7 +4,7 @@ import type { XAXisComponentOption, YAXisComponentOption } from 'echarts';
 import type { ScatterPoint, ScatterSpec } from './AnalysisChart';
 import { legendColor, rowKey, type KindProjection } from './analysisChartShared';
 import { chartGroupFont } from './chartMarks';
-import { chartPrecision, valueText, type ChartPrecision } from './chartNumbers';
+import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
@@ -101,15 +101,14 @@ function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenS
 }
 
 /** Opt-in decorator: reuse legacy validation, group colours, symbols, selection keys and reference lines. */
-export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, project: (plain: ScatterSpec, y: ChartPrecision) => KindProjection): KindProjection {
+export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, project: (plain: ScatterSpec) => KindProjection): KindProjection {
   const quiet = spec.density === 'quiet';
   const cells = categoryCells(spec);
   const categories = spec.xCategories;
   const groups = categories?.groups;
   const input = cells?.points ?? spec.points;
   const plain = { ...spec, xCategories: undefined, points: input.map(point => ({ ...point, status: undefined })) };
-  const precision = chartPrecision([...input.map(point => point.y), ...(cells?.bounds ?? []).flatMap(bound => [bound.lower, bound.upper])]);
-  const base = project(plain, precision);
+  const base = project(plain);
   const originals = new Map<string, ScatterPoint>();
   for (const point of input) if (!originals.has(rowKey('scatter', point.id))) originals.set(rowKey('scatter', point.id), point);
   const pointByRowKey = new Map(base.rows.map((row, rowIndex) => {
@@ -130,7 +129,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   const m = (key: keyof typeof COMPONENTS_MESSAGES) => formatText(COMPONENTS_MESSAGES[key], lang);
   const labels = boundLabelsOf(categories?.boundLabels, lang);
   const color = chartSegmentedBoundsTheme().lineStyle.color;
-  const formatBound = (value: number) => valueText(value, precision, lang);
+  const formatBound = (value: number) => referenceText(value, lang);
   const upper = spans(cells?.bounds ?? [], 'upper');
   const lower = spans(cells?.bounds ?? [], 'lower');
   const bands = spans(cells?.bounds ?? [], 'band');

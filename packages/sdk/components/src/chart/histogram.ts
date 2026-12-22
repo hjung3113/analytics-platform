@@ -3,7 +3,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './analysisChartData';
 import { histogramBinKey, type KindProjection } from './analysisChartShared';
-import { sharePrecision, sharesRound, shareText, stepPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
+import { boundaryPrecision, sharePrecision, sharesRound, shareText, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { buildHistogramOption } from './histogramOption';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
@@ -92,7 +92,7 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   const total = bins.reduce((sum, bin) => sum + bin.count, 0);
   const shares = bins.map(bin => total ? bin.count / total * 100 : 0);
   const precision = sharePrecision(shares);
-  const edgeText = valueWriter(spec.valueFormat, stepPrecision(bins.flatMap(bin => [bin.start, bin.end])), lang);
+  const edgeText = valueWriter(spec.valueFormat, boundaryPrecision(bins.flatMap(bin => [bin.start, bin.end])), lang);
   const countText = (value: number) => valueText(value, WHOLE, lang);
   const rows = bins.map((bin, i) => ({ key: histogramBinKey(bin),
     label: `${edgeText(bin.start)}–${edgeText(bin.end)}`, value: bin.count, share: itemAt(shares, i),

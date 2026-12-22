@@ -1303,10 +1303,10 @@ it.each(['full', 'standard'] as const)('shows one middle swatch and the sole val
 });
 
 it.each([
-  { scale: { type: 'sequential', domain: [0.1, 0.9] }, cut: 0.2, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
-  { scale: { type: 'diverging', domain: [-1.6, 1.6], pivot: 0 }, cut: -1.2, colors: ['chart-heat-div-0', 'chart-heat-div-1'] },
-  { scale: { type: 'sequential', domain: [1, 1.000000000000008] }, cut: 1.000000000000001, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
-] as const)('owns the displayed $cut s cut in the upper step of $scale.type', async ({ scale, cut, colors }) => {
+  { scale: { type: 'sequential', domain: [0.1, 0.9] }, cut: 0.2, text: '0.2', colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
+  { scale: { type: 'diverging', domain: [-1.6, 1.6], pivot: 0 }, cut: -1.2, text: '-1.2', colors: ['chart-heat-div-0', 'chart-heat-div-1'] },
+  { scale: { type: 'sequential', domain: [1, 1.000000000000008] }, cut: 1.000000000000001, text: '1.000000000000001', colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
+] as const)('owns the displayed $cut s cut in the upper step of $scale.type', async ({ scale, cut, text, colors }) => {
   const epsilon = Number.EPSILON;
   const xLabels = ['Below', 'At', 'Above'];
   const spec: HeatmapSpec = {
@@ -1315,8 +1315,7 @@ it.each([
   };
   mount(spec);
   await screen.findByRole('img');
-  // Six decimals at most, so cuts closer than that read alike.
-  expect(screen.getAllByText(`${Number(cut.toFixed(6)) === cut ? cut : cut.toFixed(6)} s`).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(`${text} s`)).toHaveLength(1);
   expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual([
     readColorToken(colors[0]), readColorToken(colors[1]), readColorToken(colors[1]),
   ]);

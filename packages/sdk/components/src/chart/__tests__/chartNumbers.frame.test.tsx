@@ -13,6 +13,12 @@ echarts.use([BarChart, LineChart, ScatterChart, DataZoomComponent, GridComponent
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
 afterEach(cleanup);
+const numbers = vi.hoisted(() => ({ scans: 0 }));
+vi.mock('../chartNumbers', async importOriginal => {
+  const real = await importOriginal<typeof import('../chartNumbers')>();
+  const counted = <A extends unknown[], R>(run: (...args: A) => R) => (...args: A) => { numbers.scans++; return run(...args); };
+  return { ...real, seriesPrecision: counted(real.seriesPrecision), valuesByX: counted(real.valuesByX), valueText: counted(real.valueText) };
+});
 
 const NOTE = '반올림해 합계와 다를 수 있음';
 type FrameProps = Partial<AnalysisChartFrameProps>;
@@ -127,6 +133,91 @@ describe('one number text per Frame (#4578)', () => {
     view.update({ series: SERIES });
     expect(screen.queryByText(NOTE)).toBeNull();
     expect(table).toHaveAccessibleName('Numbers');
+  });
+
+  it('a percent stack keeps the loaded share digits while a series is hidden', async () => {
+    const view = await mount({ ...STACK, stacked: undefined, stackMode: 'percent', series: [bar('a', [1]), bar('b', [1]), bar('c', [2])] });
+    const table = openTable();
+    expect(cells(table)).toEqual([['25', '25', '50']]);
+    view.update({ visibleSeriesIds: ['b', 'c'] });
+    expect(cells(table)).toEqual([['33', '67']]);
+    expect(segment('c', 200 / 3)).toBe('67%');
+  });
+
+  it('a percent stack that turns positive when a series is hidden has fixed share digits', async () => {
+    const view = await mount({ ...STACK, stacked: undefined, stackMode: 'percent', series: [bar('a', [-1]), bar('b', [1]), bar('c', [2])] });
+    view.update({ visibleSeriesIds: ['b', 'c'] });
+    expect(cells(openTable())).toEqual([['33.3', '66.7']]);
+  });
+
+  it('a share just under the whole says so and needs no note', async () => {
+    await mount({ ...STACK, stacked: undefined, stackMode: 'percent', series: [bar('a', [9998]), bar('b', [2])] });
+    expect(segment('a', 99.98)).toBe('>99.9%');
+    expect(cells(openTable())).toEqual([['>99.9', '<0.1']]);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it.each([NaN, Infinity])('a reading of %s is missing on every surface', async bad => {
+    await mount({ ...STACK, horizontal: { valueLabels: 'both' }, series: [bar('a', [-3.25, 0, 1]), bar('b', [bad, bad, 2])], onPointClick: vi.fn() });
+    expect(tooltip(0)).toContain('미확인');
+    expect(tooltip(0)).not.toContain('0.00');
+    expect(tooltip(1)).toContain('0.00 s');
+    fireEvent.click(screen.getByRole('button', { name: /더보기/ }));
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toContain('R0 · B · 미확인');
+    expect(cells(openTable())).toEqual([['-3.25', '—', '≥ -3.25 (B 미측정)'], ['0.00', '—', '≥ 0.00 (B 미측정)'], ['1.00', '2.00', '3.00']]);
+  });
+
+  it('a bound keeps its own digits beside larger readings, and a menu format wins', async () => {
+    const more = { series: [bar('a', [1000])], vertical: { bounds: new Map([['R0', { lower: 10, upper: 80.04 }]]) } };
+    const view = await mount(more);
+    expect(tooltip(0)).toContain('80.04');
+    expect(cells(openTable())).toEqual([['1,000', '10', '80.04']]);
+    view.update({ valueFormat: v => v.toFixed(1) });
+    expect(tooltip(0)).toContain('80.0');
+    expect(tooltip(0)).not.toContain('80.04');
+    expect(cells(screen.getByRole('table'))).toEqual([['1000.0', '10.0', '80.0']]);
+    view.update({ valueFormat: undefined, decimals: 0 });
+    expect(cells(screen.getByRole('table'))).toEqual([['1,000', '10', '80']]);
+  });
+
+  it('a selection average keeps its own digits and its maximum the chart digits; an invalid reading is not counted', async () => {
+    await mount({ series: [bar('a', [12, 13, NaN])] });
+    act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: [0, 2] }] }, { dispatchAction: () => {} } as never));
+    expect(screen.getByText(/n=2/)).toHaveTextContent('avg 12.5 · max 13 s');
+  });
+
+  it('exponent parts that miss the written total get the note; an upstream difference does not', async () => {
+    const view = await mount({ ...STACK, series: [bar('a', [1.23e15]), bar('b', [1e12])] });
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    view.update({ series: [bar('a', [1e9]), bar('b', [1.04])], reaggregation: undefined, serverTotals: new Map([['R0', 1e9 + 1.6]]) });
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('counts only the rows in the window while the table is closed', async () => {
+    await mount({ ...STACK, series: [bar('a', [1, 10.04]), bar('b', [2, 10.04]), bar('c', [3, 10.04])] });
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    const zoom = (start: number, end: number) => act(() => plot.onEvents?.datazoom?.({}, { getOption: () => ({ dataZoom: [{ start, end }] }) } as never));
+    zoom(0, 40);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    openTable();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it('an unchanged render formats nothing and keeps the option', async () => {
+    const valueFormat = vi.fn((value: number) => value.toFixed(1));
+    const view = await mount({ ...STACK, valueFormat });
+    openTable();
+    expect(valueFormat).toHaveBeenCalled();
+    const { option } = plot;
+    valueFormat.mockClear();
+    numbers.scans = 0;
+    view.update({});
+    expect(valueFormat).not.toHaveBeenCalled();
+    expect(numbers.scans).toBe(0);
+    expect(plot.option).toBe(option);
+    // A new function with the same text is read again, but the drawing stays.
+    view.update({ valueFormat: v => v.toFixed(1) });
+    expect(plot.option).toBe(option);
   });
 
   it.each([[340, 320], [550, 320], [550, 170]])('draws labels and totals in one precision at %i×%i', async (width, height) => {

@@ -4,7 +4,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, type KindProjection } from './analysisChartShared';
 import type { ScatterSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './analysisChartData';
-import { chartPrecision, valueWriter, type ChartPrecision } from './chartNumbers';
+import { chartPrecision, valueWriter } from './chartNumbers';
 import { chartTheme, token } from './EChart';
 import { selectionRing } from './chartMarks';
 import { itemAt } from '../itemAt';
@@ -16,9 +16,8 @@ import { valueAxisLabel } from './valueAxis';
 
 const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 
-/** `y`: the y digits a decorated scatter already decided together with its bounds. */
-export function scatterData(spec: ScatterSpec, lang: Lang, unit: string, y?: ChartPrecision): KindProjection {
-  if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, (plain, precision) => scatterData(plain, lang, unit, precision));
+export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindProjection {
+  if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, plain => scatterData(plain, lang, unit));
   const unknown = unknownLabel(lang);
   const defaultLabel = formatText(COMPONENTS_MESSAGES.chartDefaultGroup, lang);
   // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
@@ -45,7 +44,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string, y?: Cha
   if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const xNumber = valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
-  const yNumber = valueWriter(spec.valueFormat, y ?? chartPrecision(points.map(({ point }) => point.y)), lang);
+  const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
   const xText = (v: number | null) => v === null ? unknown : `${xNumber(v)} ${spec.xUnit}`;
   const yText = (v: number | null) => v === null ? unknown : `${yNumber(v)} ${unit}`;
   const rows: ChartRow[] = points.map(({ point: p }) => ({

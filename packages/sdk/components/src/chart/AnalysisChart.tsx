@@ -29,7 +29,7 @@ import { buildHeatmapOption, heatmapRamp, type HeatmapCell, type HeatmapSpec } f
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
-import { chartPrecision, roundingShows, sharePrecision, sharesRound, shareText, stepPrecision, valueWriter } from './chartNumbers';
+import { boundaryPrecision, chartPrecision, referenceText, roundingShows, sharePrecision, sharesRound, shareText, valueWriter } from './chartNumbers';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
@@ -457,14 +457,14 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   };
   const { format, shareOf, rounds } = useMemo(() => {
     const values = rows.map(row => row.value);
-    const pivot = spec.kind === 'heatmap' && spec.scale?.type === 'diverging' ? spec.scale.pivot : null;
     const donut = spec.kind === 'donut';
-    const precision = chartPrecision([...values, donut ? total : pivot]);
+    const precision = chartPrecision(donut ? [...values, total] : values);
     const shares = donut ? rows.map(row => row.share ?? 0) : [];
     const sharesAt = sharePrecision(shares);
+    const writeShare = valueWriter(share => shareText(share, sharesAt, lang), sharesAt, lang);
     return {
       format: valueWriter(spec.valueFormat, precision, lang),
-      shareOf: (row: ChartRow) => shareText(row.share ?? 0, sharesAt, lang),
+      shareOf: (row: ChartRow) => writeShare(row.share ?? 0),
       // A menu format's digits are unknown here, so only the chart's own digits can be checked.
       rounds: donut && (sharesRound(shares, sharesAt)
         || (!spec.valueFormat && roundingShows(values.filter(value => value !== null), total, precision))),
@@ -481,8 +481,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     if (scale?.type === 'threshold' && validThreshold) return undefined;
     return heatmapRamp({ scale, validThreshold, cells });
   }, [spec, scale, validThreshold, cells]);
-  // The colour cuts are finer than the readings, so they take the digits of their own step.
-  const cutFormat = useMemo(() => valueWriter(spec.valueFormat, stepPrecision(ramp?.ticks.map(tick => tick.value) ?? []), lang), [spec, ramp, lang]);
+  // The cuts and ends take their own digits, so two different ones never read alike.
+  const cutFormat = useMemo(() => valueWriter(spec.valueFormat, boundaryPrecision(ramp?.ticks.map(tick => tick.value) ?? []), lang), [spec, ramp, lang]);
   const positionTooltip = useCallback((point: number[], _params: unknown, _element: unknown, _rect: unknown,
     size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const { builtOption, formatTooltip } = useMemo(() => {
@@ -633,8 +633,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     {chrome === 'standard' ? <ChartLegendLabel name={category.label[lang]} /> : category.label[lang]}
   </span>);
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
+  const pivotText = useMemo(() => scale?.type === 'diverging'
+    ? spec.valueFormat?.(scale.pivot) ?? referenceText(scale.pivot, lang) : '', [scale, spec, lang]);
   const pivotLabel = scale?.type === 'diverging' && ramp && ramp.steps.length > 1
-    ? scale.pivotLabel ?? m('chartTarget', { pivot: format(scale.pivot) })
+    ? scale.pivotLabel ?? m('chartTarget', { pivot: pivotText })
     : undefined;
   const kindLegend = <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
         {categorical && <div className="flex flex-wrap gap-3">{categoryLegend}</div>}

@@ -285,7 +285,7 @@ it.each(['segment', 'total', 'both'] as const)('bar-paint/stack-h-inner/$0/prese
     expect(contains(boundsOf(rect(drawn, mark)), box)).toBe(true);
     expect(drawn.svg().includes('>83.00</text>')).toBe(valueLabels !== 'total');
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
-    if (valueLabels !== 'total') expect(drawn.svg().match(/>61<\/text>/g) ?? []).toHaveLength(0);
+    if (valueLabels !== 'total') expect(drawn.svg().match(/>61\.00<\/text>/g) ?? []).toHaveLength(0);
     drawn.chart.resize({ width: 270, height: HEIGHT });
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
     const selectedText = drawn.display().find(el => el.style.text === printed(61) || el.style.text === `Series 0 ${printed(61)}`);

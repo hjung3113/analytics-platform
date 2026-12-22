@@ -159,7 +159,7 @@ describe.each(['categorical', 'numeric'] as const)('%s scatter with the same tim
   const timestamp = '2026-09-20 23:15:07';
   const ids = ['run-0', 'run-1'];
   const categorical = mode === 'categorical';
-  const pointDetail = categorical ? `${timestamp} · PM1 · 하한: 3.0 s · 상한: 4.0 s` : timestamp;
+  const pointDetail = categorical ? `${timestamp} · PM1 · 하한: 3 s · 상한: 4 s` : timestamp;
 
   async function showRunTable() {
     const spec: ScatterSpec = {
@@ -180,7 +180,7 @@ describe.each(['categorical', 'numeric'] as const)('%s scatter with the same tim
     for (const [i, id] of ids.entries()) {
       const row = itemAt(rows, i);
       expect(row.getAllByRole('cell').slice(0, -1).map(cell => cell.textContent)).toEqual([
-        id, timestamp, 'G', categorical ? 'PM1' : '1 index', '3.5 s', ...(categorical ? ['3.0', '4.0'] : []),
+        id, timestamp, 'G', categorical ? 'PM1' : '1 index', '3.5 s', ...(categorical ? ['3', '4'] : []),
       ]);
       expect(row.getByRole('checkbox')).toHaveAccessibleName(`선택 ${id} · ${pointDetail}`);
     }

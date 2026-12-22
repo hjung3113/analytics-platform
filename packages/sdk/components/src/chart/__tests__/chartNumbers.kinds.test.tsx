@@ -98,6 +98,35 @@ describe('one number text per chart (#4578)', () => {
   });
 });
 
+describe('trusted numbers (#4578)', () => {
+  const diverging = (more: object = {}): ChartSpec => ({ kind: 'heatmap', xLabels: ['x0'], yLabels: ['y0'], cells: [{ x: 'x0', y: 'y0', value: 1000 }],
+    scale: { type: 'diverging', domain: [0, 1000], pivot: 10.04 }, ...more });
+
+  it('a heatmap pivot keeps its own digits, and a menu format wins', async () => {
+    await mount(diverging());
+    expect(screen.getByText('10.04 목표')).toBeInTheDocument();
+    cleanup();
+    await mount(diverging({ valueFormat: (value: number) => value.toFixed(1) }));
+    expect(screen.getByText('10.0 목표')).toBeInTheDocument();
+  });
+
+  it.each<[string, (valueFormat: (value: number) => string) => ChartSpec]>([
+    ['donut', valueFormat => ({ kind: 'donut', slices: named([1, 1, 1]), valueFormat })],
+    ['heatmap', valueFormat => diverging({ valueFormat })],
+  ])('an unchanged render of a %s formats nothing', async (_, spec) => {
+    const valueFormat = vi.fn((value: number) => value.toFixed(1));
+    const same = spec(valueFormat);
+    const frame = () => <I18nProvider><AnalysisChart chartId="numbers" title="Numbers" unit="s" spec={same} chrome="standard" /></I18nProvider>;
+    const view = render(frame());
+    await screen.findByRole('img');
+    openTable();
+    expect(valueFormat).toHaveBeenCalled();
+    valueFormat.mockClear();
+    view.rerender(frame());
+    expect(valueFormat).not.toHaveBeenCalled();
+  });
+});
+
 describe('kind projections', () => {
   it('a Pareto gives one digit count to values, total and cumulative shares', () => {
     const data = paretoData({ kind: 'pareto', items: named(VALUES) }, 'en', 's');
@@ -118,17 +147,37 @@ describe('kind projections', () => {
     const { rows, tableValues, summary } = histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [
       { start: 100, end: 100.25, count: 1234 }, { start: 100.25, end: 100.5, count: 4936 },
     ] }, 'en');
-    expect(rows.map(row => row.label)).toEqual(['100.00–100.25', '100.25–100.50']);
-    expect(tableValues).toEqual([['100.00 s', '100.25 s', '1,234', '20%'], ['100.25 s', '100.50 s', '4,936', '80%']]);
+    expect(rows.map(row => row.label)).toEqual(['100.0–100.3', '100.3–100.5']);
+    expect(tableValues).toEqual([['100.0 s', '100.3 s', '1,234', '20%'], ['100.3 s', '100.5 s', '4,936', '80%']]);
     expect(summary).toContain('6,170');
   });
 
-  it('a scatter gives each axis its own digits, and its bounds the digits of the y values', () => {
+  it('two different histogram edges never read alike', () => {
+    const { rows, tableValues } = histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [{ start: 1, end: 1.0000001, count: 1 }] }, 'en');
+    expect(rows[0]?.label).toBe('1.0000000–1.0000001');
+    expect(tableValues[0]?.slice(0, 2)).toEqual(['1.0000000 s', '1.0000001 s']);
+  });
+
+  it('a Pareto target keeps its own digits, and a cumulative share below the whole is not written as the whole', () => {
+    const target = paretoData({ kind: 'pareto', items: named([8, 1.95, 0.05]), cumulativeTarget: 0.8004 }, 'en', 's');
+    expect(target.summary).toContain('80.04%');
+    expect(JSON.stringify(target.option([]))).toContain('80.04%');
+    const near = paretoData({ kind: 'pareto', items: named([9998, 2, 0]) }, 'en', 's');
+    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9%', '100.0%', '100.0%']);
+  });
+
+  it('a Pareto whose remainder is left out never says it reached the whole or blames rounding', () => {
+    const data = paretoData({ kind: 'pareto', items: named([10.04, 10.04, 10.04]), categoryTopN: { count: 2, sortBy: 'original', other: false } }, 'en', 's');
+    expect(data.tableValues.map(row => row[2])).toEqual(['33.3%', '66.7%']);
+    expect(data.tableRounds).toBe(false);
+  });
+
+  it('a scatter gives each axis its own digits, and each declared bound its own', () => {
     const { tableValues, rows } = scatterData({ kind: 'scatter', xLabel: 'Lot', yLabel: 'Time', xUnit: '', points: [
       { id: 'a', x: null, y: 12.345, category: 'one' }, { id: 'b', x: null, y: 0.02, category: 'one' },
     ], xCategories: { order: ['one'], jitter: 0, bounds: new Map([['one', { lower: 1.04, upper: 20 }]]) } }, 'en', 's');
-    expect(tableValues.map(row => row.slice(4))).toEqual([['12.3 s', '1.0', '20.0'], ['<0.1 s', '1.0', '20.0']]);
-    expect(rows[0]?.label).toContain('20.0 s');
+    expect(tableValues.map(row => row.slice(4))).toEqual([['12.3 s', '1.04', '20'], ['<0.1 s', '1.04', '20']]);
+    expect(rows[0]?.label).toContain('1.04 s');
     const plain = scatterData({ kind: 'scatter', xLabel: 'Size', yLabel: 'Time', xUnit: 'mm', points: [{ id: 'a', x: 0.123, y: 1234.5 }] }, 'en', 's');
     expect(plain.tableValues[0]?.slice(3)).toEqual(['0.12 mm', '1,235 s']);
   });
