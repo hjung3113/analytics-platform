@@ -1,4 +1,4 @@
-import { orderRows, type ChartSeries, type OrderableRow, type PanelAddItem, type PanelOption, type PanelOptionValues, type PanelWorkspacePreset, type RowOrderSort } from '@ap/components';
+import { orderRows, type ChartSeries, type OrderableRow, type PanelAddItem, type PanelOption, type PanelOptionValues, type RowOrderSort } from '@ap/components';
 import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMatrixCell, type HwTimeModuleType } from '../../endpoints';
 import { HW_TIME_CATALOG_MESSAGES as C, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { modulesForMotion } from '../../shared/hierarchy';
@@ -8,8 +8,6 @@ import { matrixRows } from './matrixRows';
 import { disabledReason, panelDeclarations, workspacePanelContext } from './panelDeclaration';
 
 export type Step = 1 | 2 | 3 | 4;
-export const PREVIOUS_CHART_SHARE = 34;
-export const DEFAULT_TREND_SHARE = 40;
 export const DEFAULT_TREND_SLOT = 'default-trend';
 export const HW_TIME_WORKSPACE_KEY = 'hw-time-v2';
 export const CATALOG_IDS = Object.keys(panelDeclarations) as (keyof typeof panelDeclarations)[];
@@ -24,19 +22,6 @@ export const stepOf = (type: string | null, motion: string | null, module: strin
 /** Unknown parts remain unknown, including an empty selection. */
 export function checkedSum(cell: HwTimeMatrixCell, motions: readonly string[]): number | null {
   return completeSum(motions.map(id => cell.motions[id]?.value ?? null));
-}
-export function stepPreset(step: Step, extras: readonly string[] = []): PanelWorkspacePreset {
-  // Extra panels share the largest chart group; only the step-4 default trend owns another row.
-  const currentPanels = ['current', ...extras.filter(id => id !== 'current' && !(step === 4 && id === 'trend'))];
-  // The left hierarchy is about 220px in the approved 1440px desktop capture. The remaining space is 34:66.
-  const charts = step === 1 ? { type: 'group' as const, panels: currentPanels }
-    : { type: 'branch' as const, dir: 'row' as const, sizes: [PREVIOUS_CHART_SHARE, 100 - PREVIOUS_CHART_SHARE], children: [{ type: 'group' as const, panels: ['previous'] }, { type: 'group' as const, panels: currentPanels }] };
-  const top = {
-    type: 'branch', dir: 'row', sizes: [20, 80], children: [{ type: 'group', panels: ['tree'] }, charts],
-  } satisfies PanelWorkspacePreset['layout'];
-  const layout: PanelWorkspacePreset['layout'] = step === 4
-    ? { type: 'branch', dir: 'column', sizes: [100 - DEFAULT_TREND_SHARE, DEFAULT_TREND_SHARE], children: [top, { type: 'group', panels: [DEFAULT_TREND_SLOT] }] } : top;
-  return { id: 'step', label: HW_TIME_WORKSPACE_MESSAGES.defaultLayout, layout };
 }
 export function workspaceOptions(step: Step): PanelOption[] {
   return [
