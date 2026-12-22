@@ -218,6 +218,9 @@ test('edge: Brotli copies are internal, never compressed again, and cached like 
   // The gzip filter does not see a Content-Encoding set by add_header: gzip on here would compress the body twice.
   assert.match(brotli, /^\s*gzip off;/m);
   assert.match(brotli, /add_header Content-Encoding br;/);
+  // A multipart or 416 body made for a Range is not Brotli, but would carry that header. The plain files keep ranges.
+  assert.match(brotli, /^\s*max_ranges 0;/m);
+  assert.equal([...conf.matchAll(/max_ranges/g)].length, 1);
   const added = (body) =>
     body.match(/add_header [^\n]+/g).filter((h) => !/Content-Encoding/.test(h));
   assert.deepEqual(added(brotli), added(assets));

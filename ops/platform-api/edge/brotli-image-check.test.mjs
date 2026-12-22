@@ -3,11 +3,21 @@
 // Run: node --test ops/platform-api/edge/brotli-image-check.test.mjs
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import test, { after, before } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { checkAnswers, checkCopies } from './brotli-image-check.mjs';
 import { precompress } from './precompress-brotli.mjs';
@@ -17,6 +27,12 @@ const TYPES = {
   '.css': 'text/css',
   '.woff2': 'font/woff2',
   '.html': 'text/html',
+};
+/** Faults that answer this kind of Range on a Brotli copy, where nginx.conf ignores every Range. */
+const BR_RANGE_FAULTS = {
+  'a range on a Brotli answer': /^bytes=\d+-\d+$/,
+  'two ranges on a Brotli answer': /,/,
+  'an unsatisfiable range on a Brotli answer': /^bytes=\d+-$/,
 };
 let root;
 let html;
@@ -59,7 +75,7 @@ function standIn(fault) {
     if (fault === 'copies reachable' && path.startsWith('/__brotli/'))
       file = join(brotli, path.slice('/__brotli'.length));
     if (!existsSync(file)) {
-      if (fault === 'missing asset falls back')
+      if (fault === 'missing asset falls back' && asset)
         return end(200, readFileSync(join(html, 'index.html')));
       if (fault === '404 cached') headers['cache-control'] = 'public, max-age=31536000, immutable';
       return end(404, 'not found');
@@ -74,8 +90,12 @@ function standIn(fault) {
     headers.etag = fault === 'shared ETag' ? '"same"' : `"${body.length}"`;
     if (useBr) headers['content-encoding'] = 'br';
     if (req.headers['if-none-match'] === headers.etag) return end(304);
-    const range = req.headers.range?.match(/^bytes=(\d+)-(\d+)$/);
-    if (range && fault !== 'no range') return end(206, body.subarray(+range[1], +range[2] + 1));
+    const { range } = req.headers;
+    if (range && (useBr ? BR_RANGE_FAULTS[fault]?.test(range) : fault !== 'no range')) {
+      const single = range.match(/^bytes=(\d+)-(\d+)$/);
+      if (single) return end(206, body.subarray(+single[1], +single[2] + 1));
+      return range.includes(',') ? end(206, 'multipart envelope') : end(416, 'error page');
+    }
     const gzips = /gzip/.test(accept) && extname(path) !== '.woff2' && req.method !== 'HEAD';
     if (gzips && (!useBr || fault === 'compressed twice')) {
       body = gzipSync(body);
@@ -107,10 +127,13 @@ for (const [fault, message] of [
   ['br not cached', /Accept-Encoding br: Cache-Control/],
   ['no CSP on br', /Accept-Encoding br: CSP/],
   ['wrong type on br', /Accept-Encoding br: Content-Type/],
-  ['no range', /range, .*: status/],
+  ['no range', /without br, range .*: status/],
+  ['a range on a Brotli answer', /with br, range bytes=10-49: status/],
+  ['two ranges on a Brotli answer', /with br, range bytes=0-9,20-29: status/],
+  ['an unsatisfiable range on a Brotli answer', /with br, range bytes=\d+-: status/],
   ['shared ETag', /its own ETag/],
   ['copies reachable', /__brotli\/.* from outside/],
-  ['missing asset falls back', /from outside|missing-00000000/],
+  ['missing asset falls back', /missing-00000000.*: status/],
   ['404 cached', /missing-00000000.*: Cache-Control/],
 ]) {
   test(`fault found: ${fault}`, () => assert.rejects(check(fault), message));
@@ -128,3 +151,126 @@ test('the copies in the image are compared with their originals', async () => {
   rmSync(js);
   await assert.rejects(checkCopies(html, broken), /a-1\.js: no Brotli copy/);
 });
+
+// The container's life, with a stub `docker` on PATH that logs each call and whether the scratch directory was there.
+const checker = fileURLToPath(new URL('brotli-image-check.mjs', import.meta.url));
+
+/** Runs the check on a stub image. `port` is what the stub publishes, `fail` the docker commands that fail. */
+function runCheck(t, { port = 1, fail = '', scratch = true } = {}) {
+  const dir = mkdtempSync(join(root, 'stub-'));
+  const tmp = join(dir, 'tmp');
+  const log = join(dir, 'log');
+  if (scratch) mkdirSync(tmp);
+  writeFileSync(log, '');
+  writeFileSync(
+    join(dir, 'docker'),
+    `#!/bin/sh
+echo "scratch=$(ls "$TMPDIR" 2>/dev/null) $*" >> "$STUB_LOG"
+case " $STUB_FAIL " in *" $1 "*) echo "stub $1 failed" >&2; exit 1 ;; esac
+case "$1" in
+  run) echo container-id ;;
+  cp) cp -R "$STUB_IMAGE/$(basename "$3")" "$3" ;;
+  port) echo "127.0.0.1:$STUB_PORT" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const child = spawn(process.execPath, [checker, 'stub-image'], {
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      TMPDIR: tmp,
+      STUB_LOG: log,
+      STUB_IMAGE: root,
+      STUB_FAIL: fail,
+      STUB_PORT: String(port),
+    },
+  });
+  t.after(() => child.kill('SIGKILL'));
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const done = new Promise((resolve) => {
+    child.on('close', (code) =>
+      resolve({
+        code,
+        stderr,
+        calls: readFileSync(log, 'utf8').split('\n').filter(Boolean),
+        left: scratch ? readdirSync(tmp) : [],
+      }),
+    );
+  });
+  return { child, done };
+}
+
+/** The container started by the first call is the one removed by the last, and no scratch directory stays. */
+function assertCleaned({ calls, left }) {
+  const [, scratch, name] = calls[0].match(/^scratch=(\S+) run .*--name (\S+) /) ?? [];
+  assert.ok(scratch, `the scratch directory exists before the container: ${calls[0]}`);
+  assert.match(calls[0], / --rm /);
+  assert.ok(calls.at(-1).endsWith(` rm --force --volumes ${name}`), calls.at(-1));
+  assert.deepEqual(left, []);
+}
+
+test('no scratch directory: no container is started', async (t) => {
+  const { code, calls } = await runCheck(t, { scratch: false }).done;
+  assert.equal(code, 1);
+  assert.deepEqual(calls, []);
+});
+
+for (const step of ['run', 'cp', 'port']) {
+  test(`docker ${step} fails: the container and the scratch directory are removed`, async (t) => {
+    const result = await runCheck(t, { fail: step }).done;
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, new RegExp(`stub ${step} failed`));
+    assertCleaned(result);
+  });
+}
+
+for (const [fail, code] of [
+  ['', 0],
+  ['rm', 1],
+]) {
+  test(`a correct image exits ${code} when ${fail || 'no'} docker command fails`, async (t) => {
+    const edge = standIn();
+    await new Promise((resolve) => edge.listen(0, '127.0.0.1', resolve));
+    t.after(() => edge.close());
+    const result = await runCheck(t, { port: edge.address().port, fail }).done;
+    assert.equal(result.code, code, result.stderr);
+    assertCleaned(result);
+  });
+}
+
+test('a container that cannot be removed is named, and the first error stays', async (t) => {
+  const { code, stderr, left } = await runCheck(t, { fail: 'cp rm' }).done;
+  assert.equal(code, 1);
+  assert.match(stderr, /stub cp failed/);
+  assert.match(stderr, /docker rm --force --volumes ap-edge-brotli-\S+/);
+  assert.deepEqual(left, []);
+});
+
+for (const [signal, code] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  test(`${signal} while the edge is asked: the container and the scratch directory are removed`, async (t) => {
+    // The first request proves the check is past `docker run` and waiting for the edge.
+    let asked;
+    const waiting = new Promise((resolve) => {
+      asked = resolve;
+    });
+    const edge = createServer((_req, res) => {
+      res.writeHead(503).end();
+      asked();
+    });
+    await new Promise((resolve) => edge.listen(0, '127.0.0.1', resolve));
+    t.after(() => edge.close());
+    const { child, done } = runCheck(t, { port: edge.address().port });
+    await waiting;
+    child.kill(signal);
+    const result = await done;
+    assert.equal(result.code, code, result.stderr);
+    assertCleaned(result);
+  });
+}

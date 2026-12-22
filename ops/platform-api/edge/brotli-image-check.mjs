@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Asks a real edge image for its assets with and without `br` and compares every answer with the original file (#4550).
 // Usage: node brotli-image-check.mjs <image>   e.g. platform-release-web:local (already on this host)
-// It starts one container with a memory cap and a random loopback port, and removes it. No backend is needed.
+// It starts one container with a memory cap and a random loopback port, and removes it, also on Ctrl-C and SIGTERM. No
+// backend is needed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
-import { tmpdir } from 'node:os';
-import { extname, join, relative } from 'node:path';
+import { constants, tmpdir } from 'node:os';
+import { basename, extname, join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
@@ -127,17 +128,19 @@ export async function checkAnswers(base, htmlRoot, brotliRoot) {
     );
     assert.equal(head.body.length, 0, `HEAD /${path}: body`);
 
-    // A range counts bytes of the encoded body, so each representation answers from its own file.
-    for (const [headers, source, encoding] of [
-      [br, copy, 'br'],
-      [{}, original, undefined],
-    ]) {
-      const label = `/${path} range, Content-Encoding ${encoding ?? '(none)'}`;
-      const range = await ask(base, `/${path}`, { headers: { ...headers, range: 'bytes=10-49' } });
-      assert.equal(range.status, 206, `${label}: status`);
-      assert.equal(range.headers['content-encoding'], encoding, `${label}: Content-Encoding`);
-      assert.ok(range.body.equals(source.subarray(10, 50)), `${label}: bytes differ`);
+    // A Brotli answer ignores Range: one range, two, and one past the end of either file all get the whole body.
+    for (const range of ['bytes=10-49', 'bytes=0-9,20-29', `bytes=${original.length}-`]) {
+      const label = `/${path} with br, range ${range}`;
+      const whole = await ask(base, `/${path}`, { headers: { ...br, range } });
+      assert.equal(whole.status, 200, `${label}: status`);
+      assert.equal(whole.headers['content-encoding'], 'br', `${label}: Content-Encoding`);
+      assert.ok(DECODE.br(whole.body).equals(original), `${label}: decoded body differs`);
     }
+    const label = `/${path} without br, range bytes=10-49`;
+    const part = await ask(base, `/${path}`, { headers: { range: 'bytes=10-49' } });
+    assert.equal(part.status, 206, `${label}: status`);
+    assert.equal(part.headers['content-encoding'], undefined, `${label}: Content-Encoding`);
+    assert.ok(part.body.equals(original.subarray(10, 50)), `${label}: bytes differ`);
 
     const plainTag = (await ask(base, `/${path}`)).headers.etag;
     const brTag = head.headers.etag;
@@ -202,6 +205,18 @@ function docker(args) {
   return result.stdout.trim();
 }
 
+/** Never throws, so the error that ended the check is the one reported; a container left behind still fails the run. */
+function removeContainer(name) {
+  const args = ['rm', '--force', '--volumes', name];
+  const { status, stderr, error } = spawnSync('docker', args, { encoding: 'utf8' });
+  // `--rm` may have removed it already, or be doing so.
+  if (status === 0 || /No such container|already in progress/i.test(stderr ?? '')) return;
+  process.stderr.write(
+    `brotli-image-check: the container was not removed (${(error?.message ?? stderr).trim()}); run: docker ${args.join(' ')}\n`,
+  );
+  process.exitCode = 1;
+}
+
 async function untilReady(base) {
   for (let attempt = 0; attempt < 75; attempt += 1) {
     const answer = await ask(base, '/index.html').catch(() => null);
@@ -212,17 +227,34 @@ async function untilReady(base) {
 }
 
 export async function checkImage(image) {
-  const container = docker([
-    'run',
-    '--detach',
-    '--memory',
-    '256m',
-    '--publish',
-    '127.0.0.1::80',
-    image,
-  ]);
+  // The scratch directory comes first: failing to make it leaves no container. Its unique name is also the container's, so
+  // the container can be removed even when `docker run` fails halfway or a signal arrives before its answer is read.
   const root = mkdtempSync(join(tmpdir(), 'ap-edge-brotli-'));
+  const container = basename(root);
+  const cleanUp = () => {
+    rmSync(root, { recursive: true, force: true });
+    removeContainer(container);
+  };
+  // An exit from a signal skips `finally`.
+  const onSignal = (signal) => {
+    cleanUp();
+    process.exit(128 + constants.signals[signal]);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   try {
+    docker([
+      'run',
+      '--detach',
+      '--rm',
+      '--name',
+      container,
+      '--memory',
+      '256m',
+      '--publish',
+      '127.0.0.1::80',
+      image,
+    ]);
     docker(['cp', `${container}:/usr/share/nginx/html`, join(root, 'html')]);
     docker(['cp', `${container}:/usr/share/nginx/brotli`, join(root, 'brotli')]);
     const base = `http://${docker(['port', container, '80/tcp']).split('\n')[0]}`;
@@ -231,8 +263,9 @@ export async function checkImage(image) {
     await checkAnswers(base, join(root, 'html'), join(root, 'brotli'));
     return total;
   } finally {
-    docker(['rm', '--force', '--volumes', container]);
-    rmSync(root, { recursive: true, force: true });
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    cleanUp();
   }
 }
 

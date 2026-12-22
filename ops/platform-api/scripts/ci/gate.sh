@@ -76,6 +76,7 @@ stage_static_extra() {
   step node "$FEATURE_OPS/edge/nginx.test.mjs"
   step node --test "$FEATURE_OPS/edge/precompress-brotli.test.mjs"
   step node --test "$FEATURE_OPS/edge/brotli-image-check.test.mjs"
+  step node --test "$FEATURE_OPS/edge/brotli-docs.test.mjs"
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
   step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
