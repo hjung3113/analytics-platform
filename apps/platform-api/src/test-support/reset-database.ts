@@ -24,6 +24,8 @@
 // PRESERVED_TABLES only keep those names out of the direct selection: CASCADE still follows foreign keys, so
 // a preserved table that references a truncated one is emptied as well.
 
+import type pg from 'pg';
+
 import { createDb } from '../db/client.js';
 import { authorizeTestDbReset, TestDbRefusedError } from './test-db-guard.js';
 
@@ -49,6 +51,31 @@ const PRESERVED_SCHEMAS = ['pg_catalog', 'information_schema', 'drizzle', 'pgbos
 // time. The seed re-creates the rows it needs.
 const PRESERVED_TABLES = ['voc.reporter_facing_status_transitions'];
 
+/**
+ * The truncate itself, without authorization: for `resetDatabase` below and for a throwaway database the caller
+ * created itself (the core boot's scratch clone). Never call it on a configured database.
+ */
+export async function truncateProductTables(client: Pick<pg.Pool, 'query'>): Promise<number> {
+  const { rows } = await client.query<{ qualified: string }>(
+    `select quote_ident(table_schema) || '.' || quote_ident(table_name) as qualified
+       from information_schema.tables
+      where table_type = 'BASE TABLE'
+        and table_schema <> all($1::text[])
+        and table_schema || '.' || table_name <> all($2::text[])
+      order by table_schema, table_name`,
+    [PRESERVED_SCHEMAS, PRESERVED_TABLES],
+  );
+
+  if (rows.length === 0) return 0;
+
+  // One statement so CASCADE resolves the whole FK graph at once — deleting
+  // these tables one at a time is exactly the ordering problem being worked
+  // around here.
+  const targets = rows.map((row) => row.qualified).join(', ');
+  await client.query(`truncate table ${targets} restart identity cascade`);
+  return rows.length;
+}
+
 export interface ResetResult {
   tablesTruncated: number;
 }
@@ -71,25 +98,7 @@ export async function resetDatabase(migrateUrl: string): Promise<ResetResult> {
 
   const handle = createDb(migrateUrl);
   try {
-    const { rows } = await handle.pool.query<{ qualified: string }>(
-      `select quote_ident(table_schema) || '.' || quote_ident(table_name) as qualified
-         from information_schema.tables
-        where table_type = 'BASE TABLE'
-          and table_schema <> all($1::text[])
-          and table_schema || '.' || table_name <> all($2::text[])
-        order by table_schema, table_name`,
-      [PRESERVED_SCHEMAS, PRESERVED_TABLES],
-    );
-
-    if (rows.length === 0) return { tablesTruncated: 0 };
-
-    // One statement so CASCADE resolves the whole FK graph at once — deleting
-    // these tables one at a time is exactly the ordering problem being worked
-    // around here.
-    const targets = rows.map((row) => row.qualified).join(', ');
-    await handle.pool.query(`truncate table ${targets} restart identity cascade`);
-
-    return { tablesTruncated: rows.length };
+    return { tablesTruncated: await truncateProductTables(handle.pool) };
   } finally {
     await handle.close();
   }
