@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Text } from '@ap/contracts';
-import { usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
+import { RETURN_CONTEXT_LABELS, usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
 import { useScreenIdentity } from '@ap/kernel/host';
 import { panelRecipe, type PanelRecipeHost } from '../../panel-recipe/panelRecipe';
 import { PanelRecipeBack, PanelRecipeFrame } from '../../panel-recipe/PanelRecipeBack';
@@ -56,7 +56,7 @@ function DeclaredRecipe({ panel, host, options, onClose }: { panel: RegisteredPa
   const { route, page } = usePlatform();
   const context = useQueryContext();
   if (!route) return null;
-  const keys: Record<string, Text> = Object.fromEntries(options.map(({ pageKey, label }) => [pageKey, label]));
+  const keys: Record<string, Text> = { scopeId: RETURN_CONTEXT_LABELS.scope, ...Object.fromEntries(options.map(({ pageKey, label }) => [pageKey, label])) };
   for (const { key, label } of [...panel.queryInputs.page ?? [], ...panel.displayInputs.page ?? []]) if (label) keys[key] = label;
   for (const { key, selection } of panel.outputs) if (selection?.label) keys[key] = selection.label;
   return <PanelRecipeBack onClose={onClose} recipe={panelRecipe({

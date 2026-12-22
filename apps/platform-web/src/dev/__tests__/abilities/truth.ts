@@ -39,6 +39,9 @@ const ratioRow = (name: string, runs: readonly RunFact[]): Row => {
 const RUN_HEAD = ['실행', '대상', '시작', '수량', '걸린 시간'];
 /** What a sample's chart as a table says. */
 const asRows = ({ marks }: Drawn, value: string) => ({ head: ['구간', value], rows: marks.map(([, name, number]): Row => [name, number]) });
+/** A sample's charts with the marks of `panel` from the largest value down. Equal ones keep the order of their names. */
+const largestFirst = (charts: Facts['charts'], panel: string): Facts['charts'] => Object.fromEntries(Object.entries(charts)
+  .map(([id, drawn]) => [id, id === panel ? { ...drawn, marks: [...drawn.marks].sort(([, , a], [, , b]) => (b ?? 0) - (a ?? 0)) } : drawn]));
 const ended = (runs: readonly RunFact[]) => runs.filter(run => run.seconds !== null);
 export const intervalTruth: Truth = {
   facts: (at, state = {}) => {
@@ -59,6 +62,7 @@ export const intervalTruth: Truth = {
   sources: (at, mark) => intervalTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: RUN_HEAD, rows: intervalRuns(at, { mark }).map(runCells), paged: true }),
   file: at => intervalTruth.sheet(at),
+  ordered: at => largestFirst(intervalTruth.facts(at).charts, 'by-subject'),
   averageOfAverages: (at, days) => group(ended(intervalRuns(at, { days })), run => run.subject).map(([name, runs]) => {
     const daily = group(runs, run => dayOf(run.at)).map(([, day]) => Number(ratioRow(name, day)[2]));
     return [name, sum(runs.map(run => run.quantity)), Math.round(mean(daily) * 100) / 100];
@@ -92,6 +96,7 @@ export const resourceTruth: Truth = {
   sources: (at, mark) => resourceTruth.sheet(at, mark),
   sheet: (at, mark) => ({ head: USE_HEAD, rows: resourceUses(at, { mark }).map(useCells), paged: true }),
   file: at => resourceTruth.sheet(at),
+  ordered: at => largestFirst(resourceTruth.facts(at).charts, 'by-resource'),
 };
 
 // HW Time: every average on its screens is a mean of single runs. The runs come from the published rule of the synthetic data, worked out

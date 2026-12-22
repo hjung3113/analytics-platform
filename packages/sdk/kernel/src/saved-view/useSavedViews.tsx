@@ -247,6 +247,7 @@ function useSavedViewController(
   const { t } = useI18n();
   const app = useContext(AppContext);
   const explicitEntry = useScreenMetadata(screen => policy !== null && screen?.explicitSavedViewEntry === true) === true;
+  const viewOpened = useScreenMetadata(screen => screen?.analysisSelectionAvailability.viewOpened);
   const registry = policy === null ? undefined : app?.internal.savedViewSupports;
   const guard = app?.internal.guard;
   const changes = app?.internal.savedViewChanges;
@@ -314,11 +315,11 @@ function useSavedViewController(
           if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
           panelSlots[method](view.id, panels);
         }
-        if (method === 'apply') slots?.opened(paneId);
+        if (method === 'apply') viewOpened?.publish();
         break;
       }
     }
-  }, [key, paneId, slots, panelSlots]);
+  }, [key, paneId, slots, panelSlots, viewOpened]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);

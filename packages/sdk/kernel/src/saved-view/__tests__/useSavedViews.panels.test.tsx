@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -515,6 +516,19 @@ it('each screen hears only its own picks, and a lent panel hears none (#4493)', 
   expect(calls()).toEqual([0, 2, 0, 0]);
   await act(async () => { await views.select('saved'); });
   expect(calls()).toEqual([1, 2, 0, 0]);
+});
+
+it('a listener that an earlier one removes during the delivery is not called (#4493)', async () => {
+  const removed = vi.fn();
+  function Second() { useSavedViewOpened(removed); return null; }
+  function First() {
+    const [kept, keep] = useState(true);
+    return <><Remover onOpened={() => flushSync(() => keep(false))} />{kept && <Second />}</>;
+  }
+  function Remover({ onOpened }: { onOpened: () => void }) { useSavedViewOpened(onOpened); return null; }
+  await mount({ children: <First /> });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  expect(removed).not.toHaveBeenCalled();
 });
 
 it('a selection restored on re-entry is not an Open (#4493)', async () => {

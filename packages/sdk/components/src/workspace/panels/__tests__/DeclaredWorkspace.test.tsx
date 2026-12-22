@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, NO_FEATURES, type MenuViewPanels, type PanelDeclaration, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useSavedViewPanels, type MenuPlatform } from '@ap/kernel';
-import { PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
+import { PaneQueryDraftProvider, PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { groupId } from '@ap/contracts';
 import { House } from 'lucide-react';
@@ -288,20 +288,23 @@ describe('declared explanations', () => {
     await waitFor(() => expect(explanations()).toHaveLength(0));
   });
 
-  it('W17: in a board pane it closes on the pick that pane received, the same view included, and on no other', async () => {
+  it('W17: in a board pane it closes on the pick that pane received, with another address and with the same one, and on no other', async () => {
     const picks: Record<string, SavedViews> = {};
     function Picker({ id }: { id: string }) { picks[id] = useSavedViews(); return null; }
-    // As on a board: the pane's Context bar holds the picker in a provider of its own on the same pane.
+    // As on a board: the pane's Context bar holds the picker in a provider of its own on the same pane, and the two share the pane's stores.
     function Pane({ id, children }: { id: string; children?: ReactNode }) {
       const [at, setAt] = useState<PaneScreen>({ menuId: 'orders', params: {}, query: BASE.slice(BASE.indexOf('?')) });
       const pane = { paneId: id, screen: at, onChange: setAt, onLeave: () => {} };
-      return <><PaneScreenProvider {...pane} countUsage={false}><Picker id={id} /></PaneScreenProvider><PaneScreenProvider {...pane}>{children}</PaneScreenProvider></>;
+      return <PaneQueryDraftProvider screens={{ [id]: at }}><PaneScreenProvider {...pane} countUsage={false}><Picker id={id} /></PaneScreenProvider><PaneScreenProvider {...pane}>{children}</PaneScreenProvider></PaneQueryDraftProvider>;
     }
     await mount(<><Pane id="left"><DeclaredWorkspace {...WORKSPACE} /></Pane><Pane id="right" /></>);
     await waitFor(() => expect([picks.left!.status, picks.right!.status]).toEqual(['ready', 'ready']));
     const pick = (views: SavedViews) => act(async () => { expect(await views.select('by-sum')).toMatchObject({ ok: true }); });
+    await screen.findByText('막대 name false');
+    await explain();
     await pick(picks.left!);
     await screen.findByText('막대 sum false');
+    expect(explanations()).toHaveLength(0);
     await explain();
     await pick(picks.right!);
     await pick(views);

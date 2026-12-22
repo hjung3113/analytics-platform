@@ -29,7 +29,6 @@ function sameValue(left: unknown, right: unknown): boolean {
 function createScreenSlots() {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
-  const openings = new Set<{ paneId: string | null; listener: () => void }>();
   let revision = 0;
   let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string> } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
@@ -47,13 +46,6 @@ function createScreenSlots() {
   };
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    /** Panes of one menu and Scope share these slots, so a pick is told only to the screen that received it. */
-    onOpened(paneId: string | null, listener: () => void) {
-      const entry = { paneId, listener };
-      openings.add(entry);
-      return () => { openings.delete(entry); };
-    },
-    opened(paneId: string | null) { for (const entry of [...openings]) if (entry.paneId === paneId) entry.listener(); },
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },

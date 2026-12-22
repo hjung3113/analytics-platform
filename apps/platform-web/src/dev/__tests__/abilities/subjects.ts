@@ -85,6 +85,7 @@ export const intervalSteps: Subject = {
     explain: { at: SAMPLE, panel: 'per-unit', title: '개당 시간' },
     view: { at: `${SAMPLE}&subject=S-0001`, select: 'range', elsewhere: SAMPLE_ELSEWHERE },
     trust: { at: SAMPLE, says: sampleTrust('synthetic.interval_steps') },
+    order: { at: SAMPLE, choice: '수량 큰 순' },
   },
 };
 export const sharedResource: Subject = {
@@ -107,5 +108,6 @@ export const sharedResource: Subject = {
     explain: { at: SAMPLE, panel: 'events', title: '사용 목록' },
     view: { at: `${SAMPLE}&resource=Q-01`, select: 'range', elsewhere: SAMPLE_ELSEWHERE },
     trust: { at: SAMPLE, says: sampleTrust('synthetic.shared_resource') },
+    order: { at: SAMPLE, choice: '건수 많은 순' },
   },
 };
