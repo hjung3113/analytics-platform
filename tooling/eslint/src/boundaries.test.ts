@@ -466,6 +466,10 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: '' },
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { DevTools } from './DevTools';`, rule: '' },
   { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { x } from '@ap/mock-server';`, rule: '' },
+  // #4493: the ability suite alone in src/dev gets the test entries and the synthetic datasets.
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/x.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/x.ts', code: `import { memoryStorage } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/mock-server';`, rule: '' },
   // #1702h: the saved-view assembly test keeps the mock-server exemption plus the app test entries (kernel/host, kernel/testing), and nothing more.
   { file: 'apps/platform-web/src/__tests__/saved-view/saved-view-assembly.test.tsx', code: `import { createLocalSavedViewStore } from '@ap/mock-server';`, rule: '' },

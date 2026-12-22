@@ -1,0 +1,155 @@
+/**
+ * Contract-only test menu over the `shared-resource` dataset: a resource has events, and an event touches many objects (N:M).
+ * It has counts but no numerator or denominator. Declarations and labels only (`contractOnly.test.ts` enforces it).
+ */
+import { Share2 } from 'lucide-react';
+import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, type AnalysisSelection, type PageConditionOptionsResponse, type PanelDeclaration, type Text } from '@ap/contracts';
+import { useAnalysisSelectionInputs, useDrill, screenModule, useI18n, useMenuFetch, useMenuQuery, usePageParams, type PlatformMenuEntry } from '@ap/kernel';
+import {
+  AnalysisChartFrame, DataTrustIndicator, DrillLayout, PanelWorkspace, PlatformDataTable, PlatformPage, QueryView, usePageConditionOptionsLoader, workspace,
+  type ChartSeries, type PlatformColumn,
+} from '@ap/components';
+
+const MENU_ID = 'shared-resource-sample';
+const PERMISSION = menuPermission('analytics:view');
+const CONTEXT = { time: 'apply' } as const;
+
+export type CountRow = { key: string; events: number };
+export type EventListRow = { eventId: string; resourceKey: string; startAt: string; objects: number };
+export type EventParams = { resource?: string; objects?: readonly string[]; resources?: readonly string[]; days?: readonly [from: string, to: string] };
+
+const common = { menuId: MENU_ID, permission: PERMISSION, requiresScope: true, context: CONTEXT, requiredContext: ['time'], kinds: ['collection', 'coverage'], mergeTimeDomain: false } as const;
+const eventKeys = { resource: true, objects: true, resources: true, days: true } as const;
+export const sharedResource = {
+  objects: defineEndpoint<Record<never, true>, PageConditionOptionsResponse>({ ...common, id: 'sharedResource.objects', paramKeys: {} }),
+  byResource: defineEndpoint<EventParams, { rows: CountRow[] }>({ ...common, id: 'sharedResource.byResource', paramKeys: eventKeys }),
+  byDay: defineEndpoint<EventParams, { rows: CountRow[] }>({ ...common, id: 'sharedResource.byDay', paramKeys: eventKeys }),
+  exportRows: defineEndpoint<EventParams, EventListRow[]>({ ...common, id: 'sharedResource.exportRows', paramKeys: eventKeys, limits: { maxRows: 1000 } }),
+  events: defineEndpoint<EventParams, { rows: EventListRow[]; total: number }>({ ...common, id: 'sharedResource.events', paramKeys: eventKeys }),
+} as const;
+
+const L = {
+  menu: { ko: '공용 자원 견본', en: 'Shared resource sample' },
+  resource: { ko: '자원', en: 'Resource' },
+  object: { ko: '물건', en: 'Object' },
+  objects: { ko: '물건 수', en: 'Objects' },
+  event: { ko: '사용', en: 'Use' },
+  events: { ko: '사용 건수', en: 'Uses' },
+  day: { ko: '날짜', en: 'Day' },
+  start: { ko: '시작', en: 'Start' },
+  byResource: { ko: '자원별 사용', en: 'Uses by resource' },
+  byDay: { ko: '일별 사용', en: 'Uses by day' },
+  list: { ko: '사용 목록', en: 'Use list' },
+} satisfies Record<string, Text>;
+
+const RESOURCES = { panelId: 'byResource', key: 'pickedResource' } as const;
+const DAYS = { panelId: 'byDay', key: 'pickedDays' } as const;
+const BASIS_KEY = 'resourceBasis';
+const DAY_BASIS = 'day';
+const context = ['scopeId', 'time'] as const;
+const narrowed = [{ key: 'resource' }, { key: 'object' }] as const;
+
+const sharedResourcePanels = {
+  byResource: { id: RESOURCES.panelId, title: L.byResource, queryInputs: { context, page: narrowed }, displayInputs: {}, grain: 'resource', endpoints: [sharedResource.byResource, sharedResource.events, sharedResource.byDay],
+    outputs: [{ key: RESOURCES.key, action: 'select', selection: { dimension: 'resource', shape: 'set', label: L.resource, drillLevel: 'resource' } }] },
+  byDay: { id: DAYS.panelId, title: L.byDay, queryInputs: { context, page: narrowed }, displayInputs: {}, grain: 'day', endpoints: [sharedResource.byDay],
+    outputs: [{ key: DAYS.key, action: 'select', selection: { dimension: 'day', shape: 'range', label: L.day } }] },
+  events: { id: 'events', title: L.list, queryInputs: { context, page: [...narrowed, { key: RESOURCES.key, selection: 'filter' }, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {},
+    grain: 'event', endpoints: [sharedResource.events, sharedResource.exportRows], outputs: [] },
+} as const satisfies Readonly<Record<string, PanelDeclaration>>;
+
+const columns = (tx: (text: Text) => string): PlatformColumn<EventListRow>[] => [
+  { id: 'eventId', header: tx(L.event), value: row => row.eventId, sortable: true },
+  { id: 'resourceKey', header: tx(L.resource), value: row => row.resourceKey, sortable: true },
+  { id: 'startAt', header: tx(L.start), value: row => row.startAt, sortable: true },
+  { id: 'objects', header: tx(L.objects), value: row => row.objects, sortable: true },
+];
+const selectionParams = (selection: AnalysisSelection): EventParams => selection.shape === 'set' ? { resources: selection.values } : { days: [selection.from, selection.to] };
+
+function useNarrowing(): EventParams {
+  const resource = useDrill().levels.find(level => level.key === 'resource')?.value;
+  const objects = usePageParams('object');
+  return { ...(resource ? { resource } : {}), ...(objects.length ? { objects } : {}) };
+}
+const series = (name: string, points: [string, number][]): ChartSeries[] => [{ id: 'value', name, color: 'chart-series-1', points }];
+
+function ByResource() {
+  const { tx } = useI18n();
+  const params = useNarrowing();
+  const level = useDrill().levels.find(item => item.key === 'resource');
+  const drilled = params.resource !== undefined && level?.basis !== DAY_BASIS;
+  const byDay = params.resource !== undefined && level?.basis === DAY_BASIS;
+  const days = useMenuQuery(sharedResource.byDay, params, byDay);
+  const resources = useMenuQuery(sharedResource.byResource, params, params.resource === undefined);
+  const events = useMenuQuery(sharedResource.events, params, drilled);
+  const source = { endpoint: sharedResource.events, params: selectionParams, columns: columns(tx), getRowId: (row: EventListRow) => row.eventId, maxRows: 200 };
+  if (byDay) return <QueryView query={days} widgetName={tx(L.byResource)}>{data => <AnalysisChartFrame chartId="shared-resource-days" title={tx(L.byResource)} unit="ea" xType="category" reaggregation="sum"
+    series={series(tx(L.events), data.rows.map(row => [row.key, row.events]))} />}</QueryView>;
+  return drilled
+    ? <QueryView query={events} widgetName={tx(L.byResource)}>{data => <AnalysisChartFrame chartId="shared-events" title={tx(L.byResource)} unit="ea" xType="category" reaggregation="none"
+      series={series(tx(L.objects), data.rows.map(row => [row.eventId, row.objects]))} />}</QueryView>
+    : <QueryView query={resources} widgetName={tx(L.byResource)}>{data => <AnalysisChartFrame chartId="shared-resources" title={tx(L.byResource)} unit="ea" xType="category" reaggregation="sum"
+      series={series(tx(L.events), data.rows.map(row => [row.key, row.events]))}
+      analysisSelectionOutput={RESOURCES} nextAnalysis nextAnalysisRows={source} />}</QueryView>;
+}
+function ByDay() {
+  const { tx } = useI18n();
+  const query = useMenuQuery(sharedResource.byDay, useNarrowing());
+  const source = { endpoint: sharedResource.events, params: selectionParams, columns: columns(tx), getRowId: (row: EventListRow) => row.eventId, maxRows: 200 };
+  return <QueryView query={query} widgetName={tx(L.byDay)}>{data => <AnalysisChartFrame chartId="shared-days" title={tx(L.byDay)} unit="ea" xType="category" reaggregation="sum"
+    series={series(tx(L.events), data.rows.map(row => [row.key, row.events]))}
+    analysisSelectionOutput={DAYS} nextAnalysis nextAnalysisRows={source} />}</QueryView>;
+}
+function EventList() {
+  const { tx } = useI18n();
+  const { applied } = useAnalysisSelectionInputs('events');
+  const picked: EventParams = Object.assign({}, ...applied.map(input => selectionParams(input.selection)));
+  const params = { ...useNarrowing(), ...picked };
+  const query = useMenuQuery(sharedResource.events, params);
+  const exported = useMenuFetch(sharedResource.exportRows);
+  return <QueryView query={query} widgetName={tx(L.list)}>{data => <PlatformDataTable title={tx(L.list)} ariaLabel={tx(L.list)} rows={data.rows} columns={columns(tx)} getRowId={row => row.eventId}
+    preferenceKey={`${MENU_ID}.events`} pageSize={20} export={{ rows: (_request, signal) => exported.fetch(params, signal) }} />}</QueryView>;
+}
+
+const WORKSPACE = workspace({
+  key: MENU_ID, label: L.menu, primary: 'byResource',
+  roles: {
+    byResource: { title: L.byResource, render: () => <ByResource />, selectionSourceId: RESOURCES.panelId },
+    byDay: { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
+    events: { title: L.list, render: () => <EventList /> },
+  },
+  layout: { kind: 'branch', dir: 'row', children: [
+    [1, { kind: 'branch', dir: 'column', children: [[1, { kind: 'tabs', roles: ['byResource'] }], [1, { kind: 'tabs', roles: ['byDay'] }]] }],
+    [1, { kind: 'tabs', roles: ['events'] }],
+  ] },
+});
+const NO_PARAMS = {};
+
+function SharedResourceScreen() {
+  const options = usePageConditionOptionsLoader(sharedResource.objects, NO_PARAMS);
+  const trust = useMenuQuery(sharedResource.byDay, useNarrowing());
+  return <PlatformPage layout="fill" pageConditionOptions={{ ...options, inputsKey: MENU_ID }} dataTrustSummary={<DataTrustIndicator query={trust} summary />}>
+    <DrillLayout><PanelWorkspace {...WORKSPACE} /></DrillLayout>
+  </PlatformPage>;
+}
+
+const PAGE_KEYS = ['resource', BASIS_KEY, 'object', RESOURCES.key, DAYS.key];
+export const sharedResourceMenu: PlatformMenuEntry = {
+  id: MENU_ID, primary: true, group: groupId('samples'), label: L.menu, description: L.menu, path: '/shared-resource', icon: Share2, permission: PERMISSION,
+  requiresScope: true, context: contextCapabilities(CONTEXT), pageType: 'analysis',
+  query: { mode: 'apply', autoApplyDefault: false, required: { context: ['time'] } },
+  features: { ...NO_FEATURES, savedView: true, export: true },
+  pageKeys: PAGE_KEYS,
+  repeatedPageKeys: ['object', RESOURCES.key],
+  contextResetKeys: PAGE_KEYS,
+  drill: { levels: [{ key: 'resource', label: L.resource, basisKey: BASIS_KEY, bases: [{ id: DAY_BASIS, label: lang => L.day[lang] }] }], resetKeys: [RESOURCES.key, DAYS.key] },
+  pageConditions: { categories: [{ id: 'objects', label: L.object, kind: { type: 'multi', key: 'object', options: { endpoint: sharedResource.objects.id }, absent: 'all' } }] },
+  panels: Object.values(sharedResourcePanels),
+  chartFields: {
+    measures: [{ id: 'events', label: L.events, unit: 'ea', reaggregation: 'sum' }],
+    breakdowns: [{ id: 'key', label: L.resource, dimension: 'resource' }],
+    time: { field: 'day', label: L.day },
+  },
+  savedViewSupport: { menuId: MENU_ID, menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: PAGE_KEYS },
+  component: screenModule(async () => ({ default: SharedResourceScreen })),
+};
