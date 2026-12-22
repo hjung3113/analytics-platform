@@ -19,6 +19,33 @@ function brushModel(chart: ECharts) {
   return (chart as unknown as { getModel?: () => { getComponent(name: string): unknown } | undefined }).getModel?.()?.getComponent('brush');
 }
 
+type EnginePress = { handler?: { _downPoint?: unknown } };
+
+/**
+ * Keeps the release of a cancelled press from selecting a mark. zrender makes a click of any release near the press it remembers, and lets another finger or
+ * mouse button renew that press, so it is forgotten now and again before each event that could make the click, until a new press begins.
+ */
+function forgetPress(chart: ECharts, view: Window) {
+  const forget = () => {
+    const handler = chart.isDisposed?.() ? undefined : (chart.getZr?.() as unknown as EnginePress | undefined)?.handler;
+    if (handler) handler._downPoint = null;
+  };
+  forget();
+  const listener = new AbortController();
+  const on = { capture: true, signal: listener.signal };
+  // A further finger is not primary. A mouse whose other button is down sends no pointerdown for the primary one, only the mousedown.
+  view.addEventListener('pointerdown', event => { if (event.isPrimary && event.button === 0) listener.abort(); }, on);
+  view.addEventListener('mousedown', event => { if (event.button === 0) listener.abort(); }, on);
+  view.addEventListener('touchend', forget, on);
+  view.addEventListener('click', forget, on);
+  // Ctrl with the primary button still down reads as a Ctrl+click on the mark.
+  view.addEventListener('contextmenu', event => {
+    if (!event.ctrlKey || (event.buttons & 1) === 0 || chart.isDisposed?.() || !chart.getDom().contains(event.target as Node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, on);
+}
+
 /** Drops the engine's drag without a `brushEnd` and leaves Brush ready for the next press. */
 function dropEngineDrag(chart: ECharts, brush: unknown, brushType: BrushType) {
   // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
@@ -51,7 +78,7 @@ function ownInput(own: globalThis.PointerEvent, root: HTMLElement) {
 const isMouseWithoutPrimary = ({ pointerType, buttons }: globalThis.PointerEvent) => pointerType === 'mouse' && (buttons & 1) === 0;
 
 /** `held` until the pointer is released, `released` until the engine has heard that release. No gesture otherwise. */
-type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; chart: ECharts; model: unknown; stop: () => void };
+type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; chart: ECharts; view: Window; model: unknown; stop: () => void };
 
 /**
  * Owns one Brush drag from its press to its end (#4531). Pointer capture on the engine's element makes the engine hear every move and the release, so it
@@ -79,6 +106,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
       cancelled.current = held.event;
       const { brush, brushType, onCancel } = latest.current;
       onCancel?.();
+      forgetPress(held.chart, held.view);
       if (intact(held)) dropEngineDrag(held.chart, brush, brushType);
     };
     /** Cancels the held drag, if any. */
@@ -105,7 +133,7 @@ export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup
         const listener = new AbortController();
         const on = { capture: true, signal: listener.signal };
         const held: Gesture = {
-          event: nativeEvent, state: 'held', chart: instance, model: brushModel(instance),
+          event: nativeEvent, state: 'held', chart: instance, view, model: brushModel(instance),
           stop: () => {
             listener.abort();
             zr?.off?.('mouseup', leave);
