@@ -364,6 +364,31 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     ]);
   });
 
+  // #4481: the same operations the `/saved-views` store offers, for a private view of one of its menus.
+  it('keeps a private inbox view the Core way: free names, last change first, versions, tombstone', async () => {
+    const inbox = (name: string, page: string[][] = []) => menuDraft(name, { menuId: 'inbox', context: {}, page });
+    const page = [['tab', 'mine'], ['filter.severity', 'high,critical'], ['not_a_key', 'kept']];
+    const first = await save(alice, inbox('  Same name  ', page));
+    expect(first).toMatchObject({ name: 'Same name', version: 1, visibility: { kind: 'private' }, page });
+    const second = await save(alice, inbox('Same name'));
+    const long = await save(alice, inbox('n'.repeat(121)));
+    expect((await send(alice, URL, { version: 1, op: 'save', draft: inbox(' \t ') })).statusCode).toBe(422);
+    const ids = async () => (await call(alice, 'list', { key: { menuId: 'inbox' } })).map((row: Any) => row.id ?? row.view?.id);
+    await q('update platform.saved_views set updated_at_ms = case id when $1 then 1 when $2 then 2 else 3 end where id = any($3)', [
+      first.id, second.id, [first.id, second.id, long.id],
+    ]);
+    expect(await ids()).toEqual([long.id, second.id, first.id]);
+
+    const renamed = await call(alice, 'update', { id: first.id, expectedVersion: 1, patch: { name: 'Renamed' } });
+    expect(renamed.value.view).toMatchObject({ name: 'Renamed', version: 2, page });
+    expect(await ids()).toEqual([first.id, long.id, second.id]);
+    expect(await call(alice, 'update', { id: first.id, expectedVersion: 1, patch: { name: 'Stale' } })).toMatchObject({ ok: false, reason: 'conflict' });
+
+    expect(await call(alice, 'remove', { id: first.id, expectedVersion: 2, idempotencyKey: randomUUID() })).toMatchObject({ ok: true });
+    expect(await ids()).toEqual([long.id, second.id]);
+    expect((await q('select id from platform.saved_view_deletions where id = $1', [first.id])).rows).toHaveLength(1);
+  });
+
   it('keeps the tombstone when a same-name condition set occupies its null menu', async () => {
     const view = await save(alice, condDraft('Undo name collision'));
     const { id } = view;
