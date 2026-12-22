@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, within } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
@@ -44,7 +44,7 @@ const tree = (props: Omit<ImplProps, 'ariaLabel'>, visible = true) => (
 );
 const mount = (props: Omit<ImplProps, 'ariaLabel'>) => {
   const view = render(tree(props));
-  const chart = echarts.getInstanceByDom(view.getByRole('img'));
+  const chart = echarts.getInstanceByDom(within(view.container).getByRole('img'));
   if (!chart) throw new Error('The chart did not start.');
   return { chart, update: (next: Omit<ImplProps, 'ariaLabel'>, visible?: boolean) => view.rerender(tree(next, visible)) };
 };
@@ -102,16 +102,76 @@ describe('the engine\'s restore returns to the last applied option (#3670)', () 
   it('arms the Brush cursor again, and leaves it alone when the chart declares none', () => {
     const { chart } = mount({ option: option([1, 2, 3]), brushCursor: LINE_CURSOR });
     expect(brushType(chart)).toBe('lineX');
-    const dispatch = vi.spyOn(chart, 'dispatchAction');
     restore(chart);
     expect(brushType(chart)).toBe('lineX');
-    expect(dispatch.mock.calls.map(([action]) => (action as { type: string }).type)).toEqual(['restore', 'takeGlobalCursor']);
     cleanup();
 
     const plain = mount({ option: option([1, 2, 3]) }).chart;
-    const plainDispatch = vi.spyOn(plain, 'dispatchAction');
     restore(plain);
-    expect(plainDispatch).toHaveBeenCalledTimes(1);
+    expect(brushType(plain)).toBeUndefined();
+  });
+
+  it('forgets a Brush cursor the chart no longer declares', () => {
+    const same = option([1, 2, 3]);
+    const { chart, update } = mount({ option: same, brushCursor: LINE_CURSOR });
+    update({ option: same });
+    restore(chart);
+    expect(brushType(chart)).toBeUndefined();
+  });
+
+  it('leaves the cursor of a connected chart alone', () => {
+    const a = mount({ option: option([1, 2, 3]), brushCursor: { brushType: 'lineX', brushMode: 'single' } }).chart;
+    const b = mount({ option: option([4, 5, 6]), brushCursor: { brushType: 'rect', brushMode: 'single' } }).chart;
+    a.group = b.group = 'restore-group';
+    echarts.connect('restore-group');
+    onTestFinished(() => echarts.disconnect('restore-group'));
+    const peerCursor = vi.fn();
+    b.on('globalcursortaken', peerCursor);
+
+    act(() => a.dispatchAction({ type: 'restore', escapeConnect: true }));
+    expect([brushType(a), brushType(b)]).toEqual(['lineX', 'rect']);
+    // A plain restore reaches the peer as the engine's own action, and each chart keeps its own cursor.
+    restore(a);
+    expect([brushType(a), brushType(b)]).toEqual(['lineX', 'rect']);
+    expect(peerCursor).not.toHaveBeenCalled();
+  });
+
+  it('does not report its cursor to a handler that resets the chart on a cursor change', () => {
+    let calls = 0;
+    const onEvents = { globalcursortaken: (_: unknown, instance: ECharts) => { if (++calls < 6) instance.dispatchAction({ type: 'restore' }); } };
+    const cursor = { brushType: 'lineX', brushMode: 'single' } as const;
+    const { chart } = mount({ option: option([1, 2, 3]), brushCursor: cursor, onEvents });
+    calls = 0;
+    act(() => chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect' } }));
+    expect(calls).toBe(1);
+    expect(brushType(chart)).toBe('lineX');
+  });
+
+  it('ends a Brush in progress and still reports the emptied selection from the repaired chart', () => {
+    const seen: unknown[] = [];
+    const brushEnd = vi.fn();
+    const onEvents = {
+      brushend: brushEnd,
+      brushselected: (event: unknown, instance: ECharts) => {
+        const { areas } = (event as { batch: { areas: unknown[] }[] }).batch[0]!;
+        seen.push({ areas: areas.length, data: drawn(instance).series[0]?.data, cursor: brushType(instance) });
+      },
+    };
+    const { chart, update } = mount({ option: option([1, 2, 3]), brushCursor: LINE_CURSOR, onEvents });
+    update({ option: option([7, 8, 9]), brushCursor: LINE_CURSOR, onEvents });
+    const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number) => act(() => {
+      chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: x, zrY: 100 }));
+    });
+    pointer('mousedown', 80);
+    pointer('mousemove', 160);
+    expect(seen).toEqual([{ areas: 1, data: [7, 8, 9], cursor: 'lineX' }]);
+    seen.length = 0;
+
+    restore(chart);
+    expect(seen).toEqual([{ areas: 0, data: [7, 8, 9], cursor: 'lineX' }]);
+    pointer('mousemove', 200);
+    pointer('mouseup', 200);
+    expect(brushEnd).not.toHaveBeenCalled();
   });
 
   it('forgets the zoom made before it and keeps the one made after it', () => {
@@ -140,19 +200,108 @@ describe('the engine\'s restore returns to the last applied option (#3670)', () 
     expect(drawn(chart).series[0]?.data).toEqual([4, 5, 6]);
   });
 
-  it('is taken by a hidden chart when it shows again, or when its image is copied', () => {
-    const last = option([7, 8, 9]);
-    const { chart, update } = mount({ option: option([1, 2, 3]) });
-    update({ option: last });
-    update({ option: last }, false);
+  it('puts the snapshot back once more for a handler that itself resets', () => {
+    const seen: unknown[] = [];
+    const onEvents = { restore: (_: unknown, instance: ECharts) => {
+      seen.push(drawn(instance).series[0]?.data);
+      if (seen.length === 1) instance.dispatchAction({ type: 'restore' });
+    } };
+    const { chart, update } = mount({ option: option([1, 2, 3]), onEvents });
+    update({ option: option([7, 8, 9]), onEvents });
     restore(chart);
-    update({ option: last }, true);
-    expect(drawn(chart).series[0]?.data).toEqual([7, 8, 9]);
+    expect(seen).toEqual([[7, 8, 9], [7, 8, 9]]);
+  });
 
-    update({ option: last }, false);
+  it('repairs a hidden chart at once, and paints it when it shows', () => {
+    const seen: unknown[] = [];
+    const onEvents = { restore: (_: unknown, instance: ECharts) => { seen.push(drawn(instance).series[0]?.data); } };
+    const { chart, update } = mount({ option: option([1, 2, 3]), onEvents });
+    update({ option: option([7, 8, 9]), onEvents });
+    act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }, { flush: true }));
+    // Props that arrive while the chart is hidden wait for it to show.
+    update({ option: option([4, 5, 6]), onEvents }, false);
+    const painted = chart.getDom().innerHTML;
+
     restore(chart);
-    chart.getDataURL({ type: 'svg' });
+    act(() => chart.getZr().flush());
+    expect(seen).toEqual([[7, 8, 9]]);
+    expect(drawn(chart).dataZoom[0]).toMatchObject({ start: 0, end: 100 });
+    expect(chart.getDom().innerHTML).toBe(painted);
+
+    update({ option: option([4, 5, 6]), onEvents }, true);
+    act(() => chart.getZr().flush());
+    expect(drawn(chart).series[0]?.data).toEqual([4, 5, 6]);
+    expect(chart.getDom().innerHTML).not.toBe(painted);
+  });
+
+  it('repairs a chart held by a dock change at once, and paints it when the hold ends or its image is copied', () => {
+    const { chart, update } = mount({ option: option([1, 2, 3]) });
+    update({ option: option([7, 8, 9]) });
+    const seen: unknown[] = [];
+    chart.on('restore', () => { seen.push(drawn(chart).series[0]?.data); });
+    const zoom = () => act(() => chart.dispatchAction({ type: 'dataZoom', start: 30, end: 60 }, { flush: true }));
+    const hold = (fill: () => void) => {
+      const release = observeDockPanelGeometry(chart.getDom(), { fill });
+      act(() => commitDockPanelGeometry([...document.querySelectorAll('[data-dock-panel]')]));
+      release?.();
+    };
+    zoom();
+    const zoomed = chart.getDom().innerHTML;
+    hold(() => {
+      chart.dispatchAction({ type: 'restore' });
+      expect(seen).toEqual([[7, 8, 9]]);
+      chart.getZr().flush();
+      expect(chart.getDom().innerHTML).toBe(zoomed);
+    });
+    act(() => chart.getZr().flush());
+    expect(chart.getDom().innerHTML).not.toBe(zoomed);
+
+    zoom();
+    hold(() => {
+      chart.dispatchAction({ type: 'restore' });
+      chart.getDataURL({ type: 'svg' });
+      expect(chart.getDom().innerHTML).not.toBe(zoomed);
+    });
+    expect(seen).toEqual([[7, 8, 9], [7, 8, 9]]);
+  });
+
+  it('keeps an option that waits for its frame in the queue', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(run => frames.push(run));
+    onTestFinished(() => { vi.mocked(window.requestAnimationFrame).mockRestore(); });
+    const seen: unknown[] = [];
+    const queued = (data: number[]) => ({
+      option: option(data, { dataZoom: [] }), markContinuity: true,
+      onEvents: { restore: (_: unknown, instance: ECharts) => { seen.push(drawn(instance).series[0]?.data); } },
+    });
+    const { chart, update } = mount(queued([1, 2, 3]));
+    update(queued([7, 8, 9]));
+    expect(drawn(chart).series[0]?.data).toEqual([1, 2, 3]);
+
+    restore(chart);
+    expect(seen).toEqual([[1, 2, 3]]);
+    expect(drawn(chart).series[0]?.data).toEqual([1, 2, 3]);
+    act(() => { for (const run of frames.splice(0)) run(0); });
     expect(drawn(chart).series[0]?.data).toEqual([7, 8, 9]);
+  });
+
+  it('returns to the option being applied when an event of that very apply resets the chart', () => {
+    let resets = 1;
+    const onEvents = { updated: (_: unknown, instance: ECharts) => { if (resets-- > 0) instance.dispatchAction({ type: 'restore' }); } };
+    const { chart, update } = mount({ option: option([1, 2, 3]), onEvents });
+    resets = 1;
+    update({ option: option([7, 8, 9]), onEvents });
+    expect(drawn(chart).series[0]?.data).toEqual([7, 8, 9]);
+  });
+
+  it('does nothing for a chart that is gone, also when a handler of the restore removes it', () => {
+    const onEvents = { restore: () => { cleanup(); } };
+    const { chart } = mount({ option: option([1, 2, 3]), onEvents });
+    restore(chart);
+    expect(chart.isDisposed()).toBe(true);
+    const setOption = vi.spyOn(chart, 'setOption');
+    chart.dispatchAction({ type: 'restore' });
+    expect(setOption).not.toHaveBeenCalled();
   });
 
   it('drops the axis limit that only the restored option had', () => {
@@ -163,21 +312,5 @@ describe('the engine\'s restore returns to the last applied option (#3670)', () 
     expect(yMax()).toBeUndefined();
     restore(chart);
     expect(yMax()).toBeUndefined();
-  });
-
-  it('is taken by the image copied while a dock change holds the drawing', () => {
-    const { chart, update } = mount({ option: option([1, 2, 3]) });
-    update({ option: option([7, 8, 9]) });
-    const seen: (number[] | undefined)[] = [];
-    observeDockPanelGeometry(chart.getDom(), {
-      fill: () => {
-        chart.dispatchAction({ type: 'restore' });
-        seen.push(drawn(chart).series[0]?.data);
-        chart.getDataURL({ type: 'svg' });
-        seen.push(drawn(chart).series[0]?.data);
-      },
-    });
-    act(() => commitDockPanelGeometry([...document.querySelectorAll('[data-dock-panel]')]));
-    expect(seen).toEqual([[1, 2, 3], [7, 8, 9]]);
   });
 });
