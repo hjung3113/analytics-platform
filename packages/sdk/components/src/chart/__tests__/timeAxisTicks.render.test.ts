@@ -105,7 +105,7 @@ describe('time-axis bucket ticks (#2579)', () => {
     const xs = hourly('2026-11-25T11:00:00', 24);
     withTimeChart(xs, (chart, readAxis) => {
       expectTicks(readAxis(), hourly('2026-11-25T12:00:00', 12, 2));
-      expect(chart.renderToSVGString()).toContain('>26</text>');
+      expect(chart.renderToSVGString()).toContain('>11-26 00:00</text>');
     }, { width: 1100 });
   });
 
@@ -182,7 +182,7 @@ describe('time-axis bucket ticks (#2579)', () => {
   });
 
   it.each([
-    { cadence: 'daily', xs: daily, labels: ['2026-11-17', '2026-11-18', '2026-11-19'] },
+    { cadence: 'daily', xs: daily, labels: ['2026-11-17', '11-18', '11-19'] },
     { cadence: 'monthly', xs: monthly, labels: ['2026-01', '2026-02', '2026-03', '2026-04'] },
   ])('renders distinct calendar labels for $cadence buckets at 09:00', ({ xs, labels }) => {
     withTimeChart(xs, (chart) => {
