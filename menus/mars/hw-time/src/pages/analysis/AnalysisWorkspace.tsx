@@ -437,9 +437,11 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     opening: boolean;
     clearTablePin: boolean;
     lifetime: object;
+    /** Renewed only when a view is opened; `lifetime` also renews on a configuration reset. */
+    visit: object;
     pendingRemoval: PendingWorkspaceRemoval | null;
     removed: { ids: readonly string[]; seq: number } | null;
-  }>(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {}, pendingRemoval: null, removed: null }));
+  }>(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {}, visit: {}, pendingRemoval: null, removed: null }));
   const samePopulation = state.population === population;
   const reset = resetConfig(state, owner, query, samePopulation);
   const next = reset ?? state.config;
@@ -454,7 +456,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
   if (state.owner !== owner || !samePopulation || state.opening || config !== next) {
     // A following-table allocation alone keeps a pending address-pin clear.
     const clearTablePin = state.owner === owner && samePopulation && !state.opening && state.clearTablePin;
-    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime, pendingRemoval, removed: state.removed });
+    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime, visit: state.visit, pendingRemoval, removed: state.removed });
   }
   const deliverRemoved = useCallback((expectedOwner: string, expectedViewId: string | undefined) => {
     setState(current => {
@@ -514,7 +516,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
           next = { kind: 'custom', added, sources };
         }
       }
-      setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {}, pendingRemoval: null }));
+      setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {}, visit: {}, pendingRemoval: null }));
     },
     onViewIdChange: viewId => setState(current => current.config.viewId === (viewId ?? undefined) ? current
       : { ...current, config: { ...current.config, viewId: viewId ?? undefined }, pendingRemoval: null }),
@@ -576,7 +578,7 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     const kept = followingTable && instanceSlot(followingTable) !== slot ? followingTable : undefined;
     return { ...current, config: { ...plan.config, viewId, followingTable: kept, pinSlots }, clearTablePin: current.clearTablePin || options.clearPin };
   });
-  return { config, removed: state.removed, pendingRemoval, deliverRemoved, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
+  return { config, visit: state.visit, removed: state.removed, pendingRemoval, deliverRemoved, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
     planHold: (slot: string, chip: AnalysisSelectionChip, from?: string) => planHold(config, slot, chip, from),
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
@@ -966,7 +968,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { lang, tx } = useI18n();
   const [settings, setSettings] = useState<{ id: string; trigger: HTMLButtonElement; query: string } | null>(null);
-  const [sourceMode, setSourceMode] = useState<'runs' | 'aggregate' | null>(null);
+  // The source choice belongs to the view visit it was made in, so another Open does not inherit it.
+  const [sourceChoice, setSourceChoice] = useState<{ mode: 'runs' | 'aggregate'; visit: object } | null>(null);
+  const sourceMode = sourceChoice?.visit === savedPanels.visit ? sourceChoice.mode : null;
   const [rangeDrop, setRangeDrop] = useState<{ departure: MenuPlatform['page']; arrival?: MenuPlatform['page'] } | null>(null);
   const [explained, setExplained] = useState<string | null>(null);
   const [reveal, setReveal] = useState<(NonNullable<PanelWorkspaceProps['revealRequest']> & { population?: string }) | null>(null);
@@ -1259,7 +1263,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const selectionNote = (reason: Parameters<typeof SelectionNotice>[0]['reason']) => <SelectionNotice
     reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
   const changeSource = (mode: 'runs' | 'aggregate') => {
-    setSourceMode(mode === 'aggregate' && !primaryTable && tables.open.length > 0 ? null : mode);
+    setSourceChoice(mode === 'aggregate' && !primaryTable && tables.open.length > 0 ? null : { mode, visit: savedPanels.visit });
     const destination = mode === 'aggregate' && !primaryTable ? firstTable?.id ?? runTableSlot : runTableSlot;
     setReveal(current => ({ panelId: destination, seq: (current?.seq ?? 0) + 1, focus: true, restoreHidden: true, exitMaximize: true }));
   };
@@ -1375,7 +1379,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     ...(temporaryTable ? [{
       id: runTableSlot, title: S.table, placement: { row: 'table-pair' }, preserveStackRowHeight: true,
       minWidth: 200, preferredHeight: RAW_TABLE_STACK_HEIGHTS.table,
-      onRemove: () => setSourceMode(null),
+      onRemove: () => setSourceChoice(null),
       render: () => showingRuns ? runSource() : <NoticedBody notice={selectionNote('sourceRange')}>
         <WorkspaceTable selection={tableSelection(readTableSelection(), tableSource)} local={tables.open.length > 0} onDrill={drillFromTable} />
       </NoticedBody>,
