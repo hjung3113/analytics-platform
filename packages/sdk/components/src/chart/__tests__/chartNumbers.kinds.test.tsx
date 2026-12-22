@@ -15,6 +15,11 @@ import { topNData } from '../topNBar';
 
 echarts.use([BarChart, GridComponent, MarkLineComponent, TooltipComponent, SVGRenderer]);
 let plot: EChartProps;
+const numbers = vi.hoisted(() => ({ written: 0 }));
+vi.mock('@ap/contracts', async importOriginal => {
+  const real = await importOriginal<typeof import('@ap/contracts')>();
+  return { ...real, formatNumber: (...args: Parameters<typeof real.formatNumber>) => { numbers.written++; return real.formatNumber(...args); } };
+});
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
 afterEach(cleanup);
 
@@ -110,20 +115,59 @@ describe('trusted numbers (#4578)', () => {
     expect(screen.getByText('10.0 목표')).toBeInTheDocument();
   });
 
-  it.each<[string, (valueFormat: (value: number) => string) => ChartSpec]>([
-    ['donut', valueFormat => ({ kind: 'donut', slices: named([1, 1, 1]), valueFormat })],
-    ['heatmap', valueFormat => diverging({ valueFormat })],
-  ])('an unchanged render of a %s formats nothing', async (_, spec) => {
-    const valueFormat = vi.fn((value: number) => value.toFixed(1));
-    const same = spec(valueFormat);
-    const frame = () => <I18nProvider><AnalysisChart chartId="numbers" title="Numbers" unit="s" spec={same} chrome="standard" /></I18nProvider>;
-    const view = render(frame());
+  const frame = (spec: ChartSpec) => <I18nProvider><AnalysisChart chartId="numbers" title="Numbers" unit="s" spec={spec} chrome="standard" /></I18nProvider>;
+
+  it.each<[string, ChartSpec]>([
+    ['donut', { kind: 'donut', slices: named([1, 1, 1]) }], ['heatmap', diverging()],
+  ])('an unchanged render of a %s writes none of its own numbers again', async (_, spec) => {
+    const view = render(frame(spec));
     await screen.findByRole('img');
     openTable();
+    expect(numbers.written).toBeGreaterThan(0);
+    numbers.written = 0;
+    const { option } = plot;
+    view.rerender(frame(spec));
+    expect(numbers.written).toBe(0);
+    expect(plot.option).toBe(option);
+  });
+
+  it.each<[string, (valueFormat: (value: number) => string) => ChartSpec, number, string, string]>([
+    ['donut', valueFormat => ({ kind: 'donut', slices: named([1, 1, 1]), valueFormat }), 1, '1.0 s', '1.000 s'],
+    ['heatmap', valueFormat => diverging({ valueFormat }), 2, '1000.0 s', '1000.000 s'],
+  ])('a %s shows a setting that changed behind the same menu function', async (_, spec, at, before, after) => {
+    let digits = 1;
+    const same = spec(value => value.toFixed(digits));
+    const view = render(frame(same));
+    await screen.findByRole('img');
+    const table = openTable();
+    expect(column(table, at)[0]).toBe(before);
+    digits = 3;
+    view.rerender(frame(same));
+    expect(column(table, at)[0]).toBe(after);
+    expect(tooltip(0)).toContain(after);
+    if (same.kind === 'heatmap') {
+      expect(screen.getByText('10.040 목표')).toBeInTheDocument();
+      expect(screen.getByText('-979.920 s')).toBeInTheDocument();
+    }
+  });
+
+  it('a pivot with a label of its own is not formatted', async () => {
+    const valueFormat = vi.fn(String);
+    await mount(diverging({ valueFormat, scale: { type: 'diverging', domain: [0, 1000], pivot: 10.04, pivotLabel: 'Limit' } }));
+    expect(screen.getByText('Limit')).toBeInTheDocument();
     expect(valueFormat).toHaveBeenCalled();
-    valueFormat.mockClear();
-    view.rerender(frame());
-    expect(valueFormat).not.toHaveBeenCalled();
+    expect(valueFormat).not.toHaveBeenCalledWith(10.04);
+  });
+
+  it('a donut whose one group holds everything reads 100%, in whatever order it was added', async () => {
+    await mount({ kind: 'donut', slices: named([3.4, 0, 1.6, 1.2]), reaggregation: 'sum', categoryTopN: { count: 1, direction: 'bottom' } });
+    expect(column(openTable(), 2)).toEqual(['0%', '100%']);
+  });
+
+  it('a donut that leaves a slice out does not blame rounding', async () => {
+    await mount({ kind: 'donut', slices: named([10.04, 10.04, 10.04]), categoryTopN: { count: 2, direction: 'top', other: false } });
+    expect(column(openTable(), 2)).toEqual(['33.3%', '33.3%']);
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });
 
@@ -152,6 +196,19 @@ describe('kind projections', () => {
     expect(summary).toContain('6,170');
   });
 
+  it('histogram edges in fixed and exponent form are told apart together', () => {
+    const { rows } = histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [{ start: -1e15 - 0.125, end: -1e15, count: 1 }, { start: 1, end: 1.0000001, count: 1 }] }, 'en');
+    expect(rows.map(row => row.label)).toEqual(['-1.0000000000000001e+15–-1.0000000000000000e+15', '1.0000000–1.0000001']);
+  });
+
+  it('scatter bounds six decimals apart stay apart at any size', () => {
+    const { tableValues, rows } = scatterData({ kind: 'scatter', xLabel: 'Lot', yLabel: 'Time', xUnit: '', points: [{ id: 'a', x: null, y: 1000000.1000015, category: 'one' }],
+      xCategories: { order: ['one'], jitter: 0, bounds: new Map([['one', { lower: 1000000.100001, upper: 1000000.100002 }]]) } }, 'en', 's');
+    expect(tableValues[0]?.slice(5)).toEqual(['1,000,000.100001', '1,000,000.100002']);
+    expect(rows[0]?.label).toContain('1,000,000.100001 s');
+    expect(rows[0]?.label).toContain('1,000,000.100002 s');
+  });
+
   it('two different histogram edges never read alike', () => {
     const { rows, tableValues } = histogramData({ kind: 'histogram', xLabel: 'Time', xUnit: 's', bins: [{ start: 1, end: 1.0000001, count: 1 }] }, 'en');
     expect(rows[0]?.label).toBe('1.0000000–1.0000001');
@@ -166,6 +223,20 @@ describe('kind projections', () => {
     expect(near.tableValues.map(row => row[2])).toEqual(['>99.9%', '100.0%', '100.0%']);
   });
 
+  it('a Pareto keeps its raw running shares and says 100% only at the last positive item', () => {
+    const near = paretoData({ kind: 'pareto', items: named([1e15, 0.25, 0]), cumulativeTarget: 1 }, 'en', 's');
+    expect(near.csvValues.map(row => row[2])).toEqual([99.99999999999997, 100, 100]);
+    expect((near.option([]).series as { data: number[] }[])[1]?.data).toEqual([99.99999999999997, 100, 100]);
+    expect(near.tableValues.map(row => row[2])).toEqual(['>99.9%', '100.0%', '100.0%']);
+    expect(near.summary).toContain('2');
+    const cut = paretoData({ kind: 'pareto', items: named([1e15, 0.25]), categoryTopN: { count: 1, other: false } }, 'en', 's');
+    expect(cut.tableValues.map(row => row[2])).toEqual(['>99.9%']);
+    // The other way round: the last item is the whole although its running share is off by float noise.
+    const noisy = paretoData({ kind: 'pareto', items: named([8.7, 7, 6.3, 2.3]), maxItems: 3 }, 'en', 's');
+    expect(noisy.csvValues.at(-1)?.[2]).toBeLessThan(100);
+    expect(noisy.tableValues.at(-1)?.[2]).toBe('100.0%');
+  });
+
   it('a Pareto whose remainder is left out never says it reached the whole or blames rounding', () => {
     const data = paretoData({ kind: 'pareto', items: named([10.04, 10.04, 10.04]), categoryTopN: { count: 2, sortBy: 'original', other: false } }, 'en', 's');
     expect(data.tableValues.map(row => row[2])).toEqual(['33.3%', '66.7%']);
@@ -178,6 +249,7 @@ describe('kind projections', () => {
     ], xCategories: { order: ['one'], jitter: 0, bounds: new Map([['one', { lower: 1.04, upper: 20 }]]) } }, 'en', 's');
     expect(tableValues.map(row => row.slice(4))).toEqual([['12.3 s', '1.04', '20'], ['<0.1 s', '1.04', '20']]);
     expect(rows[0]?.label).toContain('1.04 s');
+    expect(rows[0]?.label).toContain('20 s');
     const plain = scatterData({ kind: 'scatter', xLabel: 'Size', yLabel: 'Time', xUnit: 'mm', points: [{ id: 'a', x: 0.123, y: 1234.5 }] }, 'en', 's');
     expect(plain.tableValues[0]?.slice(3)).toEqual(['0.12 mm', '1,235 s']);
   });

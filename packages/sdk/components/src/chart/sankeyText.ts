@@ -25,11 +25,14 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const values = [...allNodes, ...graph.all.links, ...graph.links, ...graph.paths.values()].map(({ value }) => value)
     .concat(allNodes.flatMap(node => [node.ended, ...node.members.values(), ...node.visits.values()]));
   const shareOf = (value: number) => graph.total ? value / graph.total * 100 : 0;
-  const sharesAt = sharePrecision(values.map(shareOf));
+  // The same units add up in another order in each column. What a part lacks is the whole of other parts, so a gap below the smallest part is no gap.
+  const least = values.reduce((min, value) => value > 0 ? Math.min(min, value) : min, Infinity);
+  const isWhole = (value: number) => value > 0 && graph.total - value < least / 2;
+  const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
   const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
   const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
-  const share = (value: number) => shareText(shareOf(value), sharesAt, lang);
+  const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });
   /** Empty when every unit is here for the first time. */

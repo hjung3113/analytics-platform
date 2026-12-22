@@ -2,7 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { rowKey, type KindProjection } from './analysisChartShared';
-import { chartPrecision, referenceText, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
+import { chartPrecision, percentOf, referenceText, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, unique, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
@@ -35,17 +35,20 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const rows: (ChartRow & { value: number; color: ThemeColorToken })[] = kept.map(item => ({ key: rowKey('pareto', item.id), label: item.label, value: item.value, color: 'chart-series-1', drill: spec.onItemClick ? () => spec.onItemClick?.(item.id) : undefined }));
   if (grouped) rows.push({ key: JSON.stringify(['pareto', 'other', null]), label, value: remainderValue, color: REMAINDER_COLOR, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}) });
   let sum = 0;
-  // Two sums of the same items in different orders differ by float noise only: there the rows have reached the whole.
-  const reachesTotal = () => Math.abs(sum - total) <= items.length * Number.EPSILON * total;
-  const cumulative = rows.map(row => { sum += row.value; if (!total) return 0; return reachesTotal() ? 100 : sum / total * 100; });
+  const cumulative = rows.map(row => { sum += row.value; return total ? sum / total * 100 : 0; });
+  // The whole is reached at the last positive row, and never while a positive item is left out. The running share itself stays raw.
+  const shown = new Set([...kept, ...remainder]);
+  const omits = items.some(item => item.value > 0 && !shown.has(item));
+  const lastPositive = rows.reduce((last, row, i) => row.value > 0 ? i : last, rows.length);
+  const isWhole = (i: number) => !omits && i >= lastPositive;
   let originalSum = 0;
   const reached = total ? items.findIndex(item => { originalSum += item.value; return originalSum >= total * target; }) + 1 : 0;
   const values = rows.map(row => row.value);
   const precision = chartPrecision([...values, total]);
   const text = valueWriter(spec.valueFormat, precision, lang);
-  const shares = sharePrecision(cumulative);
-  const targetText = `${referenceText(target * 100, lang)}%`;
-  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang)]);
+  const shares = sharePrecision(cumulative.filter((_, i) => !isWhole(i)));
+  const targetText = `${referenceText(percentOf(target), lang)}%`;
+  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))]);
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
@@ -55,7 +58,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   return {
     rows, total, empty: total === 0,
     // A menu format's digits are unknown here, so only the chart's own digits can be checked.
-    tableRounds: !spec.valueFormat && reachesTotal() && roundingShows(values, sum, precision),
+    tableRounds: !spec.valueFormat && !omits && roundingShows(values, total, precision, { madeBy: 'chart' }),
     summary: total
       ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: text(total), unit, reached, pct: targetText })
       : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: text(total), unit }),

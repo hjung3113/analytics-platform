@@ -43,7 +43,7 @@ import { chartBasisAnchor, ChartDrillBasisMenu, drillBasisChoices, useDrillBasis
 import { equalSeriesIds, seriesExtremes } from './chartLanes';
 import type { ValueLabels } from './chartValueLabels';
 import { categoryOtherBlocked, projectCategoryBars, validCategoryTopN, type CategoryTopN } from './categoryTopN';
-import { averagePrecision, FULL_SHARE_PRECISION, referenceText, roundingShows, seriesPrecision, seriesSharePrecision, shareNumber, sharesRound, storedPrecision, valuesByX, valueText, valueWriter, withoutInvalidReadings, type ChartPrecision } from './chartNumbers';
+import { averagePrecision, exactMean, FULL_SHARE_PRECISION, referenceText, roundingShows, seriesPrecision, seriesSharePrecision, shareNumber, sharesRound, storedPrecision, textWriter, valuesByX, valueText, valueWriter, withoutInvalidReadings, type ChartPrecision } from './chartNumbers';
 import { clampRowPitch, projectStackShares, projectTimeStack, revealScrollTop, rowFocusDiagnostic, rowPitchChartHeight, SHARE_UNIT } from './analysisChartGeometry';
 import { CHART_HEIGHTS, chartAxisFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
@@ -781,25 +781,30 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const loaded = projectStackShares(loadedRows);
     return loaded.kind === 'shares' ? seriesSharePrecision(loaded.displayed) : FULL_SHARE_PRECISION;
   }, [percent, loadedRows]);
-  // Each writer keeps its texts, so a render with the same data and formats writes nothing again.
-  const format = useMemo(() => valueWriter(p.valueFormat, precision.left, lang), [p.valueFormat, precision, lang]);
-  const formatBound = useMemo(() => p.valueFormat || decimals !== undefined ? format : valueWriter(v => referenceText(v, lang), precision.left, lang),
-    [p.valueFormat, decimals, format, precision, lang]);
+  // The chart's own writers keep their texts, so a render with the same data writes nothing again.
+  const own = useMemo(() => {
+    const average = (axis: ChartPrecision) => textWriter(undefined, v => valueText(v, averagePrecision(v, axis), lang));
+    return {
+      left: valueWriter(undefined, precision.left, lang), right: valueWriter(undefined, precision.right, lang),
+      bound: textWriter(undefined, v => referenceText(v, lang)),
+      averageLeft: average(precision.left), averageRight: average(precision.right),
+    };
+  }, [precision, lang]);
+  // A menu's function is asked at every render: its settings can change behind the same function. A new writer makes the painted texts below read it.
+  const format = p.valueFormat ? valueWriter(p.valueFormat, precision.left, lang) : own.left;
+  const formatBound = p.valueFormat || decimals !== undefined ? format : own.bound;
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
   // The share axis appends its unit where it prints one, so the number stands alone here.
-  const plotFormat = useMemo(() => sharesAt ? valueWriter(v => shareNumber(v, sharesAt, lang), sharesAt, lang) : format, [sharesAt, format, lang]);
+  const writeShare = useMemo(() => sharesAt && textWriter(undefined, v => shareNumber(v, sharesAt, lang)), [sharesAt, lang]);
+  const plotFormat = writeShare ?? format;
   const rightValueWriter = verticalOptions?.rightAxis?.valueFormat ?? p.valueFormat;
-  const rightFormat = useMemo(() => valueWriter(rightValueWriter, precision.right, lang), [rightValueWriter, precision, lang]);
+  const rightFormat = rightValueWriter ? valueWriter(rightValueWriter, precision.right, lang) : own.right;
   const fmtOf = useCallback((s: ChartSeries) => (rightActive && s.axis === 'right' ? rightFormat : format), [rightActive, rightFormat, format]);
   // An average is no reading: it keeps the digits it needs unless the menu decides them.
-  const averageWriters = useMemo(() => {
-    const own = (axis: ChartPrecision) => valueWriter(v => valueText(v, averagePrecision(v, axis), lang), axis, lang);
-    return {
-      left: p.valueFormat || decimals !== undefined ? format : own(precision.left),
-      right: rightValueWriter || decimals !== undefined ? rightFormat : own(precision.right),
-    };
-  }, [p.valueFormat, rightValueWriter, decimals, format, rightFormat, precision, lang]);
-  const averageOf = (s: ChartSeries) => (isRight(s) ? averageWriters.right : averageWriters.left);
+  const averageOf = (s: ChartSeries) => {
+    if (decimals !== undefined || (isRight(s) ? rightValueWriter : p.valueFormat)) return fmtOf(s);
+    return isRight(s) ? own.averageRight : own.averageLeft;
+  };
   const chartUnit = p.unit;
   const unitOf = useCallback((s: ChartSeries) => s.unit?.trim() || ((rightActive && s.axis === 'right' ? rightUnit : undefined) ?? chartUnit), [rightActive, rightUnit, chartUnit]);
   const tooltipSeries = useMemo(() => new Map(plotSeries.map(series => [series.id, series])), [plotSeries]);
@@ -979,11 +984,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!totals || digitsUnknown) return false;
     return parts.some(([x, values]) => {
       const total = totals.get(x);
-      return total !== undefined && roundingShows(values, total.value, precision.left);
+      return total !== undefined && roundingShows(values, total.value, precision.left, { madeBy: mayClientSum ? 'chart' : 'server' });
     });
-  }, [showsSegments, showTable, partsInWindow, sharesAt, tableSeries, totals, digitsUnknown, precision]);
+  }, [showsSegments, showTable, partsInWindow, sharesAt, tableSeries, totals, mayClientSum, digitsUnknown, precision]);
   const roundingNoteId = useId();
-  const anyPartial = !!totals &&[...totals.values()].some(t => t.partial);
+  const anyPartial = useMemo(() => !!totals && [...totals.values()].some(t => t.partial), [totals]);
   const totalName = mayClientSum && anyHidden ? m('chartShownTotal') : m('chartTotal');
   // Said once per chart, not per row: what the number is, or why there is none.
   const totalNote = !wantsTotal ? null
@@ -1201,7 +1206,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const selectionCounts = useMemo(() => selectedFrom !== undefined && selectedTo !== undefined ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selectedFrom && x < selectedTo : categories.indexOf(x) >= categories.indexOf(selectedFrom) && categories.indexOf(x) <= categories.indexOf(selectedTo)));
     const values = inRange.map(([, y]) => y as number);
-    return { s, n: values.length, avg: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, max: values.length ? Math.max(...values) : null };
+    return { s, n: values.length, avg: values.length ? exactMean(values) : null, max: values.length ? Math.max(...values) : null };
   }) : [], [selectedFrom, selectedTo, displayed, xType, categories]);
 
   const allEqualText = m('chartAllValuesEqual');

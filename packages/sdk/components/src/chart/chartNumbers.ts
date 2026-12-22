@@ -16,32 +16,76 @@ const LARGE = 1e15;
 const TINY = 1e-6;
 const MAX_DIGITS = 6;
 const MAX_SHARE_DIGITS = 1;
-/** Digits past the twelfth are float noise: 0.1 + 0.2 has one decimal. */
+/** A reading's decimals are counted in its first twelve digits: 0.1 + 0.2 has one. No rule prints a reading that far, so nothing written is lost. */
 const NOISE_DIGITS = 11;
 const EXPONENT_DIGITS = 2;
 /** Significant digits past the first that tell every two different doubles apart. */
 const EXACT_DIGITS = 16;
 const WHOLE_SHARE = 100;
-/** A share this close to the whole is the whole after float division. */
-const SHARE_NOISE = 1e-12;
-/** Rounding steps a part and the total each took before they were summed. */
-const PART_ROUNDINGS = 4;
 /** What a number that is not finite reads as: the same as a missing reading in the tables. */
 const MISSING = '—';
 
 /** Counts and other whole numbers. */
 export const WHOLE: ChartPrecision = { digits: 0, exponentFrom: LARGE };
 
-/** The digits after the first significant one, without float noise, and the exponent. */
-function significant(value: number) {
-  const [coefficient = '', exponent = '0'] = value.toExponential(NOISE_DIGITS).split('e');
-  return { fraction: coefficient.split('.')[1]?.replace(/0+$/, '').length ?? 0, exponent: Number(exponent) };
+/** An exact decimal: `units` divided by ten to the power `decimals`. */
+type Decimal = { units: bigint; decimals: number };
+
+/** The number a text writes, exactly: `-12.50` or `1.23e+15`, without grouping. */
+function decimalOf(text: string): Decimal {
+  const [coefficient = '', exponent = '0'] = text.split('e');
+  const [whole = '', fraction = ''] = coefficient.split('.');
+  const units = BigInt(whole + fraction);
+  const decimals = fraction.length - Number(exponent);
+  return decimals < 0 ? { units: units * 10n ** BigInt(-decimals), decimals: 0 } : { units, decimals };
 }
 
-function decimalsOf(value: number) {
-  if (Number.isInteger(value)) return 0;
-  const { fraction, exponent } = significant(value);
+const unitsAt = ({ units, decimals }: Decimal, scale: number) => units * 10n ** BigInt(scale - decimals);
+
+function addDecimals(values: readonly Decimal[]): Decimal {
+  const scale = values.reduce((most, { decimals }) => Math.max(most, decimals), 0);
+  return { units: values.reduce((sum, value) => sum + unitsAt(value, scale), 0n), decimals: scale };
+}
+
+const isLess = (a: Decimal, b: Decimal) => {
+  const scale = Math.max(a.decimals, b.decimals);
+  return unitsAt(a, scale) < unitsAt(b, scale);
+};
+
+/** The sum of the numbers as they are written in decimals, so large ones that cancel leave no error. */
+const exactSum = (values: readonly number[]) => addDecimals(values.map(value => decimalOf(String(value))));
+const toNumber = ({ units, decimals }: Decimal) => Number(`${units}e-${decimals}`);
+
+/** The average of some readings. One that ends within the decimals a reference may have is exact: 0.1 and 0.2 make 0.15. */
+export function exactMean(values: readonly number[]): number {
+  const sum = exactSum(values);
+  const scale = Math.max(sum.decimals, MAX_DIGITS);
+  const units = unitsAt(sum, scale);
+  const count = BigInt(values.length);
+  return units % count === 0n ? toNumber({ units: units / count, decimals: scale }) : toNumber(sum) / values.length;
+}
+
+/** A declared share in percent points, with the decimals the menu wrote: 0.8004 is 80.04. */
+export function percentOf(share: number): number {
+  const [coefficient = '', exponent = '0'] = share.toExponential().split('e');
+  return Number(`${coefficient}e${Number(exponent) + 2}`);
+}
+
+/** The digits after the first of the shortest text that means this number, and its exponent. */
+function shortest(value: number) {
+  const [coefficient = '', exponent = '0'] = value.toExponential().split('e');
+  return { fraction: coefficient.split('.')[1]?.length ?? 0, exponent: Number(exponent) };
+}
+
+/** The decimals a number was written with. */
+function writtenDecimals(value: number) {
+  const { fraction, exponent } = shortest(value);
   return Math.max(0, fraction - exponent);
+}
+
+/** The decimals a reading has without float noise. */
+function decimalsOf(value: number) {
+  return Number.isInteger(value) ? 0 : writtenDecimals(Number(value.toPrecision(NOISE_DIGITS + 1)));
 }
 
 const exponentOf = (value: number) => Number(value.toExponential().split('e')[1]);
@@ -114,9 +158,10 @@ export function seriesPrecision(series: Points, { stack = [], others = [] }: { s
 /** `sharePrecision` of percent-stack series. Pass the shares of the loaded chart with nothing hidden, so hiding a series keeps the digits. */
 export const seriesSharePrecision = (series: Points) => sharePrecision(pointValues(series));
 
-/** Shares in percent points: the same rule, at most one decimal. */
+/** Shares in percent points: the same rule, at most one decimal. A share short of the whole has decimals, however small the gap. */
 export function sharePrecision(shares: Values): ChartPrecision {
-  return { digits: dataDigits(shares, MAX_SHARE_DIGITS), exponentFrom: Infinity };
+  const nearWhole = shares.some(share => share != null && share < WHOLE_SHARE && Math.round(share) === WHOLE_SHARE);
+  return { digits: nearWhole ? MAX_SHARE_DIGITS : dataDigits(shares, MAX_SHARE_DIGITS), exponentFrom: Infinity };
 }
 
 /** Shares whose loaded values are not known as shares: the most digits a share takes. */
@@ -125,42 +170,47 @@ export const FULL_SHARE_PRECISION: ChartPrecision = { digits: MAX_SHARE_DIGITS, 
 /** The digits a menu stored for the chart. They hold for every magnitude. */
 export const storedPrecision = (decimals: number): ChartPrecision => ({ digits: decimals, exponentFrom: Infinity });
 
-/**
- * Ascending boundaries (bin edges, colour cuts): the ordinary digits. Only where two different neighbours would read alike do they
- * all take as many more digits as tell them apart.
- */
-export function boundaryPrecision(boundaries: readonly number[]): ChartPrecision {
-  let precision = chartPrecision(boundaries);
-  let digits = precision.digits;
-  let exponentDigits = EXPONENT_DIGITS;
-  // Checked from the start after each step: two numbers that differ at one digit can meet again at the next.
-  for (;;) {
-    const written = boundaries.map(value => valueText(value, precision, 'en'));
-    const same = boundaries.find((value, index) => index > 0 && value !== boundaries[index - 1] && written[index] === written[index - 1]);
-    if (same === undefined || exponentDigits >= EXACT_DIGITS) return precision;
-    if (usesExponent(same, precision)) exponentDigits++;
-    else digits++;
-    // Boundaries too small beside the largest one for fixed digits all go to exponent form.
-    precision = digits > EXACT_DIGITS ? { digits: 0, exponentFrom: 0, exponentDigits } : { ...precision, digits, exponentDigits };
-  }
+/** The first number of digits, from `from` up, that passes. */
+function fewestDigits(from: number, passes: (digits: number) => boolean) {
+  for (let digits = from; digits <= EXACT_DIGITS; digits++) if (passes(digits)) return digits;
+  return undefined;
 }
 
-/** One declared number (a target, a limit, a pivot): all its decimals, up to six. A longer one is a computed number and follows the ordinary rule. */
+/**
+ * Ascending boundaries (bin edges, colour cuts): the ordinary digits. Only where two different neighbours would read alike do they
+ * all take as many more digits as tell them apart, in fixed and in exponent form separately.
+ */
+export function boundaryPrecision(boundaries: readonly number[]): ChartPrecision {
+  const ordinary = chartPrecision(boundaries);
+  const neighbours = boundaries.slice(1).map((value, index) => [boundaries[index] ?? value, value] as const).filter(([a, b]) => a !== b);
+  const apart = (pairs: typeof neighbours, precision: ChartPrecision) =>
+    pairs.every(([a, b]) => valueText(a, precision, 'en') !== valueText(b, precision, 'en'));
+  const fixed = neighbours.filter(pair => !pair.some(value => usesExponent(value, ordinary)));
+  const digits = fewestDigits(ordinary.digits, count => apart(fixed, { ...ordinary, digits: count }));
+  // Neighbours too small beside the largest one for fixed digits send every boundary to exponent form.
+  const form = digits === undefined ? { digits: 0, exponentFrom: 0 } : { ...ordinary, digits };
+  // Last, over every pair: at `EXACT_DIGITS` any two different numbers differ.
+  const exponentDigits = fewestDigits(EXPONENT_DIGITS, count => apart(neighbours, { ...form, exponentDigits: count })) ?? EXACT_DIGITS;
+  return { ...form, exponentDigits };
+}
+
+/** One declared number (a target, a limit, a pivot): the decimals the menu wrote, up to six, at any size. A longer one is a computed number and follows the ordinary rule. */
 function referencePrecision(value: number): ChartPrecision {
-  const decimals = decimalsOf(value);
-  const { fraction } = significant(value);
-  return { ...chartPrecision([value]), ...(decimals <= MAX_DIGITS ? { digits: decimals } : {}),
-    exponentDigits: fraction <= MAX_DIGITS ? Math.max(EXPONENT_DIGITS, fraction) : EXPONENT_DIGITS };
+  const decimals = writtenDecimals(value);
+  return decimals <= MAX_DIGITS ? storedPrecision(decimals) : chartPrecision([value]);
 }
 
 /** A declared number in its own digits, for a chart whose menu sets no format. */
 export const referenceText = (value: number, lang: Lang) => valueText(value, referencePrecision(value), lang);
 
-/** An average of readings written at `chart`: the digits the average itself needs, and never fewer than the readings beside it. */
+/**
+ * An average of readings written at `chart`: every digit it needs to differ from them. One with no short decimal form is rounded to one
+ * digit more than the readings.
+ */
 export function averagePrecision(average: number, chart: ChartPrecision): ChartPrecision {
-  const own = chartPrecision([average]);
-  // An average that is float noise beside its readings stays in their form.
-  return own.exponentFrom === chart.exponentFrom ? { ...chart, digits: Math.max(chart.digits, own.digits) } : chart;
+  const enough = (needed: number, readings: number) => needed <= MAX_DIGITS ? Math.max(readings, needed) : readings + 1;
+  return { ...chart, digits: enough(writtenDecimals(average), chart.digits),
+    exponentDigits: enough(shortest(average).fraction, chart.exponentDigits ?? EXPONENT_DIGITS) };
 }
 
 const usesExponent = (value: number, { exponentFrom }: ChartPrecision) => value !== 0 && Math.abs(value) >= exponentFrom;
@@ -180,62 +230,66 @@ export function valueText(value: number, precision: ChartPrecision, lang: Lang):
 }
 
 /**
- * The text of every value on a chart: the menu's own format where it has one. Each value is formatted once in the writer's life, so
- * keep the writer while the format and the precision are the same.
+ * The text of every value on a chart. A menu's own format is asked at every use, because its settings can change behind the same function.
+ * The chart's own text is written once in the writer's life, so keep the writer while the data and the language are the same.
  */
-export function valueWriter(format: ((value: number) => string) | undefined, precision: ChartPrecision, lang: Lang) {
+export function textWriter(format: ((value: number) => string) | undefined, own: (value: number) => string) {
+  if (format) return (value: number) => Number.isFinite(value) ? format(value || 0) : MISSING;
   const texts = new Map<number, string>();
   return (value: number) => {
-    if (!Number.isFinite(value)) return MISSING;
     let text = texts.get(value);
-    if (text === undefined) {
-      text = format?.(value || 0) ?? valueText(value, precision, lang);
-      texts.set(value, text);
-    }
+    if (text === undefined) texts.set(value, text = own(value));
     return text;
   };
 }
 
-/** Whether a share below the whole would be written as the whole. */
-const shortOfWhole = (share: number, precision: ChartPrecision) =>
-  share < WHOLE_SHARE - SHARE_NOISE && share > WHOLE_SHARE - 1 && printed(share, precision) === WHOLE_SHARE;
-
-/** A share without its unit. One that is not the whole is never written as the whole: `>99.9`. */
-export const shareNumber = (share: number, precision: ChartPrecision, lang: Lang) => shortOfWhole(share, precision)
-  ? `>${valueText(WHOLE_SHARE - smallestOf(precision), precision, lang)}` : valueText(share, precision, lang);
-
-export const shareText = (share: number, precision: ChartPrecision, lang: Lang) => `${shareNumber(share, precision, lang)}%`;
-
-const printed = (value: number, precision: ChartPrecision) => usesExponent(value, precision)
-  ? Number(value.toExponential(precision.exponentDigits ?? EXPONENT_DIGITS))
-  : Number(formatNumber(value, 'en', { decimals: precision.digits }).replaceAll(',', ''));
-
-/** The numbers a written value can stand for: itself, or for `<0.1` and `>99.9` everything between their two ends. */
-function writtenRange(value: number, precision: ChartPrecision, share: boolean): readonly [number, number] {
-  if (share && shortOfWhole(value, precision)) return [WHOLE_SHARE - smallestOf(precision), WHOLE_SHARE];
-  const shown = printed(value, precision);
-  if (shown !== 0 || value === 0) return [shown, shown];
-  return value > 0 ? [0, smallestOf(precision)] : [-smallestOf(precision), 0];
-}
-
-/** The most a sum of these parts can be off by float arithmetic alone. */
-const sumNoise = (parts: readonly number[]) => (parts.length + PART_ROUNDINGS) * Number.EPSILON * parts.reduce((a, part) => a + Math.abs(part), 0);
+/** `textWriter` at one precision. */
+export const valueWriter = (format: ((value: number) => string) | undefined, precision: ChartPrecision, lang: Lang) =>
+  textWriter(format, value => valueText(value, precision, lang));
 
 /**
- * Whether rounding alone makes the written parts miss the written total. Parts that miss it before rounding (a server total) do not count.
- * A written inequality counts as a miss only when no number it stands for, its ends included, brings the parts to the total.
+ * A share without its unit. Only the whole is written as the whole; any other share that rounds to it reads `>99.9`. Say which one is the
+ * `whole` where shares are running sums, whose last digit can miss 100.
  */
-export function roundingShows(parts: readonly number[], total: number, precision: ChartPrecision, share = false): boolean {
-  if (parts.length < 2) return false;
-  if ([...parts, total].every(value => !usesExponent(value, precision) && decimalsOf(value) <= precision.digits)) return false;
-  if (Math.abs(parts.reduce((a, b) => a + b, 0) - total) > sumNoise(parts)) return false;
-  const ranges = parts.map(value => writtenRange(value, precision, share));
-  const low = ranges.reduce((sum, [from]) => sum + from, 0);
-  const high = ranges.reduce((sum, [, to]) => sum + to, 0);
-  const [totalLow, totalHigh] = writtenRange(total, precision, share);
-  const noise = sumNoise(ranges.map(([from, to]) => Math.max(Math.abs(from), Math.abs(to))));
-  return low - totalHigh > noise || totalLow - high > noise;
+export function shareNumber(share: number, precision: ChartPrecision, lang: Lang, whole = share >= WHOLE_SHARE) {
+  const all = valueText(WHOLE_SHARE, precision, lang);
+  if (whole) return all;
+  const text = valueText(share, precision, lang);
+  return text === all ? `>${valueText(WHOLE_SHARE - smallestOf(precision), precision, lang)}` : text;
 }
 
-/** `roundingShows` for shares of 100%. */
-export const sharesRound = (shares: readonly number[], precision: ChartPrecision) => roundingShows(shares, WHOLE_SHARE, precision, true);
+export const shareText = (share: number, precision: ChartPrecision, lang: Lang, whole?: boolean) => `${shareNumber(share, precision, lang, whole)}%`;
+
+/** The numbers a written text can stand for: itself, or for `<0.1` and `>99.9` everything between their two ends. */
+function writtenRange(text: string, precision: ChartPrecision): readonly [Decimal, Decimal] {
+  const written = decimalOf(text.replace(/[<>]/, '').replaceAll(',', ''));
+  if (!/[<>]/.test(text)) return [written, written];
+  const step = decimalOf(`1e-${precision.digits}`);
+  // `<0.1` and `>99.9` start one step below and end at the number after them; `>-0.1` ends at zero.
+  return text.startsWith('<') ? [addDecimals([written, { ...step, units: -step.units }]), written] : [written, addDecimals([written, step])];
+}
+
+/** Whether the parts are the total before rounding. Only the error of adding as many floats of the result's own size is forgiven. */
+export function addsUp(parts: readonly number[], total: number): boolean {
+  const sum = toNumber(exactSum(parts));
+  return Math.abs(sum - total) <= parts.length * Number.EPSILON * Math.max(Math.abs(sum), Math.abs(total));
+}
+
+/**
+ * Whether rounding makes the written parts miss the written total. Two plain questions: do the written numbers, added as decimals, miss
+ * it, and is rounding the cause? For a total the chart made from these parts it is; a total from the server must first be their sum.
+ * A written inequality counts as a miss only when no number it stands for, its ends included, brings the parts to the total.
+ */
+export function roundingShows(parts: readonly number[], total: number, precision: ChartPrecision,
+  { madeBy, share = false }: { madeBy: 'chart' | 'server'; share?: boolean }): boolean {
+  if (parts.length < 2 || !Number.isFinite(total)) return false;
+  if (madeBy === 'server' && !addsUp(parts, total)) return false;
+  const rangeOf = (value: number) => writtenRange(share ? shareNumber(value, precision, 'en') : valueText(value, precision, 'en'), precision);
+  const ranges = parts.map(rangeOf);
+  const [totalLow, totalHigh] = rangeOf(total);
+  return isLess(totalHigh, addDecimals(ranges.map(([low]) => low))) || isLess(addDecimals(ranges.map(([, high]) => high)), totalLow);
+}
+
+/** `roundingShows` for all the shares of one whole. Where every share is 0 there is no whole to miss. */
+export const sharesRound = (shares: readonly number[], precision: ChartPrecision) =>
+  shares.some(share => share !== 0) && roundingShows(shares, WHOLE_SHARE, precision, { madeBy: 'chart', share: true });

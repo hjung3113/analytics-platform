@@ -29,7 +29,7 @@ import { buildHeatmapOption, heatmapRamp, type HeatmapCell, type HeatmapSpec } f
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
-import { boundaryPrecision, chartPrecision, referenceText, roundingShows, sharePrecision, sharesRound, shareText, valueWriter } from './chartNumbers';
+import { addsUp, boundaryPrecision, chartPrecision, referenceText, roundingShows, sharePrecision, sharesRound, shareText, textWriter, valueWriter } from './chartNumbers';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
@@ -455,21 +455,24 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       return old.includes(key) ? old.filter(k => k !== key) : singleSelect ? [key] : [...old, key];
     }, commit);
   };
-  const { format, shareOf, rounds } = useMemo(() => {
+  const { format, shareTexts, rounds } = useMemo(() => {
     const values = rows.map(row => row.value);
     const donut = spec.kind === 'donut';
     const precision = chartPrecision(donut ? [...values, total] : values);
-    const shares = donut ? rows.map(row => row.share ?? 0) : [];
+    // A group holds every slice without a row, so alone it is the whole in whatever order its slices were added.
+    const isWhole = (row: ChartRow) => row.key === 'other' && rows.every(other => other === row || !other.value);
+    const shares = donut ? rows.map(row => isWhole(row) ? 100 : row.share ?? 0) : [];
     const sharesAt = sharePrecision(shares);
-    const writeShare = valueWriter(share => shareText(share, sharesAt, lang), sharesAt, lang);
+    const parts = values.filter(value => value !== null);
     return {
       format: valueWriter(spec.valueFormat, precision, lang),
-      shareOf: (row: ChartRow) => writeShare(row.share ?? 0),
-      // A menu format's digits are unknown here, so only the chart's own digits can be checked.
-      rounds: donut && (sharesRound(shares, sharesAt)
-        || (!spec.valueFormat && roundingShows(values.filter(value => value !== null), total, precision))),
+      shareTexts: new Map(shares.map((share, i) => [rows[i]?.key, shareText(share, sharesAt, lang)])),
+      // A donut can leave slices out, and then no rounding is to blame. A menu format's digits are unknown, so only the chart's own are checked.
+      rounds: donut && addsUp(parts, total) && (sharesRound(shares, sharesAt)
+        || (!spec.valueFormat && roundingShows(parts, total, precision, { madeBy: 'chart' }))),
     };
   }, [spec, rows, total, lang]);
+  const shareOf = useCallback((row: ChartRow) => shareTexts.get(row.key) ?? '', [shareTexts]);
   const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : unknownLabel(lang);
   const valueText = useCallback((v: number | null) => v === null ? nullLabel : `${format(v)} ${p.unit}`, [nullLabel, format, p.unit]);
   // A held option can outlive the render that built its tooltip. Hover uses the latest formatter after commit.
@@ -482,7 +485,15 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     return heatmapRamp({ scale, validThreshold, cells });
   }, [spec, scale, validThreshold, cells]);
   // The cuts and ends take their own digits, so two different ones never read alike.
-  const cutFormat = useMemo(() => valueWriter(spec.valueFormat, boundaryPrecision(ramp?.ticks.map(tick => tick.value) ?? []), lang), [spec, ramp, lang]);
+  const ownCutFormat = useMemo(() => valueWriter(undefined, boundaryPrecision(ramp?.ticks.map(tick => tick.value) ?? []), lang), [ramp, lang]);
+  const menuFormat = spec.valueFormat;
+  // The menu's cut texts are read at each render; the ramp measures its labels again only when one changed.
+  const cutTextKey = menuFormat && ramp ? JSON.stringify(ramp.ticks.map(({ value }) => [value, format(value)])) : '';
+  const cutFormat = useMemo(() => {
+    if (!cutTextKey) return ownCutFormat;
+    const texts = new Map(JSON.parse(cutTextKey) as [number, string][]);
+    return (value: number) => texts.get(value) ?? '';
+  }, [cutTextKey, ownCutFormat]);
   const positionTooltip = useCallback((point: number[], _params: unknown, _element: unknown, _rect: unknown,
     size: { viewSize: number[]; contentSize: number[] }) => heatmapTooltipPosition(chart.current, point, size), []);
   const { builtOption, formatTooltip } = useMemo(() => {
@@ -633,10 +644,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     {chrome === 'standard' ? <ChartLegendLabel name={category.label[lang]} /> : category.label[lang]}
   </span>);
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
-  const pivotText = useMemo(() => scale?.type === 'diverging'
-    ? spec.valueFormat?.(scale.pivot) ?? referenceText(scale.pivot, lang) : '', [scale, spec, lang]);
+  const writePivot = useMemo(() => textWriter(menuFormat, value => referenceText(value, lang)), [menuFormat, lang]);
   const pivotLabel = scale?.type === 'diverging' && ramp && ramp.steps.length > 1
-    ? scale.pivotLabel ?? m('chartTarget', { pivot: pivotText })
+    ? scale.pivotLabel ?? m('chartTarget', { pivot: writePivot(scale.pivot) })
     : undefined;
   const kindLegend = <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
         {categorical && <div className="flex flex-wrap gap-3">{categoryLegend}</div>}

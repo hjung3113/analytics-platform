@@ -13,7 +13,11 @@ echarts.use([BarChart, LineChart, ScatterChart, DataZoomComponent, GridComponent
 let plot: EChartProps;
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = props; return <div role="img" aria-label={props.ariaLabel} />; } }));
 afterEach(cleanup);
-const numbers = vi.hoisted(() => ({ scans: 0 }));
+const numbers = vi.hoisted(() => ({ scans: 0, written: 0 }));
+vi.mock('@ap/contracts', async importOriginal => {
+  const real = await importOriginal<typeof import('@ap/contracts')>();
+  return { ...real, formatNumber: (...args: Parameters<typeof real.formatNumber>) => { numbers.written++; return real.formatNumber(...args); } };
+});
 vi.mock('../chartNumbers', async importOriginal => {
   const real = await importOriginal<typeof import('../chartNumbers')>();
   const counted = <A extends unknown[], R>(run: (...args: A) => R) => (...args: A) => { numbers.scans++; return run(...args); };
@@ -186,6 +190,13 @@ describe('one number text per Frame (#4578)', () => {
     expect(screen.getByText(/n=2/)).toHaveTextContent('avg 12.5 · max 13 s');
   });
 
+  it.each([[[1000, 1001], '1,000.5', '1,001'], [[1000.1, 1001.2], '1,000.65', '1,001'], [[1000, 1000, 1001], '1,000.3', '1,001']])(
+    'an average of %j differs from the readings around it', async (values, avg, max) => {
+      await mount({ series: [bar('a', values)] });
+      act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: [0, values.length - 1] }] }, { dispatchAction: () => {} } as never));
+      expect(screen.getByText(new RegExp(`n=${values.length}`))).toHaveTextContent(`avg ${avg} · max ${max} s`);
+    });
+
   it('exponent parts that miss the written total get the note; an upstream difference does not', async () => {
     const view = await mount({ ...STACK, series: [bar('a', [1.23e15]), bar('b', [1e12])] });
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
@@ -203,21 +214,51 @@ describe('one number text per Frame (#4578)', () => {
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
   });
 
-  it('an unchanged render formats nothing and keeps the option', async () => {
-    const valueFormat = vi.fn((value: number) => value.toFixed(1));
-    const view = await mount({ ...STACK, valueFormat });
+  it('an unchanged render scans nothing, writes none of its own numbers and keeps the option', async () => {
+    const view = await mount(STACK);
     openTable();
-    expect(valueFormat).toHaveBeenCalled();
     const { option } = plot;
-    valueFormat.mockClear();
-    numbers.scans = 0;
+    expect(numbers.written).toBeGreaterThan(0);
+    Object.assign(numbers, { scans: 0, written: 0 });
+    const spread = vi.spyOn(Map.prototype, 'values');
     view.update({});
-    expect(valueFormat).not.toHaveBeenCalled();
-    expect(numbers.scans).toBe(0);
+    const scannedTotals = spread.mock.contexts.filter(map => [...(map as Map<string, unknown>).entries()].some(([, value]) => typeof value === 'object' && value !== null && 'partial' in value));
+    spread.mockRestore();
+    expect(numbers).toEqual({ scans: 0, written: 0 });
+    expect(scannedTotals).toEqual([]);
     expect(plot.option).toBe(option);
     // A new function with the same text is read again, but the drawing stays.
     view.update({ valueFormat: v => v.toFixed(1) });
+    const formatted = plot.option;
+    view.update({ valueFormat: v => v.toFixed(1) });
+    expect(plot.option).toBe(formatted);
+  });
+
+  it('shows a setting that changed behind the same menu function, and scans nothing for it', async () => {
+    let digits = 1;
+    const view = await mount({ ...STACK, series: [bar('a', [12.5]), bar('b', [1])], valueFormat: v => v.toFixed(digits) });
+    const table = openTable();
+    expect(cells(table)).toEqual([['12.5', '1.0', '13.5']]);
+    const { option } = plot;
+    numbers.scans = 0;
+    view.update({});
     expect(plot.option).toBe(option);
+    digits = 3;
+    view.update({});
+    expect(cells(table)).toEqual([['12.500', '1.000', '13.500']]);
+    expect(tooltip(0)).toContain('12.500 s');
+    expect(segment('a', 12.5)).toBe('12.500');
+    expect(JSON.stringify(plot.option)).toContain('13.500');
+    expect(numbers.scans).toBe(0);
+  });
+
+  it.each<[string, number[], FrameProps, boolean]>([
+    ['the chart added them', [1e15, -1e15, 0.51, 0.51], {}, true],
+    ['the chart added them and floats lost some', [1e16, 1.4, 1.4, -1e16], {}, true],
+    ['the server total differs before rounding', [1e14, -1e14, 1.4], { reaggregation: undefined, serverTotals: new Map([['R0', 1.6]]) }, false],
+  ])('parts that cancel get the note only for rounding: %s', async (_, parts, more, note) => {
+    await mount({ ...STACK, ...more, series: parts.map((part, i) => bar(`p${i}`, [part])) } as FrameProps);
+    expect(screen.queryAllByText(NOTE)).toHaveLength(note ? 1 : 0);
   });
 
   it.each([[340, 320], [550, 320], [550, 170]])('draws labels and totals in one precision at %i×%i', async (width, height) => {
