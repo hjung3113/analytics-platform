@@ -1831,6 +1831,111 @@ describe('a view saved in another Scope (#2175)', () => {
   });
 });
 
+describe('a view whose stored panels cannot be read (#4493)', () => {
+  const TITLE = '저장된 패널 구성을 읽을 수 없습니다';
+  const FACT = '저장하면 읽을 수 없는 패널 구성이 지워지고, 지금 화면의 패널로 바뀝니다.';
+  const broken = viewOf({ id: 'u1', name: '포토 뷰', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null, panelsUnreadable: true, savedScopeId: 'MEM', context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] } } as never);
+  const edited = { version: 1 as const, instances: [{ id: 'trend', source: { kind: 'declared' as const, panel: 'trend' }, inputs: [], outputs: [] }] };
+  function Panels() {
+    const [value, setValue] = useState<typeof edited | null>(null);
+    useSavedViewPanels({ value, onOpen: () => setValue(null) });
+    return <button type="button" onClick={() => setValue(edited)}>패널 바꾸기</button>;
+  }
+  async function open({ scopeId = 'MEM', change = true } = {}) {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([broken]);
+    mount(store, `/?scopeId=${scopeId}&${period}`, <><Panels /><GlobalContextBar /></>);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await pick(user, '포토 뷰');
+    await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
+    if (change) await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
+    return { user, update: vi.spyOn(store, 'update') };
+  }
+  /** Both ways to save over the view. */
+  const ROUTES = {
+    menu: async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('button', { name: '저장' }));
+      await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    },
+    dialog: async (user: ReturnType<typeof userEvent.setup>) => {
+      if (!screen.queryByRole('dialog')) {
+        await user.click(screen.getByRole('button', { name: '저장' }));
+        await user.click(await screen.findByRole('menuitem', { name: '새 뷰로 저장' }));
+        await user.click(await screen.findByRole('radio', { name: /현재 뷰 갱신/ }));
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    },
+  };
+
+  it.each(['menu', 'dialog'] as const)('asks before changed panels replace them, writes nothing on cancel and asks again after a refusal (%s)', async route => {
+    const { user, update } = await open();
+    await ROUTES[route](user);
+    const first = await screen.findByRole('alertdialog', { name: TITLE });
+    expect(first).toHaveTextContent(FACT);
+    expect(first).not.toHaveTextContent('Scope');
+    await user.click(within(first).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+
+    update.mockResolvedValueOnce({ ok: false, reason: 'conflict' });
+    await ROUTES[route](user);
+    await user.click(await screen.findByRole('button', { name: '패널 바꿔 저장' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    await ROUTES[route](user);
+    await user.click(await screen.findByRole('button', { name: '패널 바꿔 저장' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update.mock.calls[1]?.[1]).toMatchObject({ panels: edited });
+    await waitFor(() => expect(toasts()).toContain('현재 뷰에 저장했습니다.'));
+
+    // The stored panels are readable now.
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    await ROUTES[route](user);
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each(['menu', 'dialog'] as const)('saves the conditions without a question when no panel changed (%s)', async route => {
+    const { user, update } = await open({ change: false });
+    expect(selector()).not.toHaveTextContent('수정됨');
+    act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+    await ROUTES[route](user);
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ context: { roomNames: ['ETCH'] } });
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('panels');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each(['menu', 'dialog'] as const)('asks once with both facts when the view was also saved in another Scope (%s)', async route => {
+    const { user, update } = await open({ scopeId: 'FDRY' });
+    await ROUTES[route](user);
+    const dialog = await screen.findByRole('alertdialog', { name: '다른 Scope에서 저장한 뷰입니다' });
+    expect(dialog).toHaveTextContent('저장해 둔 공정 값이 지워지고');
+    expect(dialog).toHaveTextContent(FACT);
+    await user.click(within(dialog).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('keeps them through a menu-schema migration, which never saw them', async () => {
+    const user = userEvent.setup();
+    support = { ...baseSupport, menuSchemaVersion: 2, migrate: (_from, view) => ({ ok: true, view: { ...view, menuSchemaVersion: 2 }, preview: [{ key: 'menuSchemaVersion', before: 1, after: 2 }] }) };
+    const store = createFakeViewStore([broken]);
+    const update = vi.spyOn(store, 'update');
+    mount(store, `/?scopeId=MEM&${period}`);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await user.click(await screen.findByRole('button', { name: '뷰 관리' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 관리' });
+    await user.click(within(dialog).getByRole('radio', { name: /낡음·권한 부족/ }));
+    await user.click(within(dialog).getAllByRole('button', { name: /포토 뷰/ })[0]!);
+    await user.click(await within(dialog).findByRole('button', { name: '미리 본 내용으로 갱신' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ menuSchemaVersion: 2 });
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('panels');
+  });
+});
+
 describe('My Menus sidebar', () => {
   if (L1.kind !== 'menu-view') throw new Error('My Menus requires a menu view');
   const mine = { ...L1, myMenu: true } as const;

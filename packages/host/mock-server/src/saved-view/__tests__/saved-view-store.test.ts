@@ -918,6 +918,24 @@ it('a view saved before the panel-instance format stays readable and is kept whe
   expect(await s.save({ ...draft(), panels: { narrow: {} } } as unknown as SavedViewDraft)).toMatchObject({ ok: false, reason: 'invalid' });
 });
 
+it('an overwrite without panels keeps the unreadable stored value, also in a proposal for an official view', async () => {
+  const s = store();
+  const saved = ok(await s.save(draft('Unreadable'))).view;
+  const bucket = savedViewsStorageKey(ENG, MENU);
+  const panels = { version: 2, instances: [{ id: 'later' }] };
+  const patch: SavedViewPatch = { context: { relativePeriod: { hours: 48 } }, savedScopeId: 'S', page: [['grain', 'day']], tables: {} };
+  const rows = () => (JSON.parse(storage.getItem(bucket) ?? '{}') as { views: { panels: unknown; pending?: { panels: unknown } }[] }).views;
+  storage.setItem(bucket, JSON.stringify({ schemaVersion: 1, views: [{ ...saved, panels }] }));
+  const updated = ok(await s.update(saved.id, patch, { expectedVersion: saved.version })).view;
+  expect(updated).toMatchObject({ context: patch.context, page: patch.page, panels: null, panelsUnreadable: true });
+  expect(JSON.stringify(rows()[0]?.panels)).toBe(JSON.stringify(panels));
+
+  storage.setItem(bucket, JSON.stringify({ schemaVersion: 1, views: [{ ...saved, panels, visibility: { kind: 'official' }, approval: 'approved' }] }));
+  expect(ok(await s.update(saved.id, patch, { expectedVersion: saved.version })).view).toMatchObject({ approval: 'pending', panelsUnreadable: true });
+  expect(JSON.stringify(rows()[0]?.panels)).toBe(JSON.stringify(panels));
+  expect(JSON.stringify(rows()[0]?.pending?.panels)).toBe(JSON.stringify(panels));
+});
+
 it('an old panels value holding a non-finite number stays unreadable instead of turning into null on the next write (#2760)', async () => {
   const s = store();
   const saved = ok(await s.save(draft('무한')));

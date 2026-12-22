@@ -213,11 +213,11 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
         const keepPanels = view.kind === 'menu-view' && !Object.hasOwn(patch, 'panels');
         const checked = validateSavedView(keepPanels ? { ...draft, panels: null } : draft);
         if (!checked.ok) return checked;
-        if (view.kind === 'menu-view' && !keepPanels) delete view.panelsUnreadable;
       } else if (old.kind === 'custom-group' || patch.target !== undefined) {
         const checked = validateSavedView(view);
         if (!checked.ok) return checked;
       }
+      if (view.kind === 'menu-view' && Object.hasOwn(patch, 'panels')) delete view.panelsUnreadable;
       if (patch.name !== undefined) view.name = patch.name.trim();
       if (old.kind === 'custom-group' || view.kind === 'custom-group' || !isOfficial(row)) return commit(view);
 
