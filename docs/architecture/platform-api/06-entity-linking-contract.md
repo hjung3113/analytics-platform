@@ -307,6 +307,27 @@ PATCH /entity-links/:id
 Because the active uniqueness constraint is partial (`WHERE status='active'`),
 detaching a link intentionally frees the same VOC pair to be linked again later.
 
+## Finding to Task: the field and the links
+
+A Finding may have several active `(finding, task, requested_task)` links. The Finding read answers one Task, from
+`finding.findings.linked_task_id`.
+
+- **Set.** Task Request conversion sets the field only while it is null, so the conversion that takes the workspace lock
+  first keeps it. `created_at` is the transaction start: the oldest active link is usually the field's Task, not always.
+- **Link without a request link.** Conversion writes the Task link only while the request's own
+  `(finding, task_request, requested_task)` link is active, but sets the field in either case.
+- **`link-task`.** With no active Task link it writes the link and sets the field, replacing any stored value. When the
+  only active link is to the same Task it changes nothing. With an active link to another Task it answers 422
+  `already_linked`, also when the same Task is linked too.
+- **Detach.** The field is cleared when the last active link goes. While another link is active it stays as it is, even
+  when it names the detached Task.
+- **Past links.** A detached link stays stored with `detached_by`, `detached_at` and `detach_reason`; reads of the current
+  relation ignore it.
+- **Provenance.** `task.tasks.source_task_request_id` and the `(task_request, task, converted_to)` link do not change on
+  detach.
+- **Archive.** Archiving the Managed System changes neither the field nor the links, and detach and `link-task` still work.
+  No command archives a Task or a Finding.
+
 ## Visibility Enforcement
 
 FO ADR-0023 (Slice 4.4 #115) locks the per-(stored visibility × actor) decision
