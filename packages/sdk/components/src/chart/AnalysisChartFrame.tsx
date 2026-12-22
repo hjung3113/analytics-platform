@@ -977,16 +977,18 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   // The open table lists every row; without it only the rows the zoomed plot draws carry written parts. A row pitch scrolls and has no zoom.
   const partsInWindow = useMemo(() => showsSegments && !showTable && rowPitch === undefined && isZoomed ? zoomedCategories(categories, zoom) : undefined,
     [showsSegments, showTable, rowPitch, isZoomed, categories, zoom]);
+  // Held apart from the window, which changes on every step of a zoom.
+  const partsByX = useMemo(() => showsSegments || showTable ? valuesByX(tableSeries) : undefined, [showsSegments, showTable, tableSeries]);
   const roundedParts = useMemo(() => {
-    if (!showsSegments && !showTable) return false;
-    const parts = [...valuesByX(tableSeries)].filter(([x]) => partsInWindow?.has(x) !== false);
+    if (!partsByX) return false;
+    const parts = [...partsByX].filter(([x]) => partsInWindow?.has(x) !== false);
     if (sharesAt) return parts.some(([, shares]) => sharesRound(shares, sharesAt));
     if (!totals || digitsUnknown) return false;
     return parts.some(([x, values]) => {
       const total = totals.get(x);
       return total !== undefined && roundingShows(values, total.value, precision.left, { madeBy: mayClientSum ? 'chart' : 'server' });
     });
-  }, [showsSegments, showTable, partsInWindow, sharesAt, tableSeries, totals, mayClientSum, digitsUnknown, precision]);
+  }, [partsByX, partsInWindow, sharesAt, totals, mayClientSum, digitsUnknown, precision]);
   const roundingNoteId = useId();
   const anyPartial = useMemo(() => !!totals && [...totals.values()].some(t => t.partial), [totals]);
   const totalName = mayClientSum && anyHidden ? m('chartShownTotal') : m('chartTotal');

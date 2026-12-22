@@ -52,9 +52,38 @@ const isLess = (a: Decimal, b: Decimal) => {
   return unitsAt(a, scale) < unitsAt(b, scale);
 };
 
-/** The sum of the numbers as they are written in decimals, so large ones that cancel leave no error. */
-const exactSum = (values: readonly number[]) => addDecimals(values.map(value => decimalOf(String(value))));
 const toNumber = ({ units, decimals }: Decimal) => Number(`${units}e-${decimals}`);
+
+/** Powers of ten a double holds exactly. Dividing a safe integer by one gives the double its decimal text means. */
+const POWERS = Array.from({ length: 16 }, (_, digits) => Number(`1e${digits}`));
+/** A decimal of at most fifteen digits is the text of its double, so units below this need no text to be sure of. */
+const SURE_UNITS = 1e15;
+
+/** The sum of the numbers as they are written in decimals, in whole units of ten to the power `-decimals`. Undefined where that leaves the safe integers. */
+function safeSum(values: readonly number[]): { units: number; decimals: number } | undefined {
+  let decimals = 0;
+  let power = 1;
+  let sum = 0;
+  for (const value of values) {
+    let units = Math.round(value * power);
+    while (units / power !== value) {
+      const next = POWERS[++decimals];
+      sum *= 10;
+      if (next === undefined || !Number.isSafeInteger(sum)) return undefined;
+      power = next;
+      units = Math.round(value * power);
+    }
+    sum += units;
+    if (Math.abs(units) >= SURE_UNITS || !Number.isSafeInteger(sum)) return undefined;
+  }
+  return { units: sum, decimals };
+}
+
+/** The sum of the numbers as they are written in decimals, so large ones that cancel leave no error. */
+function exactSum(values: readonly number[]): Decimal {
+  const sum = safeSum(values);
+  return sum ? { units: BigInt(sum.units), decimals: sum.decimals } : addDecimals(values.map(value => decimalOf(String(value))));
+}
 
 /** The average of some readings. One that ends within the decimals a reference may have is exact: 0.1 and 0.2 make 0.15. */
 export function exactMean(values: readonly number[]): number {
@@ -260,6 +289,49 @@ export function shareNumber(share: number, precision: ChartPrecision, lang: Lang
 
 export const shareText = (share: number, precision: ChartPrecision, lang: Lang, whole?: boolean) => `${shareNumber(share, precision, lang, whole)}%`;
 
+/**
+ * `writtenRange` in whole units of the last written digit, without writing the text. Undefined where the text has an exponent or too many
+ * digits to be sure of.
+ */
+function writtenUnits(value: number, precision: ChartPrecision, share: boolean): readonly [number, number] | undefined {
+  const power = POWERS[precision.digits];
+  const shown = Math.abs(share ? Math.min(value, WHOLE_SHARE) : value);
+  if (power === undefined || usesExponent(shown, precision)) return undefined;
+  let units = Math.round(shown * power);
+  // Ten times fewer than `SURE_UNITS`, because the halves below have one digit more. The negation also turns NaN away.
+  if (!(units < SURE_UNITS / 10)) return undefined;
+  // The product may have crossed a half; the quotient is the very double that the half is written as. Halves round away from zero.
+  if (shown >= (2 * units + 1) / (2 * power)) units++;
+  else if (shown < (2 * units - 1) / (2 * power)) units--;
+  if (units === 0 && shown !== 0) return value > 0 ? [0, 1] : [-1, 0];
+  if (share && value > 0 && value < WHOLE_SHARE && units === WHOLE_SHARE * power) return [units - 1, units];
+  return value < 0 ? [-units, -units] : [units, units];
+}
+
+/** Whether the written parts miss the written total, in safe integers. Undefined where they do not suffice. */
+function safelyMisses(parts: readonly number[], total: number, precision: ChartPrecision, share: boolean): boolean | undefined {
+  const whole = writtenUnits(total, precision, share);
+  if (!whole) return undefined;
+  let low = 0;
+  let high = 0;
+  for (const part of parts) {
+    const range = writtenUnits(part, precision, share);
+    if (!range) return undefined;
+    low += range[0];
+    high += range[1];
+    if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high)) return undefined;
+  }
+  return whole[1] < low || high < whole[0];
+}
+
+/** Whether the written parts miss the written total, read from the texts at any size. */
+function textsMiss(parts: readonly number[], total: number, precision: ChartPrecision, share: boolean): boolean {
+  const rangeOf = (value: number) => writtenRange(share ? shareNumber(value, precision, 'en') : valueText(value, precision, 'en'), precision);
+  const ranges = parts.map(rangeOf);
+  const [totalLow, totalHigh] = rangeOf(total);
+  return isLess(totalHigh, addDecimals(ranges.map(([low]) => low))) || isLess(addDecimals(ranges.map(([, high]) => high)), totalLow);
+}
+
 /** The numbers a written text can stand for: itself, or for `<0.1` and `>99.9` everything between their two ends. */
 function writtenRange(text: string, precision: ChartPrecision): readonly [Decimal, Decimal] {
   const written = decimalOf(text.replace(/[<>]/, '').replaceAll(',', ''));
@@ -283,11 +355,8 @@ export function addsUp(parts: readonly number[], total: number): boolean {
 export function roundingShows(parts: readonly number[], total: number, precision: ChartPrecision,
   { madeBy, share = false }: { madeBy: 'chart' | 'server'; share?: boolean }): boolean {
   if (parts.length < 2 || !Number.isFinite(total)) return false;
-  if (madeBy === 'server' && !addsUp(parts, total)) return false;
-  const rangeOf = (value: number) => writtenRange(share ? shareNumber(value, precision, 'en') : valueText(value, precision, 'en'), precision);
-  const ranges = parts.map(rangeOf);
-  const [totalLow, totalHigh] = rangeOf(total);
-  return isLess(totalHigh, addDecimals(ranges.map(([low]) => low))) || isLess(addDecimals(ranges.map(([, high]) => high)), totalLow);
+  const misses = safelyMisses(parts, total, precision, share) ?? textsMiss(parts, total, precision, share);
+  return misses && (madeBy === 'chart' || addsUp(parts, total));
 }
 
 /** `roundingShows` for all the shares of one whole. Where every share is 0 there is no whole to miss. */

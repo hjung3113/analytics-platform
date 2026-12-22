@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { resolveRowTotals } from '../chartValueLabels';
-import { averagePrecision, boundaryPrecision, chartPrecision, exactMean, percentOf, referenceText, roundingShows, sharePrecision, shareText, sharesRound, storedPrecision, valueText, valueWriter } from '../chartNumbers';
+import { addsUp, averagePrecision, boundaryPrecision, chartPrecision, exactMean, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, shareText, sharesRound, storedPrecision, valueText, valueWriter, type ChartPrecision } from '../chartNumbers';
 import { buildSankey, readSankey } from '../sankeyModel';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
@@ -147,6 +147,97 @@ describe('sankey shares (#4578)', () => {
     expect(group).toHaveLength(1);
     expect(group[0]).toMatch(/100(\.0)?%/);
     expect(group[0]).not.toContain('>');
+  });
+});
+
+describe('exact sums (#4578)', () => {
+  // The plain way: every number read from its own text and added in BigInt, at one scale wide enough for any double.
+  const SCALE = 340;
+  const read = (text: string) => {
+    const [coefficient = '', exponent = '0'] = text.split('e');
+    const [whole = '', fraction = ''] = coefficient.split('.');
+    return BigInt(whole + fraction) * 10n ** BigInt(SCALE - fraction.length + Number(exponent));
+  };
+  const add = (values: bigint[]) => values.reduce((sum, value) => sum + value, 0n);
+  const plainSum = (values: number[]) => add(values.map(value => read(String(value))));
+  const plainMean = (values: number[]) => {
+    const sum = plainSum(values);
+    const written = values.map(value => { const [c = '', e = '0'] = String(value).split('e'); return (c.split('.')[1]?.length ?? 0) - Number(e); });
+    const unit = 10n ** BigInt(SCALE - Math.max(6, ...written));
+    const count = BigInt(values.length);
+    return sum / unit % count === 0n ? Number(`${sum / count}e-${SCALE}`) : Number(`${sum}e-${SCALE}`) / values.length;
+  };
+  const plainAddsUp = (values: number[], total: number) => {
+    const sum = Number(`${plainSum(values)}e-${SCALE}`);
+    return Math.abs(sum - total) <= values.length * Number.EPSILON * Math.max(Math.abs(sum), Math.abs(total));
+  };
+  const plainMisses = (values: number[], total: number, precision: ChartPrecision, share: boolean) => {
+    const step = read(`1e-${precision.digits}`);
+    const range = (value: number) => {
+      const text = share ? shareNumber(value, precision, 'en') : valueText(value, precision, 'en');
+      const end = read(text.replace(/[<>,]/g, ''));
+      return { low: text.startsWith('<') ? end - step : end, high: text.startsWith('>') ? end + step : end };
+    };
+    const ranges = values.map(range);
+    const whole = range(total);
+    return whole.high < add(ranges.map(({ low }) => low)) || add(ranges.map(({ high }) => high)) < whole.low;
+  };
+
+  it('in ordinary numbers agree with BigInt on seeded random cases', () => {
+    let state = 4578;
+    // mulberry32
+    const next = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let bits = Math.imul(state ^ (state >>> 15), state | 1);
+      bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
+      return ((bits ^ (bits >>> 14)) >>> 0) / 2 ** 32;
+    };
+    const int = (below: number) => Math.floor(next() * below);
+    const sign = () => next() < 0.3 ? -1 : 1;
+    const LIMIT = Number.MAX_SAFE_INTEGER;
+    const kinds: (() => number)[] = [
+      () => sign() * int(5000),
+      () => sign() * int(1_000_000) / 100,
+      () => sign() * int(100_000) / 10 ** int(8),
+      // Halves at some digit: 1.005, 2.5, 0.05.
+      () => sign() * (int(20_000) * 10 + 5) / 10 ** (1 + int(5)),
+      () => sign() * next() * 10 ** (int(8) - 3),
+      () => sign() * next() / 100,
+      () => sign() * (LIMIT - int(4)) / 10 ** int(5),
+      () => sign() * Math.round(LIMIT / (2 + int(4)) + int(5) - 2) / 10 ** int(4),
+      () => sign() * (1e14 + int(9) - 4 + int(2) / 2) / 10 ** int(3),
+      () => 0,
+    ];
+    const wrong: unknown[] = [];
+    const seen = { miss: 0, fit: 0, adds: 0, inequality: 0 };
+    for (let run = 0; run < 6000; run++) {
+      const kind = kinds[int(kinds.length)]!;
+      // A long list of large parts takes the written sum past the limit and back to a small total.
+      const large = run % 20 === 0 ? Array.from({ length: 100 }, () => 1e14 - 1 - int(1e12)) : [];
+      const parts = large.length ? [...large, ...large.map(value => int(3) - 1 - value)]
+        : Array.from({ length: 2 + int(6) }, () => (next() < 0.8 ? kind : kinds[int(kinds.length)]!)());
+      if (next() < 0.25) parts.push(-parts[0]!);
+      const float = parts.reduce((a, b) => a + b, 0);
+      const total = [float, Number(`${plainSum(parts)}e-${SCALE}`), float + sign() * int(3) / 10 ** int(3)][int(3)]!;
+      const precision = next() < 0.5 ? chartPrecision([...parts, total]) : storedPrecision(int(5));
+      const check = (what: string, fast: unknown, plain: unknown) => { if (!Object.is(fast, plain)) wrong.push({ what, parts, total, precision, fast, plain }); };
+      const misses = plainMisses(parts, total, precision, false);
+      const adds = plainAddsUp(parts, total);
+      check('mean', exactMean(parts), plainMean(parts));
+      check('adds up', addsUp(parts, total), adds);
+      check('chart note', roundingShows(parts, total, precision, { madeBy: 'chart' }), misses);
+      check('server note', roundingShows(parts, total, precision, { madeBy: 'server' }), misses && adds);
+      const size = parts.reduce((sum, part) => sum + Math.abs(part), 0) || 1;
+      const shares = next() < 0.1 ? [99.96 + next() / 25, next() / 25] : parts.map(part => Math.abs(part) / size * 100);
+      const shareDigits = next() < 0.5 ? sharePrecision(shares) : storedPrecision(int(4));
+      check('share note', sharesRound(shares, shareDigits), shares.some(share => share !== 0) && plainMisses(shares, 100, shareDigits, true));
+      seen[misses ? 'miss' : 'fit']++;
+      if (adds) seen.adds++;
+      if (parts.some(part => /[<>]/.test(valueText(part, precision, 'en')))) seen.inequality++;
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+    // The cases reach every kind of answer.
+    for (const count of Object.values(seen)) expect(count).toBeGreaterThan(500);
   });
 });
 
