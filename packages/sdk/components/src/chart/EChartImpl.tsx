@@ -16,7 +16,7 @@ import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { createHeatmapColumnAxis } from './heatmapColumnAxis';
-import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapPlotWidthByGrid, heatmapSizeByGrid } from './heatmapGridContext';
+import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, chartRootFontFamily, heatmapColumnAxisHostByDom, heatmapGridByDom, heatmapHoverByDom, heatmapPlotByGrid, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { keepsMarks, setOptionMode } from './optionMerge';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
@@ -277,6 +277,11 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
   return merged;
 }
 
+/** Heatmap time columns choose their own labels, by width and font. */
+function fitsOwnLabels({ xAxis }: EChartsCoreOption) {
+  return isOptionObject(xAxis) && isOptionObject(xAxis.axisLabel) && typeof xAxis.axisLabel.interval === 'function';
+}
+
 type AppliedOption = { resolved: EChartsCoreOption; envKey: string };
 
 function zoomDeclaration(option: EChartsCoreOption) {
@@ -454,12 +459,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
   }, []);
   const motionRefresh = useRef(false);
+  /** The outlined heatmap cell. It lives and dies with the outline, so a cell counts as outlined only while it is. */
+  const hoveredCell = useRef<[string, string]>(undefined);
   /** A font arrived after the text was drawn. The next draw that may paint takes it, together with any option, size or dock fit it waits for. */
   const lateText = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart measures
   // with a later arrival at its next option application: applying the option on the arrival alone moved a running Brush (#3672).
-  // Until then it paints the text where it stands in the arrived font (#4442).
+  // Until then it paints the text where it stands in the arrived font (#4442). Heatmap time columns are the exception: `draw` lays them out again.
   const fontGeneration = useChartFontGeneration({ enabled: true });
   useEffect(() => { if (ready.current) lateText.current = true; }, [fontGeneration]);
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
@@ -501,7 +508,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const current = heatmapGridByDom.get(element);
       if (current?.spec !== heatmapGrid) {
         heatmapGridByDom.set(element, { spec: heatmapGrid, measured: false });
-        heatmapPlotWidthByGrid.set(heatmapGrid, () => chartGridRect(instance)?.width);
+        heatmapPlotByGrid.set(heatmapGrid, () => ({ width: chartGridRect(instance)?.width, fontFamily: chartRootFontFamily(instance) }));
       }
     } else {
       heatmapGridByDom.delete(element);
@@ -604,7 +611,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       pendingOption.current = false;
     }
     if (!changed) {
-      if (previous) reportLayout(previous.resolved);
+      const shown = applied.current;
+      if (heatmapGrid && shown && lateText.current && visible && !pendingOption.current && fitsOwnLabels(shown.resolved)) {
+        // Fitted labels would overlap where they stand. Giving the engine only its new root font lays them out again, and the pinned axis
+        // with them, and leaves the models of the zoom, Brush and selection alone (#4577).
+        lateText.current = false;
+        const textStyle = { ...baseTextStyle };
+        shown.resolved = { ...shown.resolved, textStyle };
+        reportLayout(shown.resolved);
+        const hovered = hoveredCell.current;
+        instance.setOption({ textStyle }, { silent: true, lazyUpdate: !!resize });
+        // The layout drops the outline of the pointed cell. A new size leaves it dropped, as always.
+        if (!resize) heatmapHoverByDom.get(element)?.(hovered);
+      } else if (previous) reportLayout(previous.resolved);
       if (resize || capture) takeLateText(redrawText);
       if (resize) resize();
       else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
@@ -689,15 +708,14 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     chart.current = { instance, paint };
     // One silent display element for the pointer, independent of the series, Brush and option redraws.
     let hover: InstanceType<typeof echarts.graphic.Rect> | undefined;
-    // The outlined cell lives and dies with the outline, so a cell counts as outlined only while it is.
-    let outlined: [string, string] | undefined;
     heatmapHoverByDom.set(node, point => {
       if (!point) {
         if (hover) instance.getZr().remove(hover);
         hover = undefined;
-        outlined = undefined;
+        hoveredCell.current = undefined;
         return;
       }
+      const outlined = hoveredCell.current;
       if (outlined?.[0] === point[0] && outlined[1] === point[1]) return;
       const grid = heatmapGridByDom.get(node);
       const size = grid && heatmapSizeByGrid.get(grid.spec);
@@ -722,7 +740,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         });
         instance.getZr().add(hover);
       }
-      outlined = point;
+      hoveredCell.current = point;
     });
     let resizeFrame: number | null = null;
     let dockSize: { width: number; height: number } | null = null;
@@ -818,6 +836,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
       fittingDock.current = false;
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
+      hoveredCell.current = undefined;
       appliedBrushCursor.current = undefined; motionRefresh.current = false; lateText.current = false;
     };
   }, [settled, cancelOptionFrame, completeLayout]);

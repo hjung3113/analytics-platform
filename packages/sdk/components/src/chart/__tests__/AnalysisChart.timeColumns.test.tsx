@@ -44,8 +44,10 @@ beforeEach(() => {
   });
   setChartTextMeasurer(text => { measured.push(text); return text.length * glyph; });
   const face = { status: 'loading' };
+  // Loaded before the first draw: each test draws in a font of its own, because the renderer keeps text widths per font for good.
+  const loaded = { status: 'loaded' };
   const fonts = Object.assign(new EventTarget(), {
-    status: 'loading', ready: new Promise(() => {}), forEach: (visit: (entry: typeof face) => void) => visit(face),
+    status: 'loading', ready: new Promise(() => {}), forEach: (visit: (entry: typeof face) => void) => { visit(loaded); visit(face); },
   });
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
   arrive = () => act(async () => {
@@ -198,17 +200,101 @@ describe('time columns of a chart the engine sizes (#4577)', () => {
     expect(expectDaysReadable(main, xLabels)[0]).toBe('02-02 08:00');
   });
 
-  it('fits to an arrived font at the next layout, and the pinned axis at once', async () => {
+  it('lays out again for an arrived font, in one step with the pinned axis', async () => {
     const { main, plot, container } = await mount(heatmap(THREE_HOURS, { rows: 28 }), { width: 550 });
     const before = ticks(main).length;
     const strip = getInstanceByDom(container.querySelector<HTMLElement>('[data-heatmap-column-axis] canvas')!)!;
     glyph = 10;
     await arrive();
-    await frames();
+    // Before any frame runs: no moment shows the two apart.
     expect(expectDaysReadable(strip, THREE_HOURS).length).toBeLessThan(before);
+    expectDaysReadable(main, THREE_HOURS);
+    expect(ticks(strip)).toEqual(ticks(main));
+    // The engine's restore replays the option as last drawn, so it keeps the arrived font.
+    const fitted = ticks(main);
+    act(() => main.dispatchAction({ type: 'restore' }));
+    expect(ticks(main)).toEqual(fitted);
     await resize(plot, 548);
     expectDaysReadable(main, THREE_HOURS);
     expect(ticks(strip)).toEqual(ticks(main));
+  });
+
+  it('lets no labels overlap in an arrived font without a pinned axis, and measures them once', async () => {
+    const { main, update } = await mount(heatmap(THREE_HOURS), { width: 550 });
+    const before = expectDaysReadable(main, THREE_HOURS);
+    await frames();
+    glyph = 10;
+    painted = [];
+    await arrive();
+    const drawn = expectDaysReadable(main, THREE_HOURS);
+    expect(drawn.length).toBeLessThan(before.length);
+    expect(new Set(painted)).toEqual(new Set(drawn));
+    await frames();
+    measured = [];
+    update(heatmap([...THREE_HOURS]));
+    await frames();
+    expect(measured.filter(isTime)).toEqual([]);
+    expect(expectDaysReadable(main, THREE_HOURS)).toEqual(drawn);
+  });
+
+  it('takes a font that arrived while the panel was hidden when it is shown', async () => {
+    const spec = heatmap(THREE_HOURS);
+    const { main, update } = await mount(spec, { width: 550 });
+    const before = ticks(main);
+    update(spec, false);
+    glyph = 10;
+    await arrive();
+    expect(ticks(main)).toEqual(before);
+    update(spec, true);
+    expect(expectDaysReadable(main, THREE_HOURS).length).toBeLessThan(before.length);
+  });
+
+  it('keeps the outline, tooltip, Brush and scroll position when a font arrives', async () => {
+    const { main, plot, container } = await mount(heatmap(THREE_HOURS, { rows: 28 }), { width: 550 });
+    await frames();
+    const viewport = container.querySelector<HTMLElement>('[data-heatmap-column-axis]')!.parentElement!;
+    viewport.scrollTop = 40;
+    act(() => main.dispatchAction({ type: 'brush', areas: [{ brushType: 'rect', xAxisIndex: 0, yAxisIndex: 0, coordRange: [[1, 3], [2, 4]] }] }));
+    const [clientX, clientY] = main.convertToPixel('grid', [THREE_HOURS[4]!, 'EQ27']) as [number, number];
+    fireEvent.mouseMove(plot.querySelector('canvas')!, { clientX, clientY });
+    const outlines = () => main.getZr().storage.getDisplayList(true).filter(mark => mark.type === 'rect' && (mark as unknown as { z: number }).z === 4).length;
+    type BrushAccess = { getModel(): { getComponent(name: 'brush'): { areas: { coordRange: unknown }[] } } };
+    const areas = () => (main as unknown as BrushAccess).getModel().getComponent('brush').areas.map(area => area.coordRange);
+    const tooltip = () => container.querySelector('[data-chart-tooltip]')!.textContent;
+    const state = () => ({ outlines: outlines(), areas: areas(), tooltip: tooltip(), scroll: viewport.scrollTop });
+    const before = state();
+    expect(before).toMatchObject({ outlines: 1, areas: [[[1, 3], [2, 4]]], scroll: 40 });
+    expect(before.tooltip).toContain('EQ27');
+    const count = ticks(main).length;
+    glyph = 10;
+    await arrive();
+    expect(ticks(main).length).toBeLessThan(count);
+    expect(state()).toEqual(before);
+    await frames();
+    expect(state()).toEqual(before);
+  });
+
+  it('leaves a Brush drag running when a font arrives', async () => {
+    const { main } = await mount(heatmap(THREE_HOURS, { rows: 4 }), { width: 550 });
+    await frames();
+    const point = (type: 'mousedown' | 'mousemove' | 'mouseup', column: number, row: string) => {
+      const [zrX, zrY] = main.convertToPixel('grid', [THREE_HOURS[column]!, row]) as [number, number];
+      act(() => main.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
+    };
+    const ranges: unknown[] = [];
+    main.on('brushEnd', params => { ranges.push((params as { areas: { coordRange: unknown }[] }).areas.map(area => area.coordRange)); });
+    act(() => main.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'rect', brushMode: 'single' } }));
+    point('mousedown', 1, 'EQ1');
+    point('mousemove', 4, 'EQ2');
+    point('mousemove', 6, 'EQ3');
+    const count = ticks(main).length;
+    glyph = 10;
+    await arrive();
+    expect(ticks(main).length).toBeLessThan(count);
+    expect(ranges).toEqual([]);
+    point('mousemove', 9, 'EQ4');
+    point('mouseup', 9, 'EQ4');
+    expect(ranges).toEqual([[[[1, 9], [0, 3]]]]);
   });
 
   it('measures no label on hover or for an equal chart', async () => {

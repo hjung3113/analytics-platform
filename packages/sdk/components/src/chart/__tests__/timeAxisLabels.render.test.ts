@@ -3,10 +3,10 @@ import * as echarts from 'echarts/core';
 import { LineChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
-import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
-import { timeAxisTicks, timeBucketStep } from '../chartTimeTicks';
+import { buildHeatmapOption, fitTimeColumns, type HeatmapSpec } from '../heatmapOption';
+import { createTimeAxisLayout, timeBucketStep } from '../chartTimeTicks';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { baselineInput } from '../__fixtures__/baselineInput';
 
@@ -82,7 +82,12 @@ describe('heatmap time columns', () => {
       const first = xAxis(labels, 300);
       expect(shown(labels, 300).length).toBeLessThan(labels.length);
       const before = measured;
-      expect(xAxis(labels, 300).formatter).toBe(first.formatter);
+      expect(before).toBeGreaterThan(0);
+      const again = xAxis(labels, 300);
+      expect(measured).toBe(before);
+      expect(shown(labels, 300).length).toBeGreaterThan(0);
+      expect(measured).toBe(before);
+      expect(again.formatter).toBe(first.formatter);
       expect(shown(labels, 300)).toEqual(shown([...labels], 300));
       // The equal copy above has no chart to share labels through, so it alone measures.
       measured = before;
@@ -104,6 +109,44 @@ describe('heatmap time columns', () => {
     expect(texts(buckets('2026-09-25T10:00:00', 3, 90_000), 600)).toEqual(['09-25 10:00:00', '10:01:30', '10:03:00']);
   });
 
+  describe('in 6px glyphs', () => {
+    beforeEach(() => setChartTextMeasurer(text => text.length * 6));
+    afterEach(() => setChartTextMeasurer(undefined));
+    const texts = (labels: string[], width: number) => {
+      const { formatter } = xAxis(labels, width);
+      return shown(labels, width).map(index => formatter?.(labels[index]!, index));
+    };
+
+    it('reads ticks days apart as days, although the columns are closer', () => {
+      expect(texts(buckets('2025-12-10T08:00:00', 48, 12 * HOUR), 220)).toEqual(['2025-12-10', '12-16', '12-22', '12-28']);
+    });
+
+    it.each([
+      { name: 'days that start at different times', labels: ['2026-09-25T08:00:00', '2026-09-26T09:00:00', '2026-09-27T08:00:00'], expected: ['09-25 08:00', '09-26 09:00', '09-27 08:00'] },
+      { name: 'months that start at different times', labels: ['2026-01-01T00:00:00', '2026-02-01T06:00:00'], expected: ['01-01 00:00', '02-01 06:00'] },
+      { name: 'two columns of one day', labels: ['2026-09-25T00:00:00', '2026-09-25T12:00:00', '2026-09-26T00:00:00'], expected: ['09-25 00:00', '12:00', '09-26 00:00'] },
+      { name: 'a lone column off midnight', labels: ['2026-09-25T08:00:00'], expected: ['09-25 08:00'] },
+    ])('keeps the time for $name', ({ labels, expected }) => expect(texts(labels, 600)).toEqual(expected));
+
+    it('visits a number of columns that grows no faster than the columns', () => {
+      const visits = (count: number) => {
+        let visited = 0;
+        const times = new Proxy(Array.from({ length: count }, (_, index) => Date.parse('2026-09-25T00:00:00Z') + index * HOUR), {
+          get(target, key, receiver) {
+            if (typeof key === 'string' && /^\d+$/.test(key)) visited += 1;
+            return Reflect.get(target, key, receiver) as unknown;
+          },
+        });
+        fitTimeColumns(times, 282, { fontFamily: 'sans-serif', fontSize: 12, fontWeight: 400 });
+        return visited;
+      };
+      const [small, middle, large] = [visits(1000), visits(2000), visits(4000)] as const;
+      expect(middle / small).toBeLessThan(2.5);
+      expect(large / middle).toBeLessThan(2.5);
+      expect(large).toBeLessThan(20 * 4000);
+    });
+  });
+
   it('reads whole days and months', () => {
     const days = ['2026-09-30', '2026-10-01'];
     expect(days.map((label, index) => xAxis(days, 600).formatter?.(label, index))).toEqual(['2026-09-30', '10-01']);
@@ -118,8 +161,10 @@ describe('heatmap time columns', () => {
 });
 
 describe('a rebuilt time axis', () => {
+  let layout = createTimeAxisLayout();
+  beforeEach(() => { layout = createTimeAxisLayout(); });
   const axis = (xs: string[], zoom: readonly [number, number] = [0, 100], width = 248) =>
-    timeAxisTicks(timeBucketStep([{ points: xs.map((x, index) => [x, index]) }]), zoom, width);
+    layout(timeBucketStep([{ points: xs.map((x, index) => [x, index]) }]), zoom, width);
 
   it('measures nothing for equal boundaries, window, width and font', () => {
     const xs = buckets('2025-12-31T22:00:00', 5, HOUR);
@@ -135,6 +180,11 @@ describe('a rebuilt time axis', () => {
       }
       for (const changed of [axis(xs, [0, 80]), axis(xs, [0, 100], 500), axis(buckets('2026-03-01T22:00:00', 5, HOUR))]) expect(changed).not.toBe(first);
     } finally { setChartTextMeasurer(undefined); }
+  });
+
+  it('keeps the time of ticks more than a day apart that stand at different times', () => {
+    const { axisLabel } = axis(buckets('2026-09-25T00:00:00', 3, 36 * HOUR), [0, 100], 900) as { axisLabel: { customValues: number[]; formatter: (value: number) => string } };
+    expect(axisLabel.customValues.map(axisLabel.formatter)).toEqual(['09-25 00:00', '09-26 12:00', '09-28 00:00']);
   });
 
   it('writes the seconds of a lone tick and of ticks off the minute', () => {

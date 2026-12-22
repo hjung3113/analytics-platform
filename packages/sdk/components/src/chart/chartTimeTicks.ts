@@ -1,7 +1,7 @@
 import { itemAt, lastAt } from '../itemAt';
 import { toMs } from './analysisChartShared';
 import type { ChartSeries } from './AnalysisChartFrame';
-import { DAY_MS, HOUR_MS, isMonthly, minimumGap, monthIndex, timeLabelsFit, timeTickLabels, utcTick, type TimeTickStep } from './chartTimeLabels';
+import { DAY_MS, HOUR_MS, dayOrClockStep, isMonthly, minimumGap, monthIndex, timeLabelsFit, timeTickLabels, utcTick, type TimeTickStep } from './chartTimeLabels';
 import { sameDrawing } from './chartDrawing';
 import { rowAxisFont } from './chartMarks';
 import type { ChartTextFont } from './chartTextMeasure';
@@ -88,35 +88,31 @@ function labelledTicks(customValues: number[], step: TimeTickStep) {
   };
 }
 
-/** Whole-day ticks read as days. Ticks further apart than a day that miss its boundary keep their clock time. */
-function subDayLabelStep(tickStep: number) {
-  return tickStep % DAY_MS === 0 ? tickStep : Math.min(tickStep, DAY_MS - 1);
-}
-
 type FittedAxis = { boundaries: readonly number[]; zoom: readonly [number, number]; width: number; font: string; axis: ReturnType<typeof fitTimeAxis> };
-const FITTED_AXES = 8;
-/** The axes fitted last, over all charts. Compared by content, because points may change in place. */
-const fittedAxes: FittedAxis[] = [];
+export type TimeAxisLayout = (buckets: TimeBuckets, zoom: readonly [number, number], width: number) => FittedAxis['axis'];
 
-/** The ticks and their text. An equal axis is not laid out again, so a rebuild for a selection measures no text. */
-export function timeAxisTicks(buckets: TimeBuckets, zoom: readonly [number, number], width: number) {
-  const { boundaries } = buckets;
-  const font = rowAxisFont();
-  const fontKey = JSON.stringify(font);
-  const index = fittedAxes.findIndex(held => held.width === width && held.zoom[0] === zoom[0] && held.zoom[1] === zoom[1]
-    && held.font === fontKey && sameDrawing(held.boundaries, boundaries));
-  const [held] = index === -1 ? [] : fittedAxes.splice(index, 1);
-  const fitted = held ?? { boundaries: [...boundaries], zoom: [zoom[0], zoom[1]], width, font: fontKey, axis: fitTimeAxis(buckets, zoom, width, font) };
-  fittedAxes.unshift(fitted);
-  if (fittedAxes.length > FITTED_AXES) fittedAxes.pop();
-  return fitted.axis;
+/**
+ * One chart's time ticks and their text, kept by the chart that draws them. An equal axis is not laid out again, so a rebuild for a
+ * selection measures no text, whatever other charts do. Compared by content, because points may change in place.
+ */
+export function createTimeAxisLayout(): TimeAxisLayout {
+  let held: FittedAxis | undefined;
+  return (buckets, zoom, width) => {
+    const { boundaries } = buckets;
+    const font = rowAxisFont();
+    const fontKey = JSON.stringify(font);
+    if (held?.width !== width || held.zoom[0] !== zoom[0] || held.zoom[1] !== zoom[1] || held.font !== fontKey || !sameDrawing(held.boundaries, boundaries)) {
+      held = { boundaries: [...boundaries], zoom: [zoom[0], zoom[1]], width, font: fontKey, axis: fitTimeAxis(buckets, zoom, width, font) };
+    }
+    return held.axis;
+  };
 }
 
 function fitTimeAxis({ step, boundaries, calendar }: TimeBuckets, zoom: readonly [number, number], width: number, font: ChartTextFont) {
   if (!boundaries.length) return { axisLabel: { hideOverlap: true }, axisPointer: FULL_TIME_POINTER };
   if (step === undefined) {
     const only = itemAt(boundaries, 0);
-    return labelledTicks([only], only % DAY_MS === 0 ? DAY_MS : HOUR_MS);
+    return labelledTicks([only], dayOrClockStep([only], boundaries));
   }
 
   const first = itemAt(boundaries, 0);
@@ -161,7 +157,7 @@ function fitTimeAxis({ step, boundaries, calendar }: TimeBuckets, zoom: readonly
       const onGrid = observed.filter(value => (value - anchor) % tickStep === 0);
       const start = observed[0];
       customValues = onGrid.length || start === undefined ? onGrid : observed.filter(value => (value - start) % tickStep === 0);
-      labelStep = subDay ? subDayLabelStep(tickStep) : tickStep;
+      labelStep = dayOrClockStep(customValues, boundaries);
       const ticks = customValues;
       // A dated label is wider than the pitch allows for: take the next step instead of letting the engine drop it.
       if (ticks.length < 2 || timeLabelsFit(timeTickLabels(ticks, labelStep), index => itemAt(ticks, index) * pixels, font)) break;

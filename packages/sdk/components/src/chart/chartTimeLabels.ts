@@ -37,6 +37,23 @@ export function timeTickLabels(ticks: readonly number[], step: TimeTickStep): st
   return ticks.map((tick, index) => timeTickLabel(tick, index === 0 ? undefined : itemAt(ticks, index - 1), textStep));
 }
 
+/** One time of day for all: no two of the times then share a day. */
+const atOneTimeOfDay = (times: readonly number[]) => times.every(time => (time - itemAt(times, 0)) % DAY_MS === 0);
+
+/**
+ * Whether the drawn `ticks` read as days or keep their clock time. The time goes only where that loses nothing: the ticks all stand at one
+ * time of day. A lone tick has no neighbour to tell, so all the `values` of the axis decide, and a lone value reads as a day at midnight.
+ */
+export function dayOrClockStep(ticks: readonly number[], values: readonly number[]): number {
+  const read = ticks.length > 1 ? ticks : values;
+  return atOneTimeOfDay(read) && (read.length > 1 || itemAt(read, 0) % DAY_MS === 0) ? DAY_MS : DAY_MS - 1;
+}
+
+/** The least distance between two tick centres, in px: no label is shorter than a clock time or a day. */
+export function shortestLabelPitch(font: ChartTextFont): number {
+  return Math.min(measureChartText('00:00', font), measureChartText('00-00', font)) + LABEL_GAP;
+}
+
 /** Whether neighbouring labels keep clear of each other and the last one ends by `end`. `x` gives a label's centre in px. Digits count as wide as `0`, so few texts are measured. */
 export function timeLabelsFit(labels: readonly string[], x: (index: number) => number, font: ChartTextFont = rowAxisFont(), end = Infinity): boolean {
   const widths = new Map<string, number>();
@@ -66,7 +83,7 @@ export function monthIndex(value: number) {
   return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-/** Calendar-month buckets have unequal millisecond spans and at most one boundary per month. */
+/** Calendar-month buckets have unequal millisecond spans, at most one boundary per month and one time of day. */
 export function isMonthly(ascending: readonly number[], step: number) {
-  return step >= SHORTEST_MONTH_MS && new Set(ascending.map(monthIndex)).size === ascending.length;
+  return step >= SHORTEST_MONTH_MS && new Set(ascending.map(monthIndex)).size === ascending.length && atOneTimeOfDay(ascending);
 }

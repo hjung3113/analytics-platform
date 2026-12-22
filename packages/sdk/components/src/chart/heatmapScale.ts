@@ -130,10 +130,10 @@ function readableCuts(min: number, max: number, decimals: number, pivot: number 
   }
   const falling = ends[0] > ends[1];
 
-  /** The cuts as the numbers that cells are compared with. One that rounds onto an end or its neighbour separates nothing. */
+  /** The cuts as the numbers that cells are compared with. One that rounds onto an end, the pivot or its neighbour separates nothing. */
   const drawn = (exactCuts: readonly bigint[]): Cut[] => {
     const numbers = exactCuts.map(toNumber);
-    const separates = numbers.map((value, index) => value > toNumber(low) && value < toNumber(high) && value !== numbers[index - 1]);
+    const separates = numbers.map((value, index) => value > toNumber(low) && value < toNumber(high) && value !== pivot && value !== numbers[index - 1]);
     // The colours stay even about a pivot, so a cut goes together with its mirror image.
     const kept = numbers.filter((_, index) => separates[index] && (pivot === undefined || separates[numbers.length - 1 - index]));
     const cuts = kept.map(value => {
@@ -148,8 +148,9 @@ function readableCuts(min: number, max: number, decimals: number, pivot: number 
   // No readable number lies between the ends: still tell the ends (and the pivot) apart, without printing a value the data cannot have.
   const quarter = (high - low) / 4n;
   const between = drawn(pivot === undefined ? [low + (high - low) / 2n] : [low + quarter, high - quarter]);
-  // Without any number between them, the far end itself starts the last colour.
-  return { ends, cuts: between.length ? between : [{ value: ends[1], fraction: 0.5 }], labelled: false };
+  // Without any number between them, the far end itself starts the last colour. A diverging range keeps no cut: one colour, as at its pivot.
+  if (!between.length && pivot === undefined) between.push({ value: ends[1], fraction: 0.5 });
+  return { ends, cuts: between, labelled: false };
 }
 
 function singleColor([min, max]: readonly [number, number], [, , color]: RampColors): HeatmapRampScale {
@@ -159,10 +160,10 @@ function singleColor([min, max]: readonly [number, number], [, , color]: RampCol
 
 /** `decimals` is the chart's precision: no step is finer. With a `pivot` the range and its cuts are even about it. */
 export function heatmapRampScale(domain: readonly [number, number], colors: RampColors, decimals: number, pivot?: number): HeatmapRampScale {
-  if (!domain.every(Number.isFinite) || (pivot === undefined ? domain[0] === domain[1] : domain.every(end => end === pivot))) return singleColor(domain, colors);
+  if (![...domain, pivot ?? 0].every(Number.isFinite) || (pivot === undefined ? domain[0] === domain[1] : domain.every(end => end === pivot))) return singleColor(domain, colors);
 
   const { ends, cuts, labelled } = readableCuts(domain[0], domain[1], decimals, pivot);
-  if (!ends.every(Number.isFinite)) return singleColor(ends, colors);
+  if (!cuts.length || !ends.every(Number.isFinite)) return singleColor(ends, colors);
   const [min, max] = ends;
   const edges = [0, ...cuts.map(cut => cut.fraction), 1];
   // Fewer cuts still run from the first colour to the last.

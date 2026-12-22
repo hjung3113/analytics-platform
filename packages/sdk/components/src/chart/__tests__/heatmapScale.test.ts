@@ -56,6 +56,29 @@ describe('readable colour steps (#4577)', () => {
     }
   });
 
+  it.each([NaN, Infinity, -Infinity])('gives one middle colour for a pivot of %s', pivot => {
+    const { steps, colorFor } = ramp([0, 10], { type: 'diverging', pivot, domain: [0, 10] });
+    expect(steps).toEqual([{ color: 'chart-heat-div-2', from: 0, to: 1 }]);
+    expect([0, 5, 10].map(colorFor)).toEqual(Array(3).fill('chart-heat-div-2'));
+  });
+
+  it.each([
+    { name: 'the smallest numbers', pivot: 0, domain: [-Number.MIN_VALUE, Number.MIN_VALUE] },
+    { name: 'neighbouring numbers', pivot: 1 + Number.EPSILON, domain: [1, 1 + 2 * Number.EPSILON] },
+    { name: 'a cut that rounds onto the pivot', pivot: 1, domain: [1 - Number.EPSILON, 1 + Number.EPSILON] },
+  ] as { name: string; pivot: number; domain: [number, number] }[])('gives one middle colour when a diverging range has no room for a cut: $name', ({ pivot, domain }) => {
+    const { steps, colorFor, ticks } = ramp([pivot], { type: 'diverging', pivot, domain });
+    expect(steps).toEqual([{ color: 'chart-heat-div-2', from: 0, to: 1 }]);
+    expect([domain[0], pivot, domain[1]].map(colorFor)).toEqual(Array(3).fill('chart-heat-div-2'));
+    expect(ticks.map(tick => tick.value)).toEqual(domain);
+  });
+
+  it('still tells -1, 0 and 1 apart about a pivot of 0', () => {
+    const { colorFor, ticks } = ramp([-1, 0, 1], { type: 'diverging', pivot: 0 });
+    expect([-1, 0, 1].map(colorFor)).toEqual(['chart-heat-div-0', 'chart-heat-div-2', 'chart-heat-div-4']);
+    expect(ticks.map(tick => tick.value)).toEqual([-1, 1]);
+  });
+
   it('cuts whole numbers only at whole numbers', () => {
     for (let max = 2; max <= 60; max++) expect(cuts([0, max]).every(Number.isInteger)).toBe(true);
   });

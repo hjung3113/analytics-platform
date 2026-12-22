@@ -31,7 +31,7 @@ import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shor
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { fittedValueAxisTicks } from './valueAxisTicks';
-import { timeAxisTicks, timeBucketStep, zoomEndpoint } from './chartTimeTicks';
+import { createTimeAxisLayout, timeBucketStep, zoomEndpoint, type TimeAxisLayout } from './chartTimeTicks';
 
 /** Above bars (2), lines and the status marks (3). */
 const SELECTION_LABEL_Z = 5;
@@ -124,6 +124,8 @@ export type ChartOptionInput = {
   categories: readonly string[];
   categoryOther?: { key: string; label: string; groupLabel: string };
   zoom: readonly [number, number];
+  /** The chart's own, so that its next option finds the ticks it already fitted. */
+  timeAxisLayout?: TimeAxisLayout;
   brushMode: boolean;
   directRange?: boolean;
   markContinuity?: boolean;
@@ -655,7 +657,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           nameTruncate: { maxWidth: axisNameMaxWidth },
         } : {}),
         splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
-      ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...timeAxisTicks(timeBuckets, i.zoom, plotWidth) }
+      ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...(i.timeAxisLayout ?? createTimeAxisLayout())(timeBuckets, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: categoryAxisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
     yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: categoryAxisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(pitchGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
