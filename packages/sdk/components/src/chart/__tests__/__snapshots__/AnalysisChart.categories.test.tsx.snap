@@ -23,6 +23,7 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
   ],
   "events": [
     "mouseover",
+    "mousemove",
     "mouseout",
     "globalout",
     "mousedown",

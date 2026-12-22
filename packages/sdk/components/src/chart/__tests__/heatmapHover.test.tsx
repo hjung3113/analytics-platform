@@ -102,4 +102,26 @@ describe('heatmap hover Rect on the real EChartImpl engine (#4132)', () => {
     });
     expect(hoverRects(chart)).toHaveLength(1);
   });
+
+  // #4531: zrender keeps the cell it last hovered when the pointer leaves the canvas, so a return to that cell sends no `mouseover`.
+  it('outlines the same cell again when the pointer left the chart straight from it, and draws nothing while it stays inside', async () => {
+    const design = heatmapStates.hover;
+    if ('reason' in design) throw new Error('hover must be rendered');
+    render(<I18nProvider><AnalysisChart chartId="heat-return" title={design.sample.title} unit={design.sample.unit} spec={design.sample.spec} /></I18nProvider>);
+    await waitFor(() => expect(state.charts[0]?.getOption()?.series).toBeDefined());
+    const chart = state.charts[0]!;
+    const handler = chart.getZr().handler as unknown as { dispatch(type: string, event: unknown): void; mouseout(event: unknown): void };
+    const [zrX, zrY] = chart.convertToPixel('grid', ['A', 'SYN']) as [number, number];
+    const move = (dx = 0) => act(() => { handler.dispatch('mousemove', Object.assign(new MouseEvent('mousemove'), { zrX: zrX + dx, zrY })); });
+
+    move();
+    expect(hoverRects(chart)).toHaveLength(1);
+    const draw = vi.spyOn(chart, 'convertToPixel');
+    move(1);
+    expect(draw, 'a move inside the outlined cell does no work').not.toHaveBeenCalled();
+    act(() => { handler.dispatch('mouseout', Object.assign(new MouseEvent('mouseout'), { zrX: -1, zrY: -1 })); });
+    expect(hoverRects(chart)).toHaveLength(0);
+    move();
+    expect(hoverRects(chart)).toHaveLength(1);
+  });
 });

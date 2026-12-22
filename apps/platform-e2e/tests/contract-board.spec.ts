@@ -165,13 +165,12 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       await signInWithBoard(page, 'engineer', boardOf(sheet));
       await page.goto('/board?sheet=short');
       const panel = boardPane(page, 1).getByRole('region', { name: title, exact: true }).filter({ has: page.getByRole('img') }).first();
-      await holdRangeDrag(page, panel);
-      const during = await scrollOffsets(panel);
+      const before = await holdRangeDrag(page, panel);
       await nextFrames(page);
-      expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(during);
+      expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(before);
       await page.mouse.up();
       await expectFooterClear(panel);
-      expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(during);
+      expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(before);
       await evidence(page, testInfo, `board-2x2-${menuId}`);
       // Only the drag scrolls: the reader's own scroll afterwards stays where they put it.
       await panel.getByRole('img').first().evaluate(element => element.scrollIntoView({ block: 'start' }));
@@ -180,6 +179,43 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       expect(await scrollOffsets(panel)).toEqual(chosen);
     });
   }
+
+  // #4531: ECharts keeps a drag alive until the mouse button is released, so the release used to select the range the reader had cancelled.
+  test('구간을 끌다가 Escape를 누르면 그 끌기만 취소되고 고른 구간과 화면은 그대로다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('cancel', '끌기 취소', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=cancel');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    const toggle = panel.getByRole('button', { name: '구간 선택', exact: true });
+    const cancel = async (part?: readonly [number, number]) => {
+      const before = await holdRangeDrag(page, panel, 'x', part);
+      await page.keyboard.press('Escape');
+      await page.mouse.move(700, 450, { steps: 4 });
+      await page.mouse.up();
+      await nextFrames(page);
+      expect(await scrollOffsets(panel), 'nothing scrolled').toEqual(before);
+      await expect(toggle, 'range selection is still on').toHaveAttribute('aria-pressed', 'true');
+    };
+
+    await cancel();
+    await expect(chosen, 'the release selects nothing').toHaveCount(0);
+
+    // The same gesture works right away.
+    await holdRangeDrag(page, panel);
+    await page.mouse.up();
+    await expect(chosen).toBeVisible();
+    const kept = await chosen.innerText();
+
+    const other = [0.5, 0.85] as const;
+    await cancel(other);
+    await expect(chosen, 'the earlier selection stays').toHaveText(kept);
+
+    await holdRangeDrag(page, panel, 'x', other);
+    await page.mouse.up();
+    await expect(chosen).not.toHaveText(kept);
+  });
 
   // Focus inside the editor the drag closes used to go back to its button with a scroll, which hid the row again.
   test('2x2 칸에서 빠른 구간을 쓴 뒤 끌어 골라도 조작이 보인 채로 남고, 적용 확인도 보인다 (#4522)', async ({ page }, testInfo) => {
@@ -245,9 +281,9 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     expect(last.y, 'the actions wrapped').toBeGreaterThan((await settledBox(reason))!.y + 16);
     expect((await settledBox(reason))!.y - strip.y).toBeGreaterThanOrEqual(7);
     expect(strip.y + strip.height - (last.y + last.height)).toBeGreaterThanOrEqual(7);
+    await evidence(page, testInfo, 'board-banner-resized');
     await frame.evaluate(element => { element.style.width = ''; });
     await expect.poll(async () => (await banner.boundingBox())!.height, 'one line again').toBe(40);
-    await evidence(page, testInfo, 'board-banner-resized');
   });
 
   test('칸 크기 D: 화면 안 비교, 열 조절·같은 열 접기 저장, 최대화 복원과 포커스', async ({ page }, testInfo) => {

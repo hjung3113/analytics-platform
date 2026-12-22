@@ -32,6 +32,7 @@ import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
 import { assignNoteLevels } from './annotationLayout';
 import { buildChartOption, paintsStatusMarker, resolveBarStackMeta, resolveChartPalette, selectedPointLabelKey } from './buildChartOption';
+import { cancelBrushDrag, useBrushDragEscape } from './brushDrag';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
 import { useAnnotationDeleteFocus, useAnnotationEditor, useNoAnnotationEditor, type AnnotationEditor } from './useAnnotationEditor';
 import { useChartRange, type ClipResult, type Selection } from './useChartRange';
@@ -1008,6 +1009,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [plotEmpty, measuresAxisFont, instanceReady, themeRevision, chartWidth, builtOption, live, pointChart]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
+  const armBrushEscape = useBrushDragEscape(chart, () => cancelBrushDrag(chart.current, option.brush, brushAxis));
   const syncAxisBreak = useCallback((instance: ECharts) => {
     if (!yFit) return;
     // ECharts exposes the laid-out axis scale through its runtime model (not in its public TS surface).
@@ -1559,6 +1561,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       aria-describedby={gestureHint ? gestureDescriptionId : undefined}
       // A Ctrl+primary press off the points is not the chart's (macOS Ctrl+click): the browser keeps its menu.
       onContextMenu={event => { if (hasPointActions && !isCtrlPrimaryClick(event.nativeEvent)) event.preventDefault(); }}
+      onPointerDownCapture={brushMode ? armBrushEscape : undefined}
       onKeyDown={event => {
         if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && hasPointActions) {
           event.preventDefault();

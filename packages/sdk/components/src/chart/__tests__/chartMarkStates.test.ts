@@ -63,8 +63,8 @@ it('draws the selection label once, in the selection colour with no text outline
 });
 
 it('draws every range band in the selection colour at 10%', () => {
-  const overlay = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.markArea)!;
-  expect(overlay.markArea!.data[0]?.[0].itemStyle!.opacity).toBe(0.1);
+  const band = vertical({ selection: { from: 'R1', to: 'R2' } }).series.find(s => s.id === '__selectionBand')!;
+  expect(band.data).toMatchObject([{ drawnFrom: { style: { fill: 'sel', opacity: 0.1 } } }]);
   expect(rangeBandFill('rgb(1,2,3)')).toBe('rgba(1,2,3,0.1)');
   const brush = (brushOptions() as { brush: { brushStyle: { color: string; borderColor: string } } }).brush.brushStyle;
   expect(brush.color).toMatch(/^rgba\(.+,0\.1\)$/);
@@ -98,15 +98,18 @@ it('puts an inside label on a surface chip only when its fill asks for one', () 
 });
 
 it('draws the selection label above the bars and leaves the band and reference areas behind them (#4522)', () => {
-  type Layer = { id: string; markArea?: { z?: number; data: [{ name?: string; itemStyle?: { color?: string }; label?: { show?: boolean } }, unknown][] } };
-  const layers = (vertical({ selection: { from: 'R1', to: 'R2' }, referenceMarks: [{ type: 'band', axis: 'y', from: 1, to: 2, label: 'spec' }], palette: { ...palette, theme: { ...palette.theme, referenceBand: { color: 'band' } } } }).series as unknown as Layer[])
-    .filter(s => s.markArea);
+  type Layer = { id: string; z?: number; data: unknown[]; markArea?: { z?: number; data: [{ name?: string; itemStyle?: { color?: string }; label?: { show?: boolean } }, unknown][] } };
+  const series = (vertical({ selection: { from: 'R1', to: 'R2' }, referenceMarks: [{ type: 'band', axis: 'y', from: 1, to: 2, label: 'spec' }], palette: { ...palette, theme: { ...palette.theme, referenceBand: { color: 'band' } } } }).series as unknown as Layer[]);
+  const layers = series.filter(s => s.markArea);
   // Bars draw at z 2 and a markArea at z 1 unless it says otherwise.
   const above = layers.filter(s => (s.markArea!.z ?? 1) > 2);
   const below = layers.filter(s => !above.includes(s));
   expect(above.flatMap(s => s.markArea!.data.map(([start]) => start.name))).toEqual(['선택']);
   // The raised layer paints no fill, so it cannot tint the bars.
   expect(above[0]!.markArea!.data[0]![0].itemStyle!.color).toBe('transparent');
-  expect(below.flatMap(s => s.markArea!.data.map(([start]) => start.name))).toEqual(['선택', 'spec']);
-  expect(below[0]!.markArea!.data[0]![0].label!.show).toBe(false);
+  expect(below.flatMap(s => s.markArea!.data.map(([start]) => start.name))).toEqual(['spec']);
+  // The band is a layer of its own, which reaches the outer edges of the selected categories (#4531).
+  const band = series.find(s => s.id === '__selectionBand')!;
+  expect(band.data).toHaveLength(1);
+  expect(band.z).toBeLessThan(2);
 });
