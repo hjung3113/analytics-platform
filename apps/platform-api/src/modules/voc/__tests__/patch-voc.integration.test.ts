@@ -2280,7 +2280,7 @@ describe.skipIf(!runIntegration)('VOC actionable ownership (#1172)', () => {
   });
 
   beforeEach(async () => {
-    // Rate-limit keys are `<workspace_id>:<actor_id>` (server.ts keyGenerator).
+    // Rate-limit keys are `<workspace_id>:<actor_id>` (composition/core-transport.ts key generator).
     await handle.pool.query('delete from core.rate_limits where key=any($1::text[])', [
       Object.values(ids).map((id) => `${WORKSPACE_ID}:${id}`),
     ]);

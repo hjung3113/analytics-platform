@@ -2,7 +2,8 @@ import { expect, it } from 'vitest';
 
 import { builtInMenuContributions } from '../menu-contributions.js';
 import { createMenuDispatchRegistry } from '../modules/menu-dispatch/registry.js';
-import { hasTypedHandler, type MenuActionDeclaration, type MenuEndpointDeclaration } from '../modules/menu-dispatch/types.js';
+import { hasTypedHandler, type MenuActionDeclaration, type MenuDispatchContribution, type MenuEndpointDeclaration } from '../modules/menu-dispatch/types.js';
+import { homeNoticesContribution } from '../modules/menu-query/index.js';
 import { defined } from '../test-support/defined.js';
 
 // Remove an ID when its handler is typed or retired.
@@ -51,9 +52,12 @@ const legacy = {
 } satisfies Record<'endpoint' | 'action', readonly string[]>;
 
 // The built-in factories capture their dependencies. Registration needs neither HTTP nor a database.
-const contributions = builtInMenuContributions({
-  logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
-} as never);
+const contributions: readonly MenuDispatchContribution[] = [
+  homeNoticesContribution({} as never),
+  ...builtInMenuContributions({
+    logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
+  } as never),
+];
 const registry = createMenuDispatchRegistry(contributions);
 
 it.each([
