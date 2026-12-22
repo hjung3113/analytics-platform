@@ -107,7 +107,8 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const fits = (words: string) => widthOf(words) <= columns.label;
   const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
   const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [fullPart(other, other.part)] : []);
+  /** The full name of every part the item has, those grouped as the rest too. */
+  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
   const itemNames = new Set(graph.nodes.map(itemName));
   /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
   const partNames = new Map(graph.nodes.flatMap(node => {

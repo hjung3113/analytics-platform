@@ -9,10 +9,10 @@ import { sankeyText } from '../sankeyText';
 
 const plain = (words: string) => words.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const widthOf = (words: string) => measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
-type Drawing = { split?: (item: string) => boolean; width?: number; maxSteps?: number };
-const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width = 0, maxSteps = 60 }: Drawing = {}) => {
+type Drawing = { split?: (item: string) => boolean; width?: number; maxSteps?: number; maxItems?: number };
+const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width = 0, maxSteps = 60, maxItems = 8 }: Drawing = {}) => {
   const spec = { kind: 'sankey', ...given } as SankeySpec;
-  const graph = buildSankey(readSankey(spec), { maxSteps, maxItems: 8, minShare: 0, isSplit: ({ item }) => split(item) });
+  const graph = buildSankey(readSankey(spec), { maxSteps, maxItems, minShare: 0, isSplit: ({ item }) => split(item) });
   const columns = sankeyColumns(graph, width);
   const text = sankeyText(graph, spec, 'ko', '건');
   const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text, colorOf: sankeyColors(spec),
@@ -127,6 +127,12 @@ describe('sankey labels: a short name names one thing', () => {
   });
   it('does not shorten a part to what every part is called', () => {
     expect(recipes('Processing chamber', ['Temperature soak', 'Bake']).filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
+  });
+  it('does not shorten a part to what the parts grouped beside it are called too', () => {
+    const rest = ['cool', 'inspect', 'ship'];
+    const { all } = draw({ items: [{ id: 'oven', label: 'Oven' }, { id: 'soak', label: 'Temperature soak' }, ...rest.map(id => ({ id, label: id }))], parts: { label: 'Processing chamber' },
+      paths: [...Object.entries({ 'Temperature soak': 60, Bake: 30, Dry: 20 }).map(([part, value]) => ({ steps: [{ item: 'oven', part }, ...rest], value })), { steps: ['soak', ...rest], value: 40 }] }, { split: item => item === 'oven', width: 496, maxItems: 1 });
+    expect(all.filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
   });
   it('does not write a part id alone when it is the whole name of another part', () => {
     const { all } = parts(['1', 'Chamber 1'], 'Chamber');
