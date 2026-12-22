@@ -233,13 +233,13 @@
 
 - **S8** 현재 차트는 설비별 Module 타입 평균이고 계층이 왼쪽 20%를 쓴다. 이전 단계 차트는 없다.
   - 이유: 어느 타입으로 들어갈지 고른다(Q2).
-  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/stepped.ts` `stepPreset`
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` 단계 형태의 `workspace()` 선언(`form: 'classic'`)
 
 ### 깊이 2 — Module 타입
 
 - **S9** 이전 단계 차트(왼쪽 34%)와 현재 차트 «<타입> · 설비–Module별 Motion». 막대 옵션 «묶음»(설비 › Module 또는 Module › 설비)을 연다.
   - 이유: 타입 안의 설비 × Module을 Motion 구성으로 비교한다(Q2, Q3).
-  - 제안: 역채움, `stepPreset`, `workspaceOptions`
+  - 제안: 역채움, S8과 같은 선언, `menus/mars/hw-time/src/pages/analysis/stepped.ts` `workspaceOptions`
 
 ### 깊이 3 — Motion
 

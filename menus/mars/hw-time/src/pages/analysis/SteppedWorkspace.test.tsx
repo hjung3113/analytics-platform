@@ -694,7 +694,7 @@ describe('HW Time saved view panels', () => {
     await open('saved');
     await waitFor(() => expect(config().ids).toEqual(expect.arrayContaining(['table', 'saved-instance-table-2', 'saved-instance-table-3'])));
     expect([config().titles.table, config().titles['saved-instance-table-2']]).toEqual(['원본 표', '원본 표 2']);
-    expect(config().placement['saved-instance-table-3']).toBeUndefined();
+    expect(config().placement['saved-instance-table-3']).toBe('preset');
     const third = () => screen.getByRole('region', { name: 'panel saved-instance-table-3' });
     expect(within(third()).getByText('같은 패널은 2개까지 함께 엽니다. 이 패널은 저장된 뷰에만 있습니다.')).toBeTruthy();
     const saveAs = async () => act(() => views.saveAs({ name: `Tables ${Math.random()}`, kind: 'menu-view' }));
@@ -840,7 +840,7 @@ describe('HW Time saved view panels', () => {
       const result = await act(() => views.saveAs({ name: 'Copy', kind: 'menu-view' }));
       expect(result).toMatchObject({ ok: true, value: { view: { panels } } });
       const tableSlot = panel === 'table' ? [] : ['table'];
-      expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', slot, ...tableSlot, 'default-trend']);
+      expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', slot, ...tableSlot]);
     },
   );
 
@@ -853,7 +853,7 @@ describe('HW Time saved view panels', () => {
     expect(config().pins.table).toBe(true);
     const alias = 'saved-instance-table_007e1';
     const slots = canonicalIndex === 0 ? ['table', alias] : [alias, 'table'];
-    expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', ...slots, 'default-trend']);
+    expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', ...slots]);
   });
 
   it('keeps the drawn panel slots when an interleaved held source moves to the end on save', async () => {
@@ -888,7 +888,7 @@ describe('HW Time saved view panels', () => {
       const result = await act(() => views.saveAs({ name: 'Copy', kind: 'menu-view' }));
       expect(result).toMatchObject({ ok: true, value: { view: { panels } } });
       const tableSlot = panel === 'table' ? [] : ['table'];
-      expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', `saved-instance-${panel === 'moduleMotions' ? 'current' : panel}_007e1`, ...tableSlot, 'default-trend']);
+      expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', `saved-instance-${panel === 'moduleMotions' ? 'current' : panel}_007e1`, ...tableSlot]);
     },
   );
 
@@ -900,7 +900,7 @@ describe('HW Time saved view panels', () => {
     await open('saved');
     expect(config().pins.table).toBe(true);
     const slots = canonicalIndex === 0 ? ['table', 'saved-instance-table_007e1'] : ['saved-instance-table_007e1', 'table'];
-    expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', ...slots, 'default-trend']);
+    expect(config().ids).toEqual(['tree', 'previous', 'current', 'motion-breakdown', 'motion-distribution', 'motion-equipment', 'default-trend', ...slots]);
   });
 
   it('assigns the pin to the restored raw table when the declared slot is absent', async () => {
@@ -997,7 +997,7 @@ describe('HW Time approved stepped workspace', () => {
     await screen.findByTestId('hw-overview-distribution');
     expect(chart('hw-overview-distribution')).toMatchObject({ kind: 'histogram', bins: [{ start: 3, end: 4, count: 576 }] });
     expect(config().ids).toContain('distribution');
-    expect(config().placement.distribution).toBeUndefined();
+    expect(config().placement.distribution).toBe('preset');
     expect(config().pins.distribution).toBe(true);
     expect(requests.find(request => request.endpoint === 'hwTime.distribution')?.params).toEqual({ moduleType: 'PM', drillModule: 'PM2', drillMotion: 'Pump' });
     fireEvent.click(screen.getByRole('button', { name: 'pin distribution' }));
@@ -1372,7 +1372,7 @@ describe('HW Time approved stepped workspace', () => {
    expect(preset.sizes).toEqual([60, 40]);
    expect(preset.children[1].panels).toEqual(['default-trend']);
    expect(preset.children[0].children[2].panels).toEqual(['motion-distribution', 'heatmap', 'donut', 'pareto']);
-   for (const id of ['heatmap', 'donut', 'pareto']) expect(config().placement[id]).toBeUndefined();
+   for (const id of ['heatmap', 'donut', 'pareto']) expect(config().placement[id]).toBe('preset');
    const heatmap = chart('hw-overview-matrix');
    expect(heatmap.minRowHeight).toBe(24);
    expect(heatmap.statusDisplay).toBe('border');

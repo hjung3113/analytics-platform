@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { AlertTriangle, ArrowDown, Link2, Link2Off, PanelRight, X } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
-import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
+import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, StateMessage, type ChartSeries, type HistogramSpec, useRowOrderMotion } from '@ap/components';
 import { Button, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
 import { HW_TIME_UNIT, type HwTimeMotionDays, MOTION_EQUIPMENT_KEY, type HwTimeRunParams, type HwTimeRunSelection } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
@@ -10,35 +10,13 @@ import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
 import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
 import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
-import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
-
-export const MOTION_ANSWERS = ['motion-breakdown', 'motion-distribution', 'motion-equipment'] as const;
-const [BREAKDOWN, DISTRIBUTION, EQUIPMENT] = MOTION_ANSWERS;
-type AnswerId = typeof MOTION_ANSWERS[number];
 
 export const MOTION_ANSWER_PANELS = {
-  [BREAKDOWN]: { title: R.breakdown, minWidth: 165 },
-  [DISTRIBUTION]: { title: R.linkedDistribution, minWidth: 145 },
-  [EQUIPMENT]: { title: R.equipmentList, minWidth: 180 },
+  'motion-breakdown': { title: R.breakdown, minWidth: 165 },
+  'motion-distribution': { title: R.linkedDistribution, minWidth: 145 },
+  'motion-equipment': { title: R.equipmentList, minWidth: 180 },
 };
-
-export function motionLayout(extras: readonly string[], { compact }: { compact: boolean }): PanelWorkspaceLayout {
-  const tabs = extras.filter(id => id !== 'trend');
-  const top: PanelWorkspaceLayout = compact
-    ? { type: 'branch', dir: 'row', sizes: [49, 51], children: [
-      { type: 'group', panels: [BREAKDOWN, DISTRIBUTION, 'tree'] },
-      { type: 'group', panels: [EQUIPMENT, 'previous', 'current', ...tabs] },
-    ] }
-    : { type: 'branch', dir: 'row', sizes: [20, 25, 23, 32], children: [
-      { type: 'group', panels: ['tree', 'previous'] },
-      { type: 'group', panels: [BREAKDOWN, 'current'] },
-      { type: 'group', panels: [DISTRIBUTION, ...tabs] },
-      { type: 'group', panels: [EQUIPMENT] },
-    ] };
-  return { type: 'branch', dir: 'column', sizes: [100 - DEFAULT_TREND_SHARE, DEFAULT_TREND_SHARE], children: [
-    top, { type: 'group', panels: [DEFAULT_TREND_SLOT] },
-  ] };
-}
+export type MotionAnswerId = keyof typeof MOTION_ANSWER_PANELS;
 
 function displayRange(range: MotionDateRange | null, full: string) {
   if (!range) return full;
@@ -64,7 +42,7 @@ export function MotionDistributionLinkControl({ link }: { link: MotionRangeLink 
   const { tx } = useI18n();
   const linked = link.distributionLinked;
   const LinkIcon = linked ? Link2 : Link2Off;
-  const panel = tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title);
+  const panel = tx(MOTION_ANSWER_PANELS['motion-distribution'].title);
   return <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
     <span className="t-caption text-text-secondary">{m('nextAnalysis')}</span>
     <Button type="button" variant="toggle" size="toolbar" aria-pressed={linked} onClick={link.toggleDistributionLink}>
@@ -97,7 +75,7 @@ export function useMotionPopulation(query: MotionDaysQuery, link?: MotionRangeLi
 }
 
 export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
-  id: AnswerId;
+  id: MotionAnswerId;
   link?: MotionRangeLink;
   query: MotionDaysQuery;
   color: ChartSeries['color'];
@@ -111,9 +89,9 @@ export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
   return <OutcomeView compact response={response} onRetry={query.refetch}>{() => {
     if (!result?.runs || !data || !full) return <EmptyPanelNotice />;
     switch (id) {
-      case BREAKDOWN: return <EquipmentMeans rows={result.rows} color={color} />;
-      case DISTRIBUTION: return <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />;
-      case EQUIPMENT: return <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />;
+      case 'motion-breakdown': return <EquipmentMeans rows={result.rows} color={color} />;
+      case 'motion-distribution': return <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />;
+      case 'motion-equipment': return <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />;
     }
   }}</OutcomeView>;
 }
@@ -159,7 +137,7 @@ function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full
       ...(bounds.upper === null ? [] : [{ id: 'htm-upper', value: bounds.upper, label: s('distributionUpper', { value: String(bounds.upper) }), tone: 'danger' as const }]),
     ],
   };
-  return <AnalysisChart chartId="hw-motion-distribution" title={tx(MOTION_ANSWER_PANELS[DISTRIBUTION].title)} unit={s('distributionCount')}
+  return <AnalysisChart chartId="hw-motion-distribution" title={tx(MOTION_ANSWER_PANELS['motion-distribution'].title)} unit={s('distributionCount')}
     spec={spec} size="fill" toolsReveal="always" />;
 }
 
