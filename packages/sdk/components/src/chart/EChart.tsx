@@ -119,7 +119,10 @@ export type BrushCursor = {
 export type EChartProps = {
   option: EChartsCoreOption; height?: number; ariaLabel: string; className?: string;
   onEvents?: Record<string, (params: any, chart: ECharts) => void>;
-  /** Called once per instance after the first successful draw, event binding and initial Brush cursor application. */
+  /**
+   * Called once per instance after the first successful draw, event binding and initial Brush cursor application. The chart owns the instance and
+   * disposes it: do not dispose it while the chart is mounted.
+   */
   onReady?: (chart: ECharts) => void;
   /** Takes the Brush cursor after each option application and on value changes. Omit to leave the cursor alone. */
   brushCursor?: BrushCursor;
