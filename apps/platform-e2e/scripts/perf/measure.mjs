@@ -4,14 +4,18 @@
 //
 //   node scripts/perf/measure.mjs --site before=../../platform-web/dist-a --site after=../../platform-web/dist-b \
 //        --rounds 5 --repeat 2 --profile 10 --out .perf-out
+// First and repeat opens on a production build, with the line of a first visit and the session server's answer time:
+//   node scripts/perf/measure.mjs --site prod=<dist> --only '^open\..*\.(first|repeat) ' --net 10mbit --server-ms 0
 import { loadavg } from 'node:os';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { actions as actionList } from './actions.mjs';
+import { DEFAULT_NET, NET_PROFILES, isDocumentOpen, runConditions } from './conditions.mjs';
 import { OriginLedger, formatOriginReason } from './origin.mjs';
 import { markdown, primaryMetricOf, summarize } from './report.mjs';
+import { buildKindOf } from './serve.mjs';
 import { DEFAULT_DEADLINES, SIGNAL_EXIT_CODES, attemptDeadline, openSegment } from './supervise.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,12 +24,49 @@ export const CPU_SLOWDOWN = 6;
 export const MAX_DEAD_SEGMENTS = 3;
 const round1 = value => Number.isFinite(value) ? Math.round(value * 10) / 10 : value;
 
+/**
+ * The build kind comes from the dist directory; `--build name=kind` only states what the caller expects. A served origin has
+ * no directory to read: it counts as a mock build, and `recordAction` fails if its app asks for a server session.
+ */
 function parseSites(values) {
-  return (values.site ?? []).map(site => {
+  const stated = new Map((values.build ?? []).map(value => {
+    const [, name, kind] = value.match(/^(.+)=(mock|production)$/) ?? [];
+    if (!name) throw new Error(`--build ${value}: expected <site name>=mock or <site name>=production`);
+    return [name, kind];
+  }));
+  const sites = (values.site ?? []).map(site => {
     const at = site.indexOf('=');
     if (at < 1) throw new Error(`--site ${site}: expected name=url`);
-    return { name: site.slice(0, at), target: site.slice(at + 1) };
+    const [name, target] = [site.slice(0, at), site.slice(at + 1)];
+    const served = /^https?:/.test(target);
+    const build = served ? 'mock' : buildKindOf(resolve(target));
+    if (stated.has(name) && stated.get(name) !== build) {
+      throw new Error(served
+        ? `site ${name}: a production build is measured from its dist directory, because the harness serves its session, not from a served origin`
+        : `site ${name} is a ${build} build, stated as ${stated.get(name)}`);
+    }
+    return { name, target, build };
   });
+  for (const [name, kind] of stated) {
+    if (!sites.some(site => site.name === name)) throw new Error(`--build ${name}=${kind}: no --site has this name`);
+  }
+  return sites;
+}
+
+/** A production build has no data behind it but the session, so only a document open means the same there. */
+function refuseOnProduction(sites, actions) {
+  const names = sites.filter(site => site.build === 'production').map(site => site.name);
+  const refused = actions.filter(action => !isDocumentOpen(action)).map(action => action.id);
+  if (!names.length || !refused.length) return;
+  throw new Error(`production site ${names.join(', ')} runs only first and repeat opens (open.*.first, open.*.repeat); narrow --only, which also selects ${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ` and ${refused.length - 5} more` : ''}`);
+}
+
+function lineAndServer(values) {
+  const net = values.net ?? DEFAULT_NET;
+  if (!Object.hasOwn(NET_PROFILES, net)) throw new Error(`--net ${net}: expected ${Object.keys(NET_PROFILES).join(', ')}`);
+  const serverMs = Number(values['server-ms'] ?? 0);
+  if (!(Number.isFinite(serverMs) && serverMs >= 0)) throw new Error(`--server-ms ${values['server-ms']}: expected milliseconds, 0 or more`);
+  return { net, serverMs };
 }
 
 /** Only an action that failed on a locator with no origin violation gets a second attempt. */
@@ -220,10 +261,12 @@ export async function finish({
   onStage?.('verdict');
   const origin = ledger.verdict();
   const summary = summarize(records, { repeat });
+  const conditions = runConditions({ ...options, sites });
   const report = markdown(summary, records, {
     rounds,
     repeat,
     cpu: options.cpu,
+    conditions,
     sites,
     origin,
     error: errorMessage,
@@ -231,7 +274,7 @@ export async function finish({
   try {
     onStage?.('write');
     await mkdirFn(options.out, { recursive: true });
-    await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, error: errorMessage, origin, summary, records }, null, 1));
+    await writeFileFn(`${options.out}/results.json`, JSON.stringify({ options, conditions, error: errorMessage, origin, summary, records }, null, 1));
     await writeFileFn(`${options.out}/results.md`, report);
 
     if (profileN > 0) {
@@ -318,6 +361,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       out: { type: 'string' },
       profile: { type: 'string' },
       cpu: { type: 'string' },
+      net: { type: 'string' },
+      build: { type: 'string', multiple: true },
+      'server-ms': { type: 'string' },
       list: { type: 'boolean' },
       timeout: { type: 'string' },
     },
@@ -332,6 +378,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const sites = parseSites(values);
   if (!sites.length) throw new Error('Pass --site name=<dist dir or http origin> (repeatable)');
+  refuseOnProduction(sites, actions);
 
   const profileN = Number(values.profile ?? 0);
   const options = {
@@ -339,6 +386,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     profile: profileN > 0,
     out: resolve(values.out ?? `${here}/../../.perf-out`),
     timeout: Number(values.timeout ?? 60_000),
+    ...lineAndServer(values),
   };
   const perAttemptMs = attemptTimeoutMs ?? attemptDeadline(options.timeout);
   const rounds = Math.max(1, Number(values.rounds ?? 5));
@@ -478,7 +526,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         throw new Error(reason);
       }
     }
-    openedSites = openRes.reply.sites;
+    openedSites = openRes.reply.sites.map(opened => ({ ...sites.find(site => site.name === opened.name), ...opened }));
     return seg;
   };
 
