@@ -3,7 +3,8 @@
 // Run: node --test apps/platform-e2e/scripts/perf/*.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -537,4 +538,92 @@ test('C7: successful action rows keep host load and recorder metadata inside met
   assert.equal(row.meta?.segment, 1);
   assert.ok(Array.isArray(row.meta?.loadavg));
   assert.ok(Array.isArray(row.meta?.loadEnd));
+});
+
+// --- Build kind, line and server time of a run (#4443) ---
+
+/** A dist directory per build kind; a non-mock build also writes the menu declaration snapshot. */
+function withDists(run) {
+  const root = mkdtempSync(join(tmpdir(), 'perf-builds-'));
+  for (const kind of ['mock', 'production']) {
+    mkdirSync(join(root, kind));
+    writeFileSync(join(root, kind, 'index.html'), '');
+  }
+  writeFileSync(join(root, 'production', 'menu-declarations.snapshot.json'), JSON.stringify({ menus: [{ permission: 'platform:view' }] }));
+  return Promise.resolve(run({ mock: join(root, 'mock'), production: join(root, 'production') }))
+    .finally(() => rmSync(root, { recursive: true, force: true }));
+}
+
+const OPEN = { id: 'open.x.first', area: 'opening', nav: true, fresh: true, start: '/x' };
+const CLICK = { id: 'shell.x', area: 'shell', kind: 'discrete', done: { role: 'dialog' } };
+const failedAttempt = async () => ({ ok: true, value: { contextId: null, entries: [], outcome: { ok: false, reason: 'stub' } } });
+const openEcho = async args => ({ ok: true, value: { sites: args.sites.map(site => ({ name: site.name, target: site.target, url: ORIGIN })) } });
+const runSites = (siteArg, { actions = [OPEN], extraArgs = [] } = {}) =>
+  runMainWithFakeWorker({ actions, siteArg, extraArgs, onOpen: openEcho, onAttempt: failedAttempt });
+
+test('build kind: an action other than a first or repeat open is refused on a production site before any worker starts', async () => {
+  await withDists(async ({ production, mock }) => {
+    let opened = 0;
+    await assert.rejects(
+      () => runMainWithFakeWorker({ actions: [OPEN, CLICK], siteArg: `p=${production}`, onOpen: async args => { opened += 1; return openEcho(args); }, onAttempt: failedAttempt }),
+      /production site p.*shell\.x/,
+    );
+    assert.equal(opened, 0);
+    assert.equal((await runSites(`m=${mock}`, { actions: [OPEN, CLICK] })).json.records.length, 2);
+    assert.equal((await runSites(`p=${production}`)).openCalls[0].sites[0].build, 'production');
+  });
+});
+
+for (const [stated, actual] of [['production', 'mock'], ['mock', 'production']]) {
+  test(`build kind: a ${actual} dist stated as ${stated} is refused`, async () => {
+    await withDists(async dists => {
+      await assert.rejects(() => runSites(`s=${dists[actual]}`, { extraArgs: ['--build', `s=${stated}`] }), new RegExp(`site s is a ${actual} build, stated as ${stated}`));
+      const right = await runSites(`s=${dists[actual]}`, { extraArgs: ['--build', `s=${actual}`] });
+      assert.equal(right.openCalls[0].sites[0].build, actual);
+    });
+  });
+}
+
+for (const [name, extraArgs, expected] of [
+  ['an unknown line', ['--net', '4g'], /--net 4g.*10mbit, lan, none/],
+  ['a negative server time', ['--server-ms=-1'], /--server-ms -1/],
+  ['a server time that is not a number', ['--server-ms', 'fast'], /--server-ms fast/],
+  ['an empty server time', ['--server-ms', ''], /--server-ms : /],
+  ['a server time with a fraction', ['--server-ms', '1.5'], /--server-ms 1\.5/],
+  ['a server time over a minute', ['--server-ms', '60001'], /--server-ms 60001/],
+  ['a CPU rate below 1', ['--cpu', '0.5'], /--cpu 0\.5/],
+  ['a CPU rate that is not finite', ['--cpu', 'Infinity'], /--cpu Infinity/],
+  ['a CPU rate that is not a number', ['--cpu', 'slow'], /--cpu slow/],
+  ['a site name used twice', ['--site', 'a=http://other.test'], /--site a=http:\/\/other\.test: .*already/],
+  ['an unknown build kind', ['--build', 'a=real'], /--build a=real/],
+  ['a build statement for no site', ['--build', 'zz=mock'], /--build zz=mock/],
+  ['a served origin stated as production', ['--build', 'a=production'], /dist directory/],
+]) {
+  test(`run conditions: ${name} is refused`, async () => {
+    await assert.rejects(() => runSites(`a=${ORIGIN}`, { extraArgs }), expected);
+  });
+}
+
+test('run conditions: results.json and the results.md header state build, lines, server time, CPU rate and tool share', async () => {
+  await withDists(async ({ production }) => {
+    const { json, md, openCalls } = await runSites(`p=${production}`, { extraArgs: ['--net', 'lan', '--server-ms', '30', '--cpu', '1'] });
+    assert.equal(openCalls[0].options.net, 'lan');
+    assert.equal(openCalls[0].options.serverMs, 30);
+    assert.deepEqual(json.conditions, {
+      builds: { p: 'production' },
+      firstVisitLine: { name: 'lan', latencyMs: 5, bitsPerSecond: 100_000_000 },
+      repeatOpenLine: { name: 'none' },
+      serverMs: 30,
+      cpu: 1,
+      toolShare: { firstOpen: 'excluded', repeatOpen: 'excluded', inAppOpen: 'included', otherAction: 'included' },
+    });
+    const header = md.slice(0, md.indexOf('## Ranked table'));
+    assert.match(header, /p = .*\(production build\)/);
+    assert.match(header, /CPU 1×/);
+    assert.match(header, /First visits: `lan` \(5 ms latency, 100 Mbit\/s\)/);
+    assert.match(header, /Repeat opens: no limit/);
+    assert.match(header, /Server time: 30 ms/);
+    assert.match(header, /DevTools `Runtime` share: excluded from first and repeat opens; included in in-app opens and every other action/);
+    assert.match(header, /not comparable/);
+  });
 });

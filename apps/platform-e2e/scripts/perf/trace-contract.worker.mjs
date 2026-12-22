@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { LOCALE, VIEWPORT } from './conditions.mjs';
 import { TraceSession, guardedLaunchOptions } from './record.mjs';
 import { serve } from './worker-host.mjs';
 
@@ -159,7 +160,7 @@ function defaultStartSyntheticServer() {
 }
 
 async function runScenario({ browser, origin, scenario, cpu, profile, sessionFactory }) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+  const context = await browser.newContext({ viewport: VIEWPORT, locale: LOCALE });
   let primaryError = null;
   let recording = null;
   try {
@@ -173,7 +174,7 @@ async function runScenario({ browser, origin, scenario, cpu, profile, sessionFac
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     const session = sessionFactory(page, cdp, { cpu, profile });
-    await session.init({ firstVisit: false });
+    await session.init({ line: 'none' });
 
     let meta;
     if (scenario === 'discrete') {

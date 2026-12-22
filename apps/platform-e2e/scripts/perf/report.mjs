@@ -2,7 +2,8 @@
 // Decision-grade metrics come straight from `analyze(recording, action)`.
 // Diagnostics are labelled `≈` in `results.md` and no decision rule reads them.
 
-const VIEWPORT = { width: 1440, height: 900 };
+import { LOCALE, VIEWPORT, runConditions } from './conditions.mjs';
+
 const round1 = value => Number.isFinite(value) ? Math.round(value * 10) / 10 : value;
 const round4 = value => Number.isFinite(value) ? Math.round(value * 10000) / 10000 : value;
 const median = values => {
@@ -70,7 +71,9 @@ export function summarize(records, { repeat }) {
   });
 }
 
-export function markdown(summary, records, { rounds, repeat, cpu, sites, origin, error = null }) {
+const lineText = line => (line.bitsPerSecond ? `\`${line.name}\` (${line.latencyMs} ms latency, ${line.bitsPerSecond / 1e6} Mbit/s)` : 'no limit');
+
+export function markdown(summary, records, { rounds, repeat, cpu, sites, origin, error = null, conditions = runConditions({ sites, cpu }) }) {
   const sorted = summary.slice().sort((a, b) => (a.runs === a.failed) - (b.runs === b.failed) || (b.median ?? -1) - (a.median ?? -1));
   const originLine = origin
     ? (origin.ok
@@ -81,7 +84,8 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin,
   const lines = [
     '# Action timing',
     '',
-    `Sites: ${sites.map(site => `${site.name} = ${site.target}`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${VIEWPORT.width}×${VIEWPORT.height}, ko-KR, CPU ${cpu}×; first visits also 40 ms latency and 10 Mbit/s.`,
+    `Sites: ${sites.map(site => `${site.name} = ${site.target} (${conditions.builds[site.name]} build)`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${VIEWPORT.width}×${VIEWPORT.height}, ${LOCALE}, CPU ${conditions.cpu}×. First visits: ${lineText(conditions.firstVisitLine)}. Repeat opens: ${lineText(conditions.repeatOpenLine)}. Server time: ${conditions.serverMs} ms (session answer of a production build).`,
+    'DevTools `Runtime` share: excluded from first and repeat opens; included in in-app opens and every other action. First and repeat opens are not comparable with in-app opens, nor with results that lack this line.',
     '',
     originLine,
     ...(error ? ['', `Invocation status: **FAILED** — ${error}.`] : []),

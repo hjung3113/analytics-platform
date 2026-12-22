@@ -5,12 +5,13 @@
 // Local: node --test apps/platform-e2e/scripts/perf/launch.live.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from '@playwright/test';
-import { guardedLaunchOptions } from './record.mjs';
+import { analyze } from './analyze.mjs';
+import { Site, guardedLaunchOptions, recordAction } from './record.mjs';
 
 const SETTLE_MS = 300;
 
@@ -54,4 +55,91 @@ test('C15: guarded launch runs the same executable as Playwright default launch'
     if (saved.pgid === undefined) delete process.env.AP_BENCH_PGID_DIR; else process.env.AP_BENCH_PGID_DIR = saved.pgid;
     if (saved.stop === undefined) delete process.env.AP_BENCH_STOP_FLAG; else process.env.AP_BENCH_STOP_FLAG = saved.stop;
   }
+});
+
+// --- The page of a first or repeat open (#4443): no `Runtime` domain, nothing left behind ---
+
+const SOURCE_POSITIONS = 'V8.CollectSourcePositions';
+const FIRST = { id: 'open.fixture.first', nav: true, fresh: true, start: '/', first: { role: 'heading', level: 1 } };
+
+/**
+ * One guarded browser and one mock site whose start module V8 parses again as soon as `Runtime` is enabled.
+ * `tap(command)` sees every command to the page: it may change it and returns the commands to send in its place.
+ */
+async function withFixtureSite(run) {
+  const root = mkdtempSync(join(tmpdir(), 'perf-raw-page-'));
+  const functions = Array.from({ length: 4000 }, (_, i) => `function a${i}(x){return x+${i}}`).join('\n');
+  const calls = Array.from({ length: 4000 }, (_, i) => `a${i}(1)`).join(';');
+  // A new module URL per load: V8 keeps the positions it collected for a script it has already compiled in this process.
+  writeFileSync(join(root, 'index.html'), '<!doctype html><title>x</title><main><h1>x</h1></main><script>const s=document.createElement("script");s.type="module";s.src="/m.js?"+performance.timeOrigin;document.body.append(s)</script>');
+  // An error object is what makes V8 collect the positions of the whole module for the `Runtime` domain.
+  writeFileSync(join(root, 'm.js'), `${functions}\n${calls};\nfunction mk(){return new Error('x')};mk();`);
+  const browser = await chromium.launch(guardedLaunchOptions(chromium));
+  const control = { tap: command => [command] };
+  const openSession = browser.newBrowserCDPSession.bind(browser);
+  browser.newBrowserCDPSession = async () => {
+    const session = await openSession();
+    const send = session.send.bind(session);
+    session.send = async (method, params) => {
+      if (method !== 'Target.sendMessageToTarget') return send(method, params);
+      const command = JSON.parse(params.message);
+      if (command.method === 'Tracing.start') command.params.categories += ',disabled-by-default-v8.compile';
+      let reply;
+      for (const message of control.tap(command)) reply = await send(method, { ...params, message: JSON.stringify(message) });
+      return reply;
+    };
+    return session;
+  };
+  const site = new Site({ name: 'fixture', target: root }, browser, { cpu: 1, net: 'none', timeout: 5_000, out: join(root, 'out') });
+  try {
+    await site.open();
+    await run({ browser, site, control, record: action => recordAction(site, action, { round: 1, repeat: 1, attemptId: 1 }) });
+  } finally {
+    await site.close();
+    await browser.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** Main-thread ms V8 spent on source positions. Chromium asks for those of one small script by itself, so a count is not enough. */
+const sourcePositionMs = ({ recording }) => recording.events
+  .filter(event => event.name === SOURCE_POSITIONS).reduce((sum, event) => sum + (event.dur ?? 0) / 1000, 0);
+
+for (const [kind, action] of [['first', FIRST], ['repeat', { ...FIRST, id: 'open.fixture.repeat', warm: true }]]) {
+  test(`#4443: the measured page of a ${kind} open runs without the Runtime domain`, async () => {
+    await withFixtureSite(async ({ control, record }) => {
+      const measured = await record(action);
+      assert.equal(measured.error, null);
+      assert.ok(analyze(measured.recording, action).done > 0);
+
+      // The same page with the domain on: a second parse of the whole module, so the measured page must stay far below it.
+      control.tap = command => (command.method === 'Page.enable' ? [{ id: 0, method: 'Runtime.enable', params: {} }, command] : [command]);
+      const [measuredMs, enabledMs] = [sourcePositionMs(measured), sourcePositionMs(await record(action))];
+      assert.ok(enabledMs > 1, `the fixture no longer shows an enabled Runtime domain (${enabledMs} ms)`);
+      assert.ok(measuredMs < enabledMs / 5, `${SOURCE_POSITIONS} ${measuredMs} ms (${enabledMs} ms with Runtime on): something enabled Runtime on the measured page`);
+    });
+  });
+}
+
+test('#4443: a page crash during the trace fails the attempt, leaves no context, and the next attempt is measured', async () => {
+  await withFixtureSite(async ({ browser, control, record }) => {
+    const root = await browser.newBrowserCDPSession();
+    const contexts = async () => (await root.send('Target.getBrowserContexts')).browserContextIds.length;
+    const before = await contexts();
+    let tracing = false;
+    control.tap = command => {
+      tracing ||= command.method === 'Tracing.start';
+      return tracing && command.method === 'Runtime.evaluate' ? [{ id: 0, method: 'Page.crash', params: {} }, command] : [command];
+    };
+    const crashed = await record(FIRST);
+    assert.match(crashed.error.message, /page crashed/);
+    assert.equal(crashed.recording, null);
+    assert.equal(await contexts(), before);
+
+    control.tap = command => [command];
+    const next = await record(FIRST);
+    assert.equal(next.error, null);
+    assert.ok(analyze(next.recording, FIRST).done > 0);
+    assert.equal(await contexts(), before);
+  });
 });
