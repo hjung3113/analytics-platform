@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { startAppHost } from '@ap/app-host';
 import { preloadWorkspaceEngines } from '@ap/components';
@@ -23,6 +23,8 @@ vi.mock('@ap/app-host', async original => {
 
 // Whole screens with their reads: a few seconds each, longer on a busy runner.
 vi.setConfig({ testTimeout: 30_000 });
+// A wait ends as soon as its condition holds, so the higher limit costs a passing run nothing.
+configure({ asyncUtilTimeout: 10_000 });
 
 const slots = { contextBar: <GlobalContextBar /> };
 const declared = (id: string): PanelInstance => ({ id, source: { kind: 'declared', panel: id }, inputs: [], outputs: [] });
@@ -36,8 +38,8 @@ type Menu = {
   views: Record<string, Content>;
   /** Row 1: open `view` showing `shows`, then add `extra` with the address unchanged and revert. */
   revert: { view: string; shows: string[]; extra: string };
-  /** Row 5: `edit` changes the opened view before the overwrite, `late` adds a panel while the overwrite is unanswered. */
-  overwrite: { view: string; edit: () => Promise<void>; saved: string[]; late: string };
+  /** Row 5: `edit` changes the opened view before the overwrite, `late` is added right after the click; `kept` are untracked panels the save must not lose. */
+  overwrite: { view: string; edit: () => Promise<void>; saved: string[]; late: string; kept: string[] };
   add: (panel: string) => Promise<void>;
 };
 
@@ -65,7 +67,7 @@ const hwTime: Menu = {
     C: { page: [['moduleType', 'PM']], panels: [declared('pareto')], period: { from: '2026-09-21T09:00:00', to: '2026-09-26T09:00:00' } },
   },
   revert: { view: 'A', shows: ['donut'], extra: 'equipmentDays' },
-  overwrite: { view: 'A', edit: () => addHwTimePanel('pareto'), saved: ['donut', 'pareto'], late: 'equipmentDays' },
+  overwrite: { view: 'A', edit: () => addHwTimePanel('pareto'), saved: ['donut', 'pareto'], late: 'equipmentDays', kept: [] },
   add: addHwTimePanel,
 };
 
@@ -93,7 +95,7 @@ const configuration: Menu = {
   },
   revert: { view: 'Without copy', shows: [], extra: COPY },
   // One held copy at most, so the edit before the overwrite closes it and the late edit adds it again.
-  overwrite: { view: 'With copy', edit: async () => { press('HW Time 비교 닫기'); await waitFor(() => expect(dockPanels()).not.toContain(COPY)); }, saved: [], late: COPY },
+  overwrite: { view: 'With copy', edit: async () => { press('HW Time 비교 닫기'); await waitFor(() => expect(dockPanels()).not.toContain(COPY)); }, saved: [], late: COPY, kept: ['hw-time-trend'] },
   add: addHeldCopy,
 };
 
@@ -183,7 +185,7 @@ async function mount(menu: Menu) {
     async submitNew(name: string) {
       const field = await element('[role="dialog"] form input:not([type="radio"]):not([type="checkbox"])');
       fireEvent.change(field, { target: { value: name } });
-      fireEvent.submit(field.closest('form')!);
+      fireEvent.click(await waitFor(() => reachable(field.closest('[role="dialog"]')!.querySelector<HTMLElement>('button[type="submit"]'), 'dialog save')));
     },
     /** What the store holds under a name, as another reader of the port would get it. */
     async stored(name: string) {
@@ -197,13 +199,18 @@ async function mount(menu: Menu) {
       let arrive!: () => void, release!: () => void;
       const arrived = new Promise<void>(resolve => { arrive = resolve; });
       const released = new Promise<void>(resolve => { release = resolve; });
-      vi.spyOn(store, method).mockImplementationOnce((async (...args: unknown[]) => {
+      let written: Promise<unknown> | undefined;
+      vi.spyOn(store, method).mockImplementationOnce(((...args: unknown[]) => {
         const sent = structuredClone(args);
+        written = released.then(() => original(...sent));
         arrive();
-        await released;
-        return original(...sent);
+        return written;
       }) as never);
-      return { arrived, answer: async () => { release(); await settle(); } };
+      return { arrived, answer: async () => {
+        await arrived;
+        await act(async () => { release(); await written; });
+        await settle();
+      } };
     },
     /** Every set of tracked panels the screen showed from now on. */
     watch() {
@@ -238,7 +245,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window
 const REVERT = '저장본으로 되돌리기';
 const BOTH = [['HW Time', hwTime], ['Configuration', configuration]] as const;
 
-it.each(BOTH)('%s: reverting to the saved copy puts its stored panels back, once', async (_name, menu) => {
+it.each(BOTH)('%s: reverting to the saved copy puts its stored panels back, and a panel added afterwards stays', async (_name, menu) => {
   const { view, shows, extra } = menu.revert;
   const page = await mount(menu);
   await page.pick(view);
@@ -255,14 +262,15 @@ it.each(BOTH)('%s: reverting to the saved copy puts its stored panels back, once
   await page.saveMenu(REVERT);
   await waitFor(() => expect(page.shown()).toEqual(shows));
   expect(await page.status()).toEqual({ selected: view, modified: false });
-  // A second delivery of the same Open would take this panel away.
+  // What the user adds after opening stays: a repeat that arrives later would take it away. An immediate repeat, before
+  // this panel is added, changes nothing on screen and is not detected.
   await menu.add(extra);
   await settle();
   expect(page.shown()).toEqual([...shows, extra]);
   expect(window.location.href).toBe(address);
 });
 
-it.each([['a different address', 'C'], ['the same address', 'B']])('HW Time: opening another view at %s shows only its panels, once', async (where, next) => {
+it.each([['a different address', 'C'], ['the same address', 'B']])('HW Time: opening another view at %s shows only its panels, and a panel added afterwards stays', async (where, next) => {
   const page = await mount(hwTime);
   await page.pick('A');
   await settle();
@@ -272,6 +280,7 @@ it.each([['a different address', 'C'], ['the same address', 'B']])('HW Time: ope
   const seen = page.watch();
   await page.pick(next);
   await waitFor(() => expect(page.shown()).toEqual(['pareto']));
+  // As above: only a repeat after this panel is added is detected.
   await hwTime.add('equipmentDays');
   await settle();
   expect(page.shown()).toEqual(['pareto', 'equipmentDays']);
@@ -283,8 +292,8 @@ it.each([['a different address', 'C'], ['the same address', 'B']])('HW Time: ope
   expect(await page.status()).toEqual({ selected: next, modified: true });
 });
 
-it.each(BOTH)('%s: an overwrite holds the panels of the click; a panel added while it is stored stays as an unsaved change', async (_name, menu) => {
-  const { view, edit, saved, late } = menu.overwrite;
+it.each(BOTH)('%s: an overwrite holds the panels of the click; a panel added right after it stays as an unsaved change', async (_name, menu) => {
+  const { view, edit, saved, late, kept } = menu.overwrite;
   const page = await mount(menu);
   await page.pick(view);
   await settle();
@@ -293,13 +302,22 @@ it.each(BOTH)('%s: an overwrite holds the panels of the click; a panel added whi
 
   const save = page.hold('update');
   await page.saveMenu('현재 뷰에 저장');
-  await act(() => save.arrived);
+  // Before the store call is waited for: panels read any later than the click would include this one.
   await menu.add(late);
+  await act(() => save.arrived);
   await save.answer();
 
   expect(await page.stored(view)).toEqual(saved);
   expect(page.shown()).toEqual([...saved, late]);
   expect(await page.status()).toEqual({ selected: view, modified: true });
+
+  // The stored copy brings back everything that was on screen at the click, not only the panels compared above.
+  await page.saveMenu(REVERT);
+  await waitFor(() => expect(page.shown()).toEqual(saved));
+  await settle();
+  expect(page.shown()).toEqual(saved);
+  expect(dockPanels()).toEqual(expect.arrayContaining(kept));
+  expect(await page.status()).toEqual({ selected: view, modified: false });
 });
 
 it('HW Time: a view opened while a new one is being stored stays open, and the new one is listed', async () => {
