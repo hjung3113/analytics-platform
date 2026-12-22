@@ -227,7 +227,7 @@
   - 제안: PR #3367 Decisions (#3356)
 - **S7** 작업 영역은 화면 맞춤(`fit`)으로 시작한다. 저장한 배치가 없는 4단계에서 원본 표가 열려 있으면 쌓기(`stack`)로 시작한다.
   - 이유: 계층·이전·현재 차트가 한 화면 높이 안에서 함께 보이는 배치다.
-  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `initialMode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
+  - 제안: 역채움, `menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx` `workspace()` 선언의 `mode`; 플랫폼 기본은 쌓기([ADR-0130](../../../../docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md))
 
 ### 깊이 1 — 대상만 고름
 
