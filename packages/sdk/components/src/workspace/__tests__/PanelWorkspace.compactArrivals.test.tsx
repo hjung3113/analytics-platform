@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { useWorkspaceCommands, WorkspaceCommandsHost, type WorkspaceCommand } from '../../dock/WorkspaceCommandsHost';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { useWorkspacePanelRemove } from '../panelContext';
@@ -76,6 +76,37 @@ it.each([
   await shows(['overview'], ['notes', 'detail', 'compare']);
   await go('off');
   await shows(['overview'], ['notes', 'detail']);
+});
+
+const pair = (...extras: string[]) => branch('row', [50, group('overview', 'notes')], [50, group('detail', ...extras)]);
+const inPreset = (ids: string[], layout: PanelWorkspaceLayout): PanelWorkspaceProps => {
+  const { compactLayout: _, ...props } = raw(ids, layout);
+  return { ...props, compactPreset: 'narrow', presets: [...props.presets, { id: 'narrow', label: text('Narrow'), layout }] };
+};
+
+// `extra` declares no `placement`: the compact arrangement alone names its place.
+it.each([
+  ['compactLayout', raw],
+  ['compactPreset', inPreset],
+])('%s: a panel without placement opens where the edited compact arrangement names it', async (_, menu) => {
+  await mountCompact({ off: menu(three, pair()), on: menu([...three, 'extra'], pair('extra')) }, 'off');
+  await shows(['overview', 'notes'], ['detail']);
+  await userEvent.click(screen.getByRole('tab', { name: 'notes' }));
+  await waitFor(() => { expect(activeTabs()).toEqual(['notes', 'detail']); });
+  await go('on');
+  await shows(['overview', 'notes'], ['detail', 'extra']);
+  expect(activeTabs()).toEqual(['notes', 'detail']);
+});
+
+it.each([
+  ['compactLayout', raw],
+  ['compactPreset', inPreset],
+])('%s: a panel without placement follows the declared neighbour the user moved', async (_, menu) => {
+  await mountCompact({ off: menu(three, beside()), on: menu([...three, 'extra'], beside('extra')) }, 'off');
+  await moveDetailToNotes();
+  await shows(['overview'], ['notes', 'detail']);
+  await go('on');
+  await shows(['overview'], ['notes', 'detail', 'extra']);
 });
 
 it('keeps the edit when the arrival turns a lone child back into a branch', async () => {

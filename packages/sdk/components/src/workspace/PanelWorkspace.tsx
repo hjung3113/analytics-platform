@@ -160,7 +160,8 @@ export type PanelWorkspacePanel = {
    */
   minimize?: { summary?: Text };
   /**
-   * Where the panel opens when the layout does not hold it yet (#2398): absent = a tab in the primary panel's group; `'below'` = a new last row
+   * Where the panel opens when the layout does not hold it yet (#2398): absent = a tab in the primary panel's group, or the place
+   * the compact arrangement names while that shows; `'below'` = a new last row
    * (full width). Applies when the panel first joins `panels` (a panel the user added) and to presets that do not name it. A layout the user
    * already arranged, stored or not, is never moved by it. `{ row }` gives same-row panels a shared lower row in declaration
    * order. The workspace keeps its height and split as members leave or return. `'preset'` opens it as a tab beside the first panel in its group
@@ -464,9 +465,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const arrangement: CompactArrangement | null = narrow && compactSpec
     ? { key: JSON.stringify([compactSpec.id, compactSpec.layout]), declared: compactSpec } : null;
   const compact = arrangement !== null;
+  // The compact arrangement names every panel's place, so an arrival without `placement` follows it too.
   const compactCtx = useCompactLayout && compactSpec
-    ? { spec: { ...spec, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
-    : { spec, viewport: null };
+    ? { spec: { ...spec, presetIds: panelIds, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
+    : { spec: { ...spec, presetIds: panelIds }, viewport: null };
   const [compactEdit, setCompactEdit] = useState<CompactEdit | null>(null);
   const compactState = compactStateOf(compactEdit, arrangement);
   if (compactEdit !== null && compactEdit.arrangement.key !== arrangement?.key) {
