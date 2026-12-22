@@ -52,44 +52,51 @@ export function ellipsize(text: string, width: number, fontWeight: number): stri
   return `${letters.join('').trimEnd()}…`;
 }
 
-export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, activeKey, pinnedKey, focusKey, overlap }: {
+export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap }: {
   graph: SankeyGraph; layout: SankeyLayout; columns: SankeyColumns; text: SankeyText;
   colorOf: (node: SankeyNode) => ThemeColorToken;
   ribbon: NonNullable<SankeySpec['ribbonColor']>;
   highlight: SankeyHighlight | null;
-  activeKey: string | null; pinnedKey: string | null; focusKey: string | null;
+  /** The key whose units are lit, and the one the reader is at. */
+  litKey: string | null; activeKey: string | null; pinnedKey: string | null; focusKey: string | null;
   /** Value of the pinned flow in the item under the pointer. */
   overlap: (key: string) => string | undefined;
 }): { option: EChartsCoreOption; keyAt: (params: { componentType?: string; dataType?: string; dataIndex: number }) => string | null } {
   const nodes = new Map(graph.nodes.map(node => [node.key, node]));
-  const active = activeKey === null ? undefined : graph.wholes.get(activeKey) ?? nodes.get(activeKey);
+  const itemOf = (key: string | null) => key === null ? undefined : (graph.wholes.get(key) ?? nodes.get(key))?.item;
+  const [litItem, activeItem] = [itemOf(litKey), itemOf(activeKey)];
   const neutral = token('border-control');
   const isStub = (node: SankeyNode) => node.kind === 'end' || node.kind === 'rest';
-  const isUnder = (node: SankeyNode, key: string | null) => key !== null && (node.key === key || (graph.wholes.has(key) && !!node.part && text.whole(node)?.key === key));
-  const dimmed = (node: SankeyNode) => highlight !== null && !highlight.nodes.has(node.key) && !(node.item !== undefined && node.item === active?.item);
+  const isUnder = (node: SankeyNode, key: string | null) => key !== null && (node.key === key || node.ref === key);
+  const dimmed = (node: SankeyNode) => highlight !== null && !highlight.nodes.has(node.key) && !(node.item !== undefined && node.item === litItem);
 
   const ring = (node: SankeyNode) => {
     if (isUnder(node, pinnedKey)) return { borderColor: token('chart-selection-outline'), borderWidth: CHART_MARKS.selectionRingWidth + 0.5, borderType: 'solid' };
     if (isUnder(node, focusKey)) return { borderColor: token('text-primary'), borderWidth: CHART_MARKS.selectionRingWidth, borderType: 'solid' };
     // Dashed: the other places of the item that is pointed at.
-    if (active?.item !== undefined && node.item === active.item && !isUnder(node, activeKey)) return { borderColor: token('text-primary'), borderWidth: CHART_MARKS.selectionRingWidth, borderType: 'dashed' };
+    if (activeItem !== undefined && node.item === activeItem && !isUnder(node, activeKey)) return { borderColor: token('text-primary'), borderWidth: CHART_MARKS.selectionRingWidth, borderType: 'dashed' };
     return isStub(node) ? { borderColor: neutral, borderWidth: 1, borderType: node.kind === 'rest' ? 'dashed' : 'solid' } : { borderWidth: 0 };
   };
+  const widthOf = (words: string, fontWeight: number) => measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight });
   // The visit number tells repeats apart, so a long name gives way to it.
-  const fitted = (name: string, visit: string, tail = '') => {
+  const fitted = (name: string, visit: string) => {
     const suffix = visit ? ` · ${visit}` : '';
-    const font = { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize() };
-    const taken = measureChartText(suffix, { ...font, fontWeight: 600 }) + measureChartText(tail, { ...font, fontWeight: 400 });
-    return `${ellipsize(name, columns.label - taken, 600)}${suffix}`;
+    return `${ellipsize(name, columns.label - widthOf(suffix, 600), 600)}${suffix}`;
   };
   const valueLine = (node: SankeyNode) => `${text.amount(node.value)} · ${text.share(node.value)}`;
   const styled = (style: string, words: string) => `{${style}|${words.replace(/[{}|]/g, ' ')}}`;
+  // On one line the name comes first: it tells the parts apart, and the numbers are in the tooltip and the table too.
+  const oneLine = (node: SankeyNode, dim: boolean, name: string, visit = '') => {
+    const room = columns.label - widthOf(visit ? `${name} · ${visit}` : name, 600);
+    const tail = [`  ${valueLine(node)}`, `  ${text.amount(node.value)}`].find(words => widthOf(words, 400) <= room) ?? '';
+    return `${styled(dim ? 'd' : 'n', fitted(name, visit))}${tail && styled(dim ? 'd' : 'v', tail)}`;
+  };
   const label = (node: SankeyNode) => {
     const dim = dimmed(node);
-    const value = valueLine(node);
-    if (!node.part) return `${styled(dim ? 'd' : isStub(node) ? 'v' : 'n', fitted(text.base(node), text.visits(node)))}\n${styled(dim ? 'd' : 'v', value)}`;
-    const tail = `  ${value}`;
-    return `${styled(dim ? 'd' : 'n', fitted(text.part(node.part, node.members.size), '', tail))}${styled(dim ? 'd' : 'v', tail)}`;
+    if (!node.part) return `${styled(dim ? 'd' : isStub(node) ? 'v' : 'n', fitted(text.base(node), text.visits(node)))}\n${styled(dim ? 'd' : 'v', valueLine(node))}`;
+    // The part's own id tells it apart; what every part is called does not.
+    const name = text.part(node.part, node.members.size);
+    return oneLine(node, dim, node.part.kind === 'named' && widthOf(name, 600) > columns.label ? node.part.id : name);
   };
 
   // A ribbon that only some lit units use is drawn as two that lie side by side in its place, so the lit width is their real share.
@@ -126,13 +133,12 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     if (!whole) return [];
     const x = LEFT + columns.x(group.column);
     const dim = graph.nodes.filter(node => isUnder(node, group.key)).every(dimmed);
-    const tail = `  ${valueLine(whole)}`;
     return [
       { type: 'rect', id: `parts-${group.key}`, silent: true, shape: { x: x - GROUP_PAD, y: SANKEY_HEAD + group.y - GROUP_PAD, width: NODE_WIDTH + GROUP_PAD * 2, height: group.height + GROUP_PAD * 2, r: GROUP_PAD }, style: { fill: 'none', stroke: neutral, lineWidth: 1 } },
       {
         type: 'text', id: `name-${group.key}`, silent: true, z: 3, x: x + NODE_WIDTH + LABEL_SPACE, y: SANKEY_HEAD + group.name,
         style: {
-          text: `${styled(dim ? 'd' : 'n', fitted(text.item(whole.item), text.visits(whole), tail))}${styled(dim ? 'd' : 'v', tail)}`, verticalAlign: 'middle',
+          text: oneLine(whole, dim, text.item(whole.item), text.visits(whole)), verticalAlign: 'middle',
           rich: Object.fromEntries(Object.entries(styles).map(([key, style]) => [key, { ...style, stroke: halo.textBorderColor, lineWidth: halo.textBorderWidth }])),
         },
       },
@@ -145,7 +151,7 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
       animation: false,
       tooltip: { trigger: 'item', ...kindItemTooltip<{ componentType?: string; dataType?: string; dataIndex: number }>(params => {
         const key = keyAt(params);
-        return key === null ? undefined : [...text.describe(key), overlap(key)];
+        return key === null ? undefined : [...text.describe(key), overlap(key), key === pinnedKey ? undefined : text.offer(key)];
       }) },
       graphic: [...headings, ...groups],
       series: [{

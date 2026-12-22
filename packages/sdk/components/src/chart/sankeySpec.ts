@@ -26,7 +26,7 @@ type SankeyInput =
 
 export type SankeySpec = SankeyInput & {
   kind: 'sankey';
-  /** Declaration order is the top-to-bottom order of every column. */
+  /** Declaration order is the top-to-bottom order of every column. Totals without a `step` are the exception: their columns are ordered by where the ribbons come in, so that ribbons cross less. */
   items: readonly SankeyItem[];
   /** Ribbon colour at rest. Default `quiet`: neutral grey. `source`: the colour of the item the ribbon leaves. */
   ribbonColor?: 'quiet' | 'source';
@@ -34,14 +34,14 @@ export type SankeySpec = SankeyInput & {
   parts?: {
     /** What a part is called, for example `Slot`. */
     label: string;
-    /** Nodes that start split; without `step`, the item in every column. The reader splits and joins the others. */
+    /** Nodes that start split; without `step`, the item in every column. The reader splits and joins the others. An item whose parts do not add up to its own amount stays whole, and the chart says so. */
     split?: readonly { item: string; step?: number }[];
   };
-  /** Named items per column, largest first; the others become Other. Default 8. A split node keeps as many parts. */
+  /** Named items per column, largest first; two or more others become Other. A single one keeps its name, since a group of one takes the same row, so a column can hold one more than this. Default 8. A split node keeps as many parts by the same rule. */
   maxItemsPerStep?: number;
-  /** Items under this fraction of the total also join Other. Default 0.03; 0 turns it off. */
+  /** Items under this fraction of the total also join Other, unless only one item would be in it. Default 0.03; 0 turns it off. */
   minShare?: number;
-  /** Columns shown before the reader extends them. Default 6. */
+  /** Columns shown before the reader extends them: at least 2, and never more than 60 however far they extend. Default 6. The table view and the CSV list every column. */
   maxSteps?: number;
   valueFormat?: (v: number) => string;
   /** Selection only. Null when the selection is cleared, or is Other, a later-steps node or an end, which have no consumer id. */

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SankeySample } from '../SankeySample';
+import SankeySample from '../SankeySample';
 import { SANKEY_SAMPLES } from '../sankeySampleData';
 
 await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());

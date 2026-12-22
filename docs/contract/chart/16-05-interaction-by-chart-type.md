@@ -32,7 +32,7 @@
 | boxPlot | — | 박스·중앙값·이상치 클릭·표 체크박스로 한 그룹 선택, 재클릭 해제 | 선택 해제 | — | — | manifest `features.export` | 단일 선택 요약·표 행의 상세 버튼 | 그룹·다섯 통계·n·이상치·미확인·선택·상세 |
 | pareto | — | 막대 클릭·표 체크박스로 항목 다중 선택, 누적선은 선택하지 않음 | 선택 해제 | — | — | manifest `features.export` | 단일 실제 항목 선택 요약·표 행의 상세 버튼, 기타는 없음 | 표시 순서의 값·누적 %·기타·선택·상세 |
 | histogram | — | `selectedBin` 제공 시 클릭·표 체크박스로 bin 선택 | 같은 경우 선택 해제 | — | — | manifest `features.export` | — | 구간 시작·끝·개수·전체 대비 비율·소비자 상태·사유, 키보드 접근 가능 |
-| sankey | — | 항목·띠 클릭, 방향키·Home/End와 Enter, 표 체크박스로 하나 선택, 재클릭·Escape 해제 | 선택 해제, 나누기·단계 수를 선언한 처음으로 | — | — | manifest `features.export` | 선택 요약의 «‹부분›별로 나누기»·«합치기»(부분이 있는 항목만) | 경로 분포(순서를 아는 형식)·항목·흐름의 값과 전체 대비·선택 |
+| sankey | — | 항목·띠 클릭, 방향키·Home/End와 Enter, 표 체크박스로 하나 선택, 재클릭·Escape 해제 | 선택 해제, 나누기·단계 수를 선언한 처음으로 | — | — | manifest `features.export` | 선택 요약의 «‹부분›별로 나누기»·«합치기»(부분의 합이 값과 맞는 항목만) | 경로 분포(순서를 아는 형식)·항목·흐름의 값과 전체 대비·선택 |
 | topNBar | — | 막대 클릭으로 선택, Ctrl(⌘)/Shift+클릭으로 추가, 표 체크박스 | 선택 해제 | — | — | manifest `features.export` | 더블클릭·Enter·요약 및 표 행의 상세 버튼 | 표시 TopN과 같은 순서·값·선택·상세 |
 | LaneTimeline (별도 API) | Ctrl/⌘+wheel·버튼·키보드 확대, drag 이동 | 클릭·방향키/Enter 단일 선택, Escape 해제; 선택 `rangeBrush`면 `구간 선택`·drag·Shift+←/→ 시간 구간 | 시간 viewport 초기화 | — | — | manifest `features.export`(CSV·이미지) | — | 방향키/Home/End 탐색·DOM 텍스트 요약·구간 표(줄·시작·끝·상태·길이) |
 

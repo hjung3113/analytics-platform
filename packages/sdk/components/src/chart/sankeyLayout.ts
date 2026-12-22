@@ -1,5 +1,4 @@
 import type { SankeyGraph, SankeyNode } from './sankeyModel';
-import { nodeRef } from './sankeyModel';
 
 /** A node's label is a name line and a value line; a part of a split node has one line, under a name line for the whole item. */
 export const SANKEY_LABEL = { line: 15, gap: 2 } as const;
@@ -35,13 +34,13 @@ export function layoutSankey(graph: SankeyGraph, asked: number): SankeyLayout {
   const columns: Entry[][] = graph.arrangement === 'layers' ? layered(graph) : byColumn(graph.nodes);
   const joined = columns.map(column => [...new Set(column.flatMap(entry => {
     if ('lane' in entry || !entry.part) return [entry];
-    const whole = graph.wholes.get(nodeRef(entry.column, entry.item));
+    const whole = graph.wholes.get(entry.ref ?? '');
     return whole ? [whole] : [];
   }))]);
   const fullest = Math.max(0, ...columns.map(nodes => nodes.reduce((sum, n) => sum + n.value, 0)));
   if (!fullest) return { scale: 0, height: asked, nodes: new Map(), groups: [] };
   const height = Math.max(asked, Math.ceil(needed(columns, MIN_FLOW / fullest)));
-  const room = graph.nodes.some(node => node.splittable) ? SPLIT_ROOM : 0;
+  const room = graph.nodes.some(node => node.parts === 'splittable') ? SPLIT_ROOM : 0;
   const scale = Math.min(fit(columns, height, height / fullest), fit(joined, height - room, height / fullest));
   const placed = columns.map(nodes => place(nodes, scale));
   return { scale, height, nodes: new Map(placed.flatMap(column => column.boxes)), groups: placed.flatMap(column => column.groups) };
@@ -56,7 +55,7 @@ function byColumn(nodes: readonly SankeyNode[]): SankeyNode[][] {
 /** Nodes and lanes of each column, ordered by the middle of what flows into them. The parts of a split node count as one, so splitting reorders nothing. */
 function layered(graph: SankeyGraph): Entry[][] {
   const nodes = new Map(graph.nodes.map(node => [node.key, node]));
-  const unit = (entry: Entry) => 'lane' in entry ? entry.lane : entry.part ? nodeRef(entry.column, entry.item) : entry.key;
+  const unit = (entry: Entry) => 'lane' in entry ? entry.lane : entry.part ? entry.ref ?? entry.key : entry.key;
   const columns: Entry[][] = byColumn(graph.nodes);
   const inflow = new Map<string, Map<string, number>>();
   const flow = (from: string, to: string, value: number) => {
@@ -121,7 +120,7 @@ function place(nodes: readonly Entry[], scale: number) {
       continue;
     }
     const label = node.part ? SANKEY_LABEL.line : SANKEY_LABEL.line * 2;
-    const key = node.part ? nodeRef(node.column, node.item) : null;
+    const key = node.part ? node.ref ?? null : null;
     const inside = key !== null && key === open;
     const above = key !== null && !inside ? SANKEY_LABEL.line : 0;
     const free = inside ? PART_GAP : NODE_GAP;

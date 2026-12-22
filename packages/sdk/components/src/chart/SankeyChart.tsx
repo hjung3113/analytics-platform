@@ -30,7 +30,7 @@ import { EChart } from './EChart';
 import { SANKEY_CHART_HEIGHT } from './sankeyFrame';
 import { layoutSankey } from './sankeyLayout';
 import { SANKEY_MESSAGES } from './sankeyMessages';
-import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, nodeRef, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
+import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
 import { SANKEY_FOOT, SANKEY_HEAD, sankeyColors, sankeyColumns, sankeyOption } from './sankeyOption';
 import type { SankeySpec } from './sankeySpec';
 import { sankeyText, type SankeyRow, type SankeyRows } from './sankeyText';
@@ -86,17 +86,17 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const input = useMemo(() => readSankey(spec), [spec]);
   const graph = useMemo(() => buildSankey(input, {
     maxSteps: steps ?? firstSteps, maxItems, minShare,
-    isSplit: ({ column, step, item }) => splits.get(nodeRef(column, item))
+    isSplit: ({ ref, step, item }) => splits.get(ref)
       ?? spec.parts?.split?.some(start => start.item === item && (start.step === undefined || start.step === step)) ?? false,
   }), [input, steps, firstSteps, maxItems, minShare, splits, spec]);
   const text = useMemo(() => sankeyText(graph, spec, lang, p.unit), [graph, spec, lang, p.unit]);
   const empty = graph.nodes.length === 0;
 
   const { excluded, mixedSteps, unknownItems } = input;
-  const excludedCount = excluded.value + excluded.empty + excluded.unknown + excluded.step;
+  const excludedCount = excluded.value + excluded.empty + excluded.visit + excluded.unknown + excluded.step;
   const unknownNames = unknownItems.join(', ');
   useEffect(() => {
-    if (excludedCount) chartDiagnostic(`sankey left out ${excludedCount} inputs: ${excluded.value} without a value above 0, ${excluded.empty} empty paths, ${excluded.unknown} with undeclared items${unknownNames && ` (${unknownNames})`}, ${excluded.step} with a step that is not a whole number from 1`);
+    if (excludedCount) chartDiagnostic(`sankey left out ${excludedCount} inputs: ${excluded.value} without a value above 0, ${excluded.empty} empty paths, ${excluded.visit} with a visit that names no item, ${excluded.unknown} with undeclared items${unknownNames && ` (${unknownNames})`}, ${excluded.step} with a step that is not a whole number from 1`);
     if (mixedSteps) chartDiagnostic('sankey totals have a step on some entries only; steps ignored');
   }, [excluded, excludedCount, unknownNames, mixedSteps]);
 
@@ -117,13 +117,16 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     p.markSelection?.onChange(key !== null && selection ? [key] : []);
     spec.onSelectedChange?.(selection);
   };
-  const extendSteps = () => { setSteps(Math.min(graph.longest, (steps ?? firstSteps) + MORE_STEPS)); };
+  const lastStep = Math.min(graph.longest, SANKEY_STEP_CEILING);
+  const nextSteps = Math.min(lastStep, (steps ?? firstSteps) + MORE_STEPS);
+  const extendSteps = () => { setSteps(nextSteps); };
   const press = (key: string) => {
     if (graph.nodes.some(node => node.key === key && node.kind === 'rest')) extendSteps();
     else select(key === pinned ? null : key);
   };
   const reset = () => {
-    if (pinned !== null) select(null);
+    // Also when nothing is drawn as selected: the menu can hold a key whose mark is gone.
+    select(null);
     setSplits(new Map());
     setSteps(null);
   };
@@ -132,8 +135,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const focused = focus !== null && byKey.has(focus) ? focus : null;
   const hovered = hover !== null && highlightSankey(graph, hover) ? hover : null;
   const active = hovered ?? focused ?? pinned;
-  const highlight = useMemo(() => active === null ? null : highlightSankey(graph, active), [graph, active]);
-  const pinnedFlow = useMemo(() => pinned === null ? null : graph.form === 'paths' ? highlightSankey(graph, pinned) : null, [graph, pinned]);
+  // The selected flow stays lit while the pointer reads other items, so the picture and the tooltip's share of it agree.
+  const lit = pinned ?? active;
+  const highlight = useMemo(() => lit === null ? null : highlightSankey(graph, lit), [graph, lit]);
+  const pinnedFlow = pinned !== null && graph.form === 'paths' ? highlight : null;
   const pinnedNode = pinned === null ? undefined : graph.wholes.get(pinned) ?? byKey.get(pinned);
 
   const box = useElementSize(true, true, true);
@@ -155,15 +160,15 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     void themeRevision; void fontGeneration;
     return sankeyOption({
       graph, layout, columns, text, colorOf, ribbon: spec.ribbonColor ?? 'quiet', highlight,
-      activeKey: active, pinnedKey: pinned, focusKey: focused,
+      litKey: lit, activeKey: active, pinnedKey: pinned, focusKey: focused,
       overlap: key => {
         const target = byKey.get(key);
-        if (!pinnedFlow || key === pinned || (target && pinnedNode?.key === text.whole(target)?.key)) return undefined;
-        const shared = target ? highlightedValue(graph, key, pinned) : pinnedFlow.links.get(key);
+        if (!pinnedFlow || key === pinned || target?.ref === pinned) return undefined;
+        const shared = (target ? pinnedFlow.nodes : pinnedFlow.links).get(key);
         return shared ? m('pinnedShare', { value: text.amount(shared) }) : undefined;
       },
     });
-  }, [graph, layout, columns, text, colorOf, spec.ribbonColor, highlight, active, pinned, focused, byKey, pinnedFlow, pinnedNode, m, themeRevision, fontGeneration]);
+  }, [graph, layout, columns, text, colorOf, spec.ribbonColor, highlight, lit, active, pinned, focused, byKey, pinnedFlow, m, themeRevision, fontGeneration]);
   // A held option can outlive the render that built it, so its tooltip reads the latest one.
   const live = useRef(built);
   useLayoutEffect(() => { live.current = built; }, [built]);
@@ -194,6 +199,14 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     const key = keyAt(params);
     if (key !== null) press(key);
   };
+  // Lighting a flow replaces the shapes. ECharts drops a click whose press and release met different shapes, though they are the same mark; the
+  // browser's own click arrives after ECharts' and finishes that press.
+  const pressed = useRef<{ key: string | null; released: boolean } | null>(null);
+  const finishPress = () => {
+    const last = pressed.current;
+    pressed.current = null;
+    if (last?.released && last.key !== null && !ctrlPress.tail()) press(last.key);
+  };
   /** Brings a node the keyboard reached into the scrolled plot. */
   const reveal = (node: SankeyNode) => {
     const host = plotBox.current;
@@ -205,7 +218,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     host.scrollTop = within(top, place.height, host.scrollTop, host.clientHeight);
   };
   const focusNode = (node: SankeyNode | undefined) => { if (node) { setHover(null); setFocus(node.key); reveal(node); } };
-  const startNode = () => (pinned !== null ? byKey.get(pinned) ?? graph.nodes.find(node => text.whole(node)?.key === pinned) : undefined) ?? graph.nodes[0];
+  const startNode = () => (pinned !== null ? byKey.get(pinned) ?? graph.nodes.find(node => node.ref === pinned) : undefined) ?? graph.nodes[0];
   const move = (event: KeyboardEvent) => {
     const at = focused === null ? undefined : byKey.get(focused);
     if (event.key === 'Enter' || event.key === ' ') {
@@ -233,8 +246,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   };
   const clear = () => { focusPlot(); select(null); };
   const splitPinned = (split: boolean) => {
-    if (pinnedNode?.item === undefined) return;
-    const ref = nodeRef(pinnedNode.column, pinnedNode.item);
+    const ref = pinnedNode?.ref;
+    if (ref === undefined) return;
     setSplits(new Map(splits).set(ref, split));
     // A part is gone once it is joined: the pin moves to the item it belongs to.
     if (pinned !== ref) select(ref);
@@ -250,10 +263,14 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     }
     exportGate.say(c('chartExportedCsv', { chartId: p.chartId }));
   }
+  const stepped = graph.arrangement === 'steps';
+  const partLabel = spec.parts?.label ?? '';
+  // A split node tells paths apart by part, so the same data then has more of them.
+  const countsParts = spec.parts !== undefined && [...graph.paths.values()].some(({ stops }) => stops.some(({ part }) => part !== undefined));
   const tables = ([
-    ['paths', m('pathsTable'), [{ label: m('columnPath') }]],
-    ['items', m('itemsTable'), [{ label: m('columnStep'), nowrap: true }, { label: m('columnItem') }]],
-    ['flows', m('flowsTable'), [{ label: m('columnStep'), nowrap: true }, { label: m('leaving') }, { label: m('arriving') }]],
+    ['paths', countsParts ? m('pathsTableParts', { part: partLabel }) : m('pathsTable'), [{ label: m('columnPath') }]],
+    ['items', m(stepped ? 'itemsTable' : 'itemsTablePlain'), [...(text.placeName === undefined ? [] : [{ label: text.placeName, nowrap: true }]), { label: m('columnItem') }]],
+    ['flows', m('flowsTable'), [...(stepped ? [{ label: m('columnStep'), nowrap: true }] : []), { label: m('leaving') }, { label: m('arriving') }]],
   ] satisfies [TableKind, string, IntervalTableColumn[]][]).filter(([kind]) => rows[kind].length > 0);
   const tableRow = (row: SankeyRow) => ({
     key: row.key, selected: row.key === pinned,
@@ -261,23 +278,25 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   });
 
   const facts = [
-    ...(graph.form === 'paths' && !empty ? [m('pathCount', { n: graph.paths.size })] : []),
+    ...(graph.form === 'paths' && !empty ? [countsParts ? m('pathCountParts', { n: graph.paths.size, part: partLabel }) : m('pathCount', { n: graph.paths.size })] : []),
     ...(empty ? [] : [m(graph.arrangement === 'ends' ? 'totalMoves' : 'total', { total: text.amount(graph.total) })]),
   ].join(' · ');
-  const reasons = ([['excludedValue', excluded.value], ['excludedEmpty', excluded.empty], ['excludedUnknown', excluded.unknown], ['excludedStep', excluded.step]] as const)
+  const reasons = ([['excludedValue', excluded.value], ['excludedEmpty', excluded.empty], ['excludedVisit', excluded.visit], ['excludedUnknown', excluded.unknown], ['excludedStep', excluded.step]] as const)
     .flatMap(([key, n]) => n ? [m(key, { n })] : []).join(', ');
   const notes = [
     ...(graph.arrangement === 'ends' ? [m('cycle')] : []),
     ...(mixedSteps ? [m('mixedSteps')] : []),
+    ...(graph.unsplit.length ? [m('unsplit', { items: graph.unsplit.map(text.item).join(', '), part: partLabel })] : []),
     ...(reasons ? [m('excluded', { count: excludedCount, reasons })] : []),
   ];
-  const summary = [facts, !empty && m('notAddable')].filter(Boolean).join(' · ');
+  const summary = [facts, !empty && m(stepped ? 'notAddable' : 'notAddableMoves')].filter(Boolean).join(' · ');
   const legend = useMemo(() => legendItems(graph, spec, colorOf, c('chartOther')), [graph, spec, colorOf, c]);
   const showLegend = !(empty && p.emptyContent != null) && legend.length > 0;
   const noteLines = notes.map(note => <p key={note}>{note}</p>);
 
-  const stepsLeft = graph.columns.length > firstSteps ? { shown: Math.min(steps ?? firstSteps, graph.longest, SANKEY_STEP_CEILING), all: Math.min(graph.longest, SANKEY_STEP_CEILING) } : null;
+  const stepsLeft = graph.columns.length > firstSteps ? { shown: Math.min(steps ?? firstSteps, lastStep), all: lastStep } : null;
   const allShown = stepsLeft !== null && stepsLeft.shown >= stepsLeft.all;
+  const stepsToggle = useRef<HTMLButtonElement>(null);
   const toggleSteps = () => { setSteps(allShown ? null : graph.longest); };
   const stepsName = allShown ? m('firstSteps', { n: firstSteps }) : m('allSteps');
   const stepControl = stepsLeft && (compactChrome
@@ -286,8 +305,12 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       </Button>
     : <div className="ml-4 flex items-center gap-1">
         <span className="t-caption tabular whitespace-nowrap">{m('stepsShown', { shown: stepsLeft.shown, longest: graph.longest })}</span>
-        {!allShown && <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={extendSteps}><span className="t-chart-tool">{m('moreSteps')}</span></Button>}
-        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={toggleSteps}><span className="t-chart-tool">{stepsName}</span></Button>
+        {!allShown && <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => {
+          // The last press removes this button; focus moves to the one beside it, which stays.
+          if (nextSteps >= lastStep) stepsToggle.current?.focus();
+          extendSteps();
+        }}><span className="t-chart-tool">{m('moreSteps')}</span></Button>}
+        <Button ref={stepsToggle} type="button" size="toolbar" variant={chartToolVariant(false)} onClick={toggleSteps}><span className="t-chart-tool">{stepsName}</span></Button>
       </div>);
 
   const capture = () => echartImageBlob(chart.current);
@@ -311,21 +334,27 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
 
-  const canSplit = pinnedNode?.kind === 'item' && pinnedNode.splittable && spec.parts !== undefined;
-  const isSplit = canSplit && (pinnedNode.part !== undefined || graph.nodes.some(node => node.part && text.whole(node)?.key === pinned));
-  const reading = pinned === null ? [] : text.describe(pinned);
+  const canSplit = pinnedNode?.parts === 'splittable' && spec.parts !== undefined;
+  const isSplit = canSplit && graph.nodes.some(node => node.part && node.ref === pinnedNode.ref);
+  const offersSplit = spec.parts !== undefined && graph.nodes.some(node => node.parts === 'splittable');
+  const reading = pinned === null
+    ? [compactChrome && facts, m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals')].filter(Boolean).join(' · ') + (offersSplit ? ` ${m('hintSplit', { part: partLabel })}` : '')
+    : [
+      ...text.describe(pinned),
+      ...(pinnedNode?.parts === 'uneven' && spec.parts ? [m('uneven', { part: partLabel })] : []),
+      ...(graph.form === 'totals' && pinnedNode ? [m('touching')] : []),
+    ].join(' · ');
   const region = <section tabIndex={compactChrome && pinned === null ? 0 : undefined} aria-label={c('chartSelectionSummaryRegion')} className={cn(
-    'text-xs text-text-secondary', compactChrome ? 'flex max-h-16 min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5' : 'flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2',
+    'flex shrink-0 items-start overflow-y-auto scrollbar-panel text-xs text-text-secondary', compactChrome ? 'h-9 gap-x-2 px-2 py-0.5' : 'h-12 gap-x-3 px-4 py-1.5',
     !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
-    {pinned === null ? <span>{compactChrome && `${facts} · `}{m(graph.form === 'paths' ? 'hintPaths' : 'hintTotals')}</span> : <>
-      <span>{reading.join(' · ')}</span>
-      {canSplit && <Button type="button" size="toolbar" variant="ghost" onClick={() => { splitPinned(!isSplit); }}>{isSplit ? m('join') : m('split', { part: spec.parts?.label ?? '' })}</Button>}
+    <span className={cn('min-w-0', compactChrome ? 'grow' : 'my-auto')}>{reading}</span>
+    {pinned !== null && <div className={cn('sticky top-0 flex shrink-0 items-center gap-x-1', !compactChrome && 'my-auto')}>
+      {canSplit && <Button type="button" size="toolbar" variant="ghost" onClick={() => { splitPinned(!isSplit); }}>{isSplit ? m('join') : m('split', { part: partLabel })}</Button>}
       <Button type="button" size={toolSize} variant="ghost" aria-label={m('clear')} title={m('clear')} onClick={clear}>{compactChrome ? <X className="size-3.5" aria-hidden /> : m('clear')}</Button>
-      {graph.form === 'totals' && pinnedNode && <span>{m('touching')}</span>}
-    </>}
+    </div>}
   </section>;
 
-  const focusedReading = focused === null ? '' : [...text.describe(focused), focused === pinned && c('chartSelect')].filter(Boolean).join(' · ');
+  const focusedReading = focused === null ? '' : [...text.describe(focused), focused === pinned ? c('chartSelect') : text.offer(focused)].filter(Boolean).join(' · ');
   const title = typeof p.title === 'string' ? p.title : p.chartId;
   return <section role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined}
     onKeyDown={event => {
@@ -350,9 +379,9 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill'} placement={p.legendPlacement} legend={<KindLegend compact singleLine items={legend} />} caption={p.legendCaption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
-            onPointerDownCapture={() => { pointer.current = true; }} onPointerUp={() => { pointer.current = false; }}
-            onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setFocus(null); }} onKeyDown={move}
-            className={cn('relative overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
+            onPointerDownCapture={() => { pointer.current = true; pressed.current = null; }} onPointerUp={() => { pointer.current = false; }}
+            onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setFocus(null); }} onKeyDown={move} onClick={finishPress}
+            className={cn('relative overflow-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}
             <div style={{ width: columns.width > width ? columns.width : undefined }}>
               <EChart onReady={instance => { chart.current = instance; }} option={option} height={canvasHeight} ariaLabel={title} onEvents={{
@@ -364,8 +393,9 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
                 mouseout: () => { pointerAt.current = null; setHover(null); },
                 globalout: () => { pointerAt.current = null; setHover(null); },
                 rendered: repeatPointer,
-                mousedown: ctrlPress.down,
-                click: (params: PlotEvent) => { if (!ctrlPress.tail()) click(params); },
+                mousedown: (params: PlotEvent) => { ctrlPress.down(); pressed.current = { key: keyAt(params), released: false }; },
+                mouseup: (params: PlotEvent) => { if (pressed.current) pressed.current = pressed.current.key === keyAt(params) ? { ...pressed.current, released: true } : null; },
+                click: (params: PlotEvent) => { pressed.current = null; if (!ctrlPress.tail()) click(params); },
                 contextmenu: (params: PlotEvent) => {
                   const event = params.event?.event;
                   if (!ctrlPress.menu(event) || keyAt(params) === null) return;
@@ -384,14 +414,6 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>
   </section>;
-}
-
-/** Units of the pinned flow that also pass this node. */
-function highlightedValue(graph: SankeyGraph, node: string, pinned: string | null): number {
-  if (pinned === null) return 0;
-  const whole = graph.wholes.get(pinned);
-  const targets = new Set(whole ? graph.nodes.filter(n => n.column === whole.column && n.item === whole.item).map(n => n.key) : [pinned]);
-  return graph.traces.reduce((sum, trace) => trace.nodes.includes(node) && (trace.path === pinned || trace.links.includes(pinned) || trace.nodes.some(n => targets.has(n))) ? sum + trace.value : sum, 0);
 }
 
 /** One key per colour the menu gave to several items; the five automatic colours name one item each. */

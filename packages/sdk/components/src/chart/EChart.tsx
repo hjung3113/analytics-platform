@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import type { EChartsCoreOption, ECharts } from 'echarts/core';
 import { useI18n } from '@ap/kernel';
@@ -140,26 +140,32 @@ export function EChart({ option, height = CHART_HEIGHTS.regular, onEvents, onRea
 }
 
 export function EChartInternal({ height = CHART_HEIGHTS.regular, className, ...props }: EChartInternalProps) {
+  // ECharts is code-split (#48): the echarts-dependent implementation lives in EChartImpl and loads on first chart mount.
+  return <LazyChartPart chunk={chartChunk} part={{ ...props, height, className }} height={height} className={cn(className, 'w-full')} />;
+}
+
+/** A chart part whose code loads on its first mount. The skeleton, and the error with its retry, stand in the box the part will take so the layout does not shift; `frame` draws what else is there before the part is. */
+export function LazyChartPart<P extends object>({ chunk, part, height, className, frame = box => box }: {
+  chunk: Parameters<typeof useLazyChunk<P>>[0]; part: P; height?: number; className?: string; frame?: (box: ReactNode) => ReactNode;
+}) {
   const { t } = useI18n();
-  const { Component: EChartImpl, failed, attempt, onError, retry } = useLazyChunk(chartChunk);
+  const { Component, failed, attempt, onError, retry } = useLazyChunk(chunk);
   if (failed) {
-    // Same box as the plot (height · width: 100% · className) so the layout does not shift.
     // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-    return <div className={cn(className, 'w-full')} style={{ height }}>
+    return frame(<div className={className} style={{ height }}>
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
         action={<Button size="sm" variant="secondary" onClick={retry}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />
-    </div>;
+    </div>);
   }
   return (
     <ChunkLoadBoundary key={attempt} onError={onError}>
-      <Suspense fallback={
+      <Suspense fallback={frame(
         // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
-        <div role="status" aria-busy className={cn(className, 'w-full')} style={{ height }}>
+        <div role="status" aria-busy className={className} style={{ height }}>
           <Skeleton className="h-full w-full" />
-        </div>
-      }>
-        {/* ECharts is code-split (#48): the echarts-dependent implementation lives in EChartImpl and loads on first chart mount. */}
-        <EChartImpl {...props} height={height} className={className} />
+        </div>,
+      )}>
+        <Component {...part} />
       </Suspense>
     </ChunkLoadBoundary>
   );

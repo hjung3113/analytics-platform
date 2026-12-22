@@ -1,6 +1,4 @@
 export const ANALYTICS_SANKEY = {
-  kind: { ko: '생키', en: 'Sankey' },
-  splitReason: { ko: '부분이 있는 항목을 선택해 부분별로 나누기', en: 'Select an item that has parts and split it' },
   look: { ko: '띠 색', en: 'Ribbon colour' },
   quiet: { ko: '조용히', en: 'Quiet' },
   source: { ko: '출발 항목 색', en: 'Source' },

@@ -9,12 +9,15 @@ type Stop = { column: number; item: string; part?: string; /** 1 for the first t
 type Flow = { stops: readonly Stop[]; value: number };
 /** `steps`: columns are positions. `layers`: links have no order but no cycle either. `ends`: a cycle, so left is leaving and right is arriving. */
 export type SankeyArrangement = 'steps' | 'layers' | 'ends';
-export type SankeyExcluded = { value: number; empty: number; unknown: number; step: number };
+export type SankeyExcluded = { value: number; empty: number; visit: number; unknown: number; step: number };
+/** What names a column whatever else the data holds: its step number, or its side. Null in `layers`, where the item alone names its node and the column is only layout. */
+export type SankeyPlaceId = number | 'from' | 'to' | null;
+export type SankeyColumn = { id: SankeyPlaceId; step?: number };
 export type SankeyInput = {
   form: 'paths' | 'totals';
   arrangement: SankeyArrangement;
   flows: Flow[];
-  columns: { step?: number }[];
+  columns: SankeyColumn[];
   itemOrder: ReadonlyMap<string, number>;
   excluded: SankeyExcluded;
   unknownItems: string[];
@@ -22,20 +25,29 @@ export type SankeyInput = {
   mixedSteps: boolean;
 };
 
-const visitOf = (visit: SankeyVisit) => typeof visit === 'string' ? { item: visit } : { item: visit.item, part: visit.part };
+type Visit = { item: string; part?: string };
+/** Null for what a payload can hold in place of a visit. */
+function visitOf(visit: SankeyVisit | null | undefined): Visit | null {
+  if (typeof visit === 'string') return { item: visit };
+  if (typeof visit?.item !== 'string') return null;
+  return typeof visit.part === 'string' ? { item: visit.item, part: visit.part } : { item: visit.item };
+}
 const isPosition = (step: unknown) => Number.isSafeInteger(step) && (step as number) >= 1;
 
 /** Checks and orders the input once. Nothing here depends on what the reader has split, extended or pinned. */
 export function readSankey(spec: SankeySpec): SankeyInput {
   const itemOrder = new Map<string, number>();
   for (const { id } of spec.items) if (!itemOrder.has(id)) itemOrder.set(id, itemOrder.size);
-  const excluded: SankeyExcluded = { value: 0, empty: 0, unknown: 0, step: 0 };
+  const excluded: SankeyExcluded = { value: 0, empty: 0, visit: 0, unknown: 0, step: 0 };
   const unknownItems = new Set<string>();
-  const known = (visits: readonly { item: string }[]) => {
+  /** The visits of one input, or null when the input is left out. */
+  const read = (given: readonly SankeyVisit[]): Visit[] | null => {
+    const visits = given.map(visitOf).filter(visit => visit !== null);
+    if (visits.length < given.length) { excluded.visit += 1; return null; }
     const missing = visits.filter(({ item }) => !itemOrder.has(item));
-    for (const { item } of missing) unknownItems.add(String(item));
+    for (const { item } of missing) unknownItems.add(item);
     if (missing.length) excluded.unknown += 1;
-    return missing.length === 0;
+    return missing.length ? null : visits;
   };
   const counted = (value: unknown) => {
     const valid = typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -50,8 +62,8 @@ export function readSankey(spec: SankeySpec): SankeyInput {
     for (const { steps, value } of spec.paths) {
       if (!counted(value)) continue;
       if (!steps?.length) { excluded.empty += 1; continue; }
-      const visits = steps.map(visitOf);
-      if (!known(visits)) continue;
+      const visits = read(steps);
+      if (!visits) continue;
       const seen = new Map<string, number>();
       flows.push({ value, stops: visits.map((visit, column) => {
         const nth = (seen.get(visit.item) ?? 0) + 1;
@@ -60,15 +72,15 @@ export function readSankey(spec: SankeySpec): SankeyInput {
       }) });
       longest = Math.max(longest, visits.length);
     }
-    return { ...result, form: 'paths', arrangement: 'steps', flows, unknownItems: [...unknownItems], mixedSteps: false, columns: Array.from({ length: longest }, (_, i) => ({ step: i + 1 })) };
+    return { ...result, form: 'paths', arrangement: 'steps', flows, unknownItems: [...unknownItems], mixedSteps: false, columns: Array.from({ length: longest }, (_, i) => ({ id: i + 1, step: i + 1 })) };
   }
 
-  const moves: { from: ReturnType<typeof visitOf>; to: ReturnType<typeof visitOf>; step?: number; value: number }[] = [];
+  const moves: (Move & { value: number })[] = [];
   for (const { from, to, value, step } of spec.totals ?? []) {
     if (!counted(value)) continue;
     if (step !== undefined && !isPosition(step)) { excluded.step += 1; continue; }
-    const ends = { from: visitOf(from), to: visitOf(to) };
-    if (known([ends.from, ends.to])) moves.push({ ...ends, step, value });
+    const [start, end] = read([from, to]) ?? [];
+    if (start && end) moves.push({ from: start, to: end, step, value });
   }
   const stepped = moves.filter(move => move.step !== undefined).length;
   const arranged = stepped > 0 && stepped === moves.length ? stepColumns(moves) : layerColumns(moves);
@@ -81,14 +93,14 @@ export function readSankey(spec: SankeySpec): SankeyInput {
   };
 }
 
-type Move = { from: { item: string }; to: { item: string }; step?: number };
-type Arranged = { arrangement: SankeyArrangement; columns: { step?: number }[]; place: (move: Move, index: number) => [number, number] };
+type Move = { from: Visit; to: Visit; step?: number };
+type Arranged = { arrangement: SankeyArrangement; columns: SankeyColumn[]; place: (move: Move, index: number) => [number, number] };
 
 /** Only the steps the data names become columns, so a far step number does not open thousands of empty ones. */
 function stepColumns(moves: readonly Move[]): Arranged {
   const steps = [...new Set(moves.flatMap(({ step = 1 }) => [step, step + 1]))].sort((a, b) => a - b);
   const column = new Map(steps.map((step, index) => [step, index]));
-  return { arrangement: 'steps', columns: steps.map(step => ({ step })), place: ({ step = 1 }) => [column.get(step) ?? 0, column.get(step + 1) ?? 1] };
+  return { arrangement: 'steps', columns: steps.map(step => ({ id: step, step })), place: ({ step = 1 }) => [column.get(step) ?? 0, column.get(step + 1) ?? 1] };
 }
 
 /** Without steps an item is one node, one column after the last item that leads to it. A cycle has no such column. */
@@ -116,9 +128,9 @@ function layerColumns(moves: readonly Move[]): Arranged {
     }
     ready = next;
   }
-  if (layer.size < waiting.size) return { arrangement: 'ends', columns: [{}, {}], place: () => [0, 1] };
+  if (layer.size < waiting.size) return { arrangement: 'ends', columns: [{ id: 'from' }, { id: 'to' }], place: () => [0, 1] };
   const depth = Math.max(-1, ...layer.values()) + 1;
-  return { arrangement: 'layers', columns: Array.from({ length: depth }, () => ({})), place: ({ from, to }) => [layer.get(from.item) ?? 0, layer.get(to.item) ?? 0] };
+  return { arrangement: 'layers', columns: Array.from({ length: depth }, () => ({ id: null })), place: ({ from, to }) => [layer.get(from.item) ?? 0, layer.get(to.item) ?? 0] };
 }
 
 export type SankeyPart = { kind: 'named'; id: string } | { kind: 'none' } | { kind: 'other' };
@@ -128,27 +140,35 @@ export type SankeyNode = {
   /** `other`, `rest` (later steps) and `end` are the chart's own: they have no `item` and are never sent on. */
   kind: 'item' | 'other' | 'rest' | 'end';
   item?: string;
+  /** Key of the item's node as a whole, which the parts of a split item share. */
+  ref?: string;
   /** Set while the item's node in this column is split. */
   part?: SankeyPart;
-  splittable: boolean;
+  /** `uneven`: parts are named, but their amounts do not add up to the item's, so the item stays whole. */
+  parts: 'none' | 'splittable' | 'uneven';
   value: number;
   /** Units that stop here, known only for ordered paths. */
   ended: number;
   /** Units by how many times their path had been at this item. Empty when the order is unknown. */
   visits: Map<number, number>;
-  /** What a grouped node holds: item ids, or part ids of one item. */
+  /** What a grouped node holds: item ids, or part ids of one item. Its value is their sum. */
   members: Map<string, number>;
 };
 export type SankeyLink = { key: string; source: string; target: string; value: number };
 type Trace = { nodes: string[]; links: string[]; value: number; path: string };
 export type SankeyGraph = {
+  /** What the plot draws: the columns up to the fold, and the later-steps node behind it. */
   nodes: SankeyNode[];
   links: SankeyLink[];
-  /** The item nodes as if none were split, by `nodeRef`: what a split node is joined back to. */
+  /** Every column, whatever the plot folds: the rows of the table view and the CSV. */
+  all: { nodes: SankeyNode[]; links: SankeyLink[] };
+  /** The item nodes as if none were split, by `ref`: what a split node is joined back to. */
   wholes: ReadonlyMap<string, SankeyNode>;
+  /** Items asked to be split whose parts are `uneven`. */
+  unsplit: string[];
   /** Units that enter the chart; for `ends`, all moves. The denominator of every share. */
   total: number;
-  columns: { step?: number }[];
+  columns: SankeyColumn[];
   longest: number;
   /** Fewest and most steps folded into the later-steps node. */
   hidden: [number, number] | null;
@@ -161,172 +181,188 @@ export type SankeyGraph = {
 export type SankeyPathStop = { item: string; step: number; /** Set where the node is split; null when the visit names no part. */ part?: string | null };
 export type SankeyPathRow = { key: string; stops: SankeyPathStop[]; value: number };
 
-/** The key of an item's node in a column, split or not. */
-export const nodeRef = (column: number, item: string | undefined) => JSON.stringify(['node', column, item]);
-const ownKey = (column: number, kind: 'other' | 'rest' | 'end') => JSON.stringify([kind, column]);
-const partKey = (column: number, item: string, part: SankeyPart) => JSON.stringify(['part', column, item, part.kind, part.kind === 'named' ? part.id : null]);
+/** The key of an item's node at a place, split or not. */
+export const nodeRef = (place: SankeyPlaceId, item: string | undefined) => JSON.stringify(['node', place, item]);
+const partKey = (place: SankeyPlaceId, item: string, part: SankeyPart) => JSON.stringify(['part', place, item, part.kind, part.kind === 'named' ? part.id : null]);
 const add = <K>(map: Map<K, number>, key: K, value: number) => { map.set(key, (map.get(key) ?? 0) + value); };
+const sum = (values: Iterable<number>) => { let total = 0; for (const value of values) total += value; return total; };
+const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(a, b);
+
+/**
+ * What an item, or a part of it, is worth in one column. A path is there once and counts on both sides. A total is one side only, and what
+ * arrives and what leaves are the same units, not two amounts to add, so the worth is the larger side. Every other amount of the
+ * chart adds or divides these: a group is the sum of its members, and an item splits only when its parts add up to it.
+ */
+class Tally {
+  arrived = 0;
+  left = 0;
+  get worth() { return Math.max(this.arrived, this.left); }
+  /** Units seen here first: what left beyond what arrived. */
+  get entered() { return Math.max(0, this.left - this.arrived); }
+  count(value: number, side: 'both' | 'arrived' | 'left') {
+    if (side !== 'left') this.arrived += value;
+    if (side !== 'arrived') this.left += value;
+  }
+}
+type ItemTally = { whole: Tally; /** `undefined`: units that name no part. */ parts: Map<string | undefined, Tally> };
+
+/** By column, then item. */
+function tallySankey({ flows, form, columns }: Pick<SankeyInput, 'flows' | 'form' | 'columns'>): Map<string, ItemTally>[] {
+  const tallies = columns.map(() => new Map<string, ItemTally>());
+  for (const { stops, value } of flows) stops.forEach(({ column, item, part }, index) => {
+    const items = tallies[column];
+    if (!items) return;
+    const tally = items.get(item) ?? { whole: new Tally(), parts: new Map<string | undefined, Tally>() };
+    items.set(item, tally);
+    const own = tally.parts.get(part) ?? new Tally();
+    tally.parts.set(part, own);
+    const side = form === 'paths' ? 'both' : index > 0 ? 'arrived' : 'left';
+    tally.whole.count(value, side);
+    own.count(value, side);
+  });
+  return tallies;
+}
+
+function partsOf({ whole, parts }: ItemTally): SankeyNode['parts'] {
+  if (parts.size === 1 && parts.has(undefined)) return 'none';
+  return same(sum([...parts.values()].map(part => part.worth)), whole.worth) ? 'splittable' : 'uneven';
+}
 
 export type SankeyLimits = {
   maxSteps: number; maxItems: number; minShare: number;
-  isSplit: (node: { column: number; step?: number; item: string }) => boolean;
+  isSplit: (node: { ref: string; step?: number; item: string }) => boolean;
 };
 
 /**
- * Input → nodes keyed by (column, item). A flow only links a column to a later one, so whatever the data revisits, the drawn graph has
- * no cycle (ECharts throws on one).
+ * Input → nodes keyed by (place, item). A flow only links a column to a later one, so whatever the data revisits, the drawn graph has
+ * no cycle (ECharts throws on one). Every column is built; `foldSankey` then hides the later ones from the plot.
  */
 export function buildSankey(input: SankeyInput, { maxSteps, maxItems, minShare, isSplit }: SankeyLimits): SankeyGraph {
   const { flows, form, arrangement, itemOrder, columns } = input;
-  const total = sankeyTotal(input);
-  const shown = Math.min(columns.length, maxSteps, SANKEY_STEP_CEILING);
-  const visible = (stop: Stop) => stop.column < shown;
-
-  const values = through(flows, form, stop => visible(stop) ? stop.column : undefined, stop => stop.item);
-  const grouped = new Map<number, Set<string>>();
-  for (const [column, byItem] of values) {
-    const { kept, remainder } = rankCategories([...byItem], { count: maxItems }, ([, value]) => value);
-    const small = [...kept.filter(([, value]) => value < total * minShare), ...remainder];
-    // A group of one would only hide a name.
-    grouped.set(column, new Set(small.length > 1 ? small.map(([item]) => item) : []));
-  }
-  const isGrouped = (stop: Stop) => grouped.get(stop.column)?.has(stop.item) ?? false;
-  const splitRefs = new Set<string>();
-  const splittable = new Set<string>();
-  for (const { stops } of flows) for (const stop of stops) {
-    if (stop.part === undefined || !visible(stop) || isGrouped(stop)) continue;
-    const ref = nodeRef(stop.column, stop.item);
-    splittable.add(ref);
-    if (isSplit({ column: stop.column, step: columns[stop.column]?.step, item: stop.item })) splitRefs.add(ref);
-  }
-  const keptParts = new Map<string, Set<string>>();
-  for (const [ref, byPart] of through(flows, form, stop => splitRefs.has(nodeRef(stop.column, stop.item)) ? nodeRef(stop.column, stop.item) : undefined, stop => stop.part)) {
-    const named = [...byPart].flatMap(([part, value]) => part === undefined ? [] : [[part, value] as const]);
-    const { kept, remainder } = rankCategories(named, { count: maxItems }, ([, value]) => value);
-    keptParts.set(ref, new Set((remainder.length === 1 ? named : kept).map(([part]) => part)));
-  }
-  const partOf = (stop: Stop): SankeyPart | undefined => {
-    const ref = nodeRef(stop.column, stop.item);
-    if (!splitRefs.has(ref)) return undefined;
-    if (stop.part === undefined) return { kind: 'none' };
-    return keptParts.get(ref)?.has(stop.part) ? { kind: 'named', id: stop.part } : { kind: 'other' };
-  };
-
+  const tallies = tallySankey(input);
+  const total = form === 'paths' ? sum(flows.map(({ value }) => value)) : enteredFrom(tallies, 0);
   const nodes = new Map<string, SankeyNode>();
   const wholes = new Map<string, SankeyNode>();
-  const flowIn = new Map<string, number>();
-  const flowOut = new Map<string, number>();
-  const links = new Map<string, SankeyLink>();
-  const paths = new Map<string, SankeyPathRow>();
-  const node = (into: Map<string, SankeyNode>, key: string, fresh: Pick<SankeyNode, 'column' | 'kind' | 'item' | 'part'>) => {
-    let found = into.get(key);
-    if (!found) into.set(key, found = { key, splittable: splittable.has(key) || (fresh.item !== undefined && fresh.part !== undefined), value: 0, ended: 0, visits: new Map(), members: new Map(), ...fresh });
-    return found;
-  };
-  let hidden: [number, number] | null = null;
-
-  const traces = flows.flatMap(({ stops, value }): Trace[] => {
-    const front = stops.filter(visible);
-    if (!front.length) return [];
-    const keys = front.map((stop, index) => {
-      const ended = form === 'paths' && index === stops.length - 1 ? value : 0;
-      const pass = (target: SankeyNode) => {
-        target.value += value;
-        target.ended += ended;
-        if (stop.visit && target.kind === 'item') add(target.visits, stop.visit, value);
-        add(index > 0 ? flowIn : flowOut, target.key, form === 'totals' ? value : 0);
-        return target;
-      };
-      if (isGrouped(stop)) {
-        const other = pass(node(nodes, ownKey(stop.column, 'other'), { column: stop.column, kind: 'other' }));
-        add(other.members, stop.item, value);
-        return other.key;
+  const unsplit = new Set<string>();
+  /** The node each item, or part of it, is drawn as, by column. */
+  const drawnAs = tallies.map((items, column) => {
+    const { id: place = null, step } = columns[column] ?? {};
+    const node = (own: Pick<SankeyNode, 'key' | 'kind' | 'value'> & Partial<SankeyNode>): SankeyNode => ({ column, parts: 'none', ended: 0, visits: new Map(), members: new Map(), ...own });
+    const group = (key: string, members: [string, number][], own: Partial<SankeyNode>) => node({ key, kind: 'other', ...own, members: new Map(members), value: sum(members.map(([, value]) => value)) });
+    const worth = [...items].map(([item, { whole }]): [string, number] => [item, whole.worth]);
+    const { kept, remainder } = rankCategories(worth, { count: maxItems }, ([, value]) => value);
+    const small = [...kept.filter(([, value]) => value < total * minShare), ...remainder];
+    // A group of one takes the same row and hides a name.
+    const other = small.length > 1 ? group(JSON.stringify(['other', place ?? `layer ${column}`]), small, {}) : undefined;
+    if (other) nodes.set(other.key, other);
+    return new Map([...items].map(([item, tally]): [string, (part: string | undefined) => { node: SankeyNode; whole?: SankeyNode }] => {
+      if (other?.members.has(item)) return [item, () => ({ node: other })];
+      const parts = partsOf(tally);
+      const ref = nodeRef(place, item);
+      const whole = node({ key: ref, kind: 'item', item, ref, parts, value: tally.whole.worth });
+      wholes.set(ref, whole);
+      const asked = parts !== 'none' && isSplit({ ref, step, item });
+      if (asked && parts === 'uneven') unsplit.add(item);
+      if (!asked || parts === 'uneven') {
+        nodes.set(ref, whole);
+        return [item, () => ({ node: whole })];
       }
-      const base = { column: stop.column, kind: 'item', item: stop.item } as const;
-      const ref = nodeRef(stop.column, stop.item);
-      const whole = pass(node(wholes, ref, base));
-      const part = partOf(stop);
-      if (!part) { nodes.set(ref, whole); return ref; }
-      const own = pass(node(nodes, partKey(stop.column, stop.item, part), { ...base, part }));
-      if (part.kind === 'other' && stop.part !== undefined) add(own.members, stop.part, value);
-      return own.key;
-    });
-    const beyond = form === 'paths' ? stops.length - shown : columns.length - shown;
-    if (front.length < stops.length) {
-      const rest = node(nodes, ownKey(shown, 'rest'), { column: shown, kind: 'rest' });
-      rest.value += value;
-      keys.push(rest.key);
-      hidden = hidden ? [Math.min(hidden[0], beyond), Math.max(hidden[1], beyond)] : [beyond, beyond];
-    }
-    const path = form === 'paths' ? pathRow(paths, stops, value, partOf) : '';
-    return [{ nodes: keys, links: [], value, path }];
+      const named = [...tally.parts].flatMap(([part, { worth: value }]): [string, number][] => part === undefined ? [] : [[part, value]]);
+      const ranked = rankCategories(named, { count: maxItems }, ([, value]) => value);
+      const grouped = ranked.remainder.length > 1 ? ranked.remainder : [];
+      const byPart = new Map<string | undefined, SankeyNode>();
+      const partNode = (part: SankeyPart, value: number) => node({ key: partKey(place, item, part), kind: 'item', item, ref, part, parts, value });
+      for (const [id, value] of grouped.length ? ranked.kept : named) byPart.set(id, partNode({ kind: 'named', id }, value));
+      if (grouped.length) {
+        const part = { kind: 'other' } as const;
+        const rest = group(partKey(place, item, part), grouped, { kind: 'item', item, ref, part, parts });
+        for (const [id] of grouped) byPart.set(id, rest);
+      }
+      const unnamed = tally.parts.get(undefined);
+      if (unnamed) byPart.set(undefined, partNode({ kind: 'none' }, unnamed.worth));
+      for (const own of byPart.values()) nodes.set(own.key, own);
+      return [item, part => ({ node: byPart.get(part) ?? whole, whole })];
+    }));
   });
 
-  if (form === 'totals') {
-    // One total is only one side of a node: what arrives and what leaves are the same units, not two amounts to add.
-    for (const target of new Set([...nodes.values(), ...wholes.values()])) {
-      if (target.kind !== 'rest') target.value = Math.max(flowIn.get(target.key) ?? 0, flowOut.get(target.key) ?? 0);
-      if (target.kind === 'other' || target.part?.kind === 'other') regroup(target, values, form, flows);
-    }
-  }
-  // Where only some units stop, a stub carries them: a ribbon that thins without one reads as a loss. Where every unit stops, no ribbon leaves.
-  for (const trace of traces) {
-    const last = nodes.get(trace.nodes.at(-1) ?? '');
-    if (!last || last.kind === 'rest' || last.ended === 0 || last.ended >= last.value * (1 - 1e-9)) continue;
-    const end = node(nodes, ownKey(last.column + 1, 'end'), { column: last.column + 1, kind: 'end' });
-    end.value += trace.value;
-    trace.nodes.push(end.key);
-  }
-  for (const trace of traces) {
-    trace.links = trace.nodes.slice(1).map((target, index) => {
-      const source = trace.nodes[index] ?? '';
-      const key = JSON.stringify(['flow', source, target]);
-      const found = links.get(key) ?? { key, source, target, value: 0 };
-      links.set(key, found);
-      found.value += trace.value;
-      return key;
+  const paths = new Map<string, SankeyPathRow>();
+  const chains = flows.map(({ stops, value }): Omit<Trace, 'links'> => {
+    const passed = stops.flatMap(stop => {
+      const found = drawnAs[stop.column]?.get(stop.item)?.(stop.part);
+      return found ? [{ stop, ...found }] : [];
     });
+    passed.forEach(({ stop, node, whole }, index) => {
+      for (const target of whole ? [node, whole] : [node]) {
+        if (form === 'paths' && index === stops.length - 1) target.ended += value;
+        if (stop.visit && target.kind === 'item') add(target.visits, stop.visit, value);
+      }
+    });
+    const path = form === 'paths' ? pathRow(paths, passed.map(({ stop, node }) => ({ item: stop.item, step: stop.column + 1, ...(node.part && { part: stop.part ?? null }) })), value) : '';
+    return { nodes: passed.map(({ node }) => node.key), value, path };
+  });
+  // Where only some units stop, a stub carries them: a ribbon that thins without one reads as a loss. Where every unit stops, no ribbon leaves.
+  for (const chain of chains) {
+    const last = nodes.get(chain.nodes.at(-1) ?? '');
+    if (!last || last.ended === 0 || last.ended >= last.value * (1 - 1e-9)) continue;
+    const key = JSON.stringify(['end', columns[last.column]?.id]);
+    const end = nodes.get(key) ?? { key, column: last.column + 1, kind: 'end', parts: 'none', value: 0, ended: 0, visits: new Map(), members: new Map() };
+    nodes.set(key, end);
+    end.value += chain.value;
+    chain.nodes.push(key);
   }
 
   const rank = (n: SankeyNode) => n.kind === 'item' ? itemOrder.get(n.item ?? '') ?? 0 : itemOrder.size + ['other', 'rest', 'end'].indexOf(n.kind);
-  return {
-    nodes: [...nodes.values()].sort((a, b) => a.column - b.column || rank(a) - rank(b) || compareParts(a.part, b.part)),
-    links: [...links.values()], wholes, total, columns, longest: columns.length, hidden, form, arrangement, traces, paths,
-  };
+  const ordered = [...nodes.values()].sort((a, b) => a.column - b.column || rank(a) - rank(b) || compareParts(a.part, b.part));
+  const all = { nodes: ordered, links: connect(chains).links };
+  const folded = foldSankey(ordered, chains, Math.min(columns.length, maxSteps, SANKEY_STEP_CEILING), input, tallies);
+  return { ...folded, all, wholes, unsplit: [...unsplit], total, columns, longest: columns.length, form, arrangement, paths };
 }
 
-/** Value by `outer` then `inner`. A total counts on the side it touches, and a node is the larger side. */
-function through<O, I>(flows: readonly Flow[], form: SankeyInput['form'], outer: (stop: Stop) => O | undefined, inner: (stop: Stop) => I): Map<O, Map<I, number>> {
-  const sides = [new Map<O, Map<I, number>>(), new Map<O, Map<I, number>>()] as const;
-  for (const { stops, value } of flows) stops.forEach((stop, index) => {
-    const column = outer(stop);
-    if (column === undefined) return;
-    const side = sides[form === 'totals' && index > 0 ? 1 : 0];
-    const values = side.get(column) ?? new Map<I, number>();
-    side.set(column, values);
-    add(values, inner(stop), value);
+/** Units that enter at or after a column. */
+const enteredFrom = (tallies: readonly Map<string, ItemTally>[], first: number) => sum(tallies.slice(first).flatMap(items => [...items.values()].map(({ whole }) => whole.entered)));
+
+/**
+ * Hides the columns from `shown` on behind one node. It holds the units that cross the fold and the units that enter behind it, so the units
+ * that enter the chart add up to the total at every fold. Moves wholly behind the fold have no ribbon.
+ */
+function foldSankey(ordered: readonly SankeyNode[], chains: readonly Omit<Trace, 'links'>[], shown: number, { form, columns, flows }: SankeyInput, tallies: readonly Map<string, ItemTally>[]): Pick<SankeyGraph, 'nodes' | 'links' | 'traces' | 'hidden'> {
+  if (shown >= columns.length) return { nodes: [...ordered], ...connect(chains), hidden: null };
+  // The stub of units that stop in the last shown column stands beside the later-steps node.
+  const front = ordered.filter(node => node.column < shown || (node.kind === 'end' && node.column === shown));
+  const visible = new Set(front.map(node => node.key));
+  const rest: SankeyNode = { key: JSON.stringify(['rest']), column: shown, kind: 'rest', parts: 'none', value: enteredFrom(tallies, shown), ended: 0, visits: new Map(), members: new Map() };
+  const crossing = chains.flatMap(chain => {
+    const nodes = chain.nodes.filter(key => visible.has(key));
+    if (!nodes.length) return [];
+    if (nodes.length === chain.nodes.length) return [chain];
+    rest.value += chain.value;
+    return [{ ...chain, nodes: [...nodes, rest.key] }];
   });
-  for (const [column, arriving] of sides[1]) {
-    const leaving = sides[0].get(column) ?? new Map<I, number>();
-    sides[0].set(column, leaving);
-    for (const [key, value] of arriving) leaving.set(key, Math.max(leaving.get(key) ?? 0, value));
-  }
-  return sides[0];
+  const beyond = form === 'paths' ? flows.map(({ stops }) => stops.length - shown).filter(steps => steps > 0) : [columns.length - shown];
+  const at = front.findIndex(node => node.column === shown);
+  const nodes = at < 0 ? [...front, rest] : [...front.slice(0, at), rest, ...front.slice(at)];
+  return { nodes, ...connect(crossing), hidden: [beyond.reduce((a, b) => Math.min(a, b)), beyond.reduce((a, b) => Math.max(a, b))] };
 }
 
-/** Members of a group in the totals form: each member is its larger side too. */
-function regroup(target: SankeyNode, values: Map<number, Map<string, number>>, form: SankeyInput['form'], flows: readonly Flow[]) {
-  const own = target.kind === 'other' ? values.get(target.column)
-    : through(flows, form, stop => stop.column === target.column && stop.item === target.item ? 0 : undefined, stop => stop.part ?? '').get(0);
-  for (const member of target.members.keys()) target.members.set(member, own?.get(member) ?? 0);
+/** Joins the nodes each chain passes with ribbons that chains share. */
+function connect(chains: readonly Omit<Trace, 'links'>[]): { links: SankeyLink[]; traces: Trace[] } {
+  const links = new Map<string, SankeyLink>();
+  const traces = chains.map(chain => ({ ...chain, links: chain.nodes.slice(1).map((target, index) => {
+    const source = chain.nodes[index] ?? '';
+    const key = JSON.stringify(['flow', source, target]);
+    const found = links.get(key) ?? { key, source, target, value: 0 };
+    links.set(key, found);
+    found.value += chain.value;
+    return key;
+  }) }));
+  return { links: [...links.values()], traces };
 }
 
-function pathRow(paths: Map<string, SankeyPathRow>, stops: readonly Stop[], value: number, partOf: (stop: Stop) => SankeyPart | undefined): string {
-  const row = stops.map((stop): SankeyPathStop => ({ item: stop.item, step: stop.column + 1, ...(partOf(stop) && { part: stop.part ?? null }) }));
-  const key = JSON.stringify(['path', ...row.map(({ item, part }) => part === undefined ? [item] : [item, part])]);
+function pathRow(paths: Map<string, SankeyPathRow>, stops: SankeyPathStop[], value: number): string {
+  const key = JSON.stringify(['path', ...stops.map(({ item, part }) => part === undefined ? [item] : [item, part])]);
   const found = paths.get(key);
   if (found) found.value += value;
-  else paths.set(key, { key, stops: row, value });
+  else paths.set(key, { key, stops, value });
   return key;
 }
 
@@ -337,29 +373,20 @@ function compareParts(a: SankeyPart | undefined, b: SankeyPart | undefined): num
   return PART_ORDER[a.kind] - PART_ORDER[b.kind];
 }
 
-function sankeyTotal({ flows, form, arrangement }: SankeyInput): number {
-  const all = flows.reduce((sum, { value }) => sum + value, 0);
-  if (form === 'paths' || arrangement === 'ends') return all;
-  // Units that enter: at each node, what leaves beyond what arrived.
-  const balance = new Map<string, number>();
-  for (const { stops, value } of flows) stops.forEach((stop, index) => add(balance, nodeRef(stop.column, stop.item), index === 0 ? value : -value));
-  return [...balance.values()].reduce((sum, value) => sum + Math.max(0, value), 0);
-}
-
 /** Distinct paths, largest first; equal values keep input order. */
 export const sankeyPaths = (graph: SankeyGraph): SankeyPathRow[] => [...graph.paths.values()].sort((a, b) => b.value - a.value);
 
-export type SankeyHighlight = { nodes: ReadonlySet<string>; /** Value of each ribbon that belongs to the highlight; the rest of the ribbon stays unlit. */ links: ReadonlyMap<string, number> };
+export type SankeyHighlight = { /** Units of the highlight that pass each node. */ nodes: ReadonlyMap<string, number>; /** Value of each ribbon that belongs to the highlight; the rest of the ribbon stays unlit. */ links: ReadonlyMap<string, number> };
 
 /** The units that pass a node, a split item, a ribbon or a path, everywhere they go. Null when nothing drawn has that key. */
 export function highlightSankey(graph: SankeyGraph, key: string): SankeyHighlight | null {
   const whole = graph.wholes.get(key);
-  const targets = new Set(whole ? graph.nodes.filter(n => n.column === whole.column && n.item === whole.item).map(n => n.key) : [key]);
-  const nodes = new Set<string>();
+  const targets = new Set(whole ? graph.nodes.filter(n => n.ref === key).map(n => n.key) : [key]);
+  const nodes = new Map<string, number>();
   const links = new Map<string, number>();
   for (const trace of graph.traces) {
     if (trace.path !== key && !trace.links.includes(key) && !trace.nodes.some(n => targets.has(n))) continue;
-    for (const n of trace.nodes) nodes.add(n);
+    for (const n of trace.nodes) add(nodes, n, trace.value);
     for (const l of trace.links) add(links, l, trace.value);
   }
   return nodes.size ? { nodes, links } : null;

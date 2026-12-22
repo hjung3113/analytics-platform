@@ -1,7 +1,7 @@
 import { useMessages } from '@ap/kernel';
 
 import { ANALYTICS_MESSAGES } from '../../messages';
-import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Suspense, lazy, useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
@@ -12,8 +12,10 @@ import { CatalogChart } from './CatalogChart';
 import { kindLabels, statusLabels, supportCounts, supportFor } from './support';
 import { SequenceSample } from './SequenceSample';
 import { HistogramSample } from './HistogramSample';
-import { SankeySample } from './SankeySample';
 import { useWorkspace } from './useWorkspace';
+
+/** Its sample paths are dealt out when the module loads, so it loads when the kind is opened. */
+const SankeySample = lazy(() => import('./SankeySample'));
 
 type Preference = { open: boolean; width: number };
 const SUPPORT_MIN_WIDTH = 240;
@@ -50,7 +52,7 @@ export default function ChartCatalog() {
 
 function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: QueryState<CatalogData>; rejectedNode: string | null; onSequenceLoad: (state: OrderedTrackLoadState) => void }) {
   const m = useMessages(ANALYTICS_MESSAGES);
-  const { tx } = useI18n();
+  const { t, tx } = useI18n();
   const { pageParam, setPage, route } = usePlatform();
   const rawKind = pageParam('kind');
   const kind = isCatalogKind(rawKind) ? rawKind : 'line';
@@ -143,7 +145,7 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
   }
   let content;
   if (kind === 'histogram') content = <HistogramSample height={plotHeight} />;
-  else if (kind === 'sankey') content = <SankeySample height={plotHeight} />;
+  else if (kind === 'sankey') content = <Suspense fallback={<p role="status" className="t-caption text-text-secondary">{t('loading')}</p>}><SankeySample height={plotHeight} /></Suspense>;
   else if (rejectedNode !== null) content = <BreakdownNodeRejection node={rejectedNode} />;
   else content = <QueryView query={query} widgetName={m('chartCatalogChartData')}>
     {(data, response) => kind === 'sequence' ? <SequenceSample height={plotHeight} onLoadStateChange={onSequenceLoad} /> : <CatalogChart key={kind} kind={kind} data={data} height={plotHeight} response={response} />}

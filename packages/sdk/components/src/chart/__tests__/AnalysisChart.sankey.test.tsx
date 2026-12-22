@@ -285,8 +285,173 @@ describe('AnalysisChart sankey input and states', () => {
   });
 
   it('keeps the excluded note, the cycle note and the path count visible in a panel', async () => {
+    const cycle = standalone({ kind: 'sankey', items, totals: [{ from: 'a', to: 'b', value: 3 }, { from: 'b', to: 'a', value: 2 }] }, { chrome: 'standard', size: 'fill' }); await ready();
+    expect(screen.getAllByText(/왼쪽은 출발, 오른쪽은 도착/).some(el => !el.closest('.sr-only'))).toBe(true);
+    cycle.unmount();
     standalone({ ...rework, paths: [...rework.paths ?? [], { steps: ['a'], value: 0 }] }, { chrome: 'standard', size: 'fill' }); await ready();
     expect(summary()).toHaveTextContent('서로 다른 경로 3개');
     expect(screen.getAllByText(/입력 1개 제외/).some(el => !el.closest('.sr-only'))).toBe(true);
+  });
+});
+
+describe('AnalysisChart sankey selection across refreshes', () => {
+  const totals = (first: number): SankeySpec => ({ kind: 'sankey', items, totals: [{ from: 'a', to: 'hub', step: first, value: 5 }, { from: 'hub', to: 'out', step: 3, value: 5 }] });
+  /** The menu's own copy of the selection, and what the chart sent. */
+  function hosted(spec: SankeySpec) {
+    const seen: (readonly string[])[] = [];
+    let show: (next: SankeySpec) => void = () => {};
+    function Host() {
+      const [keys, setKeys] = useState<readonly string[]>([]);
+      const [shown, setShown] = useState(spec);
+      show = setShown;
+      return <I18nProvider><AnalysisChart chartId="flow" title="흐름" unit="건" spec={shown} markSelection={{ keys, onChange: next => { seen.push(next); setKeys(next); } }} /></I18nProvider>;
+    }
+    render(<Host />);
+    return { seen, refresh: (next: SankeySpec) => { act(() => { show(next); }); } };
+  }
+
+  it('keeps the selection on the step, not on the column that shows it', async () => {
+    const { seen, refresh } = hosted(totals(2)); await ready();
+    fire('click', node('허브', 1));
+    expect(summary()).toHaveTextContent('3단계 · 허브');
+    // Step 1 is new, so every later step moves one column on.
+    refresh({ ...totals(2), totals: [{ from: 'hub', to: 'hub', step: 1, value: 5 }, { from: 'a', to: 'hub', step: 2, value: 5 }, { from: 'hub', to: 'out', step: 3, value: 5 }] } as SankeySpec);
+    expect(summary()).toHaveTextContent('3단계 · 허브');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('shows nothing selected when a refresh removes the mark, sends nothing, and Reset still clears it', async () => {
+    const { seen, refresh } = hosted(rework); await ready();
+    fire('click', node('수리', 1));
+    refresh({ ...rework, paths: [{ steps: ['a', 'hub', 'out'], value: 180 }] } as SankeySpec);
+    expect(summary()).not.toHaveTextContent('수리');
+    expect(seen).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+    expect(seen.at(-1)).toEqual([]);
+    refresh(rework);
+    expect(summary()).not.toHaveTextContent('수리');
+  });
+
+  it('keeps an item split on its step when the columns shift', async () => {
+    const at = (steps: number[]): SankeySpec => ({ kind: 'sankey', items, parts: { label: 'Slot' }, totals: steps.map(step => ({ from: 'a', to: { item: 'hub', part: String(step) }, step, value: 5 })) });
+    const { refresh } = hosted(at([3])); await ready();
+    fire('click', node('허브', 1));
+    fireEvent.click(within(summary()).getByRole('button', { name: 'Slot별로 나누기' }));
+    refresh(at([1, 3]));
+    expect(nodeAt('Slot 3', 3)).toBeGreaterThan(0);
+    expect(nodeAt('허브', 1)).toBeGreaterThan(0);
+  });
+});
+
+describe('AnalysisChart sankey wording and controls', () => {
+  it('draws the valid rows beside an endpoint that is missing, and counts the bad ones', async () => {
+    const bad = [{ from: 'a', value: 1 }, { from: null, to: 'b', value: 1 }, { from: { part: '1' }, to: 'b', value: 1 }];
+    standalone({ kind: 'sankey', items, totals: [{ from: 'a', to: 'b', value: 7 }, ...bad] } as unknown as SankeySpec); await ready();
+    expect(series().links.map(l => l.value)).toEqual([7]);
+    expect(screen.getByText(/입력 3개 제외/)).toHaveTextContent('항목이 없는 방문 3');
+  });
+
+  it('says why an item the menu asked to split stays whole', async () => {
+    const uneven: SankeySpec = { kind: 'sankey', items, parts: { label: 'Slot', split: [{ item: 'hub' }] }, totals: [{ from: 'a', to: { item: 'hub', part: '1' }, value: 6 }, { from: 'hub', to: 'out', value: 6 }] };
+    standalone(uneven); await ready();
+    expect(screen.getByText('허브: Slot별로 들어온 양과 나간 양이 맞지 않아 나누지 않았습니다.')).toBeVisible();
+    fire('click', node('허브'));
+    expect(within(summary()).queryByRole('button', { name: /나누기/ })).toBeNull();
+    expect(summary()).toHaveTextContent('나눌 수 없습니다');
+  });
+
+  it('says that an item can be split before it is selected', async () => {
+    standalone(slots()); await ready();
+    expect(summary()).toHaveTextContent('일부 항목은 선택한 뒤 Slot별로 나눌 수 있습니다.');
+    expect(tip(node('가람'))).toContain('선택하면 Slot별로 나눌 수 있습니다');
+    expect(tip(node('허브'))).not.toContain('나눌 수 있습니다');
+    act(() => { plotBox().focus(); });
+    expect(screen.getByTestId('sankey-reading')).toHaveTextContent('선택하면 Slot별로');
+  });
+
+  it('says when the path count tells parts apart', async () => {
+    standalone(slots({ parts: { label: 'Slot', split: [{ item: 'a' }] } })); await ready();
+    expect(screen.getByText(/서로 다른 경로 3개\(Slot 구분\)/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    expect(screen.getByRole('table', { name: '경로 분포(Slot 구분)' })).toBeVisible();
+  });
+
+  it('names its three tables', async () => {
+    standalone(rework); await ready();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    for (const name of ['경로 분포', '단계별 항목', '이어지는 흐름']) expect(screen.getByRole('table', { name })).toBeVisible();
+  });
+
+  it('does not speak of steps where the data has none', async () => {
+    const totals: SankeySpec = { kind: 'sankey', items, totals: [{ from: 'a', to: 'hub', value: 7 }, { from: 'hub', to: 'out', value: 5 }] };
+    const view = standalone(totals); await ready();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    expect(view.container).not.toHaveTextContent('단계');
+    const [shown] = screen.getAllByRole('table');
+    expect(within(shown as HTMLElement).getAllByRole('columnheader').map(cell => cell.textContent)[0]).toBe('항목');
+  });
+
+  it('files units that ended under the step they ended after', async () => {
+    standalone({ kind: 'sankey', items, paths: [{ steps: ['a', 'hub'], value: 3 }, { steps: ['a', 'hub', 'out'], value: 9 }] }); await ready();
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const row = screen.getAllByRole('row').find(own => own.textContent?.includes('2단계에서 끝난 흐름'));
+    expect(row).toBeDefined();
+    expect(row).not.toHaveTextContent('3단계');
+  });
+
+  it('moves focus to the control beside «단계 더 보기» when that one goes', async () => {
+    standalone({ ...rework, maxSteps: 3 }); await ready();
+    const more = screen.getByRole('button', { name: '단계 더 보기' });
+    act(() => { more.focus(); });
+    fireEvent.click(more);
+    expect(more).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '처음 3단계' })).toHaveFocus();
+  });
+
+  it('keeps the selected flow lit while the pointer reads another item', async () => {
+    standalone(rework); await ready();
+    fire('click', node('수리', 1));
+    const lit = () => series().links.filter(l => l.lineStyle.opacity > 0.4).map(l => l.value);
+    const before = lit();
+    fire('mouseover', node('출하', 2));
+    expect(lit()).toEqual(before);
+    expect(tip(node('출하', 2))).toContain('선택한 흐름 95건');
+  });
+
+  it('selects on a press whose shapes were redrawn between press and release', async () => {
+    standalone(rework); await ready();
+    const press = (from: object, to: object) => {
+      fireEvent.pointerDown(plotBox());
+      fire('mousedown', from); fire('mouseup', to);
+      fireEvent.click(plotBox());
+    };
+    press(node('수리', 1), node('허브', 1));
+    expect(summary()).toHaveTextContent('누르면 선택됩니다');
+    press(node('수리', 1), node('수리', 1));
+    expect(summary()).toHaveTextContent('2단계 · 수리');
+    // When ECharts does send its click, the same press is not read twice.
+    fireEvent.pointerDown(plotBox());
+    fire('mousedown', node('나루', 0)); fire('mouseup', node('나루', 0)); fire('click', node('나루', 0));
+    fireEvent.click(plotBox());
+    expect(summary()).toHaveTextContent('1단계 · 나루');
+    // A right press ends without a click, so the next click off a mark has nothing to finish.
+    fireEvent.pointerDown(plotBox());
+    fire('mousedown', node('수리', 1)); fire('mouseup', node('수리', 1));
+    fireEvent.pointerDown(plotBox());
+    fireEvent.click(plotBox());
+    expect(summary()).toHaveTextContent('1단계 · 나루');
+  });
+
+  it.each([
+    ['panel', { chrome: 'standard', size: 'fill' }, 'h-9'],
+    ['card', {}, 'h-12'],
+  ] as const)('keeps the summary of a %s at one height', async (_, look, height) => {
+    standalone(rework, look); await ready();
+    const before = summary().className;
+    fire('click', node('수리', 1));
+    expect(summary().className).toBe(before);
+    // Text that needs more room scrolls inside, so the plot keeps its size under the pointer.
+    expect(summary()).toHaveClass(height, 'overflow-y-auto');
+    expect(summary()).not.toHaveClass('flex-wrap');
   });
 });

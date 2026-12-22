@@ -1,7 +1,7 @@
 import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
 import { percent } from './analysisChartShared';
-import { nodeRef, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
+import { sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
 
@@ -41,7 +41,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     }
   };
   const name = (node: SankeyNode) => [base(node), visits(node)].filter(Boolean).join(' · ');
-  const nodes = new Map([...graph.wholes, ...graph.nodes.map(node => [node.key, node] as const)]);
+  const nodes = new Map([...graph.wholes, ...graph.all.nodes.map(node => [node.key, node] as const), ...graph.nodes.map(node => [node.key, node] as const)]);
   const links = new Map(graph.links.map(link => [link.key, link]));
   const nameOf = (key: string) => { const node = nodes.get(key); return node ? name(node) : ''; };
   const linkName = (link: { source: string; target: string }) => `${nameOf(link.source)} → ${nameOf(link.target)}`;
@@ -62,18 +62,32 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const arrivedLeft = (node: SankeyNode) => {
     if (graph.form !== 'totals' || node.kind !== 'item' || node.part) return undefined;
     const sum = (side: 'source' | 'target') => {
-      const own = new Set(graph.nodes.filter(n => n.column === node.column && n.item === node.item).map(n => n.key));
+      const own = new Set(graph.nodes.filter(n => n.ref === node.ref).map(n => n.key));
       return graph.links.filter(link => own.has(link[side])).reduce((total, link) => total + link.value, 0);
     };
     const [arrived, left] = [sum('target'), sum('source')];
     return arrived && left && arrived !== left ? m('inOut', { arrived: amount(arrived), left: amount(left) }) : undefined;
   };
 
+  const endOf = (node: SankeyNode) => m('endOf', { n: graph.columns[node.column - 1]?.step ?? node.column });
+  /** Where a row belongs. Empty for units that ended: they are at no later step. */
+  const rowPlace = (node: SankeyNode | undefined) => {
+    if (!node || node.kind === 'end') return '';
+    if (graph.arrangement === 'ends') return m(node.column === 0 ? 'leaving' : 'arriving');
+    const step = graph.columns[node.column]?.step;
+    return step === undefined ? '' : m('step', { n: step });
+  };
+  /** Said where the reader meets an item, before it is selected. */
+  const offer = (key: string) => {
+    const node = nodes.get(key);
+    return spec.parts && node?.parts === 'splittable' && !node.part ? m('canSplit', { part: spec.parts.label }) : undefined;
+  };
+
   /** What a node, split item, ribbon or path is and how much of the total it holds. */
   function describe(key: string): string[] {
     const node = nodes.get(key);
     if (node) {
-      const place = node.kind === 'end' && graph.arrangement === 'steps' ? m('endOf', { n: graph.columns[node.column - 1]?.step ?? node.column })
+      const place = node.kind === 'end' ? endOf(node)
         : [node.kind === 'rest' ? '' : column(node.column), name(node)].filter(Boolean).join(' · ');
       return [
         place, valueShare(node.value),
@@ -89,32 +103,39 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     return path ? [pathName(path.stops), valueShare(path.value)] : [];
   }
 
-  /** One projection for the table view and the CSV, in the same order. */
+  /** The place column of the tables; none where columns are only layout. */
+  const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
+
+  /** One projection for the table view and the CSV, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select. */
   function rows(): SankeyRows {
     const numbers = (value: number) => [number(value), share(value)];
     const raw = (value: number) => [value, graph.total ? Number((value / graph.total * 100).toFixed(1)) : 0];
+    const placed = (at: string) => placeName === undefined ? [] : [at];
+    const drawn = new Set([...graph.nodes, ...graph.links].map(({ key }) => key));
     return {
       paths: sankeyPaths(graph).map(({ key, stops, value }) => {
         const label = pathName(stops);
-        return { key, pinnable: true, cells: [label, ...numbers(value)], csv: [m('rowPath'), '', '', '', '', label, ...raw(value)] };
+        return { key, pinnable: true, cells: [label, ...numbers(value)], csv: [m('rowPath'), ...placed(''), '', '', '', label, ...raw(value)] };
       }),
-      items: graph.nodes.map(node => {
+      items: graph.all.nodes.map(node => {
         const held = members(node);
-        const label = held.length ? `${name(node)} (${held.join(', ')})` : name(node);
-        const place = column(node.column);
-        return { key: node.key, pinnable: node.kind !== 'rest', cells: [place, label, ...numbers(node.value)], csv: [m('rowItem'), place, label, '', '', '', ...raw(node.value)] };
+        const called = node.kind === 'end' ? endOf(node) : name(node);
+        const label = held.length ? `${called} (${held.join(', ')})` : called;
+        const place = placed(rowPlace(node));
+        return { key: node.key, pinnable: drawn.has(node.key), cells: [...place, label, ...numbers(node.value)], csv: [m('rowItem'), ...place, label, '', '', '', ...raw(node.value)] };
       }),
-      flows: [...graph.links].map(link => ({ link, at: nodes.get(link.source)?.column ?? 0 })).sort((a, b) => a.at - b.at || b.link.value - a.link.value).map(({ link, at }) => {
-        const place = column(at);
+      flows: graph.all.links.map(link => ({ link, from: nodes.get(link.source) })).sort((a, b) => (a.from?.column ?? 0) - (b.from?.column ?? 0) || b.link.value - a.link.value).map(({ link, from }) => {
+        // Without an order every flow leaves the first side, so only the items name a side.
+        const place = placed(graph.arrangement === 'ends' ? '' : rowPlace(from));
         const ends = [nameOf(link.source), nameOf(link.target)];
-        return { key: link.key, pinnable: true, cells: [place, ...ends, ...numbers(link.value)], csv: [m('rowFlow'), place, '', ...ends, '', ...raw(link.value)] };
+        return { key: link.key, pinnable: drawn.has(link.key), cells: [...(graph.arrangement === 'steps' ? place : []), ...ends, ...numbers(link.value)], csv: [m('rowFlow'), ...place, '', ...ends, '', ...raw(link.value)] };
       }),
     };
   }
 
   return {
-    m, amount, share, base, visits, name, item, part, column, describe, rows, whole: (node: SankeyNode) => graph.wholes.get(nodeRef(node.column, node.item)),
-    csvHeaders: [m('columnRow'), m('columnStep'), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), unit, `${m('columnShare')} (%)`],
+    m, amount, share, base, visits, name, item, part, column, describe, offer, rows, placeName,
+    csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), unit, `${m('columnShare')} (%)`],
   };
 }
 export type SankeyText = ReturnType<typeof sankeyText>;

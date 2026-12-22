@@ -10,8 +10,8 @@ const path = (value: number, ...steps: SankeyVisit[]): SankeyPath => ({ value, s
 type Overrides = { split?: [string, number][]; maxSteps?: number; maxItems?: number; minShare?: number };
 function graphOf(spec: Partial<SankeySpec>, { split = [], maxSteps = 6, maxItems = 8, minShare = 0.03 }: Overrides = {}) {
   const input = readSankey({ kind: 'sankey', items, ...spec } as SankeySpec);
-  const refs = new Set(split.map(([item, column]) => nodeRef(column, item)));
-  return buildSankey(input, { maxSteps, maxItems, minShare, isSplit: node => refs.has(nodeRef(node.column, node.item)) });
+  const refs = new Set(split.map(([item, column]) => nodeRef(input.columns[column]?.id ?? null, item)));
+  return buildSankey(input, { maxSteps, maxItems, minShare, isSplit: ({ ref }) => refs.has(ref) });
 }
 const at = (graph: SankeyGraph, column: number, item: string | undefined, part?: string | null): SankeyNode => {
   const node = graph.nodes.find(n => n.column === column && n.item === item && (part === undefined || (n.part?.kind === 'named' ? n.part.id : n.part?.kind === 'none' ? null : undefined) === part));
@@ -122,9 +122,9 @@ describe('sankey: splitting a node by part', () => {
   ];
   it('is off until asked, and offered only where a part is known', () => {
     const graph = graphOf({ paths: visits });
-    expect(at(graph, 1, 'make')).toMatchObject({ value: 100, splittable: true });
+    expect(at(graph, 1, 'make')).toMatchObject({ value: 100, parts: 'splittable' });
     expect(at(graph, 1, 'make').part).toBeUndefined();
-    expect(at(graph, 0, 'in').splittable).toBe(false);
+    expect(at(graph, 0, 'in').parts).toBe('none');
   });
   it('replaces the node in place, by part name, and keeps units without a part', () => {
     const graph = graphOf({ paths: visits }, { split: [['make', 1]] });
@@ -136,7 +136,7 @@ describe('sankey: splitting a node by part', () => {
   });
   it('keeps the whole node addressable, so it can be joined again', () => {
     const graph = graphOf({ paths: visits }, { split: [['make', 1]] });
-    const whole = graph.wholes.get(nodeRef(1, 'make'))!;
+    const whole = graph.wholes.get(nodeRef(2, 'make'))!;
     expect(whole.value).toBe(100);
     expect(highlightSankey(graph, whole.key)!.nodes.size).toBe(6);
     expect(highlightSankey(graph, at(graph, 1, 'make', '2').key)!.links.get(graph.links.find(l => l.target === at(graph, 2, 'ship').key && l.source === at(graph, 1, 'make', '2').key)!.key)).toBe(60);
@@ -159,7 +159,7 @@ describe('sankey: splitting a node by part', () => {
     const graph = graphOf({ paths: visits }, { split: [['make', 1]] });
     expect(selectionOf(graph, at(graph, 1, 'make', '2').key)).toEqual({ kind: 'item', item: 'make', step: 2, part: '2' });
     expect(selectionOf(graph, at(graph, 1, 'make', null).key)).toEqual({ kind: 'item', item: 'make', step: 2, part: null });
-    expect(selectionOf(graph, nodeRef(1, 'make'))).toEqual({ kind: 'item', item: 'make', step: 2 });
+    expect(selectionOf(graph, nodeRef(2, 'make'))).toEqual({ kind: 'item', item: 'make', step: 2 });
   });
 });
 
@@ -231,12 +231,12 @@ describe('sankey: bad input', () => {
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined, null])('excludes the value %s', value => {
     const spec = { kind: 'sankey', items, paths: [path(5, 'in'), { steps: ['in'], value }] } as unknown as SankeySpec;
     const input = readSankey(spec);
-    expect(input.excluded).toEqual({ value: 1, empty: 0, unknown: 0, step: 0 });
+    expect(input.excluded).toEqual({ value: 1, empty: 0, visit: 0, unknown: 0, step: 0 });
     expect(input.flows).toHaveLength(1);
   });
   it('excludes an empty path and an item that is not declared, and names it', () => {
     const input = readSankey({ kind: 'sankey', items, paths: [path(5, 'in'), path(3), path(2, 'in', 'nobody')] });
-    expect(input.excluded).toEqual({ value: 0, empty: 1, unknown: 1, step: 0 });
+    expect(input.excluded).toEqual({ value: 0, empty: 1, visit: 0, unknown: 1, step: 0 });
     expect(input.unknownItems).toEqual(['nobody']);
     const graph = buildSankey(input, { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
     expect(graph.nodes.map(n => [n.item, n.value])).toEqual([['in', 5]]);
