@@ -76,8 +76,10 @@ function makeFakeBrowser(log, faults) {
     locator: () => ({ innerText: async () => { await step('page-text'); return 'body'; } }),
     waitForTimeout: ms => new Promise(done => setTimeout(done, Math.min(ms, 20))),
     screenshot: () => step('screenshot'),
-    async evaluate(fn) {
+    waitForEvent: async () => { throw new Error('no download'); },
+    async evaluate(fn, arg) {
       const source = String(fn);
+      if (faults.present && source.includes('__perfProbe.present')) return faults.present(arg);
       if (source.includes('__perfProbe?.status')) {
         const t0 = faults.neverStarts ? null : 0;
         return { status: { t0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 };
@@ -147,6 +149,7 @@ function makeFakeBrowser(log, faults) {
         once: (_event, done) => { traced = done; },
         async send(method, params) {
           if (method === 'Emulation.setCPUThrottlingRate') return step(`rate:${params.rate}`);
+          if (method === 'Tracing.start') faults.onTraceStart?.();
           if (method === 'Tracing.end') { await step('trace-end'); traced({ dataLossOccurred: false }); }
           return undefined;
         },
@@ -472,4 +475,115 @@ test('build identity: a warm context keeps what its app asked for in an earlier 
     faults.requests = [];
     assert.equal((await act()).error, null);
   }, { build: 'production' });
+});
+
+// --- The effect of an action: an input that changes nothing is a failure, never a time (#4493) ---
+
+const PANEL = { css: '[data-panel]' };
+const SHOWS = { done: 'settle', effect: { expected: 'the panel on screen', shows: PANEL } };
+const pressed = log => log.filter(entry => entry === 'input').length;
+
+test('effect: an input that lands without its effect fails once with the action and what was expected', async () => {
+  await withSite(async ({ act, faults, site }) => {
+    faults.present = () => false;
+    const { error, recording, log } = await act(SHOWS);
+    assert.match(error?.message ?? 'no error', /^a\.test: .*the panel on screen/);
+    assert.equal(recording, null);
+    assert.equal(pressed(log), 1);
+    // The page answered, so it is parked and kept like after any other failed action.
+    assert.equal(log.at(-1), 'rate:1');
+    assert.equal(site.contexts.size, 1);
+  });
+});
+
+test('effect: one that shows only some reads after the stop still passes', async () => {
+  await withSite(async ({ act, faults }) => {
+    let readsAfter = 0;
+    faults.present = () => faults.ended && ++readsAfter > 2;
+    const { error, recording } = await act({ ...SHOWS, input: async () => { faults.ended = true; } });
+    assert.equal(error, null);
+    assert.ok(recording);
+  });
+});
+
+for (const [name, overrides] of [
+  ['an effect', SHOWS],
+  ['a named end', { done: PANEL }],
+  ['a first answer', { done: 'settle', first: PANEL }],
+]) {
+  test(`effect: ${name} that is already true before the input fails before the input`, async () => {
+    await withSite(async ({ act, faults }) => {
+      faults.present = () => true;
+      const { error, recording, log } = await act(overrides);
+      assert.match(error?.message ?? 'no error', /^a\.test: already true before the input: /);
+      assert.equal(recording, null);
+      assert.equal(pressed(log), 0);
+    });
+  });
+}
+
+test('effect: a setup that is still finishing is waited for', async () => {
+  await withSite(async ({ act, faults }) => {
+    let reads = 0;
+    faults.present = () => ++reads <= 2;
+    const { error, absentBefore } = await act({ done: PANEL });
+    assert.equal(error, null);
+    assert.equal(absentBefore, true);
+  });
+});
+
+test('effect: a value that ends as it began fails; one that moved passes', async () => {
+  await withSite(async ({ act }) => {
+    let height = 445;
+    const effect = { expected: 'another row height', changes: async () => height };
+    const still = await act({ done: 'settle', effect });
+    assert.match(still.error?.message ?? 'no error', /^a\.test: .*another row height/);
+    assert.equal(still.recording, null);
+    const moved = await act({ done: 'settle', effect, input: async () => { height = 505; } });
+    assert.equal(moved.error, null);
+    assert.ok(moved.recording);
+  });
+});
+
+test('effect: a value still moving from the setup is not taken as the start value', async () => {
+  await withSite(async ({ act }) => {
+    const settling = [1, 2, 3];
+    const { error } = await act({ done: 'settle', effect: { expected: 'another value', changes: async () => settling.shift() ?? 3 } });
+    assert.match(error?.message ?? 'no error', /another value/);
+  });
+});
+
+test('effect: every read is before the trace starts or after it ended', async () => {
+  for (const effect of [SHOWS.effect, { expected: 'another value', changes: null }]) {
+    await withSite(async ({ act, faults, log }) => {
+      let done = false;
+      const read = value => { log.push('read'); return value; };
+      faults.onTraceStart = () => log.push('trace-start');
+      faults.present = () => read(done);
+      const { error, log: steps } = await act({
+        done: 'settle', effect: effect.shows ? effect : { ...effect, changes: async () => read(done) }, input: async () => { done = true; },
+      });
+      assert.equal(error, null);
+      const [from, to] = [steps.indexOf('trace-start'), steps.indexOf('trace-end')];
+      assert.ok(steps.slice(0, from).includes('read') && steps.slice(to).includes('read'), `${steps}`);
+      assert.equal(steps.slice(from, to).includes('read'), false, `${steps}`);
+    });
+  }
+});
+
+test('effect: a failed read is the action\'s own failure, not a locator failure that would be tried again', async () => {
+  await withSite(async ({ act }) => {
+    let input = false;
+    const changes = async () => { if (input) throw new Error('locator.getAttribute: Timeout'); return 1; };
+    const { error } = await act({ done: 'settle', effect: { expected: 'another value', changes }, input: async () => { input = true; } });
+    assert.match(error?.message ?? 'no error', /^a\.test: .*another value.*locator\.getAttribute/);
+  });
+});
+
+test('effect: a stop timeout names the action and what it waited for', async () => {
+  await withSite(async ({ act, faults }) => {
+    faults.neverStarts = true;
+    assert.match((await act()).error.message, /^a\.test: .*"role":"dialog".*stop timeout/);
+    assert.match((await act({ done: null, download: true })).error.message, /^a\.test: .*file download.*stop timeout/);
+  });
 });

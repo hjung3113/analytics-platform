@@ -63,6 +63,8 @@ export function guardedLaunchOptions(browserType) {
 export const STOP_MARGIN_MS = 80;
 const DIAG_TIMEOUT_MS = 5_000;
 const PARK_TIMEOUT_MS = 3_000;
+const EFFECT_TIMEOUT_MS = 5_000;
+const EFFECT_POLL_MS = 100;
 
 export const TRACE_CATEGORIES = [
   'devtools.timeline',
@@ -376,6 +378,55 @@ export class Site {
   }
 }
 
+/** Reads until `accept(value, previous, reads)` holds; `null` when the bound passes first. */
+async function readUntil(page, read, accept, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let previous;
+  for (let reads = 0; ; reads++) {
+    const value = await read();
+    if (accept(value, previous, reads)) return { value };
+    if (Date.now() >= deadline) return null;
+    previous = value;
+    await page.waitForTimeout(EFFECT_POLL_MS);
+  }
+}
+
+const isPresent = (page, spec) => page.evaluate(s => window.__perfProbe.present(s), spec);
+
+/** What the action waits for, in words: its stated effect, or the observable that ends it. */
+const expectedOf = action => action.effect?.expected
+  ?? (action.download ? 'a file download' : JSON.stringify(action.done && action.done !== 'settle' ? action.done : action.first ?? action.done));
+
+/**
+ * Before the trace: nothing the action is to bring about may be there yet, or an input that does nothing would pass.
+ * A setup may still be finishing, so the reads repeat up to `timeoutMs`. Returns the start value of `effect.changes`.
+ */
+async function assertNotYet(page, action, timeoutMs) {
+  const { done, first, effect } = action;
+  for (const spec of [done === 'settle' ? null : done, first, effect?.shows]) {
+    if (spec && !await readUntil(page, () => isPresent(page, spec), present => !present, timeoutMs)) {
+      throw new Error(`${action.id}: already true before the input: ${spec === effect?.shows ? effect.expected : JSON.stringify(spec)}`);
+    }
+  }
+  if (!effect?.changes) return undefined;
+  const still = await readUntil(page, () => effect.changes(page), (value, previous, reads) => reads > 0 && value === previous, timeoutMs);
+  if (!still) throw new Error(`${action.id}: still changing before the input, so its effect cannot be told: ${effect.expected}`);
+  return still.value;
+}
+
+/** After the trace ended: the input did what the action is named for. The reads repeat, because a slow effect is still one. */
+async function assertEffect(page, { id, effect }, before, timeoutMs) {
+  let cause = '';
+  const happened = await readUntil(
+    page,
+    () => (effect.shows ? isPresent(page, effect.shows) : effect.changes(page).then(value => value !== before)),
+    Boolean,
+    timeoutMs,
+  ).catch(error => { cause = ` (${error.message})`; });
+  // The id comes first: a reason that starts with `locator.` would be tried again.
+  if (!happened) throw new Error(`${id}: the input had no effect, expected ${effect.expected}${cause}`);
+}
+
 export const ruleOf = action => ({
   kind: action.nav ? 'nav' : (action.kind ?? (action.download ? 'download' : 'discrete')),
   done: action.done ?? null,
@@ -431,6 +482,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     }
   };
 
+  const effectTimeoutMs = Math.min(EFFECT_TIMEOUT_MS, actionTimeoutMs);
+  let effectBefore;
   let tracing = false;
   let answers = true;
   let absentBefore = null;
@@ -467,11 +520,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
         await action.setup(page, action);
       }
       spec = { done: action.done ?? null, first: action.first ?? undefined, nav: false, anywhere: action.anywhere === true, hover: action.kind === 'continuous' };
-      absentBefore = !action.done || action.done === 'settle'
-        ? null
-        : action.done.gone
-          ? await page.evaluate(done => window.__perfProbe.present(done.gone), action.done)
-          : !(await page.evaluate(done => window.__perfProbe.present(done), action.done));
+      effectBefore = await assertNotYet(page, action, effectTimeoutMs);
+      if (action.done && action.done !== 'settle') absentBefore = true;
     }
 
     // Start trace before pre-input settle on non-nav so every mock timer alive at input has its TimerInstall recorded.
@@ -505,6 +555,9 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     await awaitStop(page, rule, Date.now() + timeoutMs, {
       timeoutMs,
       onPhase: (phase, lastStatus) => { assertBuild(); reportPhase(phase, lastStatus); },
+    }).catch(err => {
+      if (err instanceof StopTimeout) err.message = `${action.id}: expected ${expectedOf(action)}: ${err.message}`;
+      throw err;
     });
     assertBuild({ opened: true });
     await page.evaluate(() => performance.mark('ap:stop'));
@@ -512,6 +565,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     reportPhase('tracing-end');
     const traced = await session.stopTrace();
     tracing = false;
+    // Read only here: a read between `ap:t0` and `ap:stop` would be part of what is measured.
+    if (action.effect) await assertEffect(page, action, effectBefore, effectTimeoutMs);
     recording = {
       events: traced.events,
       meta: {
