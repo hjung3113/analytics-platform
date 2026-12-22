@@ -389,7 +389,7 @@ const withoutPins = page.filter(([key]) => key !== 'pins');
 const holders: [string, PanelInstance[]][] = [
   ['a held raw table', [storedTable('table', holdFrom(drawnSource.id))]],
   ['a held raw table past the two that open', [storedTable('table'), storedTable('table-2'), storedTable('table-3', holdFrom(drawnSource.id))]],
-  ['a chart made from settings', [{ id: 'chart-1', inputs: holdFrom(drawnSource.id), outputs: [],
+  ['a stored chart with a held input', [{ id: 'chart-1', inputs: holdFrom(drawnSource.id), outputs: [],
     source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipment', type: 'category' }, measures: [{ field: 'total' }] } } }]],
 ];
 async function sourceMenu() {

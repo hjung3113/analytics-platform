@@ -6,7 +6,7 @@ import { CATALOG_IDS, type Step } from './stepped';
 
 /**
  * `heldFrom` keeps the drawn source visible while the table holds (#2862 R C7). It is session memory and is not saved.
- * A hold that names the drawn chart itself is read from the saved graph instead (`holdsFrom`).
+ * The saved graph is also checked for a hold that names the drawn chart itself (`holdsFrom`).
  * `implicitFollow` follows the current publisher while an added table is a draft; saved inputs are explicit.
  * `pinned`: a chart made from settings with «추가하면 고정» stays through drill and query changes (#2761). Mounted state only: a saved view
  * stores the v1 instance, so a reopened chart is not pinned.
