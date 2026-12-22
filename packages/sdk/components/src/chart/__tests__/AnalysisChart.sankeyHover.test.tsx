@@ -148,11 +148,11 @@ describe('a refresh under a resting pointer', () => {
   it('reopens the tooltip where the pointer is now, not where it entered the node', async () => {
     const pointer = await mount();
     await pointer.move('나루');
-    expect(tooltip()).toContain('95건');
+    expect(tooltip()).toContain('95 건');
     await pointer.move('나루', 84);
     await pointer.refresh(240, 35);
     expect(tooltip()).toContain('나루');
-    expect(tooltip()).toContain('35건');
+    expect(tooltip()).toContain('35 건');
   });
 
   it('keeps the flow lit that the pointer lit', async () => {
