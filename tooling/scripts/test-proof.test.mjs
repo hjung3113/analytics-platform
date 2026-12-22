@@ -261,9 +261,56 @@ test('faults that survive or break syntax fail, a changed mock fails, and SIGTER
   const mocked = await run(spec);
   assert.equal(mocked.status, 1, mocked.stdout || mocked.stderr);
   assert.equal(mocked.output.steps.find(({ check }) => check === 'real').rows[0].status, 'mocked');
+  // Each preload forces one order that a signal stream reaches only by chance.
+  const interruptedBy = async (source, signal) => {
+    put('force.mjs', `import fs from 'node:fs';
+      import { spawnSync } from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const kill = process.kill.bind(process);
+      const refuse = () => { throw Object.assign(Error('kill EPERM'), { code: 'EPERM' }); };
+      ${source}`);
+    const result = await run(spec, signal ? ['--keep'] : [], signal, { NODE_OPTIONS: '--import ./force.mjs' });
+    assert.equal(result.status, 143, result.stdout || result.stderr);
+    assert.equal(result.output.exit, 143);
+    return result.output.error;
+  };
+  await interruptedBy(`const { rmSync } = fs;
+    fs.rmSync = (path, options) => {
+      if (/test-proof-\\w+$/.test(path)) kill(process.pid, 'SIGTERM');
+      rmSync(path, options);
+    };
+    syncBuiltinESMExports();`);
   put('wait', '');
   const stopped = await run(spec, ['--keep'], 'SIGTERM');
   assert.equal(stopped.status, 143, stopped.stdout || stopped.stderr);
+  // From the print until the process is gone.
+  await interruptedBy(`const { log } = console;
+    console.log = (text) => {
+      spawnSync('sh', ['-c', '(while kill -TERM $PPID; do :; done) &'], { stdio: 'ignore' });
+      log(text);
+    };`, 'SIGTERM');
+  // macOS refuses to signal a group that has exited but is not reaped yet.
+  await interruptedBy(`process.kill = (pid, signal) => {
+      process.kill = refuse;
+      kill(pid, signal);
+      process.emit('SIGTERM');
+    };`, 'SIGTERM');
+  // The killed group still holds the folder when its leader closes.
+  await interruptedBy(`const { rmSync } = fs;
+    let polls = 0;
+    process.kill = (pid, signal) => {
+      if (signal !== 0) return kill(pid, signal);
+      if (++polls > 3) throw Object.assign(Error('kill ESRCH'), { code: 'ESRCH' });
+    };
+    fs.rmSync = (path, options) => {
+      if (/test-proof-\\w+$/.test(path) && polls <= 3) throw Error('ENOTEMPTY');
+      rmSync(path, options);
+    };
+    syncBuiltinESMExports();`, 'SIGTERM');
+  // A child that really survives is named in the result.
+  const survivor = await interruptedBy('process.kill = refuse;', 'SIGTERM');
+  const [, pid] = survivor.match(/PID (\d+)\): kill EPERM/) ?? assert.fail(survivor);
+  process.kill(-pid, 'SIGKILL');
 });
 
 test('rejects invalid specs, lockfile mismatches and database tests before Vitest starts', async (t) => {

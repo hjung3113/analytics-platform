@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
@@ -301,30 +302,54 @@ function print(result) {
   if (result.proof) console.log(result.proof);
 }
 
+// Signals reach their handler only when the event loop polls: the first turn may come before the poll, the second is after it.
+const deliverSignals = async () => { await turn(); await turn(); };
+
+const killGraceMs = 1000;
+
+// A killed group can outlive its leader for a moment and still write files. ESRCH: it is gone. EPERM (macOS): only unreaped members.
+async function groupEnd(pid) {
+  for (const end = performance.now() + killGraceMs; performance.now() < end; await delay(5)) {
+    try { process.kill(-pid, 0); } catch { return; }
+  }
+}
+
 async function main() {
   const result = { steps: [] };
   let scratch;
   let child;
   let keep;
   let interrupted;
+  let survivor;
   const stop = (signal) => {
     interrupted ??= signal;
-    if (child?.pid) {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-    }
+    if (!child?.pid) return;
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') child.emit('refused', error); }
   };
-  const interrupt = () => stop('SIGINT');
-  const terminate = () => stop('SIGTERM');
-  process.on('SIGINT', interrupt);
-  process.on('SIGTERM', terminate);
+  // Never removed: without a handler, a later signal ends the process before it cleans up or prints.
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   const command = (program, args, { cwd, env, stdout = 'ignore', allowFailure } = {}) => new Promise((accept, reject) => {
     if (interrupted) { reject(new Error('시험을 중단했습니다.')); return; }
     child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', stdout, 'pipe'] });
+    const { pid } = child;
     let stderr = '';
+    let grace;
+    // macOS also refuses (EPERM) a group that has exited but is not reaped yet: only a child that stays open survived.
+    child.once('refused', (error) => {
+      grace = setTimeout(async () => {
+        await deliverSignals();
+        if (child?.pid !== pid) return;
+        survivor = `시험 프로세스를 끝내지 못했습니다 (PID ${pid}): ${error.message}`;
+        reject(new Error(survivor));
+      }, killGraceMs);
+    });
     child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
     child.once('error', reject);
-    child.once('close', (code, signal) => {
+    child.once('close', async (code, signal) => {
       child = undefined;
+      clearTimeout(grace);
+      if (interrupted) await groupEnd(pid);
       if (interrupted || signal || (code !== 0 && !allowFailure)) reject(new Error(`실행 실패: ${program}\n${stderr.trim()}`));
       else accept({ code, stderr: stderr.trim() });
     });
@@ -346,22 +371,27 @@ async function main() {
   } catch (error) {
     result.exit = 2;
     result.error = error.message;
-  } finally {
-    if (interrupted) {
-      result.exit = interrupted === 'SIGINT' ? 130 : 143;
-      result.error = '시험을 중단했습니다.';
-      delete result.proof;
-    }
-    if (scratch) {
-      if (keep && !interrupted) result.tree = scratch;
-      else rmSync(scratch, { recursive: true, force: true });
-    }
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', terminate);
   }
-  process.exitCode = result.exit;
+  await deliverSignals();
+  if (scratch && keep && !interrupted) result.tree = scratch;
+  else if (scratch) {
+    try { rmSync(scratch, { recursive: true, force: true }); } catch (error) {
+      result.tree = scratch;
+      result.exit = 2;
+      result.error = [result.error, `임시 폴더를 지우지 못했습니다: ${error.message}`].filter(Boolean).join('\n');
+    }
+    await deliverSignals();
+  }
+  if (interrupted) {
+    result.exit = interrupted === 'SIGINT' ? 130 : 143;
+    result.error = ['시험을 중단했습니다.', survivor, result.tree && result.error].filter(Boolean).join('\n');
+    delete result.proof;
+  }
   if (process.argv.includes('--json')) console.log(JSON.stringify(result));
   else print(result);
+  await new Promise((done) => { process.stdout.write('', done); });
+  // A natural end restores the default signal action while Node shuts down; an explicit exit does not.
+  process.exit(result.exit);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();
