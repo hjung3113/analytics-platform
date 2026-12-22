@@ -1,25 +1,40 @@
 /** Reads and drives the mounted screen by what a user sees: names, text, tables, marks, layers and the address. */
 import { act, fireEvent } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import type { mockEchartsCanvas } from '@ap/components/testing/engines';
 import { settle, until } from './test-support';
-import type { Facts, Mark, MarkName, Row } from './subject';
+import type { Drawn, Facts, Mark, MarkName, Row, Sheet } from './subject';
 
 export type Canvas = ReturnType<typeof mockEchartsCanvas>;
 
 export const BUTTONS = 'button,[role="button"]';
 const ITEMS = '[role="menuitem"],[role="menuitemradio"],[role="option"]';
-const LAYERS = '[role="dialog"],[role="menu"],[role="alertdialog"]';
-const PATH = 'nav[aria-label="드릴 경로"] button';
-const NEXT = '[role="group"][aria-label="다음 분석"]';
-const shown = (element: Element) => !element.closest('[inert],[hidden]');
-const nameOf = (element: Element) => (element.getAttribute('aria-label')
-  ?? (element.id ? document.querySelector(`label[for="${CSS.escape(element.id)}"]`)?.textContent : undefined)
-  ?? (element.textContent || element.closest('label')?.textContent) ?? '').trim();
+export const LAYERS = '[role="dialog"],[role="menu"],[role="alertdialog"]';
+const TABLES = 'table,[role="table"],[role="grid"]';
+const GONE = '[inert],[hidden],[style*="display: none"]';
+const shown = (element: Element) => !element.closest(GONE);
+const textWithout = (element: Element, silent: string) => {
+  if (!element.querySelector(silent)) return (element.textContent ?? '').trim();
+  const copy = element.cloneNode(true) as Element;
+  for (const part of copy.querySelectorAll(silent)) part.remove();
+  return (copy.textContent ?? '').trim();
+};
+/** What a user can read in an element. */
+export const read = (element: Element) => textWithout(element, `${GONE},[aria-hidden="true"],[class~="sr-only"]`);
+const nameOf = (element: Element): string => {
+  const by = element.getAttribute('aria-labelledby')?.split(' ').flatMap(id => document.getElementById(id) ?? []) ?? [];
+  if (by.length) return by.map(item => (item.textContent ?? '').trim()).join(' ');
+  return (element.getAttribute('aria-label') ?? (element.id ? document.querySelector(`label[for="${CSS.escape(element.id)}"]`)?.textContent : undefined)
+    ?? (textWithout(element, `${GONE},[aria-hidden="true"]`) || element.closest('label')?.textContent) ?? '').trim();
+};
 const matches = (name: string, wanted: string | RegExp) => typeof wanted === 'string' ? name === wanted : wanted.test(name);
-
-export type Table = { headers: string[]; rows: string[][]; element: HTMLElement };
+/** The one element of its kind a user sees. */
+function only(selector: string, root: ParentNode = document): HTMLElement | undefined {
+  const [first, second] = [...root.querySelectorAll<HTMLElement>(selector)].filter(shown);
+  if (second) throw new Error(`more than one ${selector}`);
+  return first;
+}
 
 /** A cell as its value, so «93.20» in a table and «93.2» in a file are the same number. */
 const plain = (cell: Row[number]) => {
@@ -27,55 +42,54 @@ const plain = (cell: Row[number]) => {
   return /^[+-]?[\d,]*\.?\d+$/.test(text) ? String(Number(text.replaceAll(',', '')) + 0) : text;
 };
 export const plainRows = (rows: readonly Row[]) => rows.map(row => row.map(plain));
-/** The leading cells of `rows` must be `expected`, in order. A long table renders its first rows only and says how many there are. */
-function sameRows(what: string, rows: readonly Row[], expected: readonly Row[], total = rows.length) {
-  const got = plainRows(rows).map((row, index) => row.slice(0, expected[index]?.length));
-  const wanted = plainRows(expected).slice(0, Math.max(rows.length, 1));
-  if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(`${what} shows\n${got.join('\n')}\nnot\n${wanted.join('\n')}`);
-  if (total !== expected.length) throw new Error(`${what} holds ${total} rows, not ${expected.length}`);
-}
+/** The fixed table geometry of `setUp`: one row in view and eight kept beyond it. */
+const RENDERED = 9;
 const sameNumber = (a: number | null, b: number | null) => a === null || b === null ? a === b : Math.abs(a - b) < 1e-6;
-const sameMarks = (a: readonly Mark[], b: readonly Mark[]) => a.length === b.length
-  && a.every(([series, at, value], index) => { const other = b[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
+const sameChart = (a: Drawn, b: Drawn) => a.type === b.type && a.marks.length === b.marks.length
+  && a.marks.every(([series, at, value], index) => { const other = b.marks[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
 
-type Drawing = { xAxis?: { data?: string[] }; yAxis?: { data?: string[] }; series?: { id?: string; type?: string; data?: unknown[] }[] };
+type Axis = { type?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
+export type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: { id?: string; type?: string; stack?: string; data?: unknown[] }[] };
 const numberOf = (item: unknown): unknown => item !== null && typeof item === 'object' && 'value' in item ? item.value : item;
-/** Every value of one draw call, without the helper series the chart adds for labels. */
-function marksOf(drawing: Drawing): Mark[] {
-  const x = drawing.xAxis?.data;
-  const y = drawing.yAxis?.data;
-  return (Array.isArray(drawing.series) ? drawing.series : []).filter(series => !series.id?.startsWith('__')).flatMap(series => (series.data ?? []).map((item, index): Mark => {
-    const value = numberOf(item);
+/** Every value of a chart and the kind of its series, without the helper series the chart adds for labels. */
+export function drawnBy({ xAxis, yAxis, series = [] }: Drawing): Drawn {
+  const [x, y, label] = [xAxis?.data, yAxis?.data, xAxis?.axisLabel?.formatter];
+  const own = series.filter(item => !item.id?.startsWith('__'));
+  return { type: [...new Set(own.map(item => item.type))].join('+'), marks: own.flatMap(item => (item.data ?? []).map((point, index): Mark => {
+    const value = numberOf(point);
     if (Array.isArray(value) && x && y) return ['', `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
     // A time axis has no list of labels: each point holds its own time.
-    if (Array.isArray(value) && typeof value[0] === 'number') return [series.id ?? '', new Date(value[0]).toISOString().slice(0, 10), Number(value[1])];
-    return [series.id ?? '', (x ?? y)?.[index] ?? '', typeof value === 'number' ? value : null];
-  }));
+    if (Array.isArray(value) && xAxis?.type === 'time') return [item.id ?? '', new Date(Number(value[0])).toISOString().slice(0, 10), Number(value[1])];
+    // Points spread around a category: the axis names the nearest one.
+    if (Array.isArray(value)) return ['', typeof label === 'function' ? String(label(Math.round(Number(value[0])))) : '', Number(value[1])];
+    return [item.id ?? '', (x ?? y)?.[index] ?? '', typeof value === 'number' ? value : null];
+  })) };
 }
 
 export class Screen {
   readonly user: UserEvent = userEvent.setup();
-  /** Draw calls before this one belong to an earlier address. */
-  private opened = 0;
   private last: Facts | undefined;
   constructor(private readonly canvas: Canvas) {}
   /** Call when another address opens. */
-  reopen() { this.opened = this.canvas.options.length; this.last = undefined; }
+  reopen() { this.last = undefined; }
 
   // Reading
   get address() { return new URLSearchParams(window.location.search); }
-  get page() { return document.querySelector('main')?.textContent ?? ''; }
-  get path() { return [...document.querySelectorAll(PATH)].map(item => (item.textContent ?? '').trim()); }
-  /** What the selection bar names. */
-  get selected() { return document.querySelector('[role="group"][aria-label="분석 선택"]')?.textContent ?? ''; }
-  get next(): HTMLElement {
-    const group = document.querySelector<HTMLElement>(NEXT);
-    if (!group) throw new Error('no next-analysis group');
-    return group;
+  get main(): HTMLElement { const main = only('main'); if (!main) throw new Error('no page'); return main; }
+  get page() { return read(this.main); }
+  /** The steps on the path bar after the whole. */
+  get path() {
+    const [whole, ...steps] = [...document.querySelectorAll('nav[aria-label="드릴 경로"] button')].filter(shown).map(read);
+    if (whole !== undefined && whole !== '전체') throw new Error(`the path starts with ${whole}`);
+    return steps;
   }
-  get hasNext() { return document.querySelector(NEXT) !== null; }
-  /** The tab titles of each panel group. */
-  get groups() { return [...document.querySelectorAll('[role="tablist"]')].map(list => [...list.querySelectorAll('[role="tab"]')].map(nameOf).sort().join(' + ')).sort(); }
+  /** What the selection bar names. */
+  get selected() { const bar = only('[role="group"][aria-label="분석 선택"]'); return bar ? read(bar).replace('모두 지우기', '') : ''; }
+  private get actions() { return only('[role="group"][aria-label="다음 분석"]'); }
+  get next(): HTMLElement { const group = this.actions; if (!group) throw new Error('no next-analysis group'); return group; }
+  get hasNext() { return this.actions !== undefined; }
+  /** The tab titles of each panel group, both in their order on the page. */
+  get groups() { return [...document.querySelectorAll('[data-dock-group]')].filter(shown).map(group => [...group.querySelectorAll('[role="tab"]')].filter(tab => !tab.closest('[data-dock-panel]')).map(nameOf)); }
   get panels() { return [...document.querySelectorAll<HTMLElement>('[data-dock-panel]')].map(item => item.dataset.dockPanel ?? ''); }
   find(selector: string, wanted: string | RegExp, root: ParentNode = document): HTMLElement | undefined {
     return [...root.querySelectorAll<HTMLElement>(selector)].find(element => shown(element) && !(element as HTMLButtonElement).disabled && matches(nameOf(element), wanted));
@@ -90,77 +104,104 @@ export class Screen {
     if (!panel || !shown(panel)) throw new Error(`panel ${id} is not open`);
     return panel;
   }
-  layer(): HTMLElement {
-    const layer = [...document.querySelectorAll<HTMLElement>(LAYERS)].filter(element => shown(element) && element.textContent).at(-1);
-    if (!layer) throw new Error('nothing opened');
+  /** The layer of that name, or the one that holds the focus. */
+  layer(name?: string | RegExp): HTMLElement {
+    const layer = name === undefined ? document.activeElement?.closest<HTMLElement>(LAYERS) : this.find(LAYERS, name);
+    if (!layer || !shown(layer)) throw new Error(`no open layer ${String(name ?? 'has the focus')}`);
     return layer;
   }
-  tables(root: ParentNode): Table[] {
-    return [...root.querySelectorAll<HTMLElement>('table,[role="table"],[role="grid"]')].filter(shown).map(element => {
-      const [head = [], ...rows] = [...element.querySelectorAll('tr,[role="row"]')].map(row => [...row.children].map(cell => (cell.textContent ?? '').trim()));
-      // The column of row checks has no head and no text.
-      const from = head[0] === '' ? 1 : 0;
-      return { element, headers: head.slice(from), rows: rows.map(row => row.slice(from)) };
-    });
+  /** The texts in `root` that match, each from the smallest element that holds it, outside `beyond`. */
+  saying(wanted: RegExp, root: HTMLElement, beyond: string): string[] {
+    const holds = [...root.querySelectorAll('*')].filter(element => wanted.test(element.textContent ?? '') && shown(element) && !element.closest(`${beyond},[aria-hidden="true"]`));
+    return holds.filter(element => !holds.some(other => other !== element && element.contains(other))).map(read);
   }
-  table(root: HTMLElement): Table {
-    const [table] = this.tables(root);
-    if (!table) throw new Error('no table');
-    return table;
+  hasTable(root: ParentNode) { return [...root.querySelectorAll(TABLES)].some(shown); }
+  /** The one table in `root`. */
+  table(root: ParentNode): { headers: string[]; rows: string[][] } {
+    const element = only(TABLES, root);
+    if (!element) throw new Error('no table');
+    const [head = [], ...rows] = [...element.querySelectorAll('tr,[role="row"]')].map(row => [...row.children].map(read));
+    // The column of row checks has no head and no text.
+    const from = head[0] === '' ? 1 : 0;
+    return { headers: head.slice(from), rows: rows.map(row => row.slice(from)) };
   }
-  /** Whether a chart in the panel is alive: it holds an engine that answers `event`. */
+  /** What each chart in `root` shows now: its last full drawing. The engine is told which element a chart lives in for its tooltip. */
+  live(root: Element = document.body): Drawing[] {
+    const charts = new Map<Element, Drawing>();
+    for (const option of this.canvas.options as Drawing[]) {
+      const host = ([option.tooltip].flat()[0] as { appendTo?: () => Element | null } | undefined)?.appendTo?.();
+      if (host?.isConnected && root.contains(host) && shown(host)) charts.set(host, option);
+    }
+    return [...charts.values()];
+  }
+  /** What a live chart of the panel does on `event`. */
   chart(panelId: string, event = 'click') {
     const panel = this.panel(panelId);
-    return [...this.canvas.handlers].find(([element, events]) => panel.contains(element) && events.has(event))?.[1].get(event);
+    return [...this.canvas.handlers].find(([element, events]) => panel.contains(element) && shown(element) && events.has(event))?.[1].get(event);
   }
   /** Waits until the panel has a live chart. */
   async alive(panelId: string, event?: string) { return until(`the chart of ${panelId}`, () => { const found = this.chart(panelId, event); if (!found) throw new Error('no live chart'); return found; }); }
-  get charts() { return this.canvas.handlers.size; }
-  get drawings() { return this.canvas.options.length; }
-  private drew(marks: readonly Mark[], since: number) { return this.canvas.options.slice(since).some(option => sameMarks(marksOf(option as Drawing), marks)); }
-  /** The numbers of each series of the scatter charts drawn since `since`. */
-  scatters(since: number) {
-    return (this.canvas.options.slice(since) as Drawing[]).map(option => (Array.isArray(option.series) ? option.series : []).filter(series => series.type === 'scatter')
-      .map(series => (series.data ?? []).map(item => Number((numberOf(item) as number[])[1])).sort((a, b) => a - b)));
-  }
+  /** No table and no chart anywhere. */
+  get isBlank() { return !this.hasTable(document) && this.canvas.handlers.size === 0 && this.live().length === 0; }
 
   // Proving
-  private check({ tables, marks }: Facts, since: number) {
-    for (const [id, rows] of Object.entries(tables)) this.checkRows(id, rows);
-    if (!this.drew(marks, since)) throw new Error(`no chart drew ${JSON.stringify(marks.slice(0, 6))}… (${marks.length} marks). Drawn: ${this.canvas.options.slice(since).map(option => JSON.stringify(marksOf(option as Drawing).slice(0, 6))).join(' | ').slice(0, 1500)}`);
+  /** The columns of `sheet` by name: the rows, their order, and how many there are, whether or not each one is rendered. */
+  checkSheet(root: HTMLElement, { head, rows, paged }: Sheet) {
+    const { headers, rows: cells } = this.table(root);
+    const at = head.map(name => headers.indexOf(name));
+    if (at.includes(-1)) throw new Error(`the heads are ${headers.join(', ')}, not ${head.join(', ')}`);
+    const got = plainRows(cells.map(row => at.map(index => row[index] ?? ''))).map(row => row.join(' | '));
+    const wanted = plainRows(rows).slice(0, paged ? RENDERED : undefined).map(row => row.join(' | '));
+    if (got.join('\n') !== wanted.join('\n')) throw new Error(`the table shows\n${got.join('\n')}\nnot\n${wanted.join('\n')}`);
+    const said = /([\d,]+)건 · \d/.exec(read(root))?.[1]?.replaceAll(',', '');
+    if (said !== (paged ? String(rows.length) : undefined)) throw new Error(`the table says it holds ${said} rows, not ${rows.length}`);
   }
-  /** With `head`, the columns of those names; without it, the leading ones. */
-  private checkRows(panelId: string, rows: readonly Row[], head?: readonly string[]) {
-    const panel = this.panel(panelId);
-    const said = /([\d,]+)건 · \d/.exec(panel.textContent ?? '')?.[1];
-    const { headers, rows: cells } = this.table(panel);
-    sameRows(`panel ${panelId}`, head ? cells.map(row => head.map(name => row[headers.indexOf(name)])) : cells, rows, said === undefined ? undefined : Number(said.replaceAll(',', '')));
+  /** One live chart in `root` has exactly this kind and these marks. */
+  checkChart(root: HTMLElement, wanted: Drawn) {
+    const drawn = this.live(root).map(drawnBy);
+    if (!drawn.some(chart => sameChart(chart, wanted))) {
+      const say = ({ type, marks }: Drawn) => `${type} ${JSON.stringify(marks.slice(0, 6))} (${marks.length} marks)`;
+      throw new Error(`no live chart is ${say(wanted)}. Live: ${drawn.map(say).join('; ').slice(0, 1500)}`);
+    }
+  }
+  /** Each bar of a histogram counts the values between its edges, and together they count all. A value on an edge may count on either side. */
+  private checkCounts(root: HTMLElement, values: readonly number[]) {
+    const bars = this.live(root).flatMap(({ series }) => series ?? []).find(({ id }) => id === 'histogram-bins')?.data?.map(item => numberOf(item) as [number, number, number]) ?? [];
+    const between = (low: number, high: number, slack: number) => values.filter(value => value > low - slack && value < high + slack).length;
+    if (bars.reduce((total, [, , count]) => total + count, 0) !== values.length || bars.some(([low, high, count]) => count < between(low, high, -1e-9) || count > between(low, high, 1e-9))) {
+      throw new Error(`the histogram counts ${JSON.stringify(bars)}, not the ${values.length} runs`);
+    }
+  }
+  private check({ tables, charts, counts = {} }: Facts) {
+    const each = <T>(facts: Readonly<Record<string, T>>, prove: (panel: HTMLElement, fact: T) => void) => {
+      for (const [id, fact] of Object.entries(facts)) try { prove(this.panel(id), fact); } catch (error) { throw new Error(`panel ${id}: ${(error as Error).message}`, { cause: error }); }
+    };
+    each(tables, (panel, sheet) => this.checkSheet(panel, sheet));
+    each(charts, (panel, chart) => this.checkChart(panel, chart));
+    each(counts, (panel, values) => this.checkCounts(panel, values));
   }
   /** Every table and every mark is as the data says. */
-  async shows(facts: Facts, since = this.opened) {
-    await until('the result', () => this.check(facts, since));
+  async shows(facts: Facts) {
+    await until('the result', () => this.check(facts));
     this.last = facts;
   }
   /** The settled screen does not show `facts`. No waiting: opening an address already waited for every read. */
-  lacks(facts: Facts) { expect(() => this.check(facts, this.opened)).toThrow(); }
+  lacks(facts: Facts) { expect(() => this.check(facts)).toThrow(); }
   /** The one proof most abilities need: the screen shows other facts first, and `to` only after `act`. */
   async leadsTo(to: Facts, act: () => Promise<void>) {
-    const from = this.last;
-    if (!from) throw new Error('prove the screen before the action first');
-    if (JSON.stringify(from) === JSON.stringify(to)) throw new Error('the action would change nothing, so it cannot be proven');
-    const since = this.drawings;
+    if (!this.last) throw new Error('prove the screen before the action first');
+    if (JSON.stringify(this.last) === JSON.stringify(to)) throw new Error('the action would change nothing, so it cannot be proven');
     await act();
-    await this.shows(to, sameMarks(from.marks, to.marks) ? this.opened : since);
+    await this.shows(to);
   }
-  async showsRows(panelId: string, rows: readonly Row[], head?: readonly string[]) { await until(`the rows of ${panelId}`, () => this.checkRows(panelId, rows, head)); }
-  async showsRowsIn(what: string, find: () => HTMLElement, rows: readonly Row[]) { await until(what, () => sameRows(what, this.table(find()).rows, rows)); }
-  async draws(marks: readonly Mark[], since: number) { await until('the drawn marks', () => this.check({ tables: {}, marks }, since)); }
+  async showsSheet(what: string, root: () => HTMLElement, sheet: Sheet) { await until(what, () => this.checkSheet(root(), sheet)); }
+  async showsChart(what: string, root: () => HTMLElement, chart: Drawn) { await until(what, () => this.checkChart(root(), chart)); }
 
   // Doing
   async click(element: HTMLElement) { await this.user.click(element); await settle(); }
   async press(name: string | RegExp, root?: ParentNode) { await this.click(await until(`button ${String(name)}`, () => this.get(BUTTONS, name, root))); }
-  async choose(name: string | RegExp) { await this.click(await until(`choice ${String(name)}`, () => this.get(ITEMS, name))); }
-  offersChoice(name: string | RegExp) { return this.find(ITEMS, name) !== undefined; }
+  async choose(name: string | RegExp) { await this.click(await until(`choice ${String(name)}`, () => this.get(ITEMS, name, this.layer()))); }
+  offersChoice(name: string | RegExp) { return this.find(ITEMS, name, this.layer()) !== undefined; }
   /** A button that belongs to a panel: in its body or in the strip above it. */
   buttonOf(panelId: string, name: string | RegExp) {
     for (let root: HTMLElement | null = this.panel(panelId); root && root !== document.body; root = root.parentElement) {
@@ -177,17 +218,17 @@ export class Screen {
   async setDate(label: string, value: string) { fireEvent.change(this.get('input', label), { target: { value } }); await settle(); }
   /** Moves with Tab until `target` has the focus. */
   async tabTo(target: () => HTMLElement) {
-    for (let stop = 0; stop < 40; stop++) { if (document.activeElement === target()) return; await this.user.tab(); }
+    // A control that is focused for the user but left out of the Tab order is not reached.
+    for (let stop = 0; stop < 80; stop++) { const wanted = target(); if (document.activeElement === wanted && wanted.tabIndex >= 0) return; await this.user.tab(); }
     throw new Error(`Tab does not reach ${nameOf(target())}`);
   }
   async back() {
     await act(async () => {
-      const moved = new Promise<void>((resolve, reject) => {
-        const limit = setTimeout(() => reject(new Error('Back did not move')), 2_000);
-        window.addEventListener('popstate', () => { clearTimeout(limit); resolve(); }, { once: true });
-      });
+      let moved = false;
+      const note = () => { moved = true; };
+      window.addEventListener('popstate', note);
       window.history.back();
-      await moved;
+      try { await vi.waitFor(() => { if (!moved) throw new Error('Back did not move'); }, { timeout: 2_000, interval: 5 }); } finally { window.removeEventListener('popstate', note); }
     });
     await settle();
   }

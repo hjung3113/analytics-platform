@@ -15,10 +15,12 @@ const cleanups: (() => void)[] = [];
 /** Takes down the mounted app only. Opening another address in the same test calls it first, as a new browser tab would. */
 let unmount: (() => void) | undefined;
 /** The endpoints the open address has read. */
-const reads: { id: string; from?: string | null; to?: string | null }[] = [];
+const reads: { id: string; from?: string | null; to?: string | null; outcome?: string }[] = [];
 export const readsSoFar = (): readonly string[] => reads.map(({ id }) => id);
 /** Whether the open address has asked `id` for exactly this period. */
 export const hasRead = (id: string, from: string, to: string) => reads.some(read => read.id === id && read.from === from && read.to === to);
+/** How the last read of `id` ended. */
+export const outcomeOf = (id: string) => reads.findLast(read => read.id === id)?.outcome;
 
 /** Puts `value` in place of a global the browser has and jsdom lacks or cannot do, until the test ends. */
 export function replace(target: object, key: string, value: unknown) {
@@ -43,18 +45,22 @@ export function setUp() {
 }
 export async function tearDown() {
   const logged = vi.mocked(console.error).mock.calls.map(call => call.map(String).join(' '));
-  await close();
-  await act(async () => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  window.history.replaceState(null, '', '/');
+  // Everything is put back whatever fails on the way, so one test never breaks the next.
+  try { await close(); } finally {
+    try { await act(async () => { for (const cleanup of cleanups.splice(0).reverse()) try { cleanup(); } catch (error) { logged.push(`cleanup: ${String(error)}`); } }); } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      window.history.replaceState(null, '', '/');
+    }
+  }
   // The SDK reports a broken declaration on the console and goes on with less, so a passing check would hide it.
   if (logged.length) throw new Error(`the console logged ${logged.length} error(s):\n${logged.join('\n').slice(0, 2000)}`);
 }
 
 async function close() {
-  await act(async () => { unmount?.(); });
+  const open = unmount;
   unmount = undefined;
+  await act(async () => { open?.(); });
 }
 
 export async function mount(subject: Subject, search: string, { endpointOutcomes, withoutPermission }: MountOptions = {}) {
@@ -63,7 +69,13 @@ export async function mount(subject: Subject, search: string, { endpointOutcomes
   const registry = buildRegistry(subject.declarations);
   const mock = createMockAdapter({ endpoints: subject.endpoints, registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, latency: 0, endpointOutcomes });
   // Counted where the client sends them: the mock server refuses a request without its condition before any endpoint sees it.
-  const adapter: typeof mock = { ...mock, menuQuery: (request, signal) => { reads.push({ id: request.endpoint, from: request.context.from, to: request.context.to }); return mock.menuQuery(request, signal); } };
+  const adapter: typeof mock = { ...mock, menuQuery: async (request, signal) => {
+    const read: typeof reads[number] = { id: request.endpoint, from: request.context.from, to: request.context.to };
+    reads.push(read);
+    const response = await mock.menuQuery(request, signal);
+    read.outcome = response.outcome;
+    return response;
+  } };
   const session = adapter.session();
   const denied = { ...session, user: { ...session.user, permissions: session.user.permissions.filter(permission => permission !== registry.menuById(subject.menuId).permission) } };
   const savedViews = createLocalSavedViewStore({
@@ -75,7 +87,7 @@ export async function mount(subject: Subject, search: string, { endpointOutcomes
   const container = document.createElement('div');
   document.body.append(container);
   let retire: (() => void) | undefined;
-  unmount = () => { retire?.(); container.remove(); };
+  unmount = () => { try { retire?.(); } finally { container.remove(); } };
   await act(async () => {
     await startAppHost({
       container, declarations: subject.declarations, basePath: '/', equipmentAxes: EQUIPMENT_AXES, queryHistory: undefined as never, slots: () => ({}),

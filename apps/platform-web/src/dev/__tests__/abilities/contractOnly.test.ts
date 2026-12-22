@@ -10,6 +10,10 @@ import { describe, expect, it } from 'vitest';
 const PUBLIC = ['@ap/contracts', '@ap/kernel', '@ap/components', '@ap/ui', 'lucide-react'];
 /** Hooks that only read, and the menus' own `useNarrowing`, which is made of them. */
 const READS = ['useI18n', 'useMenuQuery', 'useMenuFetch', 'useDrill', 'usePageParams', 'useAnalysisSelectionInputs', 'usePageConditionOptionsLoader', 'useNarrowing'];
+/** What may be read from a hook that hands out commands as well. */
+const MEMBERS: Readonly<Record<string, readonly string[]>> = { useI18n: ['tx', 'lang'], useDrill: ['levels'], useAnalysisSelectionInputs: ['applied'], useMenuFetch: ['fetch'] };
+/** Hooks whose whole result goes into one attribute of an SDK element, and nowhere else. */
+const HANDED: Readonly<Record<string, string>> = { useMenuQuery: 'query', usePageConditionOptionsLoader: 'pageConditionOptions' };
 /** Methods that change nothing. `fetch` is the read of `useMenuFetch`, asked for by the CSV export. */
 const METHODS = ['find', 'map', 'values', 'fetch'];
 const GLOBALS = ['Object', 'undefined'];
@@ -31,6 +35,20 @@ function isLabel(node: ts.Identifier) {
 const writes = (node: ts.Node) => ts.isDeleteExpression(node) || ts.isPostfixUnaryExpression(node) || (ts.isPrefixUnaryExpression(node) && STEPS.includes(node.operator))
   || (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
 
+/** Whether the result of `hook`, which stands at `node`, is used within its list. A name it is given goes to `hold`, to be asked the same. */
+function staysWithin(hook: string, node: ts.Node, hold: (name: string, scope: ts.Node) => void): boolean {
+  const { parent } = node;
+  const members = MEMBERS[hook];
+  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) { hold(parent.name.text, parent.parent.parent.parent); return true; }
+  if (!members) {
+    const spread = ts.isSpreadAssignment(parent) ? parent.parent.parent : parent;
+    return ts.isJsxExpression(spread) && ts.isJsxAttribute(spread.parent) && spread.parent.name.getText() === HANDED[hook];
+  }
+  if (ts.isPropertyAccessExpression(parent)) return parent.expression === node && members.includes(parent.name.text);
+  return ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)
+    && parent.name.elements.every(item => !item.dotDotDotToken && members.includes(textOf(item.propertyName ?? item.name) ?? ''));
+}
+
 /** What the module at `path`, and every module it imports, holds beyond declarations. A module that is not the menu may hold plain data only. */
 function refusals(path: string, read: Read, dataOnly = false, seen = new Set<string>()): string[] {
   if (seen.has(path)) return [];
@@ -42,6 +60,10 @@ function refusals(path: string, read: Read, dataOnly = false, seen = new Set<str
   const used = new Set<string>();
   /** The result of the SDK's `workspace()` is the one thing a menu spreads into an element. */
   const workspaces = new Set<string>();
+  /** Names that hold the whole result of a hook in `MEMBERS` or `HANDED`, and the block each one is for. */
+  const held: { hook: string; name: string; scope: ts.Node }[] = [];
+  const names: ts.Identifier[] = [];
+  const checkUse = (hook: string, node: ts.Node) => { if (!staysWithin(hook, node, (name, scope) => held.push({ hook, name, scope }))) found.add(`${hook} beyond its reads`); };
   const load = (specifier: string) => {
     if (PUBLIC.includes(specifier)) return;
     if (!specifier.startsWith('.')) { found.add(`import of ${specifier}`); return; }
@@ -66,12 +88,18 @@ function refusals(path: string, read: Read, dataOnly = false, seen = new Set<str
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       const copies = callee.getText() === 'Object.assign' && node.arguments[0]?.getText() === '{}';
+      if (ts.isIdentifier(callee) && (callee.text in MEMBERS || callee.text in HANDED)) checkUse(callee.text, node);
       if (!copies && !(ts.isPropertyAccessExpression(callee) ? METHODS.includes(callee.name.text) : ts.isIdentifier(callee))) found.add(`call of ${callee.getText()}`);
     }
-    if (ts.isIdentifier(node) && !isLabel(node)) used.add(node.text);
+    if (ts.isIdentifier(node) && !isLabel(node)) { used.add(node.text); names.push(node); }
+    // A hook under another name would escape the lists above.
+    if (ts.isIdentifier(node) && READS.includes(node.text) && !(ts.isCallExpression(node.parent) && node.parent.expression === node) && !ts.isFunctionDeclaration(node.parent)
+      && !(ts.isImportSpecifier(node.parent) && !node.parent.propertyName)) found.add(`another name for ${node.text}`);
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+  // The list grows while a held name is given another one.
+  for (const { hook, name, scope } of held) for (const node of names) if (node.text === name && node.pos >= scope.pos && node.end <= scope.end && !(isDeclaration(node.parent) && node.parent.name === node)) checkUse(hook, node);
   for (const name of used) {
     if (!declared.has(name) && !GLOBALS.includes(name)) found.add(`global ${name}`);
     if (/^use[A-Z]/.test(name) && !READS.includes(name)) found.add(`hook ${name}`);
@@ -94,6 +122,7 @@ describe('the check refuses', () => {
     return refusals(MENU, path => path === MENU ? menu.replace(from, to) : path === HELPER ? beside : undefined);
   };
   const [module, row, icon] = ['function ByDay() {', 'getRowId={row => row.subjectKey}', 'import { ListTree }'];
+  const beyond = (code: string) => `function ByDay() {\n  ${code}`;
   it.each([
     ['module state', module, `const memory = new Map<string, string>();\n${module}`, 'an object with state'],
     ['a write to module state', row, 'getRowId={row => L.menu.ko = row.subjectKey}', 'an assignment'],
@@ -107,6 +136,15 @@ describe('the check refuses', () => {
     ['a store', module, `const kept = () => localStorage;\n${module}`, 'global localStorage'],
     ['React state', icon, `import { useState } from 'react';\n${icon}`, 'import of react'],
     ['an internal entry', "from '@ap/kernel'", "from '@ap/kernel/host'", 'import of @ap/kernel/host'],
+    ['a command from a hook that reads', module, beyond('const { goTo } = useDrill();'), 'useDrill beyond its reads'],
+    ['a command under another name', module, beyond('const { goTo: levels } = useDrill();'), 'useDrill beyond its reads'],
+    ['a command among the rest', module, beyond('const { levels, ...rest } = useDrill();'), 'useDrill beyond its reads'],
+    ['a command through the whole object', module, beyond('const drill = useDrill();\n  const go = drill.goTo;'), 'useDrill beyond its reads'],
+    ['a command through a second name', module, beyond('const drill = useDrill();\n  const same = drill;\n  const { goTo } = same;'), 'useDrill beyond its reads'],
+    ['a whole object handed on', module, `const passOn = () => useDrill();\n${module}`, 'useDrill beyond its reads'],
+    ['a command of a query', module, beyond('const again = useMenuQuery(intervalSteps.byDay, useNarrowing()).refetch;'), 'useMenuQuery beyond its reads'],
+    ['a hook under another name', module, `const read = useDrill;\n${module}`, 'another name for useDrill'],
+    ['a hook imported under another name', icon, `import { useDrill as read } from '@ap/kernel';\n${icon}`, 'another name for useDrill'],
   ])('%s', (_what, from, to, reason) => expect(changed(from, to)).toContain(reason));
   const withHelper = (code: string) => changed(icon, `import { helper } from './helper';\n${icon}`, code);
   it('a file beside it with behaviour', () => expect(withHelper('export const helper = () => 1;')).toContain(`behaviour in ${HELPER}`));

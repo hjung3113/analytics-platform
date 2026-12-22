@@ -10,8 +10,12 @@ export type Row = readonly (string | number | null)[];
 export type Mark = readonly [series: string, at: string, value: number | null];
 /** What the user has done on an address. The address itself carries the period and the drill. */
 export type State = { mark?: string; days?: readonly [from: string, to: string]; without?: string };
-/** What the screen must show: the leading cells of every row of a table, by panel id, and every mark of the main chart. */
-export type Facts = { tables: Readonly<Record<string, readonly Row[]>>; marks: readonly Mark[] };
+/** Rows under the heads that name their cells. `paged`: the table says how many rows it holds and renders the first ones only. */
+export type Sheet = { head: readonly string[]; rows: readonly Row[]; paged?: boolean };
+/** What a chart draws: the kind of its series, and every mark in order. */
+export type Drawn = { type: string; marks: readonly Mark[] };
+/** What the screen must show, by panel id: tables, charts, and the values a histogram has to count. */
+export type Facts = { tables: Readonly<Record<string, Sheet>>; charts: Readonly<Record<string, Drawn>>; counts?: Readonly<Record<string, readonly number[]>> };
 
 /**
  * What the screen must show, worked out from the raw rows of the synthetic data. Nothing here reads the client, and the test menus'
@@ -20,29 +24,29 @@ export type Facts = { tables: Readonly<Record<string, readonly Row[]>>; marks: r
 export type Truth = {
   facts: (at: string, state?: State) => Facts;
   /** The main chart of `mark` as a table. */
-  chartRows: (at: string) => readonly Row[];
+  chartRows: (at: string) => Sheet;
   /** The rows behind a mark. */
-  sources: (at: string, mark: string) => readonly Row[];
-  /** The whole table of `names.table`, head first. A CSV file may hold more columns. */
-  file: (at: string) => { head: readonly string[]; rows: readonly Row[] };
+  sources: (at: string, mark: string) => Sheet;
+  /** The table of `names.table` and of `names.add` as a screen writes it: all rows, or those of one mark. */
+  sheet: (at: string, mark?: string) => Sheet;
+  /** The same table as a CSV file writes it: every column and every row. */
+  file: (at: string) => Sheet;
   /** What `ratio` would read for these days if daily averages were averaged. */
   averageOfAverages?: (at: string, days: readonly [from: string, to: string]) => readonly Row[];
-  /** The runs of the picked mark and of the others, each in ascending order. */
-  peers?: (at: string, mark: string) => { picked: readonly number[]; others: readonly number[] };
-  /** The columns of `file` in the panel of `names.add`: all rows, or those of one mark. */
-  panelRows?: (at: string, mark?: string) => readonly Row[];
-  /** What the detail of one row says. */
-  detail?: (at: string, row: string) => readonly string[];
-  /** The marks of the chart `names.make` describes. */
-  made?: (at: string, kind: 'bar' | 'line') => readonly Mark[];
-  /** The marks in the order of `names.order`. */
-  ordered?: (at: string) => readonly Mark[];
+  /** Every run beside its owner: the picked mark's own first, then the others'. */
+  peers?: (at: string, mark: string) => Drawn;
+  /** What the detail of one row lists, and its chart. */
+  detail?: (at: string, row: string) => { lists: readonly string[]; chart: Drawn };
+  /** The chart `names.make` describes. */
+  made?: (at: string, kind: 'bar' | 'line') => Drawn;
+  /** The main chart in the order of `names.order`. */
+  ordered?: (at: string) => Facts['charts'];
 };
 
 /** A chart mark: the panel, the tab to open first when it is behind another, the drawn series id and the value on its axis. */
 export type MarkName = { at: string; panel: string; tab?: string; series: string; value: string; index: number };
-/** Days on a time chart: positions on its axis, and the dates there. */
-export type Days = { at: readonly [number, number]; dates: readonly [from: string, to: string] };
+/** Days on a time chart: positions on its axis, the dates there and what the selection bar calls them. */
+export type Days = { at: readonly [number, number]; dates: readonly [from: string, to: string]; says: string };
 
 export type Names = {
   /** Address with no required condition, and what the page says is missing. */
@@ -51,18 +55,21 @@ export type Names = {
   main: { at: string; endpoint: string; panel: string };
   /** An address, what stays of it when a period is applied, and the first and last day of another period that has data. */
   period: { at: string; stays: string; days: readonly [from: string, to: string] };
-  /** Address holding one value the data does not have, the same address without it, where its editor opens, and what removes it. */
-  badValue: { at: string; clean: string; value: string; opens?: string; removes: string };
+  /**
+   * Address holding one value the data does not have, the same address without it, the outcome of the main read there, the panel or
+   * the condition editor that names the value, and what resets that category.
+   */
+  badValue: { at: string; clean: string; value: string; outcome: string; panel?: string; opens?: string; resets: string };
   /** One checkable value. `opens` is the button that shows the checks. */
   check: { at: string; opens?: string; value: string };
-  /** A mark whose selection narrows other panels, and a second mark of the same chart. */
-  mark: MarkName & { other: { value: string; index: number } };
+  /** A mark whose selection narrows other panels, what the selection bar calls its kind, and a second mark of the same chart. */
+  mark: MarkName & { kind: string; other: { value: string; index: number } };
   /** A time chart whose selected days narrow other panels: two ranges next to each other. */
   range: { at: string; panel: string; days: readonly [Days, Days] };
   /** The panel that holds an average whose denominator is a count. */
   ratio?: { panel: string };
-  /** A mark that can be split, the two bases, and the address keys and path bar step each gives. */
-  drill: MarkName & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
+  /** A mark that can be split, whether the menu declares a double-click for it, the two bases, and the keys and path bar step each gives. */
+  drill: MarkName & { direct: boolean } & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
   /** A table of rows with a sortable column, and the column that names a row. */
   table: { at: string; panel: string; column: string; id: string };
   /** A table whose rows stand for one thing, and one of them. */
@@ -73,10 +80,12 @@ export type Names = {
   explain: { at: string; panel: string; title: string };
   /** An address to save, what is selected there, and another address with other conditions. */
   view: { at: string; select: 'mark' | 'range'; elsewhere: string };
-  /** Address of a screen that shows where the data came from, the button that shows it when it is not on the page head, and what its answer declared. */
+  /** Address of a screen that shows where the data came from, the button that shows it when it is not on the page head, and everything its answer declared. */
   trust: { at: string; opens?: string; says: Readonly<Record<string, string>> };
   // Names of what only some subjects offer. The run asks for them when a subject starts to offer the ability.
   add?: { title: string; panel: string };
+  compare?: { title: string; tab: string };
+  held?: string;
   make?: { measure: string; breakdown: string };
   order?: { at: string; choice: string };
 };
