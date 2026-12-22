@@ -271,10 +271,10 @@ function sourceOf(outDir: string, emitted: string): string {
 const isInstalled = (path: string): boolean => path.split(sep).includes('node_modules');
 
 /**
- * The files a booted child loaded, from the coverage Node writes at exit (`NODE_V8_COVERAGE`): the scripts V8 ran from a
+ * The files a booted child loaded, from all coverage records it left (`NODE_V8_COVERAGE`): the scripts V8 ran from a
  * `file:` address, installed dependencies left out. They are listed after the loader resolved them, so an escape by
  * relative path, an `exports` condition, a computed `import()` and the imports inside workspace packages show in it. No
- * record is an error.
+ * record at all is an error.
  */
 function loadedFiles(recordDir: string): string[] {
   const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
@@ -670,15 +670,19 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 
 // What the test classifies as a product's in the core: nothing, and a new entry fails (#4466). It is a tripwire, not proof
 // that the core holds no product code. Known gaps:
-// - loaded by the boot (`loadedFiles`): only what ran between start and SIGTERM and stands in a record under a `file:`
-//   address outside `node_modules`. A JSON file is no script. A record the server cut short, or one a worker or child
-//   process never left, is not noticed, and the records are not checked to come from the booted process alone.
+// - loaded by the boot (`loadedFiles`): only scripts that ran in this one start, ready check and shutdown and stand in a
+//   record under a `file:` address outside `node_modules`. A JSON file is no script. A record that was cut short, or that
+//   a worker or child process never left, can go unnoticed. The records are not checked to come from the booted process
+//   alone.
 // - emitted: a type-only import of a product package, which the output no longer has.
 // - behind an import (`workspaceImports`): a name the preprocessor does not report, such as a computed one; the CommonJS
-//   target of a `require()` where it differs from the `import` one; what the found file imports itself.
-// - classification (`productReach`): by module, package and path, never by content. Today the core loads the log archive
-//   reader compiled into `@ap/contract-schemas/log-archive-inspector`, which counts as SDK. Nor does it count a product
-//   table in a schema file the core owns (`core.saved_views`) or product behaviour inside mixed modules.
+//   target of a package `require()` where it differs from the `import` one; what the found file imports itself. A
+//   relative `require()` without a file extension is not resolved at all: it fails the test, product or not.
+// - classification (`productReach`): by module, package and path, and a schema file by the owners of the tables and views
+//   it exports; no other content is read. Today the core loads the log archive reader compiled into
+//   `@ap/contract-schemas/log-archive-inspector`, which counts as SDK. A schema file with a table of any
+//   server-platform module is accepted whole, product tables in it included (`core.saved_views`). Product behaviour inside
+//   mixed modules is not counted.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
