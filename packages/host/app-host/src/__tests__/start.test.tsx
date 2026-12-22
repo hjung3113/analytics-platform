@@ -182,19 +182,18 @@ describe('startAppHost start screen download', () => {
     expect(other).not.toHaveBeenCalled();
   });
 
-  it('passes the matched start menu to the shell start downloads hook and skips unmatched paths (#4443)', async () => {
+  it.each([
+    ['matched', '/first', expect.objectContaining({ id: 'first' }), 'menu first'],
+    ['unmatched', '/unmatched-start', undefined, null],
+  ])('starts shell downloads only for a matched start path (%s, #4443)', async (_kind, path, expected, text) => {
+    window.history.replaceState(null, '', path);
     const startDownloads = vi.fn(() => []);
     shell.start = startDownloads;
     onTestFinished(() => { shell.start = undefined; });
     await start({ createAssembly: () => testAssembly() });
-    expect(await screen.findByText('menu first')).toBeInTheDocument();
-    expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'first' }));
-
-    cleanup();
-    startDownloads.mockClear();
-    window.history.replaceState(null, '', '/unmatched-start');
-    await start({ createAssembly: () => testAssembly() });
-    expect(startDownloads).not.toHaveBeenCalled();
+    if (text) expect(await screen.findByText(text)).toBeInTheDocument();
+    if (expected === undefined) expect(startDownloads).not.toHaveBeenCalled();
+    else expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expected);
   });
 
   it("starts the shell's own chunks before the session answers, and their failure shows no new-version notice until a screen needs one (#4380)", async () => {
@@ -217,9 +216,13 @@ describe('startAppHost start screen download', () => {
     window.history.replaceState(null, '', '/demo/other?v=1');
     const first = vi.fn(() => []);
     const other = vi.fn(() => []);
+    const startDownloads = vi.fn(() => []);
+    shell.start = startDownloads;
+    onTestFinished(() => { shell.start = undefined; });
     await start({ basePath: '/demo/', declarations: menus(first, other) });
     expect(other).toHaveBeenCalledOnce();
     expect(first).not.toHaveBeenCalled();
+    expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'other' }));
   });
 
   it('still opens the screen when the menu preload throws at once', async () => {

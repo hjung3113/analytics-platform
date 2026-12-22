@@ -52,6 +52,7 @@ export async function startAppHost<A extends HostAssembly = HostAssembly>(option
         const menu = startMenu(registry, location);
         preloadStartScreen(menu);
         const startDownloads = (RouteOutlet as ShellStart)[SHELL_START_DOWNLOADS];
+        // An unmatched start path renders the eager not-found page, which needs neither chunk.
         if (startDownloads && menu) downloadAhead(() => startDownloads(menu));
         return { registry, location, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
       } catch (error) {
