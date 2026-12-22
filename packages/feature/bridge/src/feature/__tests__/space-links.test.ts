@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FeatureApi } from '../../feature-api';
 import { FeatureReadError, fetchAllManagedSystems, fetchSpaceLinks, parseSpaceLinks } from '../space-links';
 
 const A = '4f1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -108,5 +109,80 @@ describe('fetchAllManagedSystems', () => {
     const pages = [() => json({ items: [system(1)], total: 2 }), () => json({ code: 'x', message: 'x' }, 500)];
     vi.stubGlobal('fetch', vi.fn(async () => pages.shift()!()));
     await expect(fetchAllManagedSystems(api, undefined, 1)).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe('while the host re-checks the session (#4342)', () => {
+  type Check = ReturnType<NonNullable<FeatureApi['sessionCheck']>>;
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  function host() {
+    let check: Check = { state: 'confirmed', revision: 0, started: 0, settled: Promise.resolve() };
+    let settle = () => {};
+    const answers: ((response: Response) => void)[] = [];
+    const fetchMock = vi.fn(() => new Promise<Response>(resolve => { answers.push(resolve); }));
+    vi.stubGlobal('fetch', fetchMock);
+    return {
+      fetchMock,
+      api: { ...api, sessionCheck: () => check },
+      startCheck() { check = { ...check, state: 'checking', started: check.started + 1, settled: new Promise(resolve => { settle = resolve; }) }; },
+      async finish(state: Check['state'], revision = 0) { check = { ...check, state, revision }; settle(); await flush(); },
+      async answer(response: Response) { answers.shift()!(response); await flush(); },
+    };
+  }
+  const watch = (read: Promise<unknown>) => {
+    const settled = vi.fn();
+    read.then(settled, settled);
+    return settled;
+  };
+  const other = '9f1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+
+  it.each([
+    ['fetchSpaceLinks', (host: FeatureApi, signal?: AbortSignal) => fetchSpaceLinks(host, signal), () => json(body())],
+    ['fetchAllManagedSystems', (host: FeatureApi, signal?: AbortSignal) => fetchAllManagedSystems(host, signal), () => json({ items: [], total: 0 })],
+  ] as const)('%s sends nothing during the check, then reads once confirmed; fails retryably; honours an abort', async (_name, read, reply) => {
+    const session = host();
+    session.startCheck();
+    const held = watch(read(session.api));
+    const controller = new AbortController();
+    const aborted = watch(read(session.api, controller.signal));
+    const reason = new Error('synthetic abort');
+    controller.abort(reason);
+    await flush();
+    expect(session.fetchMock).not.toHaveBeenCalled();
+    expect(aborted).toHaveBeenCalledExactlyOnceWith(reason);
+    await session.finish('confirmed');
+    await session.answer(reply());
+    expect(held).toHaveBeenCalledOnce();
+    expect(held.mock.lastCall![0]).not.toBeInstanceOf(Error);
+
+    session.startCheck();
+    const failing = watch(read(session.api));
+    await session.finish('failed');
+    expect(failing).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'FeatureReadError', status: 0 }));
+    expect(session.fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('an answer that arrived during the check is replaced by a new read of the confirmed session', async () => {
+    const session = host();
+    const settled = watch(fetchSpaceLinks(session.api));
+    session.startCheck();
+    await session.answer(json(body({ platform_managed_system_id: other })));
+    expect(settled).not.toHaveBeenCalled();
+    await session.finish('confirmed');
+    await session.answer(json(body()));
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ platformManagedSystemId: PLATFORM }));
+  });
+
+  it.each([['another account', 'confirmed', 1], ['a lost session', 'lost', 0]] as const)('never settles after %s', async (_name, state, revision) => {
+    const session = host();
+    const sent = watch(fetchSpaceLinks(session.api));
+    session.startCheck();
+    const held = watch(fetchSpaceLinks(session.api));
+    await session.answer(json(body()));
+    await session.finish(state, revision);
+    expect(session.fetchMock).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    expect(held).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppHost } from '@ap/app-host';
@@ -9,6 +9,7 @@ import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
+import { PermissionRequestsScreen } from '@/features/home/permission-requests/PermissionRequestsScreen';
 import { apiClient } from '@/lib/api/client';
 import { fetchNavCounts } from '@/lib/api/nav';
 import { registerSessionDraft } from '@/lib/session-draft/registry';
@@ -538,7 +539,13 @@ describe('session-loss acknowledgement', () => {
           await act(async () => {
             if (source !== 'upload XHR') expireUpload();
             await upload;
-            await expect(requestSpaceSystems()).rejects.toMatchObject({ status: 401 });
+            // The session is over, so a read that starts now is neither sent nor settled (#4342).
+            const sent = vi.mocked(fetch).mock.calls.length;
+            const settled = vi.fn();
+            requestSpaceSystems()?.then(settled, settled);
+            await new Promise(resolve => { setTimeout(resolve); });
+            expect(fetch).toHaveBeenCalledTimes(sent);
+            expect(settled).not.toHaveBeenCalled();
           });
           expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
           await userEvent.click(screen.getByRole('button', { name: '로그인 계속' }));
@@ -604,31 +611,36 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
   type SignIn = 'live' | 'over' | 'unreachable';
 
   /** The real assembly, session store and app host over one controlled server. Feature calls wait for `answer`. */
-  async function mountLiveApp() {
+  async function mountLiveApp({ Screen, answerFeature = () => undefined }: { Screen?: () => ReactNode; answerFeature?: (path: string, method: string) => Response | undefined } = {}) {
     const menu = testMenu({ id: 'report', path: '/report' });
     const space = testSpace({ homeMenuId: menu.id });
     const container = document.createElement('div');
     document.body.append(container);
     const originalUrl = window.location.href;
     window.history.replaceState(null, '', '/report');
-    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0 };
-    const waiting: ((response: Response) => void)[] = [];
+    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0, userId: 'synthetic-first', checkHeld: false };
+    let releaseCheck = () => {};
+    const waiting: { path: string; resolve: (response: Response) => void }[] = [];
     const featureCalls: string[] = [];
     const actionTokens: (string | null)[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith('/api/features/')) {
         featureCalls.push(`${init?.method} ${path}`);
-        return new Promise<Response>(resolve => { waiting.push(resolve); });
+        const answer = answerFeature(path.slice('/api/features'.length), init?.method ?? 'GET');
+        if (answer) return answer;
+        return new Promise<Response>(resolve => { waiting.push({ path: path.slice('/api/features'.length), resolve }); });
       }
       if (path.endsWith('/platform/bootstrap')) {
         server.bootstraps += 1;
+        if (server.checkHeld) await new Promise<void>(resolve => { releaseCheck = resolve; });
         if (server.signIn !== 'live') return new Response(null, { status: server.signIn === 'over' ? 401 : 503 });
-        return Response.json({ session: testSession(['platform:view']), publishedMetrics: [], defaultRangeTo: null, sessionVersion: 'v1', csrfToken: server.csrfToken });
+        return Response.json({ session: testSession(['platform:view'], { user: { id: server.userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${server.userId}`, csrfToken: server.csrfToken });
       }
       if (path.endsWith('/menu-action')) actionTokens.push(new Headers(init?.headers).get('X-CSRF-Token'));
       return new Response(null, { status: server.signIn === 'live' ? 404 : 401 });
     }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => ({ pathname: '/report', search: '' }) });
     let teardown: (() => void) | undefined;
     let adapter!: PlatformAdapter;
@@ -648,22 +660,31 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       equipmentAxes: [],
       queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
       onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
-      children: () => <DraftScreen />,
+      children: () => (Screen ? <Screen /> : <DraftScreen />),
     }));
     const cacheKey = ['protected fixture'];
     bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
     const navigate = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
     vi.stubGlobal('location', { ...window.location, replace: navigate });
-    const draft = within(container).getByRole('textbox', { name: 'Draft' });
-    await userEvent.type(draft, 'typed');
+    const draftBox = () => within(container).getByLabelText(Screen ? /^사유/ : 'Draft');
+    const draft = draftBox();
+    if (Screen) fireEvent.change(draft, { target: { value: 'typed' } });
+    else await userEvent.type(draft, 'typed');
     return {
+      draft, draftBox, releaseCheck: () => act(async () => { releaseCheck(); }),
+      waitingPaths: () => waiting.map(call => call.path),
+      takeWaiting(index: number) {
+        const [call] = waiting.splice(index, 1);
+        if (!call) throw new Error('No such call is waiting');
+        return call.resolve;
+      },
       server, featureCalls, actionTokens, navigate, adapter, container,
       expectDraftKept() {
-        expect(within(container).getByRole('textbox', { name: 'Draft' })).toBe(draft);
+        expect(draftBox()).toBe(draft);
         expect(draft).toHaveValue('typed');
       },
       rejectWaiting: () => act(async () => {
-        for (const resolve of waiting.splice(0)) resolve(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 }));
+        for (const { resolve } of waiting.splice(0)) resolve(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 }));
       }),
       cleanUp() {
         vi.useRealTimers();
@@ -704,7 +725,16 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     try {
       const refused = Promise.allSettled([fetchNavCounts(), apiClient('POST', '/vocs', { body: {} })]);
       app.server.signIn = 'over';
-      await act(async () => { await app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never).catch(() => undefined); await app.rejectWaiting(); });
+      app.server.checkHeld = true;
+      await app.rejectWaiting();
+      // Each source settled with its own refusal while the one check they share is still unanswered.
+      expect((await refused).map(result => result.status === 'rejected' && result.reason)).toEqual([expect.objectContaining({ message: 'unauthenticated' }), expect.objectContaining({ status: 401 })]);
+      await act(async () => { await expect(app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never)).resolves.toMatchObject({ message: 'session_expired' }); });
+      expect(app.server.bootstraps).toBe(2);
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+
+      await app.releaseCheck();
       expect((await refused).map(result => result.status)).toEqual(['rejected', 'rejected']);
 
       expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
@@ -712,6 +742,109 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     } finally {
       app.cleanUp();
     }
+  });
+
+  describe('permission request history while the session is checked', () => {
+    const REQUEST_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const SYSTEM_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const AT = '2026-10-20T00:00:00.000Z';
+    const HistoryScreen = () => (
+      <bridge.FeatureBridge><PermissionRequestsScreen tabs={{ active: 'history', onChange: () => undefined }} /></bridge.FeatureBridge>
+    );
+
+    /** The server answers each read for whoever the cookie names NOW. The withdrawal and the system names wait for the test. */
+    async function mountHistory() {
+      const cookie = { userId: 'synthetic-first', request: 'first request' };
+      const system = () => Response.json({ items: [{ id: SYSTEM_ID, slug: 'system', name: `System of ${cookie.userId}`, description: null, archived_at: null, external_key: null, created_at: AT, updated_at: AT }], total: 1 });
+      const app = await mountLiveApp({
+        Screen: HistoryScreen,
+        answerFeature: (path, method) => {
+          if (path.startsWith('/permission-requests/mine')) {
+            return Response.json({ requests: [{ id: REQUEST_ID, requested_capability: 'voc.read', requested_managed_system_id: SYSTEM_ID, reason: `${cookie.userId}: ${cookie.request}`, requested_object_type: null, requested_object_id: null, source_object_type: null, source_object_id: null, source_action_id: null, revision: 3, requested_expiration: null, updated_at: AT, return_route_intent: null, status: 'pending', created_at: AT }] });
+          }
+          if (path.endsWith('/cancel') || path.startsWith('/managed-systems')) return undefined;
+          return method === 'GET' ? Response.json({ items: [] }) : undefined;
+        },
+      });
+      const view = within(app.container);
+      await view.findByText('synthetic-first: first request');
+      const lateReads = app.waitingPaths().map(() => app.takeWaiting(0));
+      fireEvent.click(view.getByRole('button', { name: /^요청 철회/ }));
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '철회' })); });
+      app.server.checkHeld = true;
+      const refuse = app.takeWaiting(0);
+      return {
+        app, view, cookie,
+        /** The withdrawal is refused, then the reads sent before the refusal are answered for the cookie's present owner. */
+        async refuseWithdrawal() {
+          await act(async () => { refuse(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 })); });
+          await act(async () => { for (const answer of lateReads) answer(system()); });
+          // The query library renders a result from a timer: give a wrongly delivered answer the time to show.
+          await act(async () => {
+            if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(20);
+            else await new Promise(resolve => { setTimeout(resolve, 20); });
+          });
+        },
+        answerSystems: () => act(async () => { while (app.waitingPaths().length > 0) app.takeWaiting(0)(system()); }),
+      };
+    }
+
+    it.each([
+      { result: 'the same account', userId: 'synthetic-first', signIn: 'live' },
+      { result: 'another account', userId: 'synthetic-second', signIn: 'live' },
+      { result: 'no answer', userId: 'synthetic-first', signIn: 'unreachable' },
+    ] as const)('sends and shows nothing until the check answers, then follows $result', async ({ userId, signIn }) => {
+      const { app, view, cookie, refuseWithdrawal, answerSystems } = await mountHistory();
+      try {
+        Object.assign(cookie, { userId, request: 'later request' });
+        app.server.userId = userId;
+        app.server.csrfToken = 'token-2';
+        app.server.signIn = signIn;
+        const sent = app.featureCalls.length;
+        if (signIn === 'unreachable') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        await refuseWithdrawal();
+
+        expect(app.server.bootstraps).toBe(2);
+        expect(app.featureCalls).toHaveLength(sent);
+        expect(view.getByText('synthetic-first: first request')).toBeInTheDocument();
+        expect(app.container).not.toHaveTextContent('synthetic-second');
+        expect(app.container).not.toHaveTextContent(/System of/);
+        app.expectDraftKept();
+
+        app.server.checkHeld = false;
+        await app.releaseCheck();
+        if (signIn === 'unreachable') {
+          expect(app.featureCalls).toHaveLength(sent);
+          app.expectDraftKept();
+          expect(view.getByText('요청을 불러오지 못했습니다.')).toBeInTheDocument();
+          app.server.signIn = 'live';
+          await act(() => vi.advanceTimersByTimeAsync(5_000));
+          // The system names come back by the query's own retry; the list has none and waits for the reader.
+          await act(() => vi.advanceTimersByTimeAsync(5_000));
+          vi.useRealTimers();
+          await act(async () => { fireEvent.click(view.getByRole('button', { name: '다시 확인' })); });
+        }
+        expect(await view.findByText(`${userId}: later request`)).toBeInTheDocument();
+        await waitFor(() => expect(app.waitingPaths()).not.toHaveLength(0));
+        await answerSystems();
+        expect(await view.findByText(new RegExp(`System of ${userId}`))).toBeInTheDocument();
+        expect(app.featureCalls.filter(call => call.startsWith('POST'))).toHaveLength(1);
+        expect(app.navigate).not.toHaveBeenCalled();
+
+        if (userId === 'synthetic-first') {
+          app.expectDraftKept();
+          fireEvent.click(await view.findByRole('button', { name: /^요청 철회/ }));
+          await act(async () => { fireEvent.click(view.getByRole('button', { name: '철회' })); });
+          expect(app.featureCalls.filter(call => call.startsWith('POST'))).toHaveLength(2);
+        } else {
+          expect(app.draft).not.toBeInTheDocument();
+          expect(app.draftBox()).toHaveValue('');
+          expect(app.container).not.toHaveTextContent('synthetic-first');
+        }
+      } finally {
+        app.cleanUp();
+      }
+    });
   });
 
   it('waits for a later check to confirm the loss when the first one gets no answer', async () => {

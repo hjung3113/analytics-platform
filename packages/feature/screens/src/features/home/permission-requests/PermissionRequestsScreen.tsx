@@ -10,7 +10,7 @@ import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
 import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { captureApiSession } from '../../../lib/api/client';
-import { mapUnknownError } from '../../../lib/api/errorMapper';
+import { mapHostedError, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { useMeBridge } from '../../../lib/api/me';
 import {
@@ -289,7 +289,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     onError: (error, items) => {
       // Once the session is over the host shows the expiry state, not an error. A 401 alone does not end it (#4342).
       if (error instanceof ApiError && error.status === 401 && !isSessionCurrent()) return;
-      const message = mapUnknownError(error, { lang }).message;
+      const message = mapHostedError(error, { lang }).message;
       const rejected = rejectedPermissionItem(error, items.map(item => item.requested_capability));
       if (rejected !== undefined) {
         setBatchError({ capability: rejected, message });
@@ -723,7 +723,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
       notifyError(
         error instanceof ApiError && error.code === 'conflict.stale_write'
           ? COPY.staleWrite
-          : mapUnknownError(error, { lang }).message,
+          : mapHostedError(error, { lang }).message,
       );
       await refetch();
       closeConfirm(row.id);
@@ -868,7 +868,7 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
   const ready = !membership.isFetching && !membership.isError && rows.some(row => row.id === rowId);
   const { key } = useIdempotencyKey(JSON.stringify({ batchId, rows: rows.map(row => [row.id, row.revision]), note }));
   const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: async () => { setNote(''); notifySuccess(groupCopy.answered); await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); await client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: async error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
-  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}</div>;
+  return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapHostedError(mutation.error, { lang }).message}</p> : null}</div>;
 }
 
 // The latest admin question comes from the owner detail, fetched only for a row that asks for more information.

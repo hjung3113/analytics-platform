@@ -3,6 +3,8 @@ import type * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as attachmentsApi from '../../api/attachments';
+import { GENERIC_ERROR_MESSAGE } from '../../api/errorMapper';
+import { ApiError } from '../../api/types';
 import { useAttachmentUploadQueue } from '../useAttachmentUploadQueue';
 
 type UploadedAttachment = Awaited<ReturnType<typeof attachmentsApi.uploadAttachment>>;
@@ -57,6 +59,13 @@ describe('useAttachmentUploadQueue', () => {
       }),
     );
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([ATTACHMENT.id]));
+  });
+
+  it('a file refused with 401 shows the retry wording on its row (#4342)', async () => {
+    vi.spyOn(attachmentsApi, 'uploadAttachment').mockRejectedValue(new ApiError(401, { code: 'auth.session_invalid', message: 'x' }));
+    const { result } = renderHook(() => useAttachmentUploadQueue());
+    act(() => result.current.addFiles([makeFile()]));
+    await waitFor(() => expect(result.current.rows[0]?.state).toEqual({ kind: 'error', code: 'auth.session_invalid', message: GENERIC_ERROR_MESSAGE }));
   });
 
   it('clears the file input after adding the selected file', async () => {

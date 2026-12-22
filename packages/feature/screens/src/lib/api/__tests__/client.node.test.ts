@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, apiHref, apiRequest, captureApiSession, configureApiClient } from '../client';
+import type { SessionCheck } from '../session-check';
 import { ApiError } from '../types';
 
 const originalFetch = global.fetch;
@@ -376,5 +377,194 @@ describe('a request keeps the transport it started under', () => {
     controller.abort();
     fail(controller.signal.reason);
     await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('while the host re-checks the session (#4342)', () => {
+  type State = SessionCheck['state'];
+
+  /** A host session the test moves by hand, over a server whose answers it releases one by one. */
+  function host(superseded = () => false) {
+    let state: State = 'confirmed';
+    let revision = 0;
+    let started = 0;
+    let settle = () => {};
+    let settled = Promise.resolve();
+    const answers: ((response: Response) => void)[] = [];
+    global.fetch = vi.fn(() => new Promise<Response>(resolve => { answers.push(resolve); }));
+    const onUnauthorized = vi.fn(() => { startCheck(); });
+    function startCheck() {
+      if (state === 'checking') return;
+      state = 'checking';
+      started += 1;
+      settled = new Promise(resolve => { settle = resolve; });
+    }
+    configureApiClient({ basePath: '/api/features', onUnauthorized, isSuperseded: superseded, sessionCheck: () => ({ state, revision, started, settled }) });
+    return {
+      startCheck, onUnauthorized,
+      async finish(next: Exclude<State, 'checking'>, account: 'same' | 'other' = 'same') {
+        if (account === 'other') revision += 1;
+        state = next;
+        settle();
+        await flush();
+      },
+      async answer(body: unknown, status = 200) {
+        const next = answers.shift();
+        if (!next) throw new Error('No request is waiting for an answer');
+        next(Response.json(body, { status }));
+        await flush();
+      },
+      sent: () => vi.mocked(global.fetch).mock.calls.length,
+    };
+  }
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const start = (method: string, signal?: AbortSignal) => {
+    const settled = vi.fn();
+    apiClient<{ from: string }>(method, '/items', signal ? { signal } : {}).then(({ data }) => settled(data), error => settled(error));
+    return settled;
+  };
+  const RETRYABLE = { name: 'ApiError', status: 503, code: 'internal.unexpected' };
+
+  it.each(['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'])('a %s started during the check is sent only once the session is confirmed', async method => {
+    const session = host();
+    session.startCheck();
+    const settled = start(method);
+    await flush();
+    expect(session.sent()).toBe(0);
+    await session.finish('confirmed');
+    expect(session.sent()).toBe(1);
+    await session.answer({ from: 'confirmed' });
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ from: 'confirmed' });
+  });
+
+  it.each(['GET', 'POST'])('a %s started during a check that fails, or after it, rejects as retryable and is never sent', async method => {
+    const session = host();
+    session.startCheck();
+    const during = start(method);
+    await session.finish('failed');
+    const after = start(method);
+    await flush();
+    for (const settled of [during, after]) expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(RETRYABLE));
+    expect(session.sent()).toBe(0);
+    await session.finish('confirmed');
+    start(method);
+    expect(session.sent()).toBe(1);
+  });
+
+  it.each([
+    ['another account', 'confirmed', 'other'],
+    ['a lost session', 'lost', 'same'],
+  ] as const)('after %s, reads never settle, a held write is refused unsent, and a sent write settles', async (_name, state, account) => {
+    const session = host();
+    const sentRead = start('GET');
+    const sentWrite = start('POST');
+    session.startCheck();
+    const heldRead = start('GET');
+    const heldWrite = start('POST');
+    await session.answer({ from: 'unknown' });
+    await session.finish(state, account);
+    await session.answer({ from: 'write' });
+    expect(session.sent()).toBe(2);
+    expect(sentRead).not.toHaveBeenCalled();
+    expect(heldRead).not.toHaveBeenCalled();
+    expect(heldWrite).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 401, code: 'auth.session_invalid' }));
+    expect(sentWrite).toHaveBeenCalledExactlyOnceWith({ from: 'write' });
+    expect(session.onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it.each([[200], [401], [500]])('a read answered %s during the check is never handed over: it is read again once the session is confirmed', async status => {
+    const session = host();
+    const settled = start('GET');
+    session.startCheck();
+    await session.answer({ from: 'unknown' }, status);
+    expect(settled).not.toHaveBeenCalled();
+    await session.finish('confirmed');
+    expect(session.sent()).toBe(2);
+    await session.answer({ from: 'confirmed' });
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ from: 'confirmed' });
+    expect(session.onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('a read answered only after the whole check is read again too', async () => {
+    const session = host();
+    const settled = start('GET');
+    session.startCheck();
+    await session.finish('confirmed');
+    await session.answer({ from: 'unknown' });
+    expect(settled).not.toHaveBeenCalled();
+    await session.answer({ from: 'confirmed' });
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ from: 'confirmed' });
+  });
+
+  it('a read answered during a check that fails rejects as retryable', async () => {
+    const session = host();
+    const settled = start('GET');
+    session.startCheck();
+    await session.answer({ from: 'unknown' });
+    await session.finish('failed');
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(RETRYABLE));
+    expect(session.sent()).toBe(1);
+  });
+
+  it('gives up as retryable when a second check overlaps the repeated read', async () => {
+    const session = host();
+    const settled = start('GET');
+    for (let check = 0; check < 2; check += 1) {
+      session.startCheck();
+      await session.answer({ from: 'unknown' });
+      await session.finish('confirmed');
+    }
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(RETRYABLE));
+    expect(session.sent()).toBe(2);
+  });
+
+  it.each([200, 401])('a write already sent settles with its own %s during the check and is not sent again', async status => {
+    const session = host();
+    const settled = start('POST');
+    session.startCheck();
+    await session.answer({ from: 'write' }, status);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(status === 200 ? { from: 'write' } : expect.objectContaining({ status: 401 }));
+    await session.finish('confirmed');
+    expect(session.sent()).toBe(1);
+  });
+
+  it('the read whose 401 starts the check rejects at once with it', async () => {
+    const session = host();
+    const settled = start('GET');
+    await session.answer({ code: 'auth.session_invalid', message: 'x' }, 401);
+    expect(session.onUnauthorized).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 401 }));
+  });
+
+  it.each([
+    ['held before sending', 'GET', false, false],
+    ['held write', 'POST', false, false],
+    ['answered during the check', 'GET', true, false],
+    ['dropped after the session was lost', 'GET', true, true],
+  ] as const)('an abort rejects a request that is %s with its reason', async (_name, method, sentFirst, lost) => {
+    const session = host();
+    const controller = new AbortController();
+    const reason = new Error('synthetic abort');
+    let settled!: ReturnType<typeof start>;
+    if (sentFirst) settled = start(method, controller.signal);
+    session.startCheck();
+    if (sentFirst) await session.answer({ from: 'unknown' });
+    else settled = start(method, controller.signal);
+    if (lost) await session.finish('lost');
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    controller.abort(reason);
+    await flush();
+    expect(settled).toHaveBeenCalledExactlyOnceWith(reason);
+  });
+
+  it('sends nothing for a generation that is already superseded', async () => {
+    const session = host(() => true);
+    const read = start('GET');
+    const write = start('POST');
+    await flush();
+    expect(session.sent()).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 401 }));
   });
 });

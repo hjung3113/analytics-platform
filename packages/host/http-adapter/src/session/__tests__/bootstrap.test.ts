@@ -148,7 +148,7 @@ describe('the first session read, sent by someone else (#4550)', () => {
 });
 
 describe('confirmSessionLoss asks the server first (#4342)', () => {
-  const reported = async (boot: () => Response) => {
+  const reported = async (boot: () => Response | Promise<Response>) => {
     let started = false;
     const onSessionLost = vi.fn();
     const { s, result } = run((call) => {
@@ -163,11 +163,15 @@ describe('confirmSessionLoss asks the server first (#4342)', () => {
   };
 
   it('reports arriving together with an adapter 401 share one check and one loss', async () => {
-    const { s, r, onSessionLost } = await reported(() => new Response('', { status: 401 }));
+    let answerCheck!: (response: Response) => void;
+    const { s, r, onSessionLost } = await reported(() => new Promise<Response>(resolve => { answerCheck = resolve; }));
     r.confirmSessionLoss!();
     r.confirmSessionLoss!();
-    expect(onSessionLost).not.toHaveBeenCalled();
     await r.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
+    expect(s.count('/platform/bootstrap')).toBe(2); // the first read and one check that is still open
+    expect(r.sessionCheck!()).toMatchObject({ state: 'checking', started: 1 });
+    expect(onSessionLost).not.toHaveBeenCalled();
+    answerCheck(new Response('', { status: 401 }));
     await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledExactlyOnceWith());
     r.confirmSessionLoss!();
     expect(s.count('/platform/bootstrap')).toBe(2);

@@ -1,4 +1,4 @@
-import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
+import { errorMapper, mapHostedError } from '../../../../lib/api/errorMapper';
 import {
   fetchAnalyticsAreas,
   fetchManagedSystems,
@@ -176,7 +176,7 @@ export function useVocComposeController({
           if (mapped) return;
         }
       }
-      notifyError(errorMapper(err.envelope).message);
+      notifyError(mapHostedError(err).message);
     },
   });
 
@@ -334,7 +334,7 @@ export function useVocComposeController({
 
   function handleAttachmentError(err: unknown): void {
     if ((err as ApiError | null)?.status === 401 && !isSessionCurrent()) return;
-    notifyError(mapUnknownError(err).message);
+    notifyError(mapHostedError(err).message);
   }
 
   return {

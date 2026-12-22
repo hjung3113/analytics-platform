@@ -3,6 +3,7 @@
 // `{ id, name, size_bytes, mime_type }`) and keeps the toolbar's `onAttachError` so a failed upload can be replayed.
 
 import { configureApiClient } from '../../../../../lib/api/client';
+import { GENERIC_ERROR_MESSAGE } from '../../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../../lib/api/types';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { SHARED_ALLOWLISTS } from '@ap/feature-shared';
@@ -261,7 +262,7 @@ describe('<VocComposeScreen> 401 on the writes (C1)', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'VOC 제출' })).not.toBeDisabled(),
     );
-    expect(seam.notifyError).toHaveBeenCalledTimes(errors);
+    expect(vi.mocked(seam.notifyError).mock.calls).toEqual(Array(errors).fill([GENERIC_ERROR_MESSAGE]));
     expect(props.onSubmitted).not.toHaveBeenCalled();
   });
 
@@ -279,6 +280,6 @@ describe('<VocComposeScreen> 401 on the writes (C1)', () => {
         message: 'x',
       } as never),
     );
-    expect(vi.mocked(seam.notifyError)).toHaveBeenCalledTimes(count);
+    expect(vi.mocked(seam.notifyError).mock.calls).toEqual(Array(count).fill([status === 401 ? GENERIC_ERROR_MESSAGE : '첨부 파일 크기가 허용 한도를 초과했습니다.']));
   });
 });

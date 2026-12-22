@@ -1,6 +1,7 @@
 // F1–F5, X1–X6 — the platform 권한 요청 page. fetch is mocked directly (house style), with the bridge's `/api/features` base path.
 
 import { configureApiClient } from '../../../../lib/api/client';
+import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
 import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -413,7 +414,7 @@ describe('새 권한 요청', () => {
     await user.click(submitButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
     await waitFor(() => expect(submitButton()).toBeEnabled());
-    expect(screen.queryAllByRole('alert')).toHaveLength(current ? 1 : 0);
+    expect(screen.queryAllByRole('alert').map(alert => alert.textContent)).toEqual(current ? [GENERIC_ERROR_MESSAGE] : []);
     expect(reasonBox()).toHaveValue('사유');
   });
 
@@ -580,7 +581,7 @@ describe('내 권한 요청', () => {
     await user.click(await screen.findByRole('button', { name: /^요청 철회/ }));
     await user.click(screen.getByRole('button', { name: '철회' }));
     await waitFor(() => expect(screen.queryByText('요청을 철회할까요?')).not.toBeInTheDocument());
-    expect(seam.notifyError).toHaveBeenCalledTimes(current ? 1 : 0);
+    expect(vi.mocked(seam.notifyError).mock.calls).toEqual(current ? [[GENERIC_ERROR_MESSAGE]] : []);
   });
 
   it('F4 shows the empty state', async () => {

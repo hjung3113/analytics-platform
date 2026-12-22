@@ -2,7 +2,7 @@ import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotS
 import { createHttpAdapter } from '../adapter.js';
 import { newRequestId } from '../calls/correlation.js';
 import { DEFAULT_TIMEOUT_MS } from '../calls/request-init.js';
-import { createSessionStore, readBootstrap, type SessionLossDetails } from './session.js';
+import { createSessionStore, readBootstrap, type SessionCheck, type SessionLossDetails } from './session.js';
 import { createTransport } from '../calls/transport.js';
 import { createHttpSavedViews, type ImportLocal } from '../saved-views/store.js';
 import { createHttpAddressStates } from '../address-states/store.js';
@@ -32,9 +32,10 @@ export type BootstrapResult =
    * `SavedViewStore` port: only the real assembly's one-time browser-local import calls it.
    * `bootstrapHttpAdapter` provides `confirmSessionLoss` so the host can report an independent authentication failure,
    * which may belong to an earlier sign-in. It starts the store's shared re-check and returns at once: `onSessionLost`
-   * follows only when the server answers that a login is needed. Other injected bootstrap implementations may omit it.
+   * follows only when the server answers that a login is needed. `sessionCheck` reads the state of that check, so a transport
+   * outside this adapter can hold its requests until the session is confirmed. Other injected bootstrap implementations may omit both.
    */
-  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void }
+  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void; sessionCheck?: () => SessionCheck }
   | { kind: 'login' }
   | { kind: 'unavailable'; correlationId: string }
   /** 429: the rate limit is full. `retryAfterSeconds` is the server's `Retry-After` when it sent a parseable delay in seconds (#1179). */
@@ -68,6 +69,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
       shareSnapshots: createHttpShareSnapshots(context),
       addressStates: createHttpAddressStates(context),
       confirmSessionLoss: () => { void store.recheck(); },
+      sessionCheck: () => store.check(),
     };
   } catch {
     return { kind: 'unavailable', correlationId: newRequestId() };

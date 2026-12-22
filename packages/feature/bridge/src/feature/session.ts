@@ -22,7 +22,7 @@ const subscribeRetired = (listener: () => void): (() => void) => {
 };
 const readRetired = (): number | null => retiredEpoch;
 
-/** Retires the matching feature generation on adapter-confirmed loss or a feature 401. */
+/** Retires the matching feature generation once the host confirms the loss. A feature 401 only starts the host's check (#4342), unless the assembly has none. */
 export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
   if (ready === null || ready.adapter !== adapter || retiredEpoch === ready.epoch) return;
@@ -106,7 +106,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
     }
     const ready = lastReady;
     const { epoch } = ready;
-    const { onSessionLost } = api;
+    const { onSessionLost, sessionCheck } = api;
     const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
       if (lastReady?.epoch !== epoch) return;
@@ -118,9 +118,11 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       basePath: api.basePath,
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
-      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
+      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration() && sessionCheck?.().state !== 'lost',
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
-      isSuperseded: () => lastReady !== ready,
+      // With a session check, reads also end as soon as the host publishes or loses a generation, before this effect runs again.
+      isSuperseded: () => lastReady !== ready || (sessionCheck !== undefined && (retiredEpoch === epoch || !isCurrentGeneration())),
+      sessionCheck,
     });
     setReady(ready);
   }, [api, adapter, revision, userId, isCurrentGeneration]);

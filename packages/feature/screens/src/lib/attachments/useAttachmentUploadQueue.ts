@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { uploadAttachment } from '../api/attachments';
-import { errorMapper } from '../api/errorMapper';
+import { mapHostedError } from '../api/errorMapper';
 import { mintIdempotencyKey, randomUuidV4 } from '../api/idempotency';
 import type { ApiError } from '../api/types';
 import { useHostSeam } from '../host/host-seam';
@@ -141,7 +141,7 @@ export function useAttachmentUploadQueue({
       return result;
     } catch (err) {
       const apiErr = err as ApiError;
-      const mapped = errorMapper(apiErr.envelope ?? { code: 'internal.unexpected', message: '' });
+      const mapped = mapHostedError(err);
       if (apiErr.code === 'storage.unavailable') notifyErrorRef.current(mapped.message);
       const message = apiErr.code === 'attachment.too_large' ? COPY.oversize : apiErr.code === 'attachment.unsupported_type' ? COPY.unsupportedType : mapped.message;
       setRows(current => current.map(item => item.rowId === row.rowId ? { ...item, state: { kind: 'error', code: apiErr.code ?? 'internal.unexpected', message } } : item));

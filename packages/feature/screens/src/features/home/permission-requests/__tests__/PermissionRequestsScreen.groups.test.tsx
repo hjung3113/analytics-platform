@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { PermissionRequestsScreen } from '../PermissionRequestsScreen';
 import { GroupEditorDialog, SharePermissionGroupDialog } from '../../../admin/permissions/permission-group-parts';
+import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
 import { configureApiClient } from '../../../../lib/api/client';
 import { PermissionGroupCatalog } from '../PermissionGroupCatalog';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -259,4 +260,22 @@ it('names the personal group create action and its dialog with the GLOSSARY verb
   fireEvent.click(await screen.findByRole('button', { name: '내 권한 그룹 생성' }));
   expect(await screen.findByRole('dialog', { name: '내 권한 그룹 생성' })).toBeInTheDocument();
   expect(screen.queryByText(/권한 그룹 만들기/)).toBeNull();
+});
+
+it('a batch answer refused with 401 while the host keeps the session asks to try again, not to sign in (#4342)', async () => {
+  const waiting = { ...ownerDetailFixture('needs_more_info'), batch_id: group.id };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/permission-requests/mine')) return json({ requests: [waiting] });
+    if (url.endsWith('/submit-more-info')) return new Response(JSON.stringify({ code: 'auth.session_invalid', message: 'x' }), { status: 401 });
+    if (url.includes('/permission-requests/')) return json(waiting);
+    return json({ items: [], total: 0 });
+  }));
+  mount(<PermissionRequestsScreen />);
+  await userEvent.click(screen.getByRole('tab', { name: '내 권한 요청' }));
+  fireEvent.change(await screen.findByLabelText('추가 정보'), { target: { value: '답변입니다' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: '추가 정보 보내기' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: '추가 정보 보내기' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(GENERIC_ERROR_MESSAGE);
+  expect(screen.getByLabelText('추가 정보')).toHaveValue('답변입니다');
 });
