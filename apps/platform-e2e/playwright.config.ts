@@ -32,17 +32,30 @@ export default defineConfig({
   reporter: [['list'], ['./contract-reporter.ts', { outputDir: './contract-report' }], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   use: { ...mockRunnerSettings.use, baseURL },
   webServer: [
-    { ...mockServer(PORT, baseURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' } },
-    { ...mockServer(STATE_PORT, stateURL), env: { AP_E2E_ADDRESS_MODE: 'state', VITE_AP_WP8_MOCK: '0' } },
-    { ...mockServer(GRANTS_PORT, grantsURL), env: { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '1' } },
+    mockServer(PORT, baseURL, { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '0' }),
+    mockServer(STATE_PORT, stateURL, { AP_E2E_ADDRESS_MODE: 'state', VITE_AP_WP8_MOCK: '0' }),
+    mockServer(GRANTS_PORT, grantsURL, { AP_E2E_ADDRESS_MODE: 'v1', VITE_AP_WP8_MOCK: '1' }),
   ],
 });
 
-function mockServer(port: number, url: string) {
+/**
+ * One server per mode, all serving one development build of the app (`AP_E2E_BUILD`, apps/platform-web/vite.config.ts) through
+ * `vite preview`, so a page load asks for tens of files, not the dev server's ~1,500. Playwright starts the servers one after
+ * another, so the first one builds. `E2E_DEV_SERVER=1` serves the sources from dev servers instead, for editing the app while
+ * running specs.
+ */
+function mockServer(port: number, url: string, env: Record<string, string>) {
+  const vite = 'pnpm --config.verify-deps-before-run=false --filter @ap/platform-web exec vite';
+  const listen = `--host 127.0.0.1 --port ${port} --strictPort`;
+  // The first server's port names the folder: two runs in one checkout use different ports.
+  const built = `--mode development --outDir node_modules/.e2e-dist/${PORT}`;
+  const build = port === PORT ? `${vite} build ${built} --emptyOutDir --logLevel warn && ` : '';
+  const devServer = process.env.E2E_DEV_SERVER === '1';
   return {
-    command: `pnpm --config.verify-deps-before-run=false --filter @ap/platform-web exec vite --host 127.0.0.1 --port ${port} --strictPort`,
+    command: devServer ? `${vite} ${listen}` : `${build}${vite} preview ${built} ${listen}`,
+    env: devServer ? env : { ...env, AP_E2E_BUILD: '1', AP_E2E_STATE_PORT: String(STATE_PORT), NODE_ENV: 'development' },
     url,
     reuseExistingServer: false,
-    timeout: 60_000,
+    timeout: devServer ? 60_000 : 240_000,
   };
 }

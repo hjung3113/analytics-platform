@@ -29,6 +29,9 @@ const eqvCoreZod = (): Plugin => ({
     return realpathSync(`${EQV_CORE_DIR}node_modules/zod/index.js`);
   },
 });
+/** The contract suite's build also holds its fixture pages, at the paths the dev server serves them from. */
+const E2E_PAGES = ['index.html', 'src/dev/fixtures/held-table/index.html', 'src/dev/fixtures/held-surfaces/index.html', 'src/dev/fixtures/field-rows/index.html']
+  .map(page => fileURLToPath(new URL(page, import.meta.url)));
 const BACKEND_ORIGIN = process.env.AP_BACKEND_ORIGIN ?? 'http://127.0.0.1:3011';
 
 /** Radix, TanStack Query, sonner and lucide ship a module-level "use client" directive for React Server Components; a client-only
@@ -78,22 +81,27 @@ async function loadWp8GrantsMockPlugin(): Promise<Plugin> {
 export default defineConfig(async ({ mode, command, isPreview = false }) => {
   const choice = chooseAssembly({ mode, command, isPreview, env: process.env });
   const mockDevServer = choice.kind === 'mock' && command === 'serve' && !isPreview && mode !== 'test';
+  // The contract suite's build (#4451): a development build of the mock assembly that `vite preview` serves with the dev server's middlewares.
+  const e2eBuild = choice.kind === 'mock' && process.env.AP_E2E_BUILD === '1' && (command === 'build' || isPreview);
+  const mockMiddleware = mockDevServer || e2eBuild;
   const legacyE2e = process.env.AP_E2E_ADDRESS_MODE === 'v1'
-    && (mockDevServer || choice.kind === 'real-dev' || (mode === 'mock' && (command === 'build' || isPreview)));
+    && (mockMiddleware || choice.kind === 'real-dev' || (mode === 'mock' && (command === 'build' || isPreview)));
+  // The contract suite builds once for all its servers, so a page tells the state server apart by its port.
+  const e2eStatePort = e2eBuild ? process.env.AP_E2E_STATE_PORT : undefined;
   return {
     define: {
-      __AP_E2E_LEGACY_ADDRESS__: JSON.stringify(legacyE2e),
-      __AP_MOCK_ADDRESS_MIDDLEWARE__: JSON.stringify(mockDevServer),
+      __AP_E2E_LEGACY_ADDRESS__: e2eStatePort ? `(location.port !== ${JSON.stringify(e2eStatePort)})` : JSON.stringify(legacyE2e),
+      __AP_MOCK_ADDRESS_MIDDLEWARE__: JSON.stringify(mockMiddleware),
     },
     // Vite keys its command lock and optimized dependencies by cache directory.
     ...(legacyE2e && choice.kind === 'mock' && { cacheDir: process.env.VITE_AP_WP8_MOCK === '1' ? 'node_modules/.vite-grants' : 'node_modules/.vite-address-v1' }),
     base: process.env.AP_BASE_PATH ?? '/',
-    plugins: [firstPaint(), screenModuleFiles(), eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard(), startGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockDevServer ? [await loadMockAddressStatePlugin()] : []), ...(mockDevServer && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
+    plugins: [firstPaint(), screenModuleFiles(), eqvCoreZod(), tailwindcss(), ...(guardGraph(mode) ? [prodGraphGuard(), startGraphGuard()] : []), ...(writesSnapshot(mode, command) ? [await loadSnapshotPlugin()] : []), ...(mockMiddleware ? [await loadMockAddressStatePlugin()] : []), ...(mockMiddleware && process.env.VITE_AP_WP8_MOCK === '1' ? [await loadWp8GrantsMockPlugin()] : [])],
     // Bare `echarts/*` entries are imported only inside a lazy chunk: without this list a warm dep cache that predates a new entry makes the dev server re-optimize and reload the page mid-interaction (#580 DIAG1).
     optimizeDeps: { exclude: ['zod'], include: ['echarts/core', 'echarts/charts', 'echarts/components', 'echarts/features', 'echarts/renderers'].map(entry => `@ap/components > ${entry}`) },
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },
     server: choice.kind === 'real-dev' ? { proxy: realDevProxy(BACKEND_ORIGIN) } : undefined,
-    build: { rolldownOptions: { onLog: dropUseClientDirective } },
+    build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild && { input: E2E_PAGES }) } },
     test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },
   };
 });

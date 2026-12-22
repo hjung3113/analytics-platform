@@ -51,6 +51,7 @@ import { DevTools } from './DevTools';
 import { MockNotice } from './MockNotice';
 import { MOCK_SPACE_SYSTEMS } from './mock-space-systems';
 import { mockAddressStates } from './mock-address-state-transport';
+import { e2eHooks, exposeMock } from './e2e-seams';
 import { platformAddressMode } from '../address-mode';
 
 /**
@@ -195,18 +196,21 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     'seed-d4': 'productivity-overview', 'seed-d5': 'execution-detail', 'seed-d6': 'metric-detail',
   };
   if (storedUsage().length === 0 && Object.values(usageMenus).every(id => registry.menus.some(menu => menu.id === id))) seedUsageNext(Date.now(), usageMenus);
-  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS, people: MOCK_DIRECTORY });
+  const hooks = e2eHooks();
+  hooks.endpoints?.(MOCK_ENDPOINTS, MOCK_ACTIONS);
+  exposeMock(registry);
+  const directory = hooks.directory ?? MOCK_DIRECTORY;
+  const adapter = createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, auditEvents: MOCK_AUDIT_EVENTS, actions: MOCK_ACTIONS, people: directory });
   const savedViews = createLocalSavedViewStore({
-    seed: { ...defaultSavedViewSeed, directory: MOCK_DIRECTORY },
+    seed: { ...defaultSavedViewSeed, directory },
     menuPermissionsOf: menuId => { try { return menuPermissions(registry.menuById(menuId)); } catch { return undefined; } },
     spaceOf: menuId => registry.has(menuId) ? registry.spaceOf(registry.menuById(menuId))?.id : undefined,
     sessionPermissions: () => adapter.session().user.permissions,
   });
-  // Dev server only: the black-box E2E reads the raw usage rows (not exposed by any adapter port) to check the entry's
-  // `via`/`fromMenuId` (#605). `NODE_ENV` is `development` only on the dev server (vitest and `--mode mock` builds differ), so never in a `--mode mock` build and never in a production graph.
+  // Development assembly only: the black-box E2E reads the raw usage rows (not exposed by any adapter port) to check the entry's
+  // `via`/`fromMenuId` (#605). `NODE_ENV` is `development` only on the dev server and the E2E build (vitest and `--mode mock` builds differ), so never in a `--mode mock` demo build and never in a production graph.
   if (process.env.NODE_ENV === 'development') (window as unknown as { __apUsageEvents?: () => unknown }).__apUsageEvents = () => storedUsage().map(row => ({ ...row }));
-  return {
-    adapter: { ...adapter, async auditTrail(query, signal) {
+  const appAdapter: typeof adapter = { ...adapter, async auditTrail(query, signal) {
       const response = await adapter.auditTrail(query, signal);
       if (!response.data) return response;
       return { ...response, data: { ...response.data, items: response.data.items.map(consoleAuditEvent) } };
@@ -215,14 +219,16 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
       // the committed harness an observable request seam without copying any Context/filter values.
       performance.mark('platform:mock-menu-query', { detail: { endpoint: request.endpoint } });
       return adapter.menuQuery(request, signal);
-    } },
-    ...(import.meta.env.DEV && import.meta.env.VITE_AP_WP8_MOCK === '1'
-      && window.location.pathname.endsWith('/operations/permission-grants')
+    } };
+  return {
+    adapter: hooks.adapter?.(appAdapter) ?? appAdapter,
+    ...(import.meta.env.DEV && (hooks.featureApiPath === window.location.pathname
+      || (import.meta.env.VITE_AP_WP8_MOCK === '1' && window.location.pathname.endsWith('/operations/permission-grants')))
       ? { featureApi: { basePath: WP8_GRANTS_MOCK_PATH, onSessionLost: () => {} } }
       : {}),
     topBarTools: <DevTools />,
     sidebarNotice: <MockNotice />,
-    savedViews,
+    savedViews: hooks.savedViews?.(savedViews) ?? savedViews,
     addressMode: platformAddressMode(),
     addressStates: mockAddressStates(() => adapter.session().user.id),
     shareSnapshots: createLocalShareSnapshotStore({

@@ -37,23 +37,24 @@ async function selectPoint(page: Page, row: string, panelId = 'current') {
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
   test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
-    // The in-process mock has no hook that holds its replies. Hold the Scope check and the screen's reads in this test's served module,
-    // so the folded bar is measured in both Scope states however fast the screen loads.
-    await page.route('**/mock-server/src/server.ts*', async route => {
-      const response = await route.fetch();
-      let body = await response.text();
-      for (const [original, gate] of [['await sleep(defaultDelay(350), signal);', 'scope'], ['await sleep(queryDelay(o.latency, s), o.signal);', 'reads']]) {
-        expect(body.split(original)).toHaveLength(2);
-        body = body.replace(original, `${original} await window.heldReplies.${gate}.promise;`);
-      }
-      await route.fulfill({ response, body });
-    });
+    // The in-process mock has no hook that holds its replies. Hold the Scope check and the screen's reads through the mock assembly's
+    // adapter seam, so the folded bar is measured in both Scope states however fast the screen loads.
     await page.addInitScript(() => {
       const gate = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
-      Object.assign(window, { heldReplies: { scope: gate(), reads: gate() } });
+      const heldReplies = { scope: gate(), reads: gate() };
+      const holding: string[] = [];
+      type Call = (...args: unknown[]) => Promise<unknown>;
+      const hold = (call: Call, name: 'scope' | 'reads'): Call => async (...args) => { const reply = await call(...args); holding.push(name); await heldReplies[name].promise; return reply; };
+      Object.assign(window, { heldReplies, holding, __apE2E: { adapter: (inner: { validateScope: Call; menuQuery: Call }) => ({
+        ...inner,
+        validateScope: hold(inner.validateScope, 'scope'),
+        menuQuery: hold(inner.menuQuery, 'reads'),
+      }) } });
     });
     const release = (gate: 'scope' | 'reads') => page.evaluate(name =>
       (window as unknown as { heldReplies: Record<string, { release(): void }> }).heldReplies[name].release(), gate);
+    // A missing hold would let this pass on timing alone, so each state first waits until the app's reply is really held.
+    const isHeld = (gate: 'scope' | 'reads') => expect.poll(() => page.evaluate(name => (window as unknown as { holding: string[] }).holding.includes(name), gate)).toBe(true);
     const bar = queryBar(page);
     const height = () => bar.evaluate(element => element.getBoundingClientRect().height);
     const checking = bar.getByText('Scope 권한을 확인하고 있습니다.', { exact: true });
@@ -61,6 +62,7 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
     await expect(bar.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
     await expect(checking.first()).toBeAttached();
+    await isHeld('scope');
     const during = await height();
 
     await release('scope');
@@ -68,6 +70,7 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
     await expect(workspace(page)).toHaveCount(0);
     expect(await height()).toBe(during);
 
+    await isHeld('reads');
     await release('reads');
     await expect(workspace(page)).toBeVisible();
   });

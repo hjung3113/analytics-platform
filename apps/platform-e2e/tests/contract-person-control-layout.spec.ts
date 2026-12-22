@@ -4,7 +4,6 @@ import { expect, test } from './origin-guard';
 import { evidence, expandQueryBar, queryEditor, signInAs } from './support';
 
 const FEATURE_API = '/_mock/wp8-grants';
-const GRANTS_OPT_IN = /import\.meta\.env\.VITE_AP_WP8_MOCK === ['"]1['"]\s*&&\s*window\.location\.pathname\.endsWith\(['"]\/operations\/permission-grants['"]\)/;
 const WORKSPACE = 'd1000000-0000-4000-8000-000000000001';
 const ACTOR = { id: 'd1000000-0000-4000-8000-000000000002', display_name: 'Sample Reviewer' };
 const SYSTEM = 'd1000000-0000-4000-8000-000000000003';
@@ -12,15 +11,7 @@ const EMPTY_PAGE = { items: [], page: { has_more: false } };
 const PX_TOLERANCE = 1;
 
 async function mockFeatureReads(page: Page, path: string, responses: Record<string, unknown>) {
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    expect(GRANTS_OPT_IN.test(source), 'dev Feature API opt-in exists').toBe(true);
-    await route.fulfill({
-      response,
-      body: source.replace(GRANTS_OPT_IN, `window.location.pathname === ${JSON.stringify(path)}`),
-    });
-  });
+  await page.addInitScript(featureApiPath => { Object.assign(window, { __apE2E: { featureApiPath } }); }, path);
   const defaults: Record<string, unknown> = {
     '/me': { actor: { ...ACTOR, role_level: 'admin' }, workspace_id: WORKSPACE },
     '/me/permissions/check': { state: 'approved', decision: { allow: true, via: 'role', requestable: null } },
@@ -223,16 +214,7 @@ const PERSON_DIALOG_WIDTHS = [
 async function openPersonSharing(page: Page) {
   const directory = PERSON_CASES.flatMap(({ choices }) => choices);
   await signInAs(page, 'engineer');
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const directoryDeclaration = /const MOCK_DIRECTORY = \[[\s\S]*?\];/;
-    expect(source).toMatch(directoryDeclaration);
-    await route.fulfill({
-      response,
-      body: source.replace(directoryDeclaration, `const MOCK_DIRECTORY = ${JSON.stringify(directory)};`),
-    });
-  });
+  await page.addInitScript(people => { Object.assign(window, { __apE2E: { directory: people } }); }, directory);
 
   await page.goto(`/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
   await expandQueryBar(page);
@@ -278,20 +260,10 @@ test('reaches the last selected person and dialog actions using only the keyboar
     capabilities: { canView: true, canEditMembers: false, canRename: true, canDelete: false },
   };
   await signInAs(page, 'engineer');
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const directoryDeclaration = /const MOCK_DIRECTORY = \[[\s\S]*?\];/;
-    const savedViewsProperty = /^\s*savedViews,$/m;
-    expect(source).toMatch(directoryDeclaration);
-    expect(source).toMatch(savedViewsProperty);
-    await route.fulfill({
-      response,
-      body: source.replace(directoryDeclaration, `const MOCK_DIRECTORY = ${JSON.stringify(directory)};`)
-        // The SDK supports rename-only capability even though the default mock couples the two permissions.
-        .replace(savedViewsProperty, `    savedViews: { ...savedViews, listGroups: async () => [${JSON.stringify(lockedGroup)}] },`),
-    });
-  });
+  // The SDK supports rename-only capability even though the default mock couples the two permissions.
+  await page.addInitScript(({ people, group }) => {
+    Object.assign(window, { __apE2E: { directory: people, savedViews: (store: object) => ({ ...store, listGroups: async () => [group] }) } });
+  }, { people: directory, group: lockedGroup });
 
   await page.goto(`/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
   await expandQueryBar(page);

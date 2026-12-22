@@ -11,19 +11,19 @@ type DrillLevel = {
 type DrillMenu = { id: string; path: string; drill?: { levels: readonly DrillLevel[] } };
 type DrillStep = { key: string; value: string; label: string; affordance: string };
 type DepthMenu = { id: string; path: string; keys: readonly string[]; labels: readonly string[] };
-const registryModulePath = '/src/menus.ts';
 
-// Ask Vite for the web app's Registry. Its browser module graph resolves the manifest
-// imports and evaluates mode-dependent declarations just as the mock assembly does.
+// Ask the running app for its Registry (the mock assembly's test seam): the manifest imports and mode-dependent declarations are
+// already resolved there, exactly as the screens see them.
 async function drillMenus(page: Page): Promise<DepthMenu[]> {
   await page.goto('/');
-  const menus = await page.evaluate(async (modulePath: string) => {
-    const { registry } = await import(modulePath) as { registry: { menus: readonly DrillMenu[] } };
+  await page.waitForFunction(() => '__apMock' in window);
+  const menus = await page.evaluate(() => {
+    const { registry } = (window as unknown as { __apMock: { registry: { menus: readonly DrillMenu[] } } }).__apMock;
     return registry.menus.flatMap(({ id, path, drill }) => drill?.levels.length ? [{
       id, path, keys: drill.levels.map(level => level.key),
       labels: drill.levels.map(level => typeof level.label === 'string' ? level.label : level.label.ko),
     }] : []);
-  }, registryModulePath);
+  });
   expect(menus.length, 'drill declarations in the assembled web Registry').toBeGreaterThan(0);
   return menus;
 }
@@ -38,7 +38,7 @@ function depthURL(path: string, steps: readonly DrillStep[]) {
   return `${path}?${params}`;
 }
 
-/** Budget for a depth to show its result after entry: a cold Vite chunk or first plot can outlast CI's 5 s expect default. */
+/** Budget for a depth to show its result after entry: a cold chunk or first plot can outlast CI's 5 s expect default. */
 const DEPTH_READY_MS = 30_000;
 /** What a depth shows once its query answered: a drawn chart, tree items or table rows. */
 const RESULT_SURFACE = [
@@ -290,8 +290,8 @@ async function discoverStep(page: Page, menu: DepthMenu, steps: readonly DrillSt
 /** The URL's value of the key just written and the path label the kernel shows for it. */
 async function stepLabel(page: Page, menuId: string, key: string) {
   const value = query(page).get(key)!;
-  const label = await page.evaluate(async ({ modulePath, menuId, key, value }) => {
-    const { registry } = await import(modulePath) as { registry: { menus: readonly DrillMenu[] } };
+  const label = await page.evaluate(({ menuId, key, value }) => {
+    const { registry } = (window as unknown as { __apMock: { registry: { menus: readonly DrillMenu[] } } }).__apMock;
     const level = registry.menus.find(menu => menu.id === menuId)?.drill?.levels.find(level => level.key === key);
     if (!level) throw new Error(`Missing drill declaration for ${menuId} / ${key}`);
     const name = typeof level.label === 'string' ? level.label : level.label.ko;
@@ -303,7 +303,7 @@ async function stepLabel(page: Page, menuId: string, key: string) {
       shown = value;
     }
     return `${name}: ${shown}`;
-  }, { modulePath: registryModulePath, menuId, key, value });
+  }, { menuId, key, value });
   return { value, label };
 }
 
@@ -312,7 +312,7 @@ test.describe('menu depths', () => {
     await signInAs(page, 'engineer');
     await page.addInitScript(() => localStorage.setItem('platform:lang', 'ko'));
     const menus = await drillMenus(page);
-    // Discovery happens after Vite starts, so collection cannot assign one timeout per menu.
+    // Discovery happens after the app starts, so collection cannot assign one timeout per menu.
     test.setTimeout(testInfo.timeout * (menus.length + 1));
     const timings: { menu: string; depths: number; elapsedMs: number; affordances: string[] }[] = [];
 
