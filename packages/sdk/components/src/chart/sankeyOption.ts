@@ -55,10 +55,20 @@ function start(text: string, width: number): string {
   while (letters.length && widthOf(`${letters.join('').trimEnd()}…`) > width) letters.pop();
   return letters.join('').trimEnd();
 }
-function ellipsize(text: string, width: number): string {
-  if (widthOf(text) <= width) return text;
-  const kept = start(text, width);
-  return kept && `${kept}…`;
+/** Whether what is kept of a name fits another name too. */
+const ambiguous = (name: string, others: readonly string[], head: string, tail = '') => others.some(other => other !== name && other.startsWith(head) && other.endsWith(tail));
+/** A name that fits: whole, else its start, else its start and end. Empty when each of those fits another of the names, or has no room. */
+function shorten(name: string, width: number, others: readonly string[]): string {
+  if (widthOf(name) <= width) return name;
+  const kept = start(name, width);
+  if (!kept || !ambiguous(name, others, kept)) return kept && `${kept}…`;
+  const letters = [...name];
+  for (let count = letters.length - 1; count > 1; count -= 1) {
+    const head = letters.slice(0, Math.ceil(count / 2)).join('').trimEnd();
+    const tail = letters.slice(letters.length - Math.floor(count / 2)).join('').trimStart();
+    if (widthOf(`${head}…${tail}`) <= width) return ambiguous(name, others, head, tail) ? '' : `${head}…${tail}`;
+  }
+  return '';
 }
 
 export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, highlight, litKey, activeKey, pinnedKey, focusKey, overlap }: {
@@ -92,24 +102,29 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
 
   const styled = (style: 'name' | 'value', words: string) => words && `{${style}|${words}}`;
   const itemName = (node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
-  const drawnNames = new Set(graph.nodes.map(itemName));
+  const drawnNames = [...new Set(graph.nodes.map(itemName))];
   const amount = (node: SankeyNode) => `  ${oneLine(text.amount(node.value))}`;
   const amountShare = (node: SankeyNode) => `${amount(node)} · ${text.share(node.value)}`;
   const fits = (words: string) => widthOf(words) <= columns.label;
-  /** The part's own id tells it apart; what every part is called does not. */
-  const partName = (node: SankeyNode, part: SankeyPart) => {
-    const name = oneLine(text.part(part, node.members.size));
-    return part.kind === 'named' && !fits(name) ? oneLine(part.id) : name;
-  };
+  const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
+  const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
+  /** The part's own id tells it apart, unless another part is called that; what every part is called does not. */
+  const partNames = new Map(graph.nodes.flatMap(node => {
+    if (!node.part) return [];
+    const name = fullPart(node, node.part);
+    const id = node.part.kind === 'named' && !fits(name) ? oneLine(node.part.id) : name;
+    return [[node.key, siblings(node).some(other => other !== node && other.part && fullPart(other, other.part) === id) ? name : id] as const];
+  }));
+  const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
   // A share beside only some parts of an item would read as missing on the others.
-  const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node, node.part) + amountShare(node))).map(node => node.ref));
+  const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
   /** A part keeps its name; the share gives way, then the value. */
-  const partWords = (node: SankeyNode, part: SankeyPart): [string, string] => {
-    const name = partName(node, part);
+  const partWords = (node: SankeyNode): [string, string] => {
+    const name = partName(node);
     const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [ellipsize(name, columns.label), ''];
+    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, siblings(node).map(partName)), ''];
   };
-  /** An item keeps its value: the share gives way, then the end of the name while what is left names no other item. The visit number stays longest, as it tells repeats apart. */
+  /** An item keeps its value: the share gives way, then the end of the name while what is left names no other item, then the value. The visit number stays longest, as it tells repeats apart. */
   const itemWords = (node: SankeyNode): [string, string] => {
     const name = itemName(node);
     const visits = oneLine(text.visits(node));
@@ -117,23 +132,30 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     const tail = [amountShare(node), amount(node)].find(words => fits(name + suffix + words));
     if (tail !== undefined) return [name + suffix, tail];
     const kept = start(name, columns.label - widthOf(suffix + amount(node)));
-    if (kept && ![...drawnNames].some(other => other !== name && other.startsWith(kept))) return [`${kept}…${suffix}`, amount(node)];
-    const short = ellipsize(name, columns.label - widthOf(suffix));
-    return [short ? short + suffix : ellipsize(name + suffix, columns.label), ''];
+    if (kept && !ambiguous(name, drawnNames, kept)) return [`${kept}…${suffix}`, amount(node)];
+    const room = columns.label - widthOf(suffix);
+    if (widthOf(name) <= room || start(name, room)) {
+      const short = shorten(name, room, drawnNames);
+      return [short && short + suffix, ''];
+    }
+    // The visits alone take the room: they are cut, or where the cut falls in the name, left out.
+    const cut = start(name + suffix, columns.label);
+    return [cut.length > name.length ? `${cut}…` : shorten(name, columns.label, drawnNames), ''];
   };
   /** One line, never wider than its room. */
   const label = (node: SankeyNode) => {
-    const [name, tail] = node.part ? partWords(node, node.part) : itemWords(node);
+    const [name, tail] = node.part ? partWords(node) : itemWords(node);
     return `${styled(isLit(node) ? 'value' : 'name', name)}${styled(dimmed(node) ? 'name' : 'value', tail)}`;
   };
 
   // A ribbon that only some lit units use is drawn as two that lie side by side in its place, so the lit width is their real share.
   const drawn = graph.links.flatMap((link): Ribbon[] => {
     if (!highlight) return [{ link, value: link.value, state: 'rest' }];
-    const lit = highlight.links.get(link.key) ?? 0;
-    if (lit >= link.value * (1 - 1e-9)) return [{ link, value: link.value, state: 'on' }];
-    const off: Ribbon = { link, value: link.value - lit, state: 'off' };
-    return lit > 0 ? [{ link, value: lit, state: 'on' }, off] : [off];
+    const [lit, others] = [highlight.links.get(link.key), highlight.others.get(link.key)];
+    return [
+      ...(lit === undefined ? [] : [{ link, value: lit, state: 'on' as const }]),
+      ...(others === undefined ? [] : [{ link, value: others, state: 'off' as const }]),
+    ];
   });
   const ribbonStyle = ({ link, state }: Ribbon) => {
     const source = nodes.get(link.source);

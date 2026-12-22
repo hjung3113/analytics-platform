@@ -149,8 +149,22 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const box = useElementSize(true, true, true);
   const { ref: measureBox } = box;
   const plotBox = useRef<HTMLDivElement | null>(null);
+  /** The mark the pointer is on and its latest place there; null on no mark. `hover` is what it lit. A redraw or the keyboard leaves this as it is. */
+  const pointed = useRef<{ key: string | null; at: { zrX: number; zrY: number } | null } | null>(null);
+  /** The chart is repeating the pointer's place to open the tooltip again: not a move, so it changes neither the place nor what is lit. */
+  const repeating = useRef(false);
+  const unpoint = useCallback(() => {
+    if (repeating.current || !pointed.current) return;
+    pointed.current = null;
+    setHover(null);
+  }, []);
   // Stable: a new ref callback on each render would measure, set state and render again without end.
-  const attachPlot = useCallback((node: HTMLDivElement | null) => { plotBox.current = node; measureBox(node); }, [measureBox]);
+  const attachPlot = useCallback((node: HTMLDivElement | null) => {
+    plotBox.current = node;
+    measureBox(node);
+    // No event tells where the pointer goes while there is no plot.
+    if (!node) unpoint();
+  }, [measureBox, unpoint]);
   const boxHeight = box.height === null ? null : Math.round(box.height);
   const askedHeight = p.height ?? (size === 'fill' && boxHeight !== null
     ? chrome === 'standard' ? Math.max(0, boxHeight) : fillChartHeight(boxHeight)
@@ -185,11 +199,9 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
 
   const chart = useRef<ECharts | null>(null);
   // Lighting a flow redraws the plot, and ECharts closes an item tooltip on a redraw. Repeating the pointer's place after the paint opens it again.
-  const pointed = useRef<{ key: string | null; at: { zrX: number; zrY: number } | null } | null>(null);
   const reopen = useRef(false);
-  const repeating = useRef(false);
   useLayoutEffect(() => { reopen.current = !!pointed.current?.at; }, [option]);
-  const repeatPointer = () => {
+  const reopenTooltip = () => {
     if (!reopen.current) return;
     reopen.current = false;
     // After ECharts' own timer that closes the tooltip.
@@ -197,6 +209,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       const instance = chart.current;
       const at = pointed.current?.at;
       if (!instance || instance.isDisposed() || !at) return;
+      // Not `showTip`: with an item tooltip ECharts follows it with a `hideTip`.
       repeating.current = true;
       try { instance.getZr().handler.dispatch('mousemove', at); } finally { repeating.current = false; }
     });
@@ -206,16 +219,21 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const keyAt = (params: PlotEvent) => built.keyAt(params);
   /**
    * The mark under the pointer. zrender keeps its last hovered mark when the pointer leaves the canvas, so a return to that mark sends
-   * `mousemove` and no `mouseover`. Both come here, and only a new mark counts. The repeated place is not a move: it opens the tooltip only.
+   * `mousemove` and no `mouseover`. Both come here: every move keeps the place, and only a new mark lights.
    */
   const point = (params: PlotEvent) => {
+    if (repeating.current) return;
     const key = keyAt(params);
-    if (repeating.current || pointed.current?.key === key) return;
     const { offsetX, offsetY } = params.event ?? {};
+    const entered = pointed.current?.key !== key;
     pointed.current = { key, at: offsetX === undefined || offsetY === undefined ? null : { zrX: offsetX, zrY: offsetY } };
-    setHover(key);
+    if (entered) setHover(key);
   };
-  const unpoint = () => { pointed.current = null; setHover(null); };
+  const ready = (instance: ECharts) => {
+    chart.current = instance;
+    // A redraw can move the mark away from under the pointer. ECharts then sends no `mouseout`, and nothing at all for a move over no mark.
+    instance.getZr?.().on('mousemove', ({ target }) => { if (!target) unpoint(); });
+  };
   /** A press of the pointer on a mark, which the keyboard then goes on from. */
   const pick = (key: string) => { setTarget(key); press(key); };
   const click = (params: PlotEvent) => {
@@ -413,12 +431,12 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
             className={cn('relative overflow-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}
             <div style={{ width: columns.width > width ? columns.width : undefined }}>
-              <EChart onReady={instance => { chart.current = instance; }} option={option} height={canvasHeight} ariaLabel={title} onEvents={{
+              <EChart onReady={ready} option={option} height={canvasHeight} ariaLabel={title} onEvents={{
                 mouseover: point,
                 mousemove: point,
                 mouseout: unpoint,
                 globalout: unpoint,
-                rendered: repeatPointer,
+                rendered: reopenTooltip,
                 mousedown: (params: PlotEvent) => { ctrlPress.down(); pressed.current = { key: keyAt(params), released: false }; },
                 mouseup: (params: PlotEvent) => { if (pressed.current) pressed.current = pressed.current.key === keyAt(params) ? { ...pressed.current, released: true } : null; },
                 click: (params: PlotEvent) => { pressed.current = null; if (!ctrlPress.tail()) click(params); },

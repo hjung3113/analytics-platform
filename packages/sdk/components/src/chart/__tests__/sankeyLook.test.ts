@@ -9,7 +9,7 @@ import { sankeyText } from '../sankeyText';
 
 type Style = { color: string; opacity: number; borderColor?: string; borderWidth: number; borderType?: string; borderRadius: number | number[] };
 type Node = { name: string; itemStyle: Style; label: { formatter: string } };
-type Link = { source: string; target: string; lineStyle: { opacity: number } };
+type Link = { source: string; target: string; value: number; lineStyle: { opacity: number } };
 type At = { hover?: string; pinned?: string; focus?: string };
 
 const items = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, label: id.toUpperCase() }));
@@ -105,5 +105,12 @@ describe('sankey look', () => {
     const middles = graph.nodes.map(({ key }) => { const { y, height } = layout.nodes.get(key)!; return y + height / 2; }).sort((x, y) => x - y);
     expect(middles).toHaveLength(8);
     middles.slice(1).forEach((middle, i) => { expect(middle - middles[i]!).toBeGreaterThanOrEqual(SANKEY_LABEL.line - 1e-6); });
+  });
+
+  it('keeps one unit off the flow unlit beside a billion lit ones', () => {
+    const { links } = draw({ kind: 'sankey', items, paths: [{ steps: ['a', 'b', 'c'], value: 1_000_000_000 }, { steps: ['d', 'b', 'c'], value: 1 }] }, { pinned: nodeRef(1, 'a') });
+    const shared = links.filter(link => link.source === nodeRef(2, 'b'));
+    expect(shared.map(link => link.value)).toEqual([1_000_000_000, 1]);
+    expect(shared[0]!.lineStyle.opacity).toBeGreaterThan(shared[1]!.lineStyle.opacity);
   });
 });

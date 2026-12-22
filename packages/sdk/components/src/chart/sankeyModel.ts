@@ -390,7 +390,7 @@ function compareParts(a: SankeyPart | undefined, b: SankeyPart | undefined): num
 /** Distinct paths, largest first; equal values keep input order. */
 export const sankeyPaths = (graph: SankeyGraph): SankeyPathRow[] => [...graph.paths.values()].sort((a, b) => b.value - a.value);
 
-export type SankeyHighlight = { /** Units of the highlight that pass each node. */ nodes: ReadonlyMap<string, number>; /** Value of each ribbon that belongs to the highlight; the rest of the ribbon stays unlit. */ links: ReadonlyMap<string, number> };
+export type SankeyHighlight = { /** Units of the highlight that pass each node. */ nodes: ReadonlyMap<string, number>; /** Units of the highlight on each ribbon. */ links: ReadonlyMap<string, number>; /** Units off the highlight on each ribbon; none where the whole ribbon is lit. */ others: ReadonlyMap<string, number> };
 
 /** The units that pass a node, a split item, a ribbon or a path, everywhere they go. Null when nothing drawn has that key. */
 export function highlightSankey(graph: SankeyGraph, key: string): SankeyHighlight | null {
@@ -398,12 +398,13 @@ export function highlightSankey(graph: SankeyGraph, key: string): SankeyHighligh
   const targets = new Set(whole ? graph.nodes.filter(n => n.ref === key).map(n => n.key) : [key]);
   const nodes = new Map<string, number>();
   const links = new Map<string, number>();
+  const others = new Map<string, number>();
   for (const trace of graph.traces) {
-    if (trace.path !== key && !trace.links.includes(key) && !trace.nodes.some(n => targets.has(n))) continue;
-    for (const n of trace.nodes) add(nodes, n, trace.value);
-    for (const l of trace.links) add(links, l, trace.value);
+    const held = trace.path === key || trace.links.includes(key) || trace.nodes.some(n => targets.has(n));
+    if (held) for (const n of trace.nodes) add(nodes, n, trace.value);
+    for (const l of trace.links) add(held ? links : others, l, trace.value);
   }
-  return nodes.size ? { nodes, links } : null;
+  return nodes.size ? { nodes, links, others } : null;
 }
 
 /** What a key means to the menu; null for the chart's own nodes and ribbons that touch one. */

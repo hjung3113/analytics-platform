@@ -1,9 +1,8 @@
 import { useMessages } from '@ap/kernel';
 
 import { ANALYTICS_MESSAGES } from '../../messages';
-import { useCallback, useId, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
-import { clientCorrelationId, type ApiResponse } from '@ap/contracts';
-import { useI18n, useMenuQuery, usePlatform, usePlatformQuery, type QueryState } from '@ap/kernel';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
@@ -13,24 +12,8 @@ import { CatalogChart } from './CatalogChart';
 import { kindLabels, statusLabels, supportCounts, supportFor } from './support';
 import { SequenceSample } from './SequenceSample';
 import { HistogramSample } from './HistogramSample';
+import { SankeySample } from './SankeySample';
 import { useWorkspace } from './useWorkspace';
-
-type Sample = ComponentType<{ height: number }>;
-/** Its sample paths are dealt out when the module loads, so it loads when the kind is opened. Read as a query, a failed download stays in its tab with the shared retry. */
-const loadSankeySample = async (): Promise<ApiResponse<Sample>> => {
-  const reply = { assessments: [], trust: null, correlationId: clientCorrelationId() };
-  try {
-    const { default: data } = await import('./SankeySample');
-    return { ...reply, outcome: 'ok', data };
-  } catch (error) {
-    return { ...reply, outcome: 'error', data: null, message: String(error), recovery: { retryable: true } };
-  }
-};
-function SankeyKind({ height }: { height: number }) {
-  const m = useMessages(ANALYTICS_MESSAGES);
-  const query = usePlatformQuery(loadSankeySample, { identity: 'session' });
-  return <QueryView query={query} widgetName={m('chartCatalogChartData')} skeletonHeight={height}>{Sample => <Sample height={height} />}</QueryView>;
-}
 
 type Preference = { open: boolean; width: number };
 const SUPPORT_MIN_WIDTH = 240;
@@ -160,7 +143,7 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
   }
   let content;
   if (kind === 'histogram') content = <HistogramSample height={plotHeight} />;
-  else if (kind === 'sankey') content = <SankeyKind height={plotHeight} />;
+  else if (kind === 'sankey') content = <SankeySample height={plotHeight} />;
   else if (rejectedNode !== null) content = <BreakdownNodeRejection node={rejectedNode} />;
   else content = <QueryView query={query} widgetName={m('chartCatalogChartData')}>
     {(data, response) => kind === 'sequence' ? <SequenceSample height={plotHeight} onLoadStateChange={onSequenceLoad} /> : <CatalogChart key={kind} kind={kind} data={data} height={plotHeight} response={response} />}

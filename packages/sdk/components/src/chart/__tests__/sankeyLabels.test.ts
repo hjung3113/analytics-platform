@@ -90,3 +90,33 @@ describe('sankey labels: what gives way', () => {
     for (const shares of seen) expect(new Set(shares).size).toBe(1);
   });
 });
+
+describe('sankey labels: a short name names one thing', () => {
+  const line = 'Production processing line '.repeat(6);
+  const items = (names: string[]) => draw({ items: names.map((label, i) => ({ id: `i${i}`, label })), paths: names.map((_, i) => ({ steps: [`i${i}`], value: 10 })) });
+  const parts = (ids: string[], label = 'Chamber') => draw({ items: [{ id: 'a', label: 'A' }], parts: { label }, paths: ids.map(part => ({ steps: [{ item: 'a', part }], value: 10 })) }, { split: () => true });
+
+  it.each([['items', items], ['parts', parts]] as const)('keeps the start and the end of %s whose starts are the same', (_, drawn) => {
+    const { all, room } = drawn([`${line}North`, `${line}South`]);
+    expect(all).toEqual([expect.stringMatching(/^Prod.*….*orth$/), expect.stringMatching(/^Prod.*….*outh$/)]);
+    for (const label of all) expect(widthOf(label), label).toBeLessThanOrEqual(room);
+  });
+  it.each([['items', items], ['parts', parts]] as const)('draws no label on %s whose starts and ends are the same, and keeps the full name in words', (_, drawn) => {
+    const names = ['North', 'South'].map(side => `${line}${side} ${line}`);
+    const { all, graph, text } = drawn([...names, 'Zone']);
+    expect(all.slice(0, 2)).toEqual(['', '']);
+    expect(all[2]).toContain('Zone');
+    graph.nodes.slice(0, 2).forEach((node, i) => { expect(text.describe(node.key).join(' ')).toContain(names[i]?.trim()); });
+  });
+  it('does not shorten a list of visits into the name of another item', () => {
+    const { all } = draw({ items: [{ id: 'a', label: `${line}North` }, { id: 'b', label: `${line}South` }, { id: 'x', label: 'X' }],
+      paths: ['a', 'b'].flatMap(id => Array.from({ length: 10 }, (_, i) => ({ steps: [...Array.from({ length: 20 }, (_, at) => at < i * 2 ? id : 'x'), id], value: 1 }))) });
+    const starts = all.filter(label => label.startsWith('Prod'));
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts.filter(label => !/orth|outh/.test(label))).toEqual([]);
+  });
+  it('does not write a part id alone when it is the whole name of another part', () => {
+    const { all } = parts(['1', 'Chamber 1'], 'Chamber');
+    expect(new Set(all.map(label => label.split('  ')[0])).size).toBe(2);
+  });
+});

@@ -8,7 +8,7 @@ import { SANKEY_SAMPLE_IDS, SANKEY_SAMPLES, type SankeySampleId } from './sankey
 const CONTROLS_HEIGHT = 44;
 const LOOKS = ['quiet', 'source'] as const;
 
-export default function SankeySample({ height }: { height: number }) {
+export function SankeySample({ height }: { height: number }) {
   const m = useMessages(ANALYTICS_SANKEY);
   const [sample, setSample] = useState<SankeySampleId>('visit');
   const [look, setLook] = useState<typeof LOOKS[number]>('quiet');
