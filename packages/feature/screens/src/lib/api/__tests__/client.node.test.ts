@@ -270,10 +270,35 @@ describe('the account a request belongs to (#4342)', () => {
     configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first' });
     await apiClient('GET', '/notifications');
     await apiClient('POST', '/vocs', { body: {}, headers: { 'X-AP-Session-Actor': 'synthetic-caller' } });
+    await apiClient('POST', '/vocs', { body: {}, headers: { 'x-ap-session-actor': 'synthetic-caller', 'X-Ap-Session-Actor': 'synthetic-caller', 'X-Kept': 'yes' } });
+    expect(new Headers(vi.mocked(fetchMock).mock.lastCall?.[1]?.headers).get('X-Kept')).toBe('yes');
     configureApiClient({ basePath: '/api/features', actorId: 'synthetic-second' });
     await apiClient('GET', '/notifications');
 
-    expect(actors()).toEqual([null, 'synthetic-first', 'synthetic-first', 'synthetic-second']);
+    expect(actors()).toEqual([null, 'synthetic-first', 'synthetic-first', 'synthetic-first', 'synthetic-second']);
+  });
+
+  it('sends nothing once its session is over: the call ends like a refused one, without reporting a 401 again', async () => {
+    const fetchMock = mockFetch({ ok: false, status: 401, jsonBody: { code: 'auth.session_invalid', message: 'no session' } });
+    global.fetch = fetchMock;
+    const onUnauthorized = vi.fn();
+    let retired = false;
+    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first', onUnauthorized, isRetired: () => retired });
+    const calls = () => [
+      apiClient('GET', '/notifications'),
+      apiClient('POST', '/vocs', { body: {} }),
+      apiClient('POST', '/vocs/attachments', { body: new FormData() }),
+    ].map(call => call.catch((error: unknown) => (error instanceof ApiError ? [error.status, error.code] : error)));
+    const refused = await Promise.all(calls());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
+
+    retired = true;
+    expect(await Promise.all(calls())).toEqual(refused);
+    const reason = new Error('Synthetic abort');
+    await expect(apiClient('GET', '/notifications', { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
   });
 });
 

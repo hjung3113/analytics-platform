@@ -22,7 +22,10 @@ export type HttpAdapterOptions = {
   timeoutMs?: number;
   /** `recordUsage`, `reportClientError`. Default 10 s. */
   fireAndForgetTimeoutMs?: number;
-  /** A re-bootstrap confirmed session loss. The host signs in again, with optional recovery guidance. */
+  /**
+   * A re-bootstrap confirmed that this session is over; called once. The host signs in again, with optional recovery guidance.
+   * With `reason: 'account-changed'` another user is already signed in: the host reloads the current address instead of opening the login.
+   */
   onSessionLost?: (details?: SessionLossDetails) => void;
 };
 
@@ -32,7 +35,7 @@ export type BootstrapResult =
    * `SavedViewStore` port: only the real assembly's one-time browser-local import calls it.
    * `bootstrapHttpAdapter` provides `confirmSessionLoss` so the host can report an independent authentication failure,
    * which may belong to an earlier sign-in. It starts the store's shared re-check and returns at once: `onSessionLost`
-   * follows only when the server answers that a login is needed. Other injected bootstrap implementations may omit it.
+   * follows only when the server answers that a login is needed or answers for another user. Other injected bootstrap implementations may omit it.
    */
   | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void }
   | { kind: 'login' }

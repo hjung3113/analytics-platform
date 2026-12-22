@@ -7,8 +7,8 @@ import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import * as core from '@ap/feature-screens/global-screens/core';
 import { setFeatureApi } from '../../feature-api';
-import { fetchAllManagedSystems } from '../space-links';
-import { featureQueryClient, resetFeatureSessionForTests, useFeatureSession } from '../session';
+import { fetchAllManagedSystems, fetchSpaceLinks } from '../space-links';
+import { featureQueryClient, resetFeatureSessionForTests, retireFeatureSession, useFeatureSession } from '../session';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -51,6 +51,7 @@ function mountHost(replacementCommit?: Promise<void>) {
   }, { wrapper });
   expect(result.current.status).toBe('ready');
   return {
+    adapter,
     result,
     onSessionLost,
     replaceSession() {
@@ -139,4 +140,24 @@ it('both transports name the user of the ready generation, before and right afte
   expect(await send()).toEqual(['synthetic-first', 'synthetic-first']);
   act(() => replaceSession());
   expect(await send()).toEqual(['synthetic-replacement', 'synthetic-replacement']);
+});
+
+it('neither transport sends anything for a retired session, and the next generation sends again (#4342)', async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ items: [], total: 0 }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { adapter, onSessionLost, replaceSession } = mountHost();
+  const api = { basePath: '/api/features', onSessionLost };
+  act(() => retireFeatureSession(adapter));
+
+  await expect(core.fetchNavCounts()).rejects.toThrow('unauthenticated');
+  await expect(fetchAllManagedSystems(api)).rejects.toMatchObject({ status: 401 });
+  await expect(fetchSpaceLinks(api, undefined, [adapter, 0, 'synthetic-first'])).rejects.toMatchObject({ status: 401 });
+  const reason = new Error('Synthetic abort');
+  await expect(fetchSpaceLinks(api, AbortSignal.abort(reason))).rejects.toBe(reason);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(onSessionLost).not.toHaveBeenCalled();
+
+  act(() => replaceSession());
+  await fetchAllManagedSystems(api);
+  expect(fetchMock).toHaveBeenCalledOnce();
 });

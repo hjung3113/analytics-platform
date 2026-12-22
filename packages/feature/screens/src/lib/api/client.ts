@@ -45,6 +45,8 @@ type Transport = Readonly<{
   actorId: string | null;
   onUnauthorized: (() => void) | undefined;
   isSessionCurrent: () => boolean;
+  /** This session is over: nothing more is sent, and a call ends like one the server refused (#4342). */
+  isRetired: () => boolean;
   /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
   isSuperseded: () => boolean;
 }>;
@@ -54,6 +56,7 @@ function createTransport(config: {
   actorId?: string | null;
   onUnauthorized?: () => void;
   isSessionCurrent?: () => boolean;
+  isRetired?: () => boolean;
   isSuperseded?: () => boolean;
 }): Transport {
   return {
@@ -61,6 +64,7 @@ function createTransport(config: {
     actorId: config.actorId ?? null,
     onUnauthorized: config.onUnauthorized,
     isSessionCurrent: config.isSessionCurrent ?? (() => true),
+    isRetired: config.isRetired ?? (() => false),
     isSuperseded: config.isSuperseded ?? (() => false),
   };
 }
@@ -121,8 +125,18 @@ async function sendRequest(
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
   const transport = mounted;
+  if (transport.isRetired()) {
+    opts.signal?.throwIfAborted();
+    throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
+  }
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
-  if (transport.actorId !== null) headers[SESSION_ACTOR_HEADER] = transport.actorId;
+  if (transport.actorId !== null) {
+    // Header names ignore case: a caller's other spelling would be sent beside this one and joined to it.
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === SESSION_ACTOR_HEADER.toLowerCase()) delete headers[name];
+    }
+    headers[SESSION_ACTOR_HEADER] = transport.actorId;
+  }
 
   // Only JSON bodies set Content-Type; multipart leaves it to the browser
   // so it can append the boundary parameter.

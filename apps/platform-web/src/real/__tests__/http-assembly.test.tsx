@@ -4,12 +4,16 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppHost } from '@ap/app-host';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
 import { PermissionRequestsScreen } from '@/features/home/permission-requests/PermissionRequestsScreen';
+import { useSurveyBuilderController } from '@/features/surveys/components/builder/hooks/useSurveyBuilderController';
+import type { Survey } from '@/features/surveys/types';
+import { useTriageCommand } from '@/features/voc/hooks/useTriageCommand';
 import { useVocCreateMutation } from '@/features/voc/hooks/useVocCreateMutation';
 import { apiClient } from '@/lib/api/client';
 import { fetchNavCounts } from '@/lib/api/nav';
@@ -610,23 +614,25 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
    * The real assembly, session store and app host over one controlled server. `server.userId` is whom the cookie names. Like the server's
    * guard, a feature call that names another account is refused; a call `answerFeature` does not answer waits for the test.
    */
-  async function mountLiveApp({ Screen, draftLabel = 'Draft', answerFeature = () => undefined }: { Screen?: () => ReactNode; draftLabel?: string | RegExp; answerFeature?: (path: string, method: string, userId: string) => Response | undefined } = {}) {
+  async function mountLiveApp({ Screen, draftLabel = 'Draft', userId = 'synthetic-first', answerFeature = () => undefined }: { Screen?: () => ReactNode; draftLabel?: string | RegExp; userId?: string; answerFeature?: (path: string, method: string, userId: string) => Response | undefined } = {}) {
     const menu = testMenu({ id: 'report', path: '/report' });
     const space = testSpace({ homeMenuId: menu.id });
     const container = document.createElement('div');
     document.body.append(container);
     const originalUrl = window.location.href;
     window.history.replaceState(null, '', '/report');
-    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0, userId: 'synthetic-first', checkHeld: false, onCheck: () => {} };
+    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0, userId, checkHeld: false, onCheck: () => {} };
     let releaseCheck = () => {};
     const waiting: ((response: Response) => void)[] = [];
     const featureCalls: string[] = [];
+    const featureActors = new Set<string | null>();
     const actionTokens: (string | null)[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith('/api/features/')) {
         featureCalls.push(`${init?.method} ${path}`);
         const actor = new Headers(init?.headers).get('X-AP-Session-Actor');
+        featureActors.add(actor);
         if (actor !== null && actor !== server.userId) return refusal();
         const answer = answerFeature(path.slice('/api/features'.length), init?.method ?? 'GET', server.userId);
         if (answer) return answer;
@@ -646,9 +652,12 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       return new Response(null, { status: server.signIn === 'live' ? 404 : 401 });
     }));
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => ({ pathname: '/report', search: '' }) });
+    const reload = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
+    const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => ({ pathname: '/report', search: '' }), reload });
     let teardown: (() => void) | undefined;
     let adapter!: PlatformAdapter;
+    let assembled!: { featureApi?: bridge.FeatureApi };
+    const cacheKey = ['protected fixture'];
     function DraftScreen() {
       return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
     }
@@ -659,6 +668,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
         const outcome = await create(input);
         if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
         adapter = outcome.adapter;
+        assembled = outcome;
         return outcome;
       },
       declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
@@ -667,7 +677,6 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
       children: () => (Screen ? <Screen /> : <DraftScreen />),
     }));
-    const cacheKey = ['protected fixture'];
     bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
     const navigate = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
     vi.stubGlobal('location', { ...window.location, replace: navigate });
@@ -676,7 +685,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     fireEvent.change(draft, { target: { value: 'typed' } });
     return {
       draft, draftBox, releaseCheck: () => act(async () => { releaseCheck(); }),
-      server, featureCalls, actionTokens, navigate, adapter, container,
+      server, featureCalls, featureActors, actionTokens, navigate, reload, adapter, container,
       expectDraftKept() {
         expect(draftBox()).toBe(draft);
         expect(draft).toHaveValue('typed');
@@ -684,6 +693,16 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       rejectWaiting: () => act(async () => {
         for (const resolve of waiting.splice(0)) resolve(refusal());
       }),
+      answerWaiting: (body: unknown) => act(async () => {
+        for (const resolve of waiting.splice(0)) resolve(Response.json(body));
+      }),
+      /** Another tab signed in as another account; this page's own check then finds it. */
+      changeAccount: () => act(async () => {
+        server.userId = 'synthetic-second';
+        (assembled.featureApi!).onSessionLost();
+        await new Promise(resolve => { setTimeout(resolve, 0); });
+      }),
+      featureApi: assembled.featureApi!,
       cleanUp() {
         vi.useRealTimers();
         if (teardown) act(teardown);
@@ -748,19 +767,25 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     const REQUEST_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const SYSTEM_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const AT = '2026-10-20T00:00:00.000Z';
+    const WITHDRAWN = { id: REQUEST_ID, status: 'cancelled', revision: 4, updated_at: AT };
     const HistoryScreen = () => (
       <bridge.FeatureBridge><PermissionRequestsScreen tabs={{ active: 'history', onChange: () => undefined }} /></bridge.FeatureBridge>
     );
 
     /** The withdrawal waits for the test. Every other call is answered for the account of the cookie it came with. */
-    async function mountHistory() {
+    async function mountHistory(onSave: () => Response | undefined = () => undefined) {
+      let status = 'pending';
       const app = await mountLiveApp({
         Screen: HistoryScreen,
         draftLabel: /^사유/,
         answerFeature: (path, method, userId) => {
-          if (method !== 'GET') return undefined;
+          if (method !== 'GET') {
+            const saved = onSave();
+            if (saved) status = 'cancelled';
+            return saved;
+          }
           if (path.startsWith('/permission-requests/mine')) {
-            return Response.json({ requests: [{ id: REQUEST_ID, requested_capability: 'voc.read', requested_managed_system_id: SYSTEM_ID, reason: `Request of ${userId}`, requested_object_type: null, requested_object_id: null, source_object_type: null, source_object_id: null, source_action_id: null, revision: 3, requested_expiration: null, updated_at: AT, return_route_intent: null, status: 'pending', created_at: AT }] });
+            return Response.json({ requests: [{ id: REQUEST_ID, requested_capability: 'voc.read', requested_managed_system_id: SYSTEM_ID, reason: `Request of ${userId}`, requested_object_type: null, requested_object_id: null, source_object_type: null, source_object_id: null, source_action_id: null, revision: 3, requested_expiration: null, updated_at: AT, return_route_intent: null, status, created_at: AT }] });
           }
           if (path.startsWith('/managed-systems')) {
             return Response.json({ items: [{ id: SYSTEM_ID, slug: 'system', name: `System of ${userId}`, description: null, archived_at: null, external_key: null, created_at: AT, updated_at: AT }], total: 1 });
@@ -782,7 +807,7 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     it.each([
       { arrival: 'after the check was answered', checkHeld: false },
       { arrival: 'while the check is still open', checkHeld: true },
-    ])('shows nothing of another account when the refresh is refused $arrival, then moves to that account', async ({ checkHeld }) => {
+    ])('shows nothing of another account when the refresh is refused $arrival, then opens the page again for that account', async ({ checkHeld }) => {
       const { app, view, saves } = await mountHistory();
       try {
         app.server.checkHeld = checkHeld;
@@ -803,15 +828,17 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
           expect(app.container).not.toHaveTextContent('synthetic-second');
           await act(async () => { fireEvent.click(view.getByRole('button', { name: '다시 확인' })); });
         }
-        expect(await view.findByText('Request of synthetic-second')).toBeInTheDocument();
+        await waitFor(() => expect(app.reload).toHaveBeenCalledOnce());
+        await settle();
         observer.disconnect();
 
-        expect(shown.filter(text => text.includes('synthetic-first') && text.includes('synthetic-second'))).toEqual([]);
+        expect(shown.filter(text => text.includes('synthetic-second'))).toEqual([]);
+        expect(app.reload).toHaveReturnedWith({ mounted: false, cache: undefined });
+        expect(app.reload).toHaveBeenCalledOnce();
         expect(app.server.bootstraps).toBe(3);
-        expect(app.adapter.session().user.id).toBe('synthetic-second');
+        expect(app.adapter.session().user.id).toBe('synthetic-first');
         expect(app.draft).not.toBeInTheDocument();
-        expect(app.draftBox()).toHaveValue('');
-        expect(app.container).not.toHaveTextContent('synthetic-first');
+        expect([...app.featureActors]).toEqual(['synthetic-first']);
         expect(saves()).toBe(1);
         expect(app.navigate).not.toHaveBeenCalled();
       } finally {
@@ -820,7 +847,9 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     });
 
     it('reads the list again and accepts a new save when the same person signed in again', async () => {
-      const { app, view, withdraw, saves } = await mountHistory();
+      let attempts = 0;
+      // The first withdrawal waits for the test; the second one is accepted.
+      const { app, view, withdraw, saves } = await mountHistory(() => (++attempts === 1 ? undefined : Response.json(WITHDRAWN)));
       try {
         const reads = () => app.featureCalls.filter(call => call.startsWith('GET /api/features/permission-requests/mine')).length;
         const before = reads();
@@ -833,6 +862,8 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
         expect(saves()).toBe(1);
         await withdraw();
         expect(saves()).toBe(2);
+        expect(await view.findByText('철회')).toBeInTheDocument();
+        expect(view.queryByRole('button', { name: /^요청 철회/ })).not.toBeInTheDocument();
         app.expectDraftKept();
         expect(app.navigate).not.toHaveBeenCalled();
       } finally {
@@ -865,13 +896,14 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
       app.expectDraftKept();
 
       await act(async () => { fireEvent.click(within(app.container).getByRole('button', { name: 'Submit' })); });
-      await waitFor(() => expect(app.adapter.session().user.id).toBe('synthetic-second'));
+      await waitFor(() => expect(app.reload).toHaveBeenCalledOnce());
       await settle();
 
       expect(created).toEqual([]);
       expect(errors).toEqual([expect.objectContaining({ status: 401 })]);
       expect(app.featureCalls.filter(call => call.startsWith('POST'))).toEqual(['POST /api/features/vocs']);
-      expect(app.draftBox()).toHaveValue('');
+      expect(app.container).toBeEmptyDOMElement();
+      expect(app.reload).toHaveBeenCalledOnce();
       expect(app.navigate).not.toHaveBeenCalled();
     } finally {
       app.cleanUp();
@@ -897,5 +929,255 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
     } finally {
       app.cleanUp();
     }
+  });
+
+  describe('the account of the cookie changed under an open page', () => {
+    const SURVEY = {
+      id: '11111111-1111-4111-8111-111111111111', workspace_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', display_id: 'SRV-1', type: 'discovery', status: 'draft', title: 'Saved title', description: null,
+      primary_managed_system_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', analytics_area_id: null, operator_actor_id: null, responses_identity_protected: true, created_by: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      opened_at: null, closed_at: null, created_at: '2026-10-20T00:00:00.000Z', updated_at: '2026-10-20T00:00:00.000Z',
+      questions: [],
+    } as unknown as Survey;
+
+    function SurveyScreen() {
+      const builder = useSurveyBuilderController({ survey: SURVEY, canManage: true, onBack: () => undefined });
+      return (
+        <>
+          <input aria-label="Draft" value={builder.title} onChange={event => builder.onTitleChange(event.target.value)} />
+          <button type="button" onClick={() => builder.add('text')}>Add</button>
+          <button type="button" onClick={() => { if (builder.selected) builder.patch({ ...builder.selected, prompt: 'Synthetic question' }); }}>Prompt</button>
+          <button type="button" onClick={() => { void builder.save(); }}>Save</button>
+        </>
+      );
+    }
+
+    const VOC_ID = '22222222-2222-4222-8222-222222222222';
+    function TriageScreen() {
+      const command = useTriageCommand({ voc: { id: VOC_ID, triage_state: 'untriaged', severity: null, owner_user_id: null, owner_team_id: null, analytics_area_id: null, updated_at: 'rev-1' } as never });
+      return (
+        <>
+          <input aria-label="Draft" />
+          <button type="button" onClick={() => { command.commit({ kind: 'confirm', vocId: VOC_ID, ifMatch: 'rev-1', severity: 'low', ownerUserId: null, ownerTeamId: null, analyticsAreaId: null }); }}>Confirm</button>
+          <button type="button" onClick={() => command.undoLast()}>Undo</button>
+        </>
+      );
+    }
+
+    // Each sequence has its first save answered after the account changed; a second save follows from the same screen's code.
+    it.each([
+      { sequence: 'survey save', Screen: SurveyScreen, press: ['Add', 'Prompt', 'Save'], first: `PATCH /api/features/surveys/${SURVEY.id}`, answer: SURVEY },
+      { sequence: 'triage undo', Screen: TriageScreen, press: ['Confirm', 'Undo'], first: `PATCH /api/features/vocs/${VOC_ID}`, answer: { id: VOC_ID, triage_state: 'triaged', updated_at: 'rev-2' } },
+    ])('ends a $sequence at the request already sent and opens the page again once', async ({ Screen, press, first, answer }) => {
+      const app = await mountLiveApp({
+        Screen: () => <bridge.FeatureBridge><Screen /></bridge.FeatureBridge>,
+        answerFeature: (_path, method, userId) => (userId === 'synthetic-second' && method !== 'GET' ? Response.json({ id: 'created' }) : undefined),
+      });
+      try {
+        for (const name of press) await act(async () => { fireEvent.click(within(app.container).getByRole('button', { name })); });
+        expect(app.featureCalls).toEqual([first]);
+        await app.changeAccount();
+        await app.answerWaiting(answer);
+        await settle();
+
+        expect(app.featureCalls).toEqual([first]);
+        expect([...app.featureActors]).toEqual(['synthetic-first']);
+        expect(app.reload).toHaveBeenCalledOnce();
+        expect(app.reload).toHaveReturnedWith({ mounted: false, cache: undefined });
+        expect(app.navigate).not.toHaveBeenCalled();
+        expect(app.adapter.session().user.id).toBe('synthetic-first');
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('asks for the reload once however often the other account is answered', async () => {
+      const app = await mountLiveApp();
+      try {
+        const refused = Promise.allSettled([fetchNavCounts(), apiClient('POST', '/vocs', { body: {} })]);
+        app.server.userId = 'synthetic-second';
+        await app.rejectWaiting();
+        await refused;
+        await app.changeAccount();
+        await app.changeAccount();
+        expect(app.reload).toHaveBeenCalledOnce();
+        expect(app.server.bootstraps).toBe(2);
+        expect(app.navigate).not.toHaveBeenCalled();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('does not reload the new document, whose first session is that account, when it checks again', async () => {
+      const app = await mountLiveApp({ userId: 'synthetic-second' });
+      try {
+        await app.changeAccount();
+        await app.changeAccount();
+        expect(app.server.bootstraps).toBe(3);
+        expect(app.reload).not.toHaveBeenCalled();
+        expect(app.navigate).not.toHaveBeenCalled();
+        app.expectDraftKept();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('sends nothing of the old account through either transport once the other one was found', async () => {
+      const app = await mountLiveApp();
+      try {
+        const spaceLinks = () => bridge.fetchSpaceLinks(app.featureApi, undefined, [app.adapter, 0, 'synthetic-first']);
+        const late = () => Promise.allSettled([
+          apiClient('POST', '/vocs', { body: {} }), fetchNavCounts(), spaceLinks(), bridge.fetchAllManagedSystems(app.featureApi),
+          app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never),
+        ]);
+        let atReload: ReturnType<typeof late> | undefined;
+        app.reload.mockImplementation(() => { atReload = late(); return { mounted: false, cache: undefined }; });
+        const sent = () => vi.mocked(fetch).mock.calls.map(([input]) => String(input)).filter(path => !path.endsWith('/platform/bootstrap'));
+        const before = sent().length;
+        await app.changeAccount();
+        for (const results of [await atReload!, await late()]) {
+          expect(results.map(result => (result.status === 'rejected' ? result.reason : result.value))).toEqual([
+            expect.objectContaining({ status: 401, code: 'auth.session_invalid' }), expect.objectContaining({ message: 'unauthenticated' }),
+            expect.objectContaining({ status: 401 }), expect.objectContaining({ status: 401 }), expect.objectContaining({ message: 'session_expired' }),
+          ]);
+        }
+        expect(sent()).toHaveLength(before);
+        expect(app.reload).toHaveBeenCalledOnce();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('leaves the old account’s form drafts unread to the next one', async () => {
+      const read = vi.fn(() => ({ title: 'typed by the first account' }));
+      const DraftForm = () => {
+        useLayoutEffect(() => registerSessionDraft('voc-compose', read), []);
+        return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
+      };
+      vi.stubGlobal('sessionStorage', memoryStorage());
+      const storage = sessionStorage;
+      const drafts = () => Object.keys(storage).concat(Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? '')).filter(key => key.startsWith('draft:'));
+      const app = await mountLiveApp({ Screen: DraftForm });
+      try {
+        await app.changeAccount();
+        expect(read).toHaveBeenCalledOnce();
+        expect(storage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      } finally {
+        app.cleanUp();
+      }
+      vi.stubGlobal('sessionStorage', storage);
+      const next = await mountLiveApp({ userId: 'synthetic-second' });
+      try {
+        expect(drafts()).toEqual([]);
+        expect(next.draftBox()).toHaveValue('typed');
+      } finally {
+        next.cleanUp();
+      }
+    });
+  });
+});
+
+describe('another account signed in from another tab (#4342)', () => {
+  it('reloads each open tab once: one from its next refused request, one from its own poll', async () => {
+    vi.useFakeTimers();
+    let userId = 'synthetic-first';
+    const tab = async () => {
+      const reload = vi.fn();
+      const fetchTab = vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith('/platform/bootstrap')) return Response.json({ session: testSession(['platform:view'], { user: { id: userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${userId}`, csrfToken: `token-${userId}` });
+        if (path.endsWith('/session-state')) return Response.json({ sessionVersion: `v-${userId}` });
+        return new Response(null, { status: userId === 'synthetic-first' ? 404 : 401 });
+      });
+      const outcome = await createRealAssembly({ ...empty, bootstrap: options => bootstrapHttpAdapter({ ...options, fetch: fetchTab as typeof fetch }), where: () => where, reload })();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      const changed = vi.fn();
+      outcome.adapter.subscribe(changed);
+      return { adapter: outcome.adapter, reload, changed };
+    };
+    try {
+      const [first, second] = [await tab(), await tab()];
+      userId = 'synthetic-second';
+      await first.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.reload).toHaveBeenCalledOnce();
+      expect(second.reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(second.reload).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(900_000);
+      for (const { reload, changed, adapter: own } of [first, second]) {
+        expect(reload).toHaveBeenCalledOnce();
+        expect(changed).not.toHaveBeenCalled();
+        expect(own.session().user.id).toBe('synthetic-first');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the address after the account changed (#4342)', () => {
+  const menu = testMenu({ id: 'report', path: '/report', pageKeys: ['filter'] });
+  const space = testSpace({ homeMenuId: menu.id });
+  const registry = createRegistry({ menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] });
+
+  // `published`: an adapter that swaps the user in place, which the Kernel supports. The reload must leave the next account at the same place.
+  const Arrival = () => {
+    const { url } = useHostPlatform();
+    return <output>{url}</output>;
+  };
+  it.each(['published', 'reloaded'] as const)('keeps the short address and asks the server for it as the new account (%s)', async change => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const id = addressStateId(logical);
+    const ownKey = 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', 'engineer']) + ':' + id;
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    let session = testSession(['platform:view'], { user: { id: 'engineer' } });
+    const listeners = new Set<() => void>();
+    const live = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+    const reload = vi.fn();
+    const { create, seen } = assemblyFor({ ...ready, adapter: live, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location, reload });
+    try {
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const mount = () => render(<I18nProvider><PlatformProvider registry={registry} adapter={outcome.adapter} addressMode={outcome.addressMode} addressStates={outcome.addressStates}><Arrival /></PlatformProvider></I18nProvider>);
+      const app = mount();
+      await waitFor(() => expect(put).toHaveBeenCalledOnce());
+      expect(window.location.search).toBe('?s=' + id);
+      expect(screen.getByRole('status')).toHaveTextContent(logical);
+      const history = window.history.length;
+
+      const next = testSession(['platform:view'], { user: { id: 'admin' } });
+      if (change === 'published') act(() => { session = next; for (const listener of listeners) listener(); });
+      else {
+        await act(async () => { seen[0]!.onSessionLost!({ reason: 'account-changed' }); });
+        expect(reload).toHaveBeenCalledOnce();
+        app.unmount();
+        session = next;
+        mount();
+      }
+
+      expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(localStorage.getItem(ownKey)).toBeNull();
+      expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      expect(screen.getByRole('status')).toHaveTextContent(route + '?s=' + id);
+      expect(put).toHaveBeenCalledOnce();
+      expect(window.location.pathname + window.location.search).toBe(route + '?s=' + id);
+      expect(window.history.length).toBe(history);
+    } finally {
+      cleanup();
+      localStorage.removeItem(ownKey);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('retires the app and reloads in the call that reports the change, even when a step before it fails', async () => {
+    const order: string[] = [];
+    const { create, seen } = assemblyFor(ready, { ...empty, reload: () => { order.push('reload'); } });
+    await create({ retireApp: () => { order.push('retire'); throw new Error('Synthetic teardown failure'); } });
+    expect(() => seen[0]!.onSessionLost!({ reason: 'account-changed' })).toThrow('Synthetic teardown failure');
+    expect(order).toEqual(['retire', 'reload']);
+    seen[0]!.onSessionLost!({ reason: 'account-changed' });
+    expect(order).toEqual(['retire', 'reload']);
   });
 });

@@ -131,6 +131,8 @@ type Deps = {
   where: () => Where;
   /** Browser storage and Web Locks of the one-time local saved-view import; default to the page's own. */
   importEnvironment?: () => Pick<LocalImportDeps, 'storage' | 'locks'>;
+  /** Opens the current address again in a new document; defaults to the browser's reload. */
+  reload?: () => void;
 };
 
 const pageEnvironment = (): Pick<LocalImportDeps, 'storage' | 'locks'> => ({
@@ -151,7 +153,7 @@ function serverSavedViews(ready: Extract<BootstrapResult, { kind: 'ready' }>, en
 }
 
 /** `createAssembly` with its two environment reads injected, so the branches are testable without a server. The Host passes the deployment base path (production assemblies read no Vite environment). */
-export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: Partial<Pick<HostAssemblyInput, 'basePath' | 'retireApp'>>) => Promise<AssemblyOutcome> {
+export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment, reload = () => window.location.reload() }: Deps): (input?: Partial<Pick<HostAssemblyInput, 'basePath' | 'retireApp'>>) => Promise<AssemblyOutcome> {
   let pendingNotice: Promise<void> | undefined;
   const loginDestination = (target: Where, { actorId, uploadInterrupted = false, retire }: { actorId?: string | undefined; uploadInterrupted?: boolean; retire?: () => void } = {}): string | Promise<string> => {
     let saveFailed = false;
@@ -173,6 +175,12 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
         if (ready) retireFeatureSession(ready.adapter);
         retireApp?.();
       };
+      if (details?.reason === 'account-changed') {
+        // The address stays as it is: a short one opens on the server for the new account, and its history copy names the old one.
+        // Another user is signed in already, so the new page needs no login, return address or notice.
+        try { retire(); } finally { reload(); }
+        return;
+      }
       const uploadInterrupted = details?.reason === 'upload-interrupted';
       const query = href?.indexOf('?') ?? -1;
       const destination = href && query >= 0
@@ -184,8 +192,9 @@ export function createRealAssembly({ bootstrap, where, importEnvironment = pageE
     const onSessionLost = (details?: SessionLossDetails) => {
       if (redirecting) return;
       redirecting = true;
-      // Leave any React commit before retiring the root and starting the notice or navigation.
-      if (retireApp) queueMicrotask(() => leaveSession(details));
+      // Leave any React commit before retiring the root and starting the notice or navigation. Only the session store reports
+      // `account-changed`, never from a commit: end the old account's page in that same call, before its code runs again.
+      if (retireApp && details?.reason !== 'account-changed') queueMicrotask(() => leaveSession(details));
       else leaveSession(details);
     };
     const result = await bootstrap({ onSessionLost });

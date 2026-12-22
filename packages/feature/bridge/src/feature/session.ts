@@ -22,6 +22,12 @@ const subscribeRetired = (listener: () => void): (() => void) => {
 };
 const readRetired = (): number | null => retiredEpoch;
 
+/** Whether the session a request outside the configured client runs under is over: that identity's, or without one the mounted generation's. */
+export function isSessionRetired(identity?: SessionIdentity): boolean {
+  if (lastReady === null || retiredEpoch !== lastReady.epoch) return false;
+  return identity === undefined || sameIdentity(identity, [lastReady.adapter, lastReady.revision, lastReady.userId]);
+}
+
 /** Retires the matching feature generation once the host confirms the loss. A feature 401 only starts the host's check (#4342), unless the assembly has none. */
 export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
@@ -129,6 +135,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
       isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
+      isRetired: () => retiredEpoch === epoch,
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
       isSuperseded: () => lastReady !== ready,
     });

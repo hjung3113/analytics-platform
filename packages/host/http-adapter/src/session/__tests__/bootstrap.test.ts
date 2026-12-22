@@ -177,16 +177,16 @@ describe('confirmSessionLoss asks the server first (#4342)', () => {
     expect(s.count('/platform/bootstrap')).toBe(2);
   });
 
-  it('another signed-in user runs the session change, not the loss', async () => {
+  it('another signed-in user ends the session with the reason and publishes nothing', async () => {
     const other = bootstrapBody('v2', 't2');
     other.session.user.id = 'u2';
     const { r, onSessionLost } = await reported(() => json(other));
     const onChange = vi.fn();
     const stop = r.adapter.subscribe(onChange);
     r.confirmSessionLoss!();
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce());
-    expect(r.adapter.session().user.id).toBe('u2');
-    expect(onSessionLost).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledExactlyOnceWith({ reason: 'account-changed' }));
+    expect(r.adapter.session().user.id).toBe('u1');
+    expect(onChange).not.toHaveBeenCalled();
     stop();
   });
 
