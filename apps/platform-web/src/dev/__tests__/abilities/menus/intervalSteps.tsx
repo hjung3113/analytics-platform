@@ -48,8 +48,8 @@ const L = {
   runs: { ko: '실행 목록', en: 'Runs' },
 } satisfies Record<string, Text>;
 
-const SUBJECTS = { panelId: 'bySubject', key: 'pickedSubject' } as const;
-const DAYS = { panelId: 'byDay', key: 'pickedDays' } as const;
+const SUBJECTS = { panelId: 'by-subject', key: 'pickedSubject' } as const;
+const DAYS = { panelId: 'by-day', key: 'pickedDays' } as const;
 const BASIS_KEY = 'subjectBasis';
 const DAY_BASIS = 'day';
 const context = ['scopeId', 'time'] as const;
@@ -60,7 +60,7 @@ const intervalStepsPanels = {
     outputs: [{ key: SUBJECTS.key, action: 'select', selection: { dimension: 'subject', shape: 'set', label: L.subject, drillLevel: 'subject' } }] },
   byDay: { id: DAYS.panelId, title: L.byDay, queryInputs: { context, page: narrowed }, displayInputs: {}, grain: 'day', endpoints: [intervalSteps.byDay],
     outputs: [{ key: DAYS.key, action: 'select', selection: { dimension: 'day', shape: 'range', label: L.day } }] },
-  perUnit: { id: 'perUnit', title: L.perUnit, queryInputs: { context, page: [...narrowed, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {}, grain: 'subject', endpoints: [intervalSteps.perUnit], outputs: [] },
+  perUnit: { id: 'per-unit', title: L.perUnit, queryInputs: { context, page: [...narrowed, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {}, grain: 'subject', endpoints: [intervalSteps.perUnit], outputs: [] },
   runs: { id: 'runs', title: L.runs, queryInputs: { context, page: [...narrowed, { key: SUBJECTS.key, selection: 'filter' }, { key: DAYS.key, selection: 'filter' }] }, displayInputs: {},
     grain: 'run', endpoints: [intervalSteps.runs, intervalSteps.exportRows], outputs: [] },
 } as const satisfies Readonly<Record<string, PanelDeclaration>>;
@@ -115,7 +115,7 @@ const PER_UNIT_COLUMNS = (tx: (text: Text) => string): PlatformColumn<PerUnitRow
 ];
 function PerUnit() {
   const { tx } = useI18n();
-  const { applied } = useAnalysisSelectionInputs('perUnit');
+  const { applied } = useAnalysisSelectionInputs('per-unit');
   const picked: RunParams = Object.assign({}, ...applied.map(input => selectionParams(input.selection)));
   const query = useMenuQuery(intervalSteps.perUnit, { ...useNarrowing(), ...picked });
   return <QueryView query={query} widgetName={tx(L.perUnit)}>{data => <PlatformDataTable title={tx(L.perUnit)} ariaLabel={tx(L.perUnit)} rows={data.rows} columns={PER_UNIT_COLUMNS(tx)} getRowId={row => row.subjectKey}
@@ -133,16 +133,16 @@ function Runs() {
 }
 
 const WORKSPACE = workspace({
-  key: MENU_ID, label: L.menu, primary: 'bySubject',
+  key: MENU_ID, label: L.menu, primary: 'by-subject',
   roles: {
-    bySubject: { title: L.bySubject, render: () => <BySubject />, selectionSourceId: SUBJECTS.panelId },
-    byDay: { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
-    perUnit: { title: L.perUnit, render: () => <PerUnit /> },
+    'by-subject': { title: L.bySubject, render: () => <BySubject />, selectionSourceId: SUBJECTS.panelId },
+    'by-day': { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
+    'per-unit': { title: L.perUnit, render: () => <PerUnit /> },
     runs: { title: L.runs, render: () => <Runs /> },
   },
   layout: { kind: 'branch', dir: 'column', children: [
-    [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['bySubject'] }], [1, { kind: 'tabs', roles: ['byDay'] }]] }],
-    [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['perUnit'] }], [1, { kind: 'tabs', roles: ['runs'] }]] }],
+    [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['by-subject'] }], [1, { kind: 'tabs', roles: ['by-day'] }]] }],
+    [1, { kind: 'branch', dir: 'row', children: [[1, { kind: 'tabs', roles: ['per-unit'] }], [1, { kind: 'tabs', roles: ['runs'] }]] }],
   ] },
 });
 const NO_PARAMS = {};

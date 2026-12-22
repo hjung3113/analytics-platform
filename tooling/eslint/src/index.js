@@ -71,7 +71,7 @@ const APP_REAL_FILES = 'src/real/**/*.{ts,tsx}';
 const APP_REAL_TEST_FILES = 'src/real/**/*.test.{ts,tsx}';
 const APP_PUBLISHED_METRICS_FILE = 'src/__tests__/query/published-metrics.test.ts';
 const APP_SAVED_VIEW_ASSEMBLY_FILE = 'src/__tests__/saved-view/saved-view-assembly.test.tsx';
-const APP_ABILITY_FILES = 'src/dev/__tests__/abilities/**/*.{ts,tsx}';
+const APP_ABILITY_DIR = 'src/dev/__tests__/abilities';
 const DEV_MESSAGE = 'src/dev/** (mock assembly, DevTools) is reached only through #platform-assembly in mock builds (ADR-0009).';
 // Specifiers that name a `dev` folder segment: relative ./dev, ./dev/x, ../dev/x, ../../src/dev/x, and Vite's
 // root-absolute /src/dev/x. Matched case-insensitively by both rules (ESLint's `regex` uses the `i` flag).
@@ -842,8 +842,12 @@ export const app = [
   appOverride([APP_PUBLISHED_METRICS_FILE], APP_PUBLISHED_METRICS_RESTRICTION),
   appOverride([APP_SAVED_VIEW_ASSEMBLY_FILE], { ...APP_PUBLISHED_METRICS_RESTRICTION, allowSubpaths: [...APP_PUBLISHED_METRICS_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES] }),
   appOverride([APP_DEV_FILES], APP_DEV_RESTRICTION),
-  // #4493: the ability suite mounts test menus on the mock server, so it adds the test entries and the synthetic datasets to what src/dev sees.
-  appOverride([APP_ABILITY_FILES], { ...APP_DEV_RESTRICTION, allowSubpaths: [...APP_DEV_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES, 'server-conformance/datasets'] }),
+  // #4493: each file of the ability suite gets only the entry it needs. Its test menus get none, so they see what src/dev sees.
+  ...[
+    [['menus/*Data.ts', 'truth.ts'], ['server-conformance/datasets']],
+    [['test-support.tsx'], [TEST_ENTRY_SUBPATH, COMPONENTS_TEST_ENTRY_SUBPATH]],
+    [['*.abilities.test.ts', 'screen.ts'], [COMPONENTS_ENGINES_TEST_ENTRY_SUBPATH]],
+  ].map(([files, subpaths]) => appOverride(files.map(file => `${APP_ABILITY_DIR}/${file}`), { ...APP_DEV_RESTRICTION, allowSubpaths: [...APP_DEV_RESTRICTION.allowSubpaths, ...subpaths] })),
   // The production assembly (and its tests) is the one app place that sees the http-adapter package. Last, so it wins over
   // the test-entry override for src/real/**/*.test.*; the test files keep the test entry subpaths.
   appOverride([APP_REAL_FILES], APP_REAL_RESTRICTION),

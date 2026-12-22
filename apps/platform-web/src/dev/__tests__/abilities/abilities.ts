@@ -1,21 +1,34 @@
 /**
  * What a user of an analysis menu can do, as data (#4493). `runAbilities.ts` runs the list on any subject.
- * A check never asks which menu it runs on. What differs between menus is in `Names`; what the data lacks is in `Subject.data`.
- * Domain meaning (judgement against a limit, recipe text) is left out: it stays in the menu.
+ *
+ * Each ability has three phases. `prepare` reaches the place and proves it is loaded and working; a failure there is always red.
+ * It returns `offered`, the one question whose «no» is a gap, and `result`, which passes only on the marks, rows or file the user came
+ * for. Expected values come from `Subject.truth`, never from the screen. What differs between menus is in `Names`; what the data lacks
+ * is in `Subject.data`. Domain meaning (judgement against a limit, recipe text) is left out: it stays in the menu.
+ *
+ * jsdom has no layout, so three things stay unproven here: real pointer gestures (a mark is pressed through the event the chart engine
+ * reports), layout, and whether something shown is also visible.
  */
 import { expect } from 'vitest';
-import type { MountOptions } from './test-support';
+import { download, hasRead, readsSoFar, replace, until, type MountOptions } from './test-support';
 import type { DataNeed, Subject } from './subject';
-import { NotShown, type Screen } from './screen';
+import { BUTTONS, plainRows, type Screen } from './screen';
 
 export type Run = {
   subject: Subject;
   names: Subject['names'];
+  truth: Subject['truth'];
   screen: Screen;
   /** Opens an address of the subject's menu, in place of the one that is open. */
   open: (search: string, options?: MountOptions) => Promise<void>;
-  /** Names one thing the user does or sees. A gap is reported, and held in the baseline, by this name. */
-  step: <T>(name: string, run: () => T | Promise<T>) => Promise<T>;
+};
+/** «no», or the ability that has to come first because it is the only way there. */
+export type Offer = boolean | { blockedBy: string };
+export type Phases = {
+  offered: () => Offer | Promise<Offer>;
+  result: () => Promise<void>;
+  /** For data that lacks a need: the control is there, does nothing and says why. */
+  off?: () => Promise<void>;
 };
 export type Ability = {
   id: string;
@@ -24,50 +37,78 @@ export type Ability = {
   /** What the user then sees. */
   sees: string;
   needs: readonly DataNeed[];
-  check: (run: Run) => Promise<void>;
-  /** For data that lacks a need: goes where the ability would be and finds the reason. */
-  reason?: (run: Run) => Promise<void>;
+  prepare: (run: Run) => Promise<Phases>;
 };
 
-const NEXT = '[role="group"][aria-label="다음 분석"]';
-const nextAnalysis = () => {
-  const group = document.querySelector<HTMLElement>(NEXT);
-  if (!group) throw new NotShown('no next-analysis group');
-  return group;
-};
-const number = (text: string) => Number(text.replace(/[^0-9.-]/g, ''));
-const everyRowHas = (rows: readonly string[][], value: string) => rows.length > 0 && rows.every(row => row.some(cell => cell.startsWith(value)));
-
-async function pick({ screen, names, open, step }: Run) {
-  await open(names.mark.at);
-  await screen.openChart(names.mark);
-  await step('a mark can be picked', async () => {
-    await screen.pointAt(names.mark);
-    expect(screen.address.toString()).toContain(encodeURIComponent(names.mark.value));
-  });
+const always = () => true;
+/** What a subject has to name once it offers an ability it did not offer before. */
+function named<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`the subject offers this now, so it has to name ${what}`);
+  return value;
 }
-const PANEL_ADD = '패널 추가';
-/** Makes a chart from the declared measures and breakdowns, and returns the name of the new panel's menu button. */
-async function makeChart({ screen, names, open, step }: Run, kind: '선' | '막대'): Promise<string> {
-  await open(names.mark.at);
-  await step('the page offers to add a panel', () => screen.press(PANEL_ADD));
-  return step('a chart can be made from a measure and a breakdown', async () => {
-    await screen.press('종류로 만들기');
-    await screen.click(screen.get('[role="radio"]', kind));
-    const groupItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"]')].filter(group => {
-      const id = group.getAttribute('aria-labelledby');
-      return (id ? document.getElementById(id)?.textContent : group.getAttribute('aria-label')) === label;
-    }).at(-1)?.querySelector<HTMLElement>('[role="radio"]');
-    const measure = groupItem('지표');
-    const breakdown = groupItem('기준');
-    if (!measure || !breakdown) throw new NotShown('no measure or breakdown to choose');
-    const title = `${measure.textContent} · ${breakdown.textContent}`;
-    await screen.click(measure);
-    await screen.click(breakdown);
-    await screen.press('더하기');
-    expect(screen.find('[role="tab"]', title)).toBeDefined();
-    return `${title} 동작`;
-  });
+/** Opens an address and proves its tables and marks. */
+async function openShown({ open, screen, truth }: Run, at: string) {
+  await open(at);
+  await screen.shows(truth.facts(at));
+}
+/** Picks a mark and proves that the other panels followed it. */
+async function pick(run: Run) {
+  const { screen, names: { mark }, truth } = run;
+  await openShown(run, mark.at);
+  await screen.openChart(mark);
+  await screen.leadsTo(truth.facts(mark.at, { mark: mark.value }), () => screen.pointAt(mark));
+}
+const PERIOD = /([?&]?)from=[^&]*&to=[^&]*/;
+const midnight = (day: string, plus = 0) => `${new Date(Date.parse(`${day}T00:00:00Z`) + plus * 86_400_000).toISOString().slice(0, 10)}T00:00:00`;
+const ADD_PANEL = '[data-panel-add]';
+/** The picker that makes a chart from the declared measures and breakdowns, on the page or behind «add a panel». */
+async function findChartMaker(screen: Screen): Promise<Offer> {
+  if (screen.find(BUTTONS, '종류로 만들기')) return true;
+  const add = document.querySelector<HTMLElement>(ADD_PANEL);
+  if (!add) return { blockedBy: 'add-panel' };
+  await screen.click(add);
+  return screen.find(BUTTONS, '종류로 만들기') !== undefined;
+}
+/** Makes the chart the subject names and proves its marks. Returns the new panel's title. */
+async function makeChart({ screen, names, truth }: Run, kind: 'bar' | 'line') {
+  const { measure, breakdown } = named(names.make, 'a measure and a breakdown');
+  const made = named(truth.made, 'the marks of a made chart');
+  const before = screen.panels;
+  await screen.press('종류로 만들기');
+  for (const choice of [kind === 'bar' ? '막대' : '선', measure, breakdown]) await screen.click(screen.get('[role="radio"]', choice));
+  const since = screen.drawings;
+  await screen.press('더하기');
+  await screen.draws(made(names.mark.at, kind), since);
+  const added = screen.panels.filter(id => !before.includes(id));
+  expect(added).toHaveLength(1);
+  await screen.alive(added[0] ?? '');
+  return `${measure} · ${breakdown}`;
+}
+/** Opens the saved view from an address with other conditions. Its period, drill and chart must come back. */
+async function openSavedView(run: Run) {
+  const { screen, names: { view, mark, range }, truth, open } = run;
+  const days = range.days[0];
+  const state = view.select === 'mark' ? { mark: mark.value } : { days: days.dates };
+  await openShown(run, view.at);
+  if (view.select === 'mark') await screen.openChart(mark);
+  await screen.leadsTo(truth.facts(view.at, state), () => view.select === 'mark' ? screen.pointAt(mark) : screen.selectDays(range.panel, days.at));
+  const saved = { path: screen.path, from: screen.address.get('from'), to: screen.address.get('to') };
+  await screen.openConditions();
+  await screen.press('저장');
+  await screen.choose('새 뷰로 저장');
+  await screen.user.type(screen.get('input', '뷰 이름', screen.layer()), 'view-1');
+  await screen.press(/^저장/, screen.layer());
+  await open(view.elsewhere);
+  await screen.shows(truth.facts(view.elsewhere));
+  expect(screen.path).not.toEqual(saved.path);
+  expect(screen.address.get('from')).not.toBe(saved.from);
+  await screen.openConditions();
+  await screen.press(/^저장된 뷰/);
+  const since = screen.drawings;
+  await screen.click(await until('the saved view', () => screen.get(`${BUTTONS},[role="menuitem"],[role="option"],a`, /^view-1/)));
+  await until('the saved conditions', () => expect({ path: screen.path, from: screen.address.get('from'), to: screen.address.get('to') }).toEqual(saved));
+  await screen.draws(truth.facts(view.at).marks, since);
+  return { whole: truth.facts(view.at), selected: truth.facts(view.at, state) };
 }
 
 export const ABILITIES: readonly Ability[] = [
@@ -75,429 +116,598 @@ export const ABILITIES: readonly Ability[] = [
     id: 'ask-first', needs: [],
     does: 'Opens the menu without the condition it requires.',
     sees: 'Which condition is missing. Nothing is read or drawn.',
-    async check({ screen, names, open, step }) {
+    async prepare(run) {
+      const { screen, names, open } = run;
+      await openShown(run, names.main.at);
+      expect(readsSoFar()).toContain(names.main.endpoint);
       await open(names.unasked.at);
-      await step('the missing condition is named', () => expect(names.unasked.asks.test(screen.text) || screen.labels(names.unasked.asks)).toBe(true));
-      await step('no result is shown', () => { expect(screen.text).toMatch(/아직 .*않았습니다/); expect(screen.tables()).toHaveLength(0); });
+      return { offered: always, result: async () => {
+        await until('the missing condition', () => expect(screen.page).toContain(names.unasked.asks));
+        expect(readsSoFar()).toEqual([]);
+        expect(screen.charts).toBe(0);
+        expect(screen.tables(document)).toEqual([]);
+      } };
     },
   },
   {
     id: 'apply-conditions', needs: ['time'],
     does: 'Changes the period, then applies it.',
     sees: 'The result keeps the old period until «적용», then shows the new one.',
-    async check({ screen, names, open, step }) {
-      await open(names.start);
-      const before = screen.address.get('from');
-      await step('the period can be changed', async () => { await screen.openConditions(); await screen.press('어제'); });
-      await step('the change waits', () => { expect(screen.address.get('from')).toBe(before); expect(screen.text).toContain('미적용 변경'); });
-      await step('the applied period is the new one', async () => { await screen.press(/^적용$/); expect(screen.address.get('from')).not.toBe(before); });
+    async prepare(run) {
+      const { screen, names: { main, period: { at, stays, days: [first, last] } }, truth } = run;
+      await openShown(run, at);
+      const [from, to] = [midnight(first), midnight(last, 1)];
+      return { offered: always, result: async () => {
+        await screen.openConditions();
+        await screen.setDate('시작일', first);
+        await screen.setDate('종료일 (포함)', last);
+        await until('the waiting change', () => expect(screen.layer().textContent).toContain('미적용 변경'));
+        expect(screen.address.get('from')).toBe(new URLSearchParams(at).get('from'));
+        await screen.shows(truth.facts(at));
+        // The averages of some mock data are the same in every period, so the read has to name the new one as well.
+        expect(hasRead(main.endpoint, from, to)).toBe(false);
+        await screen.leadsTo(truth.facts(stays.replace(PERIOD, `$1from=${from}&to=${to}`)), () => screen.apply());
+        expect([screen.address.get('from'), screen.address.get('to')]).toEqual([from, to]);
+        expect(hasRead(main.endpoint, from, to)).toBe(true);
+      } };
     },
   },
   {
     id: 'include-exclude', needs: ['checkable-values'],
     does: 'Unchecks one value, then checks it again.',
-    sees: 'Its marks and rows go away, then come back.',
-    async check({ screen, names: { check }, open, step }) {
-      await open(check.at);
-      const watched = async () => {
-        if (!screen.tables(screen.panel(check.watch)).length) await screen.pressOn(check.watch, '표로 보기');
-        return screen.panel(check.watch).textContent;
-      };
-      await step('the value is shown', async () => expect(await watched()).toContain(check.seen));
-      const { opens } = check;
-      if (opens) await step('the checks can be opened', () => screen.press(opens));
+    sees: 'Its marks and rows go away and the others stay, then it comes back.',
+    async prepare(run) {
+      const { screen, names: { check }, truth } = run;
+      await openShown(run, check.at);
       const toggle = async () => {
-        await screen.click(screen.get('[role="checkbox"]', check.value));
-        const apply = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(item => item.textContent === '적용' && !item.disabled);
-        if (apply) await screen.click(apply);
+        if (check.opens && !screen.find('[role="checkbox"]', check.value)) await screen.press(check.opens);
+        await screen.click(await until(`check ${check.value}`, () => screen.get('[role="checkbox"]', check.value)));
+        if (check.opens) await screen.press('적용', screen.layer());
       };
-      await step('an unchecked value goes away', async () => { await toggle(); expect(await watched()).not.toContain(check.seen); });
-      if (check.opens && !screen.find('[role="checkbox"]', check.value)) await screen.press(check.opens);
-      await step('a checked value comes back', async () => { await toggle(); expect(await watched()).toContain(check.seen); });
+      return { offered: always, result: async () => {
+        await screen.leadsTo(truth.facts(check.at, { without: check.value }), toggle);
+        await screen.leadsTo(truth.facts(check.at), toggle);
+      } };
     },
   },
   {
     id: 'bad-address-value', needs: ['checkable-values'],
-    does: 'Opens a link that holds a value the data does not have.',
-    sees: 'Which value cannot be used, and a way to go on without it.',
-    async check({ screen, names, open, step }) {
-      await open(names.badValue.at);
-      await step('the unusable value is named', () => expect(screen.text).toMatch(new RegExp(`쓸 수 없는 값[^\\n]*${names.badValue.text}`)));
+    does: 'Opens a link that holds a value the data does not have, and removes that value.',
+    sees: 'Which value cannot be used, then the results without it.',
+    async prepare(run) {
+      const { screen, names: { badValue }, truth, open } = run;
+      await open(badValue.at);
+      screen.lacks(truth.facts(badValue.clean));
+      if (badValue.opens) await screen.press(badValue.opens);
+      const editor = () => badValue.opens ? screen.layer() : document;
+      return {
+        offered: () => screen.find(BUTTONS, badValue.removes, editor()) !== undefined,
+        result: async () => {
+          const text = () => badValue.opens ? screen.layer().textContent : screen.page;
+          expect(text()).toContain(badValue.value);
+          const since = screen.drawings;
+          await screen.press(badValue.removes, editor());
+          if (badValue.opens) await screen.press('적용', screen.layer());
+          await screen.shows(truth.facts(badValue.clean), since);
+          expect(screen.page).not.toContain(badValue.value);
+          expect(window.location.search).not.toContain(badValue.value);
+        },
+      };
+    },
+  },
+  {
+    id: 'bad-address-notice', needs: ['checkable-values'],
+    does: 'Opens a link that holds a value the data does not have, and does nothing else.',
+    sees: 'On the page itself, which value cannot be used.',
+    async prepare(run) {
+      const { screen, names: { badValue }, truth, open } = run;
+      await open(badValue.at);
+      screen.lacks(truth.facts(badValue.clean));
+      // Naming the value as one more condition is not enough. The page has to say that it cannot be used.
+      return { offered: () => /쓸 수 없/.test(screen.page), result: async () => { expect(screen.page).toMatch(new RegExp(`쓸 수 없는 값.*${badValue.value}`)); } };
     },
   },
   {
     id: 'pick-narrows', needs: ['row-identity'],
     does: 'Clicks a mark, clears the selection, then clicks another mark.',
-    sees: 'The linked table holds the rows of that mark only, and the selection is named.',
-    async check(run) {
-      const { screen, names: { mark }, step } = run;
-      await pick(run);
-      await step('the linked table follows the mark', () => expect(everyRowHas(screen.table(mark.follower).rows, mark.value)).toBe(true));
-      await step('clearing the selection brings every row back', async () => {
-        await screen.press('지우기', nextAnalysis());
-        expect(everyRowHas(screen.table(mark.follower).rows, mark.value)).toBe(false);
-      });
-      await step('the linked table follows the next mark', async () => {
-        await screen.pointAt(mark, mark.other);
-        expect(everyRowHas(screen.table(mark.follower).rows, mark.other.value)).toBe(true);
-      });
+    sees: 'The other panels hold that mark only, and the selection is named.',
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
+      await openShown(run, mark.at);
+      await screen.openChart(mark);
+      const pickAndName = async (which: { value: string; index: number }) => {
+        expect(screen.selected).not.toContain(which.value);
+        await screen.leadsTo(truth.facts(mark.at, { mark: which.value }), () => screen.pointAt(mark, which));
+        expect(screen.selected).toContain(which.value);
+      };
+      return { offered: always, result: async () => {
+        await pickAndName(mark);
+        await screen.leadsTo(truth.facts(mark.at), () => screen.press('지우기', screen.next));
+        await pickAndName(mark.other);
+      } };
     },
   },
   {
     id: 'pick-by-keyboard', needs: ['row-identity'],
     does: 'Picks a mark without a pointer.',
     sees: 'The same selection as a click.',
-    async check({ screen, names: { mark }, open, step }) {
-      await open(mark.at);
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
+      await openShown(run, mark.at);
       await screen.openChart(mark);
-      const select = await step('the marks are in a list the keyboard reaches', async () => {
-        await screen.pressOn(mark.panel, /더보기$/);
-        const found = document.querySelector<HTMLSelectElement>('select[aria-label="차트 지점 선택"]');
-        if (!found) throw new NotShown('no list of marks');
-        return found;
-      });
-      await step('the chosen mark is selected', async () => {
-        const option = [...select.options].find(item => item.text.startsWith(mark.value));
-        if (!option) throw new NotShown(`no mark ${mark.value}`);
-        await screen.user.selectOptions(select, option);
-        screen.get('button', '이 지점만 선택').focus();
-        await screen.type('{Enter}');
-        expect(everyRowHas(screen.table(mark.follower).rows, mark.value)).toBe(true);
-      });
+      await screen.pressOn(mark.panel, /더보기$/);
+      const list = () => screen.get('select', '차트 지점 선택') as HTMLSelectElement;
+      return { offered: () => screen.find('select', '차트 지점 선택') !== undefined, result: () => screen.leadsTo(truth.facts(mark.at, { mark: mark.value }), async () => {
+        await screen.tabTo(list);
+        const option = [...list().options].find(item => item.text.startsWith(mark.value));
+        if (!option) throw new Error(`the list has no ${mark.value}`);
+        // jsdom has no arrow keys on a list, so the value is set. Reaching the list and the button is by Tab, choosing by Enter.
+        await screen.user.selectOptions(list(), option);
+        await screen.tabTo(() => screen.get(BUTTONS, '이 지점만 선택'));
+        await screen.user.keyboard('{Enter}');
+      }) };
     },
   },
   {
     id: 'range-narrows', needs: ['time'],
-    does: 'Selects days on a time chart.',
-    sees: 'The linked table counts those days only, and the range is named.',
-    async check({ screen, names: { range }, open, step }) {
-      await open(range.at);
-      const whole = screen.table(range.follower).rows;
-      await step('the linked table follows the days', async () => {
-        await screen.selectDays(range.panel, range.days[0]);
-        expect(screen.table(range.follower).rows).not.toEqual(whole);
-      });
-      await step('the selected days are named', () => expect(screen.find('[aria-label="분석 선택"] button', /날짜/)).toBeDefined());
+    does: 'Selects days on a time chart, then other days.',
+    sees: 'The other panels count those days only, and the range is named.',
+    async prepare(run) {
+      const { screen, names: { range }, truth } = run;
+      await openShown(run, range.at);
+      return { offered: always, result: async () => {
+        for (const days of range.days) {
+          await screen.leadsTo(truth.facts(range.at, { days: days.dates }), () => screen.selectDays(range.panel, days.at));
+          for (const day of days.dates) expect(screen.selected).toContain(day.slice(5));
+        }
+      } };
     },
   },
   {
     id: 'range-average', needs: ['time', 'ratio-parts'],
     does: 'Reads an average over selected days.',
     sees: 'The total of the parts divided by the total count, not the average of daily averages.',
-    async check({ screen, names: { range, ratio }, open, step }) {
-      if (!ratio) throw new Error('a subject with ratio-parts names its ratio');
-      await open(range.at);
-      const read = async (days: readonly [number, number]) => {
-        await screen.selectDays(range.panel, days);
-        const table = screen.table(range.follower);
-        const row = table.rows.findIndex(cells => cells.some(cell => cell.startsWith(ratio.row)));
-        if (row < 0) throw new NotShown(`no row ${ratio.row}`);
-        return { count: number(screen.column(table, ratio.count)[row] ?? ''), average: number(screen.column(table, ratio.average)[row] ?? '') };
+    async prepare(run) {
+      const { screen, names: { range, ratio }, truth } = run;
+      const [first, second] = range.days;
+      const days = [first.dates[0], second.dates[1]] as const;
+      const facts = truth.facts(range.at, { days });
+      // Fewer days first, so the whole range is a change. This proves that the range surface works on every subject.
+      await openShown(run, range.at);
+      await screen.leadsTo(truth.facts(range.at, { days: first.dates }), () => screen.selectDays(range.panel, first.at));
+      const reason = () => /분자|분모|평균을 낼 수 없/.test(screen.page);
+      return {
+        offered: () => ratio !== undefined || reason(),
+        result: async () => {
+          const { panel } = named(ratio, 'the panel with the average');
+          // The days have different counts, so an average of averages would show other numbers.
+          expect(plainRows(facts.tables[panel] ?? [])).not.toEqual(plainRows(named(truth.averageOfAverages, 'the wrong average')(range.at, days)));
+          await screen.leadsTo(facts, () => screen.selectDays(range.panel, [first.at[0], second.at[1]]));
+        },
+        off: async () => expect(reason()).toBe(true),
       };
-      await step('the average of two ranges is weighted by their counts', async () => {
-        const [first, second] = range.days;
-        const [a, b, both] = [await read(first), await read(second), await read([first[0], second[1]])];
-        expect(both.count).toBe(a.count + b.count);
-        expect(Math.abs(both.average - (a.count * a.average + b.count * b.average) / both.count)).toBeLessThan(0.011);
-      });
-    },
-    async reason({ screen, names, open, step }) {
-      await open(names.range.at);
-      await step('the reason there is no average is shown', () => expect(screen.text).toMatch(/분자|분모|평균을 낼 수 없/));
     },
   },
   {
     id: 'split-and-return', needs: [],
     does: 'Picks a mark, chooses «나누기», then goes back.',
-    sees: 'The step below on the path bar with the old selection gone, then the step before as it was.',
-    async check({ screen, names: { drill }, open, step }) {
-      await open(drill.at);
-      const path = () => [...document.querySelectorAll('nav[aria-label="드릴 경로"] button')].map(item => (item.textContent ?? '').trim());
-      const before = path();
-      await step('the picked mark can be split', async () => { await screen.pointAt(drill); await screen.press('나누기', nextAnalysis()); await screen.choose(drill.basis); });
-      await step('the path bar names the step', () => expect(path().at(-1)).toBe(drill.path));
-      await step('the selection of the step above is gone', () => expect(document.querySelector(NEXT)).toBeNull());
-      await step('Back returns to the step above', async () => { await screen.back(); expect(path()).toEqual(before); });
+    sees: 'The parts of that mark with the old selection gone, then the step before as it was.',
+    async prepare(run) {
+      const { screen, names: { drill }, truth } = run;
+      await openShown(run, drill.at);
+      const before = screen.path;
+      await screen.pointAt(drill);
+      return { offered: () => screen.find(BUTTONS, '나누기', screen.next) !== undefined, result: async () => {
+        await screen.leadsTo(truth.facts(`${drill.at}&${drill.basis.keys}`), async () => { await screen.press('나누기', screen.next); await screen.choose(drill.basis.choice); });
+        expect(screen.path).toEqual([...before, drill.basis.path]);
+        expect(screen.hasNext).toBe(false);
+        // Back is one step, so the mark is still picked.
+        await screen.leadsTo(truth.facts(drill.at, { mark: drill.value }), () => screen.back());
+        expect(screen.path).toEqual(before);
+      } };
     },
   },
   {
     id: 'split-by-other-basis', needs: ['two-bases'],
     does: 'Picks a mark and splits it by another basis.',
-    sees: 'The same step split by that basis, named on the path bar.',
-    async check({ screen, names: { drill }, open, step }) {
-      await open(drill.at);
-      await step('another basis is offered', async () => { await screen.pointAt(drill); await screen.press('나누기', nextAnalysis()); await screen.choose(drill.otherBasis); });
-      await step('the path bar names the basis', () => expect(screen.text).toContain(drill.otherPath.slice(drill.otherPath.indexOf(': ') + 2)));
+    sees: 'The parts of the mark by that basis, named on the path bar.',
+    async prepare(run) {
+      const { screen, names: { drill }, truth } = run;
+      await openShown(run, drill.at);
+      const before = screen.path;
+      await screen.pointAt(drill);
+      await screen.press('나누기', screen.next);
+      expect(screen.offersChoice(drill.basis.choice)).toBe(true);
+      return { offered: () => screen.offersChoice(drill.other.choice), result: async () => {
+        await screen.leadsTo(truth.facts(`${drill.at}&${drill.other.keys}`), () => screen.choose(drill.other.choice));
+        expect(screen.path).toEqual([...before, drill.other.path]);
+      } };
     },
   },
   {
     id: 'split-by-double-click', needs: [],
     does: 'Double-clicks a mark.',
-    sees: 'The step below, without the menu in between.',
-    async check({ screen, names: { drill }, open, step }) {
-      await open(drill.at);
-      const before = document.querySelectorAll('nav[aria-label="드릴 경로"] button').length;
-      await step('a double click goes one step down', async () => {
-        await screen.pointAt(drill, undefined, 'dblclick');
-        expect(document.querySelectorAll('nav[aria-label="드릴 경로"] button').length).toBe(before + 1);
-      });
+    sees: 'The parts of that mark, without a menu in between.',
+    async prepare(run) {
+      const { screen, names: { drill }, truth } = run;
+      await openShown(run, drill.at);
+      const before = screen.path;
+      // The same mark can be split from the menu, so only the gesture is in question.
+      await screen.pointAt(drill);
+      await screen.press('나누기', screen.next);
+      expect(screen.offersChoice(drill.basis.choice)).toBe(true);
+      await openShown(run, drill.at);
+      const layers = document.querySelectorAll('[role="menu"],[role="dialog"]').length;
+      const double = screen.chart(drill.panel, 'dblclick') ? () => screen.pointAt(drill, drill, 'dblclick') : () => Promise.resolve();
+      return {
+        offered: async () => {
+          await screen.alive(drill.panel);
+          await double();
+          return screen.path.length !== before.length || document.querySelectorAll('[role="menu"],[role="dialog"]').length !== layers;
+        },
+        result: async () => {
+          await screen.shows(truth.facts(`${drill.at}&${drill.basis.keys}`));
+          expect(screen.path).toEqual([...before, drill.basis.path]);
+        },
+      };
     },
   },
   {
     id: 'source-rows', needs: ['row-identity'],
     does: 'Picks a mark and asks for its source rows.',
-    sees: 'A table of the rows behind that mark.',
-    async check(run) {
-      const { screen, names: { mark }, step } = run;
+    sees: 'A table of exactly the rows behind that mark.',
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
       await pick(run);
-      const before = new Set(screen.tables().map(table => table.element));
-      await step('the rows behind the mark open', async () => {
-        await screen.press('원본 행', nextAnalysis());
-        const opened = screen.tables().filter(table => !before.has(table.element));
-        expect(opened.some(table => everyRowHas(table.rows, mark.value))).toBe(true);
-      });
+      return { offered: () => screen.find(BUTTONS, '원본 행', screen.next) !== undefined, result: async () => {
+        expect(screen.find('[role="dialog"]', /원본 행/)).toBeUndefined();
+        await screen.press('원본 행', screen.next);
+        await screen.showsRowsIn('the source rows', () => screen.layer(), truth.sources(mark.at, mark.value));
+      } };
     },
   },
   {
     id: 'compare-peers', needs: ['row-identity'],
     does: 'Picks a mark and compares it with others of its kind.',
-    sees: 'The picked one beside the others.',
-    async check(run) {
-      const { screen, step } = run;
+    sees: 'The runs of the picked one beside the runs of the others.',
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
       await pick(run);
-      await step('comparison is offered for the mark', () => screen.press(/비교$/, nextAnalysis()));
-      await step('the comparison opens', () => expect(screen.find('[role="tablist"],[role="region"],[role="dialog"],section', /비교$/)).toBeDefined());
+      return { offered: () => screen.find(BUTTONS, /비교$/, screen.next) !== undefined, result: async () => {
+        const { picked, others } = named(truth.peers, 'the runs to compare')(mark.at, mark.value);
+        const since = screen.drawings;
+        await screen.press(/비교$/, screen.next);
+        await until('the two groups', () => expect(screen.scatters(since)).toContainEqual([picked, others]));
+      } };
     },
   },
   {
     id: 'hold-selection', needs: ['row-identity'],
     does: 'Opens a table held on the current selection, then clears it and picks another mark.',
-    sees: 'The held table keeps the first selection while the linked one moves on.',
-    async check(run) {
-      const { screen, names: { mark }, step } = run;
+    sees: 'The held table keeps the first selection while the others move on.',
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
       await pick(run);
-      const before = new Set([...document.querySelectorAll<HTMLElement>('[data-dock-panel]')].map(item => item.dataset.dockPanel));
-      await step('a held panel can be opened from the selection', async () => { await screen.press('새 패널', nextAnalysis()); await screen.choose(/붙잡기/); });
-      const held = [...document.querySelectorAll<HTMLElement>('[data-dock-panel]')].find(item => !before.has(item.dataset.dockPanel))?.dataset.dockPanel;
-      await step('the held panel keeps the first selection', async () => {
-        if (!held) throw new NotShown('no new panel');
-        await screen.press('지우기', nextAnalysis());
-        await screen.pointAt(mark, mark.other);
-        expect(everyRowHas(screen.table(mark.follower).rows, mark.other.value)).toBe(true);
-        expect(everyRowHas(screen.table(held).rows, mark.value)).toBe(true);
-      });
+      const before = screen.panels;
+      const hold = /붙잡기$/;
+      return {
+        offered: async () => {
+          const add = screen.find(BUTTONS, '새 패널', screen.next);
+          if (add) await screen.click(add);
+          return screen.offersChoice(hold);
+        },
+        result: async () => {
+          await screen.choose(hold);
+          const held = await until('the held panel', () => { const [id] = screen.panels.filter(panel => !before.includes(panel)); if (!id) throw new Error('no new panel'); return id; });
+          const rows = named(truth.panelRows, 'the rows of the held panel')(mark.at, mark.value);
+          const { head } = truth.file(mark.at);
+          await screen.showsRows(held, rows, head);
+          await screen.leadsTo(truth.facts(mark.at), () => screen.press('지우기', screen.next));
+          await screen.leadsTo(truth.facts(mark.at, { mark: mark.other.value }), () => screen.pointAt(mark, mark.other));
+          await screen.showsRows(held, rows, head);
+        },
+      };
     },
   },
   {
     id: 'row-detail', needs: ['row-identity'],
-    does: 'Opens one row of a table.',
-    sees: 'A detail panel for that row, and a link that opens it again.',
-    async check({ screen, names: { rows }, open, step }) {
-      await open(rows.at);
-      const before = screen.address.toString();
-      await step('a row opens its detail', async () => { await screen.press(/상세 열기$/, screen.panel(rows.panel)); expect(screen.layer().getAttribute('role')).toBe('dialog'); });
-      await step('the open detail is in the address', () => expect(screen.address.toString()).not.toBe(before));
+    does: 'Opens one row of a table, then the address it gives.',
+    sees: 'The detail of that row, both times.',
+    async prepare(run) {
+      const { screen, names: { rows }, truth, open } = run;
+      await openShown(run, rows.at);
+      const row = await until(`row ${rows.row}`, () => {
+        const found = [...screen.panel(rows.panel).querySelectorAll<HTMLElement>('tr,[role="row"]')].find(item => item.textContent?.includes(rows.row));
+        if (!found) throw new Error('not in the table');
+        return found;
+      });
+      // Any control of the row itself, other than its check.
+      const opener = row.querySelector<HTMLElement>('button:not([role="checkbox"]),a');
+      return { offered: () => opener !== null, result: async () => {
+        const detail = named(truth.detail, 'the detail of a row')(rows.at, rows.row);
+        const says = () => until('the detail', () => { for (const text of [rows.row, ...detail]) expect(screen.layer().textContent?.replaceAll(' ', '')).toContain(text); });
+        expect(document.querySelector('[role="dialog"]')?.textContent ?? '').not.toContain(rows.row);
+        if (opener) await screen.click(opener);
+        await says();
+        await open(window.location.search.slice(1));
+        await says();
+      } };
     },
   },
   {
     id: 'sort-table', needs: [],
-    does: 'Clicks a column head.',
-    sees: 'Rows in order of that column.',
-    async check({ screen, names: { table }, open, step }) {
-      await open(table.at);
-      await step('the rows are in order of the column', async () => {
-        await screen.press(table.column, screen.panel(table.panel));
-        // A cell without a digit is a state such as «not measured», which has no place in the order.
-        const cells = screen.column(screen.table(table.panel), table.column).filter(cell => /\d/.test(cell));
-        const values: (string | number)[] = cells.every(cell => !Number.isNaN(number(cell))) ? cells.map(number) : cells;
-        expect(new Set(values).size).toBeGreaterThan(1);
-        const ascending = [...values].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
-        expect([ascending, [...ascending].reverse()]).toContainEqual(values);
+    does: 'Clicks a column head twice.',
+    sees: 'Every row in order of that column, then in the opposite order.',
+    async prepare(run) {
+      const { screen, names: { table }, truth } = run;
+      await openShown(run, table.at);
+      const { head, rows } = truth.file(table.at);
+      const [id, by] = [head.indexOf(table.id), head.indexOf(table.column)];
+      const known = plainRows(rows).map(row => [row[id] ?? '', row[by] ?? ''] as const);
+      const pairs = () => {
+        const { headers, rows: cells } = screen.table(screen.panel(table.panel));
+        return plainRows(cells).map(row => [row[headers.indexOf(table.id)] ?? '', row[headers.indexOf(table.column)] ?? ''] as const);
+      };
+      // A cell without a digit is a state such as «not measured». It comes last in either order.
+      const order = (direction: string) => known.map(([, value]) => value).sort((a, b) => {
+        const [first, second] = [/\d/.test(a), /\d/.test(b)];
+        if (!first || !second) return Number(second) - Number(first);
+        const up = Number.isNaN(Number(a)) ? (a < b ? -1 : a > b ? 1 : 0) : Number(a) - Number(b);
+        return direction === 'ascending' ? up : -up;
       });
+      await until('the unsorted table', () => expect(pairs().map(([name]) => name)).toEqual(known.slice(0, pairs().length).map(([name]) => name)));
+      return { offered: () => screen.find(BUTTONS, table.column, screen.panel(table.panel)) !== undefined, result: async () => {
+        const seen: string[] = [];
+        for (let turn = 0; turn < 2; turn++) {
+          await screen.press(table.column, screen.panel(table.panel));
+          const direction = await until('the sorted column', () => {
+            const said = screen.get('[role="columnheader"],th', table.column, screen.panel(table.panel)).getAttribute('aria-sort') ?? '';
+            expect(said).toMatch(/^(a|de)scending$/);
+            expect(seen).not.toContain(said);
+            expect(pairs().map(([, value]) => value)).toEqual(order(said).slice(0, pairs().length));
+            for (const pair of pairs()) expect(known).toContainEqual(pair);
+            expect(pairs().length).toBeGreaterThan(1);
+            return said;
+          });
+          seen.push(direction);
+        }
+      } };
     },
   },
   {
     id: 'export-csv', needs: [],
     does: 'Exports a table as CSV.',
-    sees: 'A file with the columns and rows of the table.',
-    async check({ screen, names: { table }, open, step }) {
-      await open(table.at);
-      const files: Blob[] = [];
-      URL.createObjectURL = blob => { files.push(blob as Blob); return 'blob:test'; };
-      URL.revokeObjectURL = () => {};
-      await step('the file holds the column', async () => {
-        await screen.press('내보내기', screen.panel(table.panel));
-        await screen.choose(/CSV로 내보내기$/);
-        const [file] = files;
-        if (!file) throw new NotShown('no file');
-        const text = await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsText(file); });
-        expect(text).toContain(table.column.replace(/ \(.*$/, ''));
-      });
+    sees: 'A file with every row of the table, the ones not rendered too.',
+    async prepare(run) {
+      const { screen, names: { table }, truth } = run;
+      await openShown(run, table.at);
+      await screen.press('내보내기', screen.panel(table.panel));
+      return { offered: () => screen.offersChoice(/CSV로 내보내기$/), result: async () => {
+        const { head, rows } = truth.file(table.at);
+        const file = await download(() => screen.choose(/CSV로 내보내기$/));
+        expect(file.name).toMatch(/\.csv$/);
+        const [headers = [], ...lines] = file.text.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(line => line.split(','));
+        const at = head.map(name => headers.indexOf(name));
+        expect(at).not.toContain(-1);
+        expect(plainRows(lines.map(line => at.map(index => line[index] ?? '')))).toEqual(plainRows(rows));
+      } };
     },
   },
   {
     id: 'chart-as-table', needs: [],
     does: 'Switches a chart to its table.',
-    sees: 'The drawn values as rows.',
-    async check({ screen, names: { mark }, open, step }) {
-      await open(mark.at);
+    sees: 'Every drawn value as a row.',
+    async prepare(run) {
+      const { screen, names: { mark }, truth } = run;
+      await openShown(run, mark.at);
       await screen.openChart(mark);
-      await step('the drawn values are rows', async () => {
+      await screen.alive(mark.panel);
+      expect(screen.tables(screen.panel(mark.panel))).toEqual([]);
+      return { offered: () => screen.buttonOf(mark.panel, '표로 보기') !== undefined, result: async () => {
         await screen.pressOn(mark.panel, '표로 보기');
-        expect(screen.table(mark.panel).rows.some(row => row.some(cell => cell.startsWith(mark.value)))).toBe(true);
-      });
+        await screen.showsRows(mark.panel, truth.chartRows(mark.at));
+      } };
     },
   },
   {
     id: 'add-panel', needs: [],
     does: 'Adds one of the menu\'s other panels.',
-    sees: 'The panel beside the ones already open.',
-    async check({ screen, names, open, step }) {
-      await open(names.mark.at);
-      await step('the page offers to add a panel', () => screen.press(PANEL_ADD));
-      await step('the chosen panel opens', async () => {
-        const before = document.querySelectorAll('[data-dock-panel]').length;
-        await screen.choose(/./);
-        expect(document.querySelectorAll('[data-dock-panel]').length).toBe(before + 1);
-      });
+    sees: 'That panel with its rows, beside the ones already open.',
+    async prepare(run) {
+      const { screen, names, truth } = run;
+      await openShown(run, names.mark.at);
+      const before = screen.panels;
+      return { offered: () => document.querySelector(ADD_PANEL) !== null, result: async () => {
+        const { title, panel } = named(names.add, 'a panel to add');
+        expect(before).not.toContain(panel);
+        await screen.click(await until('the add button', () => { const add = document.querySelector<HTMLElement>(ADD_PANEL); if (!add) throw new Error('gone'); return add; }));
+        await screen.choose(title);
+        await screen.showsRows(panel, named(truth.panelRows, 'the rows of the added panel')(names.mark.at), truth.file(names.mark.at).head);
+        expect(screen.panels.sort()).toEqual([...before, panel].sort());
+        expect(screen.find('[role="tab"]', title)).toBeDefined();
+      } };
     },
   },
   {
     id: 'make-chart', needs: ['row-identity'],
     does: 'Makes a chart by choosing a kind, a measure and a breakdown.',
-    sees: 'A new panel drawing that measure.',
-    async check(run) { await makeChart(run, '막대'); },
+    sees: 'A new panel drawing that measure by that breakdown.',
+    async prepare(run) {
+      const { screen, names } = run;
+      await openShown(run, names.mark.at);
+      return { offered: () => findChartMaker(screen), result: async () => { expect(screen.find('[role="tab"]', await makeChart(run, 'bar'))).toBeDefined(); } };
+    },
   },
   {
     id: 'stack-parts', needs: ['additive-measure', 'time'],
     does: 'Stacks the parts of a measure.',
     sees: 'Bars or areas that add up to the total.',
-    async check(run) {
-      const { screen, step } = run;
-      const menu = await makeChart(run, '선');
-      await step('the parts can be stacked', async () => {
-        await screen.press(menu);
-        await screen.choose('패널 설정');
-        await screen.click(screen.get('[role="radio"]', '쌓기'));
-      });
-    },
-    async reason(run) {
-      const { screen, step } = run;
-      const menu = await makeChart(run, '선');
-      await screen.press(menu);
-      await screen.choose('패널 설정');
-      await step('stacking is off with its reason', async () => {
-        await screen.click(screen.get('[role="radio"]', '쌓기'));
-        expect(screen.get('[role="radio"]', '쌓기').getAttribute('aria-checked')).toBe('false');
-        expect(screen.text).toContain('더할 수 없는 지표라 쌓을 수 없습니다');
-      });
+    async prepare(run) {
+      const { screen, names } = run;
+      await openShown(run, names.mark.at);
+      return {
+        offered: () => findChartMaker(screen),
+        result: () => Promise.reject(new Error('the first subject that can stack: prove here that the drawn parts share a stack and add up to the total')),
+        off: async () => {
+          const title = await makeChart(run, 'line');
+          await screen.press(`${title} 동작`);
+          await screen.choose('패널 설정');
+          const stack = () => screen.get('[role="radio"]', '쌓기');
+          const since = screen.drawings;
+          await screen.click(await until('the stack choice', stack));
+          expect(stack().getAttribute('aria-checked')).toBe('false');
+          expect(screen.layer().textContent).toContain('더할 수 없는 지표라 쌓을 수 없습니다');
+          expect(screen.drawings).toBe(since);
+        },
+      };
     },
   },
   {
     id: 'panel-options', needs: [],
-    does: 'Chooses how the panels show their marks, such as the order.',
-    sees: 'The marks in the chosen order.',
-    async check({ screen, names: { order }, open, step }) {
-      await open(order.at);
-      await screen.pressOn(order.panel, '표로 보기');
-      const before = screen.table(order.panel).rows;
-      await step('an order can be chosen', async () => { await screen.press('보기'); await screen.choose(order.choice); });
-      await step('the marks are in the chosen order', () => expect(screen.table(order.panel).rows).not.toEqual(before));
+    does: 'Chooses how the panels show their marks: the order.',
+    sees: 'The same marks in the chosen order.',
+    async prepare(run) {
+      const { screen, names, truth } = run;
+      await openShown(run, names.order?.at ?? names.main.at);
+      return { offered: () => screen.find(BUTTONS, '보기') !== undefined, result: async () => {
+        const { at, choice } = named(names.order, 'an order to choose');
+        const marks = named(truth.ordered, 'the marks in that order')(at);
+        await screen.leadsTo({ ...truth.facts(at), marks }, async () => { await screen.press('보기'); await screen.choose(choice); });
+      } };
     },
   },
   {
     id: 'explain-panel', needs: [],
     does: 'Asks how a panel was made.',
-    sees: 'The conditions, inputs and source the panel used.',
-    async check({ screen, names: { explain }, open, step }) {
-      await open(explain.at);
-      await step('a panel explains itself', async () => {
-        await screen.press(`${explain.title} 동작`);
+    sees: 'By name, every source and the conditions that panel is declared to read.',
+    async prepare(run) {
+      const { screen, names: { explain }, subject } = run;
+      await openShown(run, explain.at);
+      await screen.press(`${explain.title} 동작`);
+      expect(screen.layer().getAttribute('role')).toBe('menu');
+      return { offered: () => screen.offersChoice('이 패널 만든 방법'), result: async () => {
+        const panel = subject.declarations.menus.find(menu => menu.id === subject.menuId)?.panels?.find(item => item.id === explain.panel);
+        const sources = (panel?.endpoints ?? []).map(endpoint => endpoint.id);
+        expect(sources).not.toHaveLength(0);
         await screen.choose('이 패널 만든 방법');
-        expect(screen.find('[role="region"],section', '패널 설명 본문')).toBeDefined();
-      });
+        await until('the explanation', () => expect(screen.panel(explain.panel).textContent).toContain(`← ${sources.join(', ')}Scope · 기간`));
+      } };
     },
   },
   {
     id: 'arrange-panels', needs: [],
     does: 'Moves a panel into another group, then asks for the default layout.',
-    sees: 'The panel in its new place, then every panel back.',
-    async check({ screen, names: { arrange }, open, step }) {
-      await open(arrange.at);
-      const groups = () => document.querySelectorAll('[role="tablist"]').length;
-      const before = groups();
-      await step('a panel can be moved', async () => { await screen.press(`${arrange.title} 동작`); await screen.choose(/묶음으로 옮기기$/); expect(groups()).toBe(before - 1); });
-      await step('the default layout returns', async () => { await screen.press('배치'); await screen.choose('기본 배치'); expect(groups()).toBe(before); });
+    sees: 'That panel in that group and every other one in place, then the first arrangement.',
+    async prepare(run) {
+      const { screen, names: { arrange } } = run;
+      await openShown(run, arrange.at);
+      const before = screen.groups;
+      const target = before.find(group => group.split(' + ').includes(arrange.to));
+      expect(before).toContain(arrange.title);
+      await screen.press(`${arrange.title} 동작`);
+      const move = `${arrange.to} 묶음으로 옮기기`;
+      return { offered: () => screen.offersChoice(/묶음으로 옮기기$/), result: async () => {
+        await screen.choose(move);
+        const joined = [...(target?.split(' + ') ?? []), arrange.title].sort().join(' + ');
+        await until('the moved panel', () => expect(screen.groups).toEqual([...before.filter(group => group !== arrange.title && group !== target), joined].sort()));
+        await screen.press('배치');
+        await screen.choose('기본 배치');
+        await until('the default layout', () => expect(screen.groups).toEqual(before));
+      } };
     },
   },
   {
     id: 'share-link', needs: ['row-identity'],
-    does: 'Opens the address of a screen with a selection in a new tab.',
+    does: 'Copies the link to a screen with a selection and opens it in a new tab.',
     sees: 'The same selection and the same rows.',
-    async check(run) {
-      const { screen, names: { mark }, open, step } = run;
+    async prepare(run) {
+      const { screen, names: { mark }, truth, open } = run;
       await pick(run);
-      const rows = screen.table(mark.follower).rows;
-      await open(window.location.search.slice(1));
-      await step('the same rows are shown', () => expect(screen.table(mark.follower).rows).toEqual(rows));
-      await step('the selection can be used', () => expect(nextAnalysis()).toBeDefined());
+      // The clipboard asks for a secure page, and jsdom is not one.
+      replace(window, 'isSecureContext', true);
+      await screen.press('조회 조건 동작');
+      return { offered: () => screen.offersChoice('현재 조건 공유'), result: async () => {
+        await screen.choose('현재 조건 공유');
+        const link = new URL(await until('the copied link', () => navigator.clipboard.readText()));
+        expect(link.pathname).toBe(window.location.pathname);
+        // Another person's browser holds nothing of this one.
+        sessionStorage.clear();
+        await open(link.search.slice(1));
+        await screen.shows(truth.facts(mark.at, { mark: mark.value }));
+        expect(screen.selected).toContain(mark.value);
+        await screen.openChart(mark);
+        await screen.leadsTo(truth.facts(mark.at), () => screen.press('지우기', screen.next));
+      } };
     },
   },
   {
     id: 'saved-view', needs: ['row-identity'],
-    does: 'Saves the screen as a view and opens it later.',
-    sees: 'The conditions and the selection as they were.',
-    async check(run) {
-      const { screen, names: { mark, start }, open, step } = run;
-      await pick(run);
-      const rows = screen.table(mark.follower).rows;
-      await step('the screen can be saved', async () => {
-        await screen.openConditions();
-        await screen.press('저장');
-        await screen.choose('새 뷰로 저장');
-        const name = screen.layer().querySelector<HTMLInputElement>('input:not([type="radio"]):not([type="checkbox"])');
-        if (!name) throw new NotShown('no name field');
-        await screen.user.type(name, 'view-1');
-        await screen.click(screen.get('button', /^저장/, screen.layer()));
-      });
-      await open(start);
-      await step('the saved view brings the selection back', async () => {
-        await screen.openConditions();
-        await screen.press(/^저장된 뷰/);
-        await screen.click(screen.get('button,[role="menuitem"],[role="option"],a', /view-1/));
-        expect(screen.table(mark.follower).rows).toEqual(rows);
-      });
+    does: 'Saves the screen as a view and opens it from a screen with other conditions.',
+    sees: 'The period, the step and the chart as they were.',
+    prepare: run => Promise.resolve({ offered: always, result: async () => { await openSavedView(run); } }),
+  },
+  {
+    id: 'saved-view-selection', needs: ['row-identity'],
+    does: 'Opens a view that was saved with a selection.',
+    sees: 'The selection as it was, too.',
+    async prepare(run) {
+      const { screen } = run;
+      const { whole, selected } = await openSavedView(run);
+      const restored = screen.selected !== '';
+      // Without the selection the view is whole, so nothing else is missing.
+      if (!restored) await screen.shows(whole);
+      return { offered: () => restored, result: () => screen.shows(selected) };
     },
   },
   {
     id: 'data-trust', needs: [],
     does: 'Asks how far the data can be trusted.',
     sees: 'When it was updated, how much is covered and where it came from.',
-    async check({ screen, names: { trust }, open, step }) {
-      await open(trust.at);
+    async prepare(run) {
+      const { screen, names: { trust } } = run;
+      await openShown(run, trust.at);
       if (trust.opens) await screen.press(trust.opens);
-      await step('the trust detail opens', async () => { await screen.press(/^데이터 신뢰/); expect(screen.layer().textContent).toMatch(/갱신.*커버리지.*원천/s); });
+      return { offered: () => screen.find(BUTTONS, /^데이터 신뢰/) !== undefined, result: async () => {
+        await screen.press(/^데이터 신뢰/);
+        await until('the trust detail', () => { for (const [label, value] of Object.entries(trust.says)) expect(screen.layer().textContent?.replaceAll(' ', '')).toContain(`${label}${value}`.replaceAll(' ', '')); });
+      } };
     },
   },
   {
     id: 'why-no-result', needs: [],
     does: 'Reads a panel that has no result.',
-    sees: 'Whether there was nothing to show or the conditions were too wide.',
-    async check({ screen, names, open, step }) {
-      await open(names.start, { endpointOutcomes: new Map([[names.mainEndpoint, 'empty']]) });
-      await step('an empty result says so', () => expect(screen.text).toMatch(/결과가 0건/));
-      await open(names.start, { endpointOutcomes: new Map([[names.mainEndpoint, 'too_large']]) });
-      await step('a too large request says so', () => expect(screen.text).toMatch(/범위가 큽니다/));
+    sees: 'In that panel, whether there was nothing to show or the conditions were too wide.',
+    async prepare(run) {
+      const { screen, names: { main }, open } = run;
+      await openShown(run, main.at);
+      await screen.alive(main.panel);
+      const [none, tooWide] = [/0건/, /조회 과대|범위가 너무 큽니다/];
+      return { offered: always, result: async () => {
+        for (const [outcome, says, not] of [['empty', none, tooWide], ['too_large', tooWide, none]] as const) {
+          await open(main.at, { endpointOutcomes: new Map([[main.endpoint, outcome]]) });
+          await until(`why ${main.panel} is empty`, () => expect(screen.panel(main.panel).textContent).toMatch(says));
+          expect(screen.panel(main.panel).textContent).not.toMatch(not);
+          expect(screen.chart(main.panel)).toBeUndefined();
+        }
+      } };
     },
   },
   {
     id: 'no-permission', needs: [],
     does: 'Opens a link to a menu they may not use.',
-    sees: 'That permission is missing. No data is shown.',
-    async check({ screen, names, open, step }) {
-      await open(names.start, { withoutPermission: true });
-      await step('the missing permission is named', () => expect(screen.text).toMatch(/권한/));
-      await step('no data is shown', () => { expect(document.querySelector('[data-dock-panel]')).toBeNull(); expect(screen.tables()).toHaveLength(0); });
+    sees: 'That permission is missing. No data is read or shown.',
+    async prepare(run) {
+      const { screen, names: { main }, open, subject } = run;
+      await openShown(run, main.at);
+      expect(screen.page).not.toContain('권한이 없습니다');
+      await open(main.at, { withoutPermission: true });
+      return { offered: always, result: async () => {
+        await until('the missing permission', () => expect(screen.page).toContain('이 메뉴에 대한 권한이 없습니다'));
+        expect(readsSoFar().filter(id => subject.endpoints.some(({ spec }) => spec.id === id && spec.menuId === subject.menuId))).toEqual([]);
+        expect(screen.panels).toEqual([]);
+        expect(screen.charts).toBe(0);
+        expect(screen.tables(document)).toEqual([]);
+      } };
     },
   },
 ];

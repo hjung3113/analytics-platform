@@ -9,6 +9,7 @@ runAbilities(hwTime, {
   'apply-conditions': 'works',
   'include-exclude': 'works',
   'bad-address-value': 'works',
+  'bad-address-notice': 'works',
   'pick-narrows': 'works',
   'pick-by-keyboard': 'works',
   'range-narrows': 'works',
@@ -30,8 +31,9 @@ runAbilities(hwTime, {
   'explain-panel': 'works',
   'arrange-panels': 'works',
   'share-link': 'works',
-  // Its saved view keeps the address keys it lists, and the selected equipment is not one of them.
-  'saved-view': { missing: 'the saved view brings the selection back' },
+  'saved-view': 'works',
+  // Its declaration lists the keys a view keeps (S14), and the selected equipment is not among them.
+  'saved-view-selection': 'missing',
   'data-trust': 'works',
   'why-no-result': 'works',
   'no-permission': 'works',

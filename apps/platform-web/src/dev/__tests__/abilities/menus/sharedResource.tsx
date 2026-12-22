@@ -42,8 +42,8 @@ const L = {
   list: { ko: '사용 목록', en: 'Use list' },
 } satisfies Record<string, Text>;
 
-const RESOURCES = { panelId: 'byResource', key: 'pickedResource' } as const;
-const DAYS = { panelId: 'byDay', key: 'pickedDays' } as const;
+const RESOURCES = { panelId: 'by-resource', key: 'pickedResource' } as const;
+const DAYS = { panelId: 'by-day', key: 'pickedDays' } as const;
 const BASIS_KEY = 'resourceBasis';
 const DAY_BASIS = 'day';
 const context = ['scopeId', 'time'] as const;
@@ -112,14 +112,14 @@ function EventList() {
 }
 
 const WORKSPACE = workspace({
-  key: MENU_ID, label: L.menu, primary: 'byResource',
+  key: MENU_ID, label: L.menu, primary: 'by-resource',
   roles: {
-    byResource: { title: L.byResource, render: () => <ByResource />, selectionSourceId: RESOURCES.panelId },
-    byDay: { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
+    'by-resource': { title: L.byResource, render: () => <ByResource />, selectionSourceId: RESOURCES.panelId },
+    'by-day': { title: L.byDay, render: () => <ByDay />, selectionSourceId: DAYS.panelId },
     events: { title: L.list, render: () => <EventList /> },
   },
   layout: { kind: 'branch', dir: 'row', children: [
-    [1, { kind: 'branch', dir: 'column', children: [[1, { kind: 'tabs', roles: ['byResource'] }], [1, { kind: 'tabs', roles: ['byDay'] }]] }],
+    [1, { kind: 'branch', dir: 'column', children: [[1, { kind: 'tabs', roles: ['by-resource'] }], [1, { kind: 'tabs', roles: ['by-day'] }]] }],
     [1, { kind: 'tabs', roles: ['events'] }],
   ] },
 });
