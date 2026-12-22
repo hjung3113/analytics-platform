@@ -20,6 +20,13 @@ function testDeclarations(menu: PlatformMenuEntry, endpoints: readonly AnyMockEn
   };
 }
 
+/** The screen shows a moment in the reader's time zone, so the expected words follow the zone the test runs in. */
+function shown(moment: string): string {
+  const at = new Date(moment);
+  const two = (part: number) => String(part).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 const HW = 'v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-22T09:00:00&moduleType=PM';
 const HW_MODULE = `${HW}&drillMotion=Pump&drillModule=PM1`;
 export const hwTime: Subject = {
@@ -44,7 +51,7 @@ export const hwTime: Subject = {
     arrange: { at: `${HW_MODULE}&pins=table`, title: '설비 목록', to: '구간 분포' },
     explain: { at: `${HW_MODULE}&pins=table`, panel: 'table', title: '원본 표' },
     view: { at: HW_MODULE, select: 'mark', elsewhere: `${HW.replace(/from=.*?&to=.*?&/, 'from=2026-09-20T00:00:00&to=2026-09-22T00:00:00&')}&drillMotion=Chuck&drillModule=PM2` },
-    trust: { at: HW_MODULE, opens: '회차 원본 보기', says: { 갱신: '2026-09-26 09:02', '데이터 기준': '2026-09-26 08:00', 커버리지: '98.7%', 상태: '확정', 원천: 'mart.productivity_hourly' } },
+    trust: { at: HW_MODULE, opens: '회차 원본 보기', says: { 갱신: shown('2026-09-26T00:02:00Z'), '데이터 기준': shown('2026-09-25T23:00:00Z'), 커버리지: '98.7%', 상태: '확정', 원천: 'mart.productivity_hourly' } },
     add: { title: '원본 표', panel: 'table' },
     compare: { title: '다른 설비와 비교', tab: 'ETCH0123 · PM1 · Pump' },
     held: '원본 표 · 붙잡음',
@@ -57,7 +64,7 @@ const SAMPLE = 'v=1&scopeId=MEM&from=2030-01-01T00:00:00&to=2030-01-08T00:00:00'
 const SAMPLE_ELSEWHERE = 'v=1&scopeId=MEM&from=2030-01-02T00:00:00&to=2030-01-04T00:00:00';
 const SAMPLE_DAYS: Subject['names']['range']['days'] = [{ at: [0, 1], dates: ['2030-01-01', '2030-01-02'], says: '날짜 2030-01-01 – 2030-01-02' }, { at: [2, 5], dates: ['2030-01-03', '2030-01-06'], says: '날짜 2030-01-03 – 2030-01-06' }];
 /** Both samples declare the time the data reaches as unknown. */
-const sampleTrust = (source: string) => ({ 갱신: '2030-01-08 09:00', '데이터 기준': '—', 커버리지: '100.0%', 상태: '확정', 원천: source });
+const sampleTrust = (source: string) => ({ 갱신: shown('2030-01-08T00:00:00Z'), '데이터 기준': '—', 커버리지: '100.0%', 상태: '확정', 원천: source });
 export const intervalSteps: Subject = {
   name: 'interval-steps', menuId: intervalStepsMenu.id, path: '/interval-steps', endpoints: intervalStepsMock, declarations: testDeclarations(intervalStepsMenu, intervalStepsMock), truth: intervalTruth,
   data: ['time', 'two-bases', 'row-identity', 'checkable-values', 'additive-measure', 'ratio-parts'],

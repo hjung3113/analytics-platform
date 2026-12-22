@@ -2,12 +2,13 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Plugin, Rolldown } from 'vite';
 import { runnerImport } from 'vite';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import tailwindcss from '@tailwindcss/vite';
 import { ASSEMBLY_SPECIFIER, prodGraphGuard } from './scripts/prod-graph.ts';
 import { startGraphGuard } from './scripts/start-graph.ts';
 import { realDevProxy } from './scripts/real-dev-proxy.ts';
 import { chooseAssembly, e2eAppUse, legacyAddressExpression, MOCK_MODES, type AssemblyChoice } from './scripts/assembly-choice.ts';
+import { wholeAbilityRun } from './scripts/ability-run.ts';
 import { firstPaint } from './scripts/first-paint.ts';
 import { earlySession } from './scripts/early-session.ts';
 import { screenModuleFiles } from './scripts/screen-module-files.ts';
@@ -104,6 +105,6 @@ export default defineConfig(async ({ mode, command, isPreview = false }) => {
     resolve: { alias: { '@': FEATURE_SRC, ...assemblyAlias(choice) } },
     server: choice.kind === 'real-dev' ? { proxy: realDevProxy(BACKEND_ORIGIN) } : undefined,
     build: { rolldownOptions: { onLog: dropUseClientDirective, ...(e2eBuild && { input: E2E_PAGES }) } },
-    test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },
+    test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'], reporters: [...configDefaults.reporters, wholeAbilityRun()] },
   };
 });
