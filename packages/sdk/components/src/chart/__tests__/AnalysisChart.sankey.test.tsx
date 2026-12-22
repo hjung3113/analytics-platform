@@ -6,6 +6,7 @@ import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChart, type AnalysisChartProps } from '../AnalysisChart';
 import { CHART_HEIGHTS, CHART_MARKS } from '../chartMarks';
 import type { EChartProps } from '../EChart';
+import type { SankeyOutline } from '../sankeySeries';
 import type { SankeySelection, SankeySpec } from '../sankeySpec';
 import { mount } from './test-support';
 
@@ -29,7 +30,11 @@ afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
 type Data = { name: string; value: number; itemStyle: { color: string; borderColor?: string; borderWidth: number; opacity: number }; label: { formatter: string } };
 type Link = { source: string; target: string; value: number; lineStyle: { color: string; opacity: number } };
-const series = () => (plot.option as { series: { data: Data[]; links: Link[] }[] }).series[0] ?? { data: [], links: [] };
+/** The marks, each with the outline drawn on it. */
+const series = () => {
+  const [marks = { data: [], links: [], outlines: [] }] = (plot.option as { series: { data: Data[]; links: Link[]; outlines: SankeyOutline[] }[] }).series;
+  return { ...marks, data: marks.data.map((mark, i): Data => { const { lineWidth: borderWidth = 0, stroke: borderColor } = marks.outlines.find(({ dataType, dataIndex }) => dataType === 'node' && dataIndex === i)?.style ?? {}; return { ...mark, itemStyle: { ...mark.itemStyle, borderWidth, borderColor } }; }) };
+};
 /** Node at a column by the plain words of its label. */
 const words = (text: string) => text.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const nodeAt = (label: string, column?: number) => {
@@ -214,7 +219,7 @@ describe('AnalysisChart sankey', () => {
     for (let i = 0; i < 6; i += 1) fireEvent.keyDown(box, { key: 'ArrowRight' });
     const { left, width, data, nodeWidth } = (plot.option as { series: [{ left: number; width: number; nodeWidth: number; data: { localX: number }[] }] }).series[0];
     const start = left + (data[6]?.localX ?? 0) * width;
-    const canvas = 12 * 124;
+    const canvas = Number.parseFloat((box.firstElementChild as HTMLElement).style.width);
     // The label budget ends at the side padding in the last column.
     const label = canvas - left - (left + width);
     expect(box.scrollLeft + 300).toBeGreaterThanOrEqual(start + nodeWidth + label);
@@ -222,7 +227,7 @@ describe('AnalysisChart sankey', () => {
 
   it('extends the steps and Reset folds them again', async () => {
     standalone({ ...rework, maxSteps: 2 }); await ready();
-    const headings = () => (plot.option as { graphic: { style: { text?: string } }[] }).graphic.map(g => g.style.text);
+    const headings = () => (plot.option as { graphic: { type: string; style: { text?: string } }[] }).graphic.filter(({ type }) => type === 'text').map(g => g.style.text);
     expect(headings()).toEqual(['1단계', '2단계', '이후']);
     fireEvent.click(screen.getByRole('button', { name: '단계 더 보기' }));
     expect(headings()).toContain('4단계');
