@@ -753,12 +753,56 @@ it.each([
     } finally { drawn.chart.dispose(); }
   });
 
-it('bar-paint/selection-label/horizontal follows the zoom window', () => {
-  const drawn = draw(input(marks[1], { selected: false, overrides: { zoom: [0, 34], selection: { from: 'Alpha', to: 'Gamma' } } }));
-  const away = draw(input(marks[1], { selected: false, overrides: { zoom: [0, 34], selection: { from: 'Gamma', to: 'Gamma' } } }));
+// Decided for #4522: the label marks the last selected row's lower boundary, so it shows only while that boundary is drawn. It used to be held at
+// the window's edge when Zoom hid the boundary; that test is gone with the behaviour.
+const long = (count: number) => Array.from({ length: count }, (_, n) => `R${n + 1}`);
+function horizontalRows(count: number, overrides: Partial<ChartOptionInput>, height?: number) {
+  const names = long(count);
+  const displayed = bars(marks[1]).map(series => ({ ...series, points: names.map(x => [x, 80] as [string, number]) }));
+  return draw(input(marks[1], { selected: false, overrides: { displayed, categories: names, ...overrides } }), { height, axis: { max: 80 } });
+}
+const chipOf = (drawn: Drawn) => {
+  const label = drawnLabels(drawn).find(item => item.text === '선택');
+  return label && drawn.display().filter(el => normalized(el.style.fill) === paints.surface).map(atPoint).find(box => contains(box, label));
+};
+
+it.each([
+  { name: 'zoom ends on the last selected row', to: 'R2', zoom: [0, 34] as [number, number] },
+  { name: 'the last row without Zoom', to: 'R4', zoom: [0, 100] as [number, number] },
+])('bar-paint/selection-label/horizontal/$name: on the visible bottom edge, clear of a long unit', ({ to, zoom }) => {
+  const unit = 'Milliseconds';
+  const drawn = horizontalRows(4, { unit, zoom, selection: { from: 'R1', to } });
   try {
-    const label = drawnLabels(drawn).find(item => item.text === '선택')!;
-    expect(label.y + label.height / 2).toBeCloseTo(drawn.plot().y + drawn.plot().height, 0);
-    expect(drawnLabels(away).filter(item => item.text === '선택')).toHaveLength(0);
-  } finally { drawn.chart.dispose(); away.chart.dispose(); }
+    const chip = chipOf(drawn)!;
+    const plot = drawn.plot();
+    expect(chip.y + chip.height / 2).toBeCloseTo(plot.y + plot.height, 0);
+    const name = drawnLabels(drawn).find(item => item.text === unit)!;
+    expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([
+  { name: 'below the window', from: 'R1', to: 'R3', zoom: [0, 34] as [number, number] },
+  { name: 'above the window', from: 'R1', to: 'R2', zoom: [66, 100] as [number, number] },
+])('bar-paint/selection-label/horizontal draws no label when the boundary is $name', ({ from, to, zoom }) => {
+  const drawn = horizontalRows(4, { zoom, selection: { from, to } });
+  try {
+    expect(drawnLabels(drawn).filter(item => item.text === '선택')).toHaveLength(0);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([
+  { name: '20 rows in 200px', count: 20, shown: false },
+  { name: '8 rows in 200px', count: 8, shown: true },
+])('bar-paint/selection-label/horizontal stays within 2px of the bars beside it or is not drawn: $name', ({ count, shown }) => {
+  const drawn = horizontalRows(count, { selection: { from: 'R3', to: 'R4' } }, 280);
+  try {
+    expect(Math.abs(drawn.plot().height - 200)).toBeLessThan(2);
+    const chip = chipOf(drawn);
+    expect(!!chip).toBe(shown);
+    for (const index of shown ? [3, 4] : []) {
+      const { y, height } = boundsOf(drawn.datum('s0', index).layout);
+      expect(Math.min(y + height, chip!.y + chip!.height) - Math.max(y, chip!.y)).toBeLessThanOrEqual(2);
+    }
+  } finally { drawn.chart.dispose(); }
 });

@@ -19,6 +19,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { Button, DetailPanelSlotProvider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SurfacePauseScope, useDetailPanelSlotHost } from '@ap/ui';
 import type { EChartProps } from '../EChart';
 import * as nextAnalysisBridge from '../NextAnalysisBridge';
+import { toMs } from '../analysisChartShared';
 import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
@@ -1942,16 +1943,48 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
+  const day = '2026-09-01';
+  const at = (hour: string) => `${day}T${hour}:00:00`;
+  const time = { series: [{ ...A, points: [[at('00'), 1], [at('01'), 2], [at('02'), 3]] as [string, number][] }], xType: 'time' as const };
+  const period = `&${new URLSearchParams({ from: at('00'), to: at('03') })}`;
+  const brushHours = (from: string, to: string) => brush([toMs(at(from)), toMs(at(to))]);
+
   it('closes the open range editor in the commit that settles the drag, so the row is measured with its quick ranges', async () => {
-    await mountFrame({ nextAnalysis: false });
+    await mountFrame({ ...time, nextAnalysis: false }, period);
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
     await watch(reveal => {
-      let measured = '';
-      reveal.mockImplementation((row: HTMLElement) => { measured = row.textContent ?? ''; });
-      brush([0, 1]);
-      expect(measured).toContain('지우기');
+      let measured: string[] = [];
+      reveal.mockImplementation((row: HTMLElement) => { measured = within(row).getAllByRole('button').map(button => button.textContent ?? ''); });
+      brushHours('00', '01');
+      expect(measured).toEqual(expect.arrayContaining(['1시간', '전체', '지우기']));
       expect(screen.queryByRole('group', { name: '시작과 끝으로 구간 선택' })).toBeNull();
-      expect(measured).toBe(clear().parentElement!.textContent);
+      expect(measured).toEqual(within(clear().parentElement!).getAllByRole('button').map(button => button.textContent));
+    });
+  });
+
+  it.each([false, true])('takes focus out of the editor it closes without a scroll (next analysis: %s)', async nextAnalysis => {
+    await mountFrame({ ...time, nextAnalysis, ...(nextAnalysis ? { analysisSelectionOutput: output } : {}) }, period);
+    const trigger = screen.getByRole('button', { name: '구간 선택' });
+    fireEvent.click(trigger);
+    act(() => screen.getByRole('combobox', { name: '구간 시작' }).focus());
+    const focus = vi.spyOn(trigger, 'focus');
+    brushHours('00', '01');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    // A plain focus() makes the browser scroll back to the trigger.
+    expect(focus.mock.calls.length).toBeGreaterThan(0);
+    for (const [options] of focus.mock.calls) expect(options).toEqual({ preventScroll: true });
+  });
+
+  it('shows the apply confirmation once when the action row opens it', async () => {
+    await mountFrame(time, period);
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      const confirm = screen.getByRole('group', { name: '구간 적용 확인' });
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(confirm, expect.anything());
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1967,6 +2000,65 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
       rerender(markSelection({ from: 'a', to: 'c' }));
       rerender(markSelection({ from: 'b', to: 'c' }));
       expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  const AB = { from: 'a', to: 'b' };
+  const BC = { from: 'b', to: 'c' };
+  /** A menu that keeps its own range whatever the chart proposes. */
+  const kept = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: () => {} } });
+
+  it('drops the request of a declined drag after one more commit, so a later restore of the same range does not scroll', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      rerender(kept(AB));
+      rerender(kept(AB));
+      rerender(kept(BC));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('drops the request on a drag with no area', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      act(() => plot.onEvents?.brushEnd?.({ areas: [] }, { dispatchAction: () => {} } as never));
+      rerender(kept(BC));
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('drops the request on a drag that fails to snap', async () => {
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const rerender = await mountFrame({ ...time, ...kept(first) }, period);
+    await watch(reveal => {
+      brushHours('01', '02');
+      brushHours('01', '01');
+      rerender({ ...time, ...kept(second) });
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('drops the request when the reader clears the range, even if the menu answers with the declined one', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range === null) setRange(BC); } }} />;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      const row = clear().parentElement;
+      fireEvent.click(clear());
+      expect(summary().textContent).toContain('b – c');
+      // Clear shows the brush button it focuses; the action row stays where it is.
+      expect(reveal.mock.calls.filter(([element]) => element === row)).toEqual([]);
     });
   });
 

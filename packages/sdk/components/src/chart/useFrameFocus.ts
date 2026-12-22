@@ -60,35 +60,36 @@ export function useFrameFocusReveal(
   return { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
 }
 
+/** Shows a whole row of controls with the least scroll. `revealFocused` writes scroll offsets directly, so there is no motion to reduce. */
+const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
+
 /**
- * After a pointer drag settles a range, shows the action row it opened with the least scroll, once (#4522). Only `revealDragActions` asks for
- * it, so a range from the keyboard, the URL, a saved state or another chart never scrolls. A chart whose actions sit in the next-analysis row
- * leaves `dragActions` empty. `revealFocused` writes scroll offsets directly, so there is no motion to reduce.
+ * After a pointer drag settles a range, shows the action row it opened, once (#4522). The request lives for the commit that settles the drag and
+ * one more, in case the URL or the menu that owns the range answers a commit later. Then it is gone whatever the range is: a missed scroll is
+ * harmless, a late one is not. A chart whose actions sit in the next-analysis row leaves `dragActions` empty.
  */
 export function useDragActionsReveal(selection: Selection | null) {
   const dragActions = useRef<HTMLDivElement | null>(null);
-  const pending = useRef<{ range: Selection; waited: boolean } | null>(null);
-  const [version, setVersion] = useState(0);
-  const revealDragActions = useCallback((range: Selection | null) => {
-    pending.current = range && { range, waited: false };
-    // Dragging the same range again changes no selection, so ask for a commit.
-    setVersion(current => current + 1);
-  }, []);
-  const from = selection?.from;
-  const to = selection?.to;
+  const request = useRef<{ range: Selection; commits: number } | null>(null);
+  /** null drops the request. Call it from the handler that changes the range, which also makes the commit. */
+  const requestDragReveal = useCallback((range: Selection | null) => { request.current = range && { range, commits: 2 }; }, []);
+  // No dependencies: every commit counts.
   useLayoutEffect(() => {
-    const request = pending.current;
-    if (!request) return;
-    if (from === request.range.from && to === request.range.to) {
-      pending.current = null;
-      const row = dragActions.current;
-      // One pixel more: the browser rounds scroll offsets and pane heights, which would leave the buttons' last edge cut.
-      if (row) revealFocused(row, { getRect: () => { const { x, y, width, height } = row.getBoundingClientRect(); return new DOMRect(x, y, width, height + 1); } });
-    } else if (request.waited) pending.current = null;
-    // A range owned by the URL or the menu can arrive one commit after the drag.
-    else request.waited = true;
-  }, [version, from, to]);
-  return { dragActions, revealDragActions };
+    const pending = request.current;
+    if (!pending) return;
+    pending.commits -= 1;
+    const settled = selection?.from === pending.range.from && selection.to === pending.range.to;
+    if (settled || pending.commits === 0) request.current = null;
+    if (settled) revealRow(dragActions.current);
+  });
+  return { dragActions, requestDragReveal };
+}
+
+/** Shows the apply confirmation when the action row opens it; a new period in an open one leaves the scroll alone (#4522). */
+export function useConfirmationReveal(open: boolean) {
+  const confirmation = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { if (open) revealRow(confirmation.current); }, [open]);
+  return confirmation;
 }
 
 export function useFramePlotFocus() {

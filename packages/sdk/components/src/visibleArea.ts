@@ -213,6 +213,8 @@ function hiddenFocusDelta(container: HTMLElement, focused: HTMLElement): number 
 /** Reveals a focused element vertically and within horizontal scrollers, starting with the nearest containers. Reads layout. */
 export function revealFocused(element: HTMLElement, options?: {
   bottomInset?: (container: HTMLElement) => number;
+  /** Extra px below the element once it needs a scroll down: rounded offsets and pane heights would leave its last edge cut. Never a reason to scroll. */
+  roundingRoom?: number;
   /** Measure a target inside the element, such as a chart mark with no DOM node. */
   getRect?: () => Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
 }): void {
@@ -224,7 +226,9 @@ export function revealFocused(element: HTMLElement, options?: {
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
     const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
-    const delta = nearestRevealDelta(getRect(), band);
+    const rect = getRect();
+    let delta = nearestRevealDelta(rect, band);
+    if (delta > 0 && options?.roundingRoom) delta = nearestRevealDelta({ top: rect.top, bottom: rect.bottom + options.roundingRoom }, band);
     if (delta !== 0) motionScroll(scroller, () => { scroller.scrollTop += delta; });
     if (!container) break;
   }

@@ -633,11 +633,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
   function horizontalSelectionLabel() {
     const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
-    const first = Math.min(...ends);
-    // Without a row pitch the value axis name ends beside the plot, on the last row's boundary.
+    // Without a row pitch the value axis name ends beside the plot, on its bottom edge.
     const nameWidth = i.rowPitch === undefined && !lanes && valueAxisName ? measureChartText(valueAxisName, rowAxisFont()) - Math.min(AXIS_NAME_GAP, gridRight) : 0;
-    return rowSelectionLabel(ends.length && first >= 0 ? { first, last: Math.max(...ends) } : null, selectionName, selectionChip,
-      last => last === categories.length - 1 && nameWidth > 0 ? Math.ceil(nameWidth) + SELECTION_LABEL_PADDING[1] : 0);
+    return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, selectionChip,
+      nameWidth > 0 ? Math.ceil(nameWidth) + SELECTION_LABEL_PADDING[1] : 0);
   }
   function verticalSelectionLabel(selection: { from: string; to: string }) {
     return { ...selectionChip, padding: [...SELECTION_LABEL_PADDING], textBorderWidth: 0,
