@@ -172,6 +172,18 @@ describe('AnalysisChartFrame follows the menu manifest features (06 §16, issue 
     }
   });
 
+  it('returns from the table to the chart (#4583)', async () => {
+    mount(fixture().adapter, off);
+    const toggle = await screen.findByRole('button', { name: '표로 보기' });
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('offers all three when the menu declares them', async () => {
     mount(fixture().adapter, on);
     expect(await screen.findByRole('button', { name: '비교' })).toBeTruthy();
