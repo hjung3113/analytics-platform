@@ -38,11 +38,11 @@ describe.skipIf(!runIntegration)('detach and relink (#1174a)', () => {
       headers: headers(actor),
       payload: { reason: 'Remove execution/evidence' },
     });
-  const link = (findingId: string, taskId: string) =>
+  const link = (findingId: string, taskId: string, key: string = randomUUID()) =>
     app.inject({
       method: 'POST',
       url: `/findings/${findingId}/link-task`,
-      headers: { ...headers(), 'idempotency-key': randomUUID() },
+      headers: { ...headers(), 'idempotency-key': key },
       payload: { task_id: taskId },
     });
   async function executionNone(ms: string) {
@@ -500,20 +500,20 @@ describe.skipIf(!runIntegration)('detach and relink (#1174a)', () => {
       });
     });
 
-    it('leaves the field on a detached Task while another link is active', async () => {
+    it('moves the field to the remaining Task when its own Task is detached', async () => {
       const f = await fixture();
       const first = await tasks.convertNew(f.finding);
       const second = await tasks.convertNew(f.finding);
-      const stale = { field: first, answer: first, active: [second], past: [first] };
+      const moved = { field: second, answer: second, active: [second], past: [first] };
       const detached = await detachTask(f.finding, first);
-      expect(await relation(f.finding)).toEqual(stale);
+      expect(await relation(f.finding)).toEqual(moved);
 
-      // Neither command can move the field: the stale Task is refused and the active one is a no-op.
+      // The detached Task is refused while another is active, and the active one is a no-op.
       expect((await link(f.finding, first)).statusCode).toBe(422);
       const unchanged = await link(f.finding, second);
       expect(unchanged.statusCode).toBe(200);
-      expect(unchanged.json().linked_task_id).toBe(first);
-      expect(await relation(f.finding)).toEqual(stale);
+      expect(unchanged.json().linked_task_id).toBe(second);
+      expect(await relation(f.finding)).toEqual(moved);
 
       const stored = await handle.pool.query(
         'select status,detached_by,detach_reason,detached_at from core.entity_links_app where id=$1',
@@ -545,6 +545,119 @@ describe.skipIf(!runIntegration)('detach and relink (#1174a)', () => {
         active: [],
         past: [first, second],
       });
+    });
+
+    it('moves the field to the oldest remaining Task at each detach, then clears it', async () => {
+      const f = await fixture();
+      const a = await tasks.convertNew(f.finding);
+      const b = await tasks.convertNew(f.finding);
+      const c = await tasks.convertNew(f.finding);
+      await detachTask(f.finding, a);
+      expect(await relation(f.finding)).toEqual({ field: b, answer: b, active: [b, c], past: [a] });
+      await detachTask(f.finding, b);
+      expect(await relation(f.finding)).toEqual({ field: c, answer: c, active: [c], past: [a, b] });
+      await detachTask(f.finding, c);
+      expect(await relation(f.finding)).toEqual({
+        field: null,
+        answer: null,
+        active: [],
+        past: [a, b, c],
+      });
+    });
+
+    it.each([
+      { detached: 2, end: 'the remaining Task' },
+      { detached: 3, end: 'null' },
+    ])('ends on $end when $detached of three links are detached at the same time', async ({ detached }) => {
+      const f = await fixture();
+      const all = [
+        await tasks.convertNew(f.finding),
+        await tasks.convertNew(f.finding),
+        await tasks.convertNew(f.finding),
+      ];
+      const going = (await activeTaskLinks(f.finding)).filter((l) =>
+        all.slice(0, detached).includes(l.target_id),
+      );
+      const answers = await whileLockHeld(handle.pool, recoveryLock, async (lock) => {
+        const pending = Promise.all(going.map((l) => detach(l.id)));
+        await lock.waitForBlocked(detached);
+        await lock.release();
+        return pending;
+      });
+      expect(answers.map((a) => a.statusCode)).toEqual(going.map(() => 200));
+      expect(await relation(f.finding)).toMatchObject({
+        field: all[detached] ?? null,
+        answer: all[detached] ?? null,
+        active: all.slice(detached),
+      });
+    });
+
+    /** Inserted rows: `count` linked Tasks, oldest first, and a field the commands would not choose. */
+    async function inserted(count: number, field: (linked: string[], unlinked: string) => string) {
+      const f = await fixture();
+      const linked: string[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const task = await insertTaskRow(migrate, {
+          workspaceId: WORKSPACE_ID,
+          primaryManagedSystemId: f.ms,
+          createdBy: admin,
+        });
+        await seedLink(f.ms, 'finding', f.finding, 'task', task.id, 'requested_task');
+        linked.push(task.id);
+      }
+      await migrate.pool.query('update finding.findings set linked_task_id=$1 where id=$2', [
+        field(linked, f.task),
+        f.finding,
+      ]);
+      return { finding: f.finding, linked };
+    }
+    async function updatedAt(finding: string) {
+      return (
+        await handle.pool.query('select updated_at::text from finding.findings where id=$1', [
+          finding,
+        ])
+      ).rows;
+    }
+
+    it('keeps a field whose Task is still linked, even when another link is older', async () => {
+      const { finding, linked } = await inserted(3, (all) => defined(all[1]));
+      const before = await updatedAt(finding);
+      await detachTask(finding, defined(linked[2]));
+      expect(await relation(finding)).toMatchObject({
+        field: linked[1],
+        answer: linked[1],
+        active: linked.slice(0, 2),
+      });
+      expect(await updatedAt(finding)).toEqual(before);
+    });
+
+    it('corrects an already wrong field at the next detach, by link id when the times are equal', async () => {
+      const { finding, linked } = await inserted(3, (_all, unlinked) => unlinked);
+      await migrate.pool.query(
+        'update core.entity_links set created_at=now() where source_id=$1 and target_id=any($2::uuid[])',
+        [finding, linked.slice(1)],
+      );
+      await detachTask(finding, defined(linked[0]));
+      const [lowest] = (await activeTaskLinks(finding)).sort((x, y) => (x.id < y.id ? -1 : 1));
+      const expected = defined(lowest).target_id;
+      expect(await relation(finding)).toMatchObject({ field: expected, answer: expected });
+    });
+
+    it('corrects an already wrong field when the only linked Task is linked again', async () => {
+      const { finding, linked } = await inserted(1, (_all, unlinked) => unlinked);
+      const task = defined(linked[0]);
+      const links = await activeTaskLinks(finding);
+      const key = randomUUID();
+      const corrected = await link(finding, task, key);
+      expect(corrected.statusCode).toBe(200);
+      expect(corrected.json().linked_task_id).toBe(task);
+      expect(await relation(finding)).toMatchObject({ field: task, answer: task });
+      const after = await updatedAt(finding);
+      // Neither a replay nor a new key writes again.
+      expect((await link(finding, task, key)).json()).toEqual(corrected.json());
+      expect((await link(finding, task)).json()).toEqual(corrected.json());
+      expect(await updatedAt(finding)).toEqual(after);
+      expect(await activeTaskLinks(finding)).toEqual(links);
     });
 
     it('sets the field without a Task link when the request link was detached before conversion', async () => {

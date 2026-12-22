@@ -550,8 +550,10 @@ exported from its public barrel. Server composition injects
 it into Entity Links; generic detach calls it after the canonical
 `finding -> task requested_task` link update and before recovery finish, inside
 the same transaction under the workspace recovery lock. The seam locks the
-Finding and clears its convenience `linked_task_id` only when no active Task
-`requested_task` link remains. Entity Links owns links; Findings owns its table.
+Finding and, when its convenience `linked_task_id` names a Task without an active
+`requested_task` link, moves it to the oldest active one, or to null when none
+remains. Entity Links owns links; Findings owns its table. Finding link-task calls
+the same function when the Task is already the only linked one.
 Finding link-task reads active canonical links through the Entity Links command
 read seam before deciding no-op, conflict or insertion. Task Request execution
 predicates and existing command permissions remain unchanged.

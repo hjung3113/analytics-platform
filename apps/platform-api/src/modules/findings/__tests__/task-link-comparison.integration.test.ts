@@ -160,11 +160,15 @@ describe.skipIf(!runIntegration)(
       const request = await tasks.approvedRequest(unlinked);
       await detachLink(unlinked, 'task_request', request);
       await tasks.convert(request);
-      // Field on a detached Task while another is active.
+      // Field on a detached Task while another is active: a detach now moves it, so put the old value back.
       const stale = await newFinding();
       const detached = await tasks.convertNew(stale);
       await tasks.convertNew(stale);
       await detachLink(stale, 'task', detached);
+      await migrate.pool.query('update finding.findings set linked_task_id=$1 where id=$2', [
+        detached,
+        stale,
+      ]);
       // One active Task, and several.
       const single = await newFinding();
       await tasks.convertNew(single);

@@ -76,14 +76,18 @@ target Task must exist in the same workspace and Primary Managed System. The
 command decides from active canonical `(finding, task, requested_task)` links,
 not the convenience `linked_task_id`: an active link to a different Task returns
 `422 validation.failed` field code `already_linked`; when the only active link is to
-the same Task the answer is a `200` no-op. With no active Task link, a fresh Idempotency-Key creates
-the link and repairs even a stale non-null `linked_task_id`. Generic detach
+the same Task the answer is `200`, no link is written, and a non-null
+`linked_task_id` whose Task has no active link is corrected. With no active Task link, a
+fresh Idempotency-Key creates the link and repairs even a stale non-null `linked_task_id`. A replay returns the stored
+answer and a `422` changes nothing, so neither corrects the field. Generic detach
 reconciles the convenience column through the Findings-owned seam in the same
-transaction, clearing it when no active requested_task link to a Task remains.
+transaction: a stored value without an active `requested_task` link moves to the Task with the
+oldest active link, or to null when none remains.
 An active Task Request link still counts as execution; draft Findings stay out
-of `execution=none`. Side effects are atomic: set `findings.linked_task_id`, create
-the existing `(finding, task, requested_task)` entity link, audit
-`entity_link.created` when inserted, and audit `finding_task_linked`.
+of `execution=none`. With no active Task link the side effects are atomic: set
+`findings.linked_task_id`, create the existing `(finding, task, requested_task)` entity
+link, audit `entity_link.created` when inserted, and audit `finding_task_linked`. The
+answer for the only linked Task writes neither audit event, also when it corrects the field.
 
 ## POST /findings/:id/evidence-highlights
 

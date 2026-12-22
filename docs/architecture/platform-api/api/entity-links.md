@@ -18,8 +18,9 @@ provider's `canCreateTarget` when defined, otherwise target read. Missing
 readability or creation capability returns the same non-disclosing
 `404 not_found.record` as an absent link. Command-only tuples stay excluded.
 Detaching `(finding, task, requested_task)` invokes the Findings-owned execution
-projection seam inside the detach transaction; it clears `linked_task_id` when
-no active `requested_task` link to a Task remains. Entity Links never writes
+projection seam inside the detach transaction; a stored `linked_task_id` without an active
+`requested_task` link moves to the oldest active one, or to null when none remains
+([rules](../06-entity-linking-contract.md#finding-to-task-the-field-and-the-links)). Entity Links never writes
 Finding tables directly. Link history, recovery capture and detach audit stay atomic.
 
 The command-only `(manual_validation_attachment, validation_round, evidence_of)` tuple
