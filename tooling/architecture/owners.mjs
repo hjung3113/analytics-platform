@@ -795,26 +795,25 @@ export function evaluateOwnership({ policy, observations }) {
   const devToolRoles = new Set(policy.devToolRoles);
 
   const rootAllowedFields = new Set(policy.rootManifest.allowedFields);
+  const roleForWorkspaceDir = (dir) => {
+    if (dir === '.') return policy.rootManifest.role;
+    return Object.hasOwn(policy.owners, dir) ? policy.owners[dir] : null;
+  };
   const manifestTargets = [
-    ...(Object.hasOwn(manifests, '.')
-      ? [
-          {
-            dir: '.',
-            manifestRel: 'package.json',
-            roleName: policy.rootManifest.role,
-            isRoot: true,
-          },
-        ]
-      : []),
-    ...nonRootMemberDirs
-      .filter((dir) => Object.hasOwn(policy.owners, dir) && Object.hasOwn(manifests, dir))
-      .map((dir) => ({
+    ...(Object.hasOwn(manifests, '.') ? ['.'] : []),
+    ...nonRootMemberDirs.filter((dir) => Object.hasOwn(manifests, dir)),
+  ].flatMap((dir) => {
+    const roleName = roleForWorkspaceDir(dir);
+    if (!roleName) return [];
+    return [
+      {
         dir,
-        manifestRel: `${dir}/package.json`,
-        roleName: policy.owners[dir],
-        isRoot: false,
-      })),
-  ];
+        manifestRel: dir === '.' ? 'package.json' : `${dir}/package.json`,
+        roleName,
+        isRoot: dir === '.',
+      },
+    ];
+  });
 
   for (const { dir, manifestRel, roleName, isRoot } of manifestTargets) {
     const role = policy.roles[roleName];
@@ -994,9 +993,7 @@ export function evaluateOwnership({ policy, observations }) {
 
         if (isLocalName) {
           const targetDir = memberByName.get(dep);
-          const targetRole = Object.hasOwn(policy.owners, targetDir)
-            ? policy.owners[targetDir]
-            : null;
+          const targetRole = roleForWorkspaceDir(targetDir);
           if (!targetRole) continue; // Already reported as unassigned-owner.
           if (field === 'peerDependencies') {
             if (!allowPeer.has(targetRole)) {

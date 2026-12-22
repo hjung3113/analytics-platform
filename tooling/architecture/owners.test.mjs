@@ -784,6 +784,25 @@ test('check-gate.mjs enforces owners policy (exit 1) and Architecture-Policy-Gro
         /\[disallowed-manifest-field\]/,
       ],
     ],
+    [
+      'menu runtime dependency on root',
+      (r) =>
+        write(r, 'menus/alpha/one/package.json', {
+          ...menuOneBase,
+          dependencies: { 'owners-gate-test': 'workspace:*' },
+        }),
+      (r) =>
+        write(r, 'menus/alpha/one/package.json', {
+          ...menuOneBase,
+          dependencies: { '@synth/packages-sdk-ui': 'workspace:*' },
+        }),
+      [
+        /\[disallowed-dependency\]/,
+        /menus\/alpha\/one\/package\.json \(dependencies\)/,
+        /owners-gate-test/,
+        /\(tooling\)/,
+      ],
+    ],
   ];
   for (let i = 0; i < cases.length; i++) {
     const [label, mutate, repair, expectedPatterns] = cases[i];
