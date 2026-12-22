@@ -288,13 +288,15 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
 function planOptionApplication(
   previous: AppliedOption | null,
   next: EChartsCoreOption,
-  { wasZoomed, defaultHost, markContinuity }: {
+  { wasZoomed, defaultHost, markContinuity, restored }: {
     wasZoomed: boolean;
     defaultHost: () => HTMLElement | null;
     markContinuity?: boolean;
+    restored?: boolean;
   },
 ) {
-  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
+  // A restored engine no longer holds the previous option, so nothing can merge onto it.
+  const { fresh, ...mode } = setOptionMode(restored ? null : previous?.resolved ?? null, next, { wasZoomed });
   const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
   const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
     && keepsMarks(previous.resolved, next));
@@ -303,8 +305,8 @@ function planOptionApplication(
 
 export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
-  { zoomed, defaultHost, markContinuity, retained, resize, capture, eager }: {
-    zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
+  { zoomed, defaultHost, markContinuity, restored, retained, resize, capture, eager }: {
+    zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean; restored?: boolean;
     retained?: { current: boolean }; resize?: () => void; capture?: boolean; eager?: boolean;
   },
 ): boolean {
@@ -312,7 +314,7 @@ export function applyOption(
   const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
-  const { fresh, mode, movedTooltip, keepMarks } = planOptionApplication(previous, next, { wasZoomed, defaultHost, markContinuity });
+  const { fresh, mode, movedTooltip, keepMarks } = planOptionApplication(previous, next, { wasZoomed, defaultHost, markContinuity, restored });
   if (retained) retained.current = keepMarks;
   // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
   if ('replaceMerge' in mode && !keepMarks) {
@@ -368,6 +370,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const ready = useRef(false);
   const applied = useRef<(AppliedOption & { input: EChartsCoreOption; themeRevision: ReturnType<typeof useThemeRevision> }) | null>(null);
   const zoomed = useRef(false);
+  /** The engine's `restore` went back to its last full application and dropped every merge since. The next draw applies the option in full (#3670). */
+  const restored = useRef(false);
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
@@ -460,7 +464,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     };
     let changed = false;
     const retained = { current: false };
-    if (previous?.input !== option || previous.themeRevision !== themeRevision) {
+    if (restored.current || previous?.input !== option || previous.themeRevision !== themeRevision) {
       const axisText = chartAxisTextStyle(element);
       const markSize = chartMarkFontSize(element);
       const envKey = JSON.stringify([themeRevision, axisText, markSize]);
@@ -470,12 +474,13 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         markSize,
         tooltipHost: getTooltipHost,
       });
-      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
+      changed = restored.current || previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
       if (changed) {
         const plan = planOptionApplication(previous, next, {
           wasZoomed: zoomed.current,
           defaultHost: getTooltipHost,
           markContinuity,
+          restored: restored.current,
         });
         if (plan.keepMarks && !resize && !capture && !flush) {
           // Hold compatible continuity updates until a visible animation frame so hiding the tab skips engine work entirely.
@@ -498,14 +503,24 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           reportLayout(next);
           // Ahead of the option, so one paint covers both.
           takeLateText(redrawText);
-          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+          const rebuild = restored.current;
+          restored.current = false;
+          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, restored: rebuild, retained, resize, capture, eager: flush })) {
             pendingLayout.current = null;
             chart.current = null;
             releaseFailed.current?.();
             setUnavailable(true);
             return;
           }
-          if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
+          if (!previous) {
+            instance.on('datazoom', () => { zoomed.current = true; });
+            // Ahead of the consumer's own handlers (`syncEvents` below), so they read the restored option.
+            instance.on('restore', () => {
+              restored.current = true;
+              zoomed.current = false;
+              latest.current.draw({ flush: true });
+            });
+          }
           applied.current = { resolved: next, envKey, input: option, themeRevision };
         }
       } else {
@@ -691,7 +706,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     });
     const getDataURL = instance.getDataURL;
     if (getDataURL) instance.getDataURL = function (opts) {
-      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
+      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !restored.current && !hasPendingOption(instance))) {
         return getDataURL.call(this, opts);
       }
       catchingUp = true;
@@ -720,7 +735,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         observer?.disconnect();
         if (!instance.isDisposed?.()) instance.dispose();
       }
-      chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
+      chart.current = null; applied.current = null; zoomed.current = false; restored.current = false; ready.current = false;
       fittingDock.current = false;
       pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
       appliedBrushCursor.current = undefined; motionRefresh.current = false; lateText.current = false;
