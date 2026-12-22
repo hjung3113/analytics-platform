@@ -1,6 +1,7 @@
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { createHttpAdapter } from '../adapter.js';
 import { newRequestId } from '../calls/correlation.js';
+import { DEFAULT_TIMEOUT_MS } from '../calls/request-init.js';
 import { createSessionStore, readBootstrap, type SessionLossDetails } from './session.js';
 import { createTransport } from '../calls/transport.js';
 import { createHttpSavedViews, type ImportLocal } from '../saved-views/store.js';
@@ -9,6 +10,8 @@ import { createHttpShareSnapshots } from '../share-snapshots/store.js';
 
 export type HttpAdapterOptions = {
   fetch?: typeof fetch;
+  /** Id of the first bootstrap read, when the host already sent that request (`bootstrapRequest`). Later reads use fresh ids; so does the first without it. */
+  bootstrapCorrelationId?: string;
   /** Override the browser XHR factory for upload transport tests. */
   createUploadXhr?: () => XMLHttpRequest;
   /** Origin prefix of every request; `''` (default) is the same origin. */
@@ -41,14 +44,14 @@ export type BootstrapResult =
  * the screen from `kind` (contract §3).
  */
 export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Promise<BootstrapResult> {
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   try {
     const transport = createTransport({
       fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
       base: options.base ?? '',
       createUploadXhr: options.createUploadXhr,
     });
-    const read = await readBootstrap(transport, timeoutMs);
+    const read = await readBootstrap(transport, timeoutMs, options.bootstrapCorrelationId);
     if (read.kind === 'login') return { kind: 'login' };
     if (read.kind === 'throttled') {
       const retryAfterSeconds = read.retryAfterSeconds;
