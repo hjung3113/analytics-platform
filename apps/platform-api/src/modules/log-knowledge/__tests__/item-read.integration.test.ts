@@ -311,6 +311,15 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
       ).rejects.toThrow('abort');
       expect(await allocateItemNo(dbHandle.db, fresh)).toBe(1);
     });
+
+    it('counts each workspace on its own', async () => {
+      const a = await one('insert into core.workspaces (name) values ($1) returning id', [`${TAG}-alloc3`]);
+      const b = await one('insert into core.workspaces (name) values ($1) returning id', [`${TAG}-alloc4`]);
+      workspaceIds.push(a, b);
+      expect(await allocateItemNo(dbHandle.db, a)).toBe(1);
+      expect(await allocateItemNo(dbHandle.db, a)).toBe(2);
+      expect(await allocateItemNo(dbHandle.db, b)).toBe(1);
+    });
   });
 
   describe('logKnowledge.items', () => {

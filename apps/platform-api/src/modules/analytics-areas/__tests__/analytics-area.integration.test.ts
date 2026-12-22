@@ -11,6 +11,7 @@ import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { afterLockWait } from '../../../test-support/lock-wait.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -172,6 +173,66 @@ describe.skipIf(!runIntegration)('Analytics Areas write path', () => {
     const body = res.json<{ code: string; detail?: { fields?: FieldDetail[] } }>();
     expect(body.code).toBe('conflict.parent_archived');
     expectFields(body, [{ path: ['managed_system_id'], code: 'parent_archived' }]);
+  });
+
+  it('create under a missing MS → 404 not_found.record', async () => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const res = await createAa(app, cookie, {
+      managed_system_id: randomUUID(),
+      slug: 'it-aa-missing-parent',
+      name: 'no',
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('not_found.record');
+  });
+
+  // FO ADR-0019 Section E: each mutation waits on the parent row, then judges the committed state.
+  it.each([
+    { op: 'register', status: 409, code: 'conflict.parent_archived' },
+    { op: 'update', status: 409, code: 'conflict.parent_archived' },
+    { op: 'archive', status: 200, code: undefined },
+  ])('$op waits for a concurrent MS archive, then answers $status', async ({ op, status, code }) => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const msId = await createMs(app, cookie, 'it-lock-host', 'host');
+    const headers = {
+      cookie: `${SESSION_COOKIE_NAME}=${cookie}`,
+      'content-type': 'application/json',
+    };
+    let areaUrl = '';
+    if (op !== 'register') {
+      const aa = await createAa(app, cookie, {
+        managed_system_id: msId,
+        slug: 'it-lock-area',
+        name: 'before',
+      });
+      areaUrl = `/analytics-areas/${aa.json().id}`;
+    }
+    const res = await afterLockWait(
+      dbHandle.pool,
+      ['update core.managed_systems set archived_at = now() where id = $1', [msId]],
+      async () => {
+        if (op === 'register') {
+          return createAa(app, cookie, {
+            managed_system_id: msId,
+            slug: 'it-lock-area',
+            name: 'late',
+          });
+        }
+        return op === 'update'
+          ? app.inject({ method: 'PATCH', url: areaUrl, headers, payload: { name: 'late' } })
+          : app.inject({ method: 'POST', url: `${areaUrl}/archive`, headers, payload: {} });
+      },
+      async () => undefined,
+      { holder: 'commit' },
+    );
+    expect(res.statusCode).toBe(status);
+    expect(res.json().code).toBe(code);
+    const late = await dbHandle.pool.query(
+      `select count(*)::int as n from core.analytics_areas
+        where managed_system_id = $1 and archived_at is null and name = 'late'`,
+      [msId],
+    );
+    expect(late.rows[0]?.n).toBe(0);
   });
 
   it('invalid slug shape → 422 validation.failed with fields[] and no regex leak', async () => {

@@ -32,6 +32,25 @@ function identifier(text) {
   return text.startsWith('"') ? text.slice(1, -1) : text.toLowerCase();
 }
 
+function unwrap(node) {
+  let inner = node;
+  while (
+    ts.isParenthesizedExpression(inner) ||
+    ts.isAsExpression(inner) ||
+    ts.isSatisfiesExpression(inner) ||
+    ts.isNonNullExpression(inner)
+  )
+    inner = inner.expression;
+  return inner;
+}
+
+function templateText(node) {
+  return (
+    node.head.text +
+    node.templateSpans.map((span, i) => `\uE000${i}\uE000${span.literal.text}`).join('')
+  );
+}
+
 function createProgram(files, fixtureDependencies) {
   const host = ts.createCompilerHost(OPTIONS);
   const cache = ts.createModuleResolutionCache(
@@ -131,6 +150,67 @@ export function collectSchemaAccess({
     }
   }
 
+  // The function a call names, from its symbol: resolving every call's signature costs too much.
+  function calleeOf(call) {
+    const called = unwrap(call.expression);
+    const name = ts.isPropertyAccessExpression(called) ? called.name : called;
+    for (const declaration of unalias(checker.getSymbolAtLocation(name))?.declarations ?? []) {
+      const callee = declaration.initializer ? unwrap(declaration.initializer) : declaration;
+      if (ts.isFunctionLike(callee) && callee.body) return callee;
+    }
+    return undefined;
+  }
+
+  // The expressions a node writes to. A function that writes a table it received has no table identity at its own
+  // write site, so the call that hands it the table is the write, charged to the caller.
+  function* writeTargets(node, isCandidate, active) {
+    if (ts.isTemplateExpression(node)) {
+      for (const [, , , index] of templateText(node).matchAll(SQL_WRITE)) {
+        const span = index === undefined ? undefined : node.templateSpans[Number(index)];
+        if (span) yield { expression: span.expression };
+      }
+      return;
+    }
+    if (!ts.isCallExpression(node) || !node.arguments.length) return;
+    // I3: only Drizzle builder calls can charge their first argument as a table write.
+    if (
+      WRITE_METHODS.has(propertyName(node.expression)) &&
+      fromDrizzle(checker.getResolvedSignature(node)?.declaration)
+    ) {
+      yield { expression: node.arguments[0], tablesOnly: true };
+      return;
+    }
+    if (!node.arguments.some(isCandidate)) return;
+    const callee = calleeOf(node);
+    if (!callee) return;
+    const written = writtenParameters(callee, active);
+    for (const [index, expression] of node.arguments.entries()) {
+      if (written.has(index)) yield { expression };
+    }
+  }
+
+  const parameterCache = new Map();
+  function writtenParameters(callee, active = new Set()) {
+    const cached = parameterCache.get(callee);
+    if (cached) return cached;
+    const written = new Set();
+    if (active.has(callee)) return written;
+    const nested = new Set(active).add(callee);
+    const parameterIndex = (expression) => {
+      const declaration = checker.getSymbolAtLocation(unwrap(expression))?.valueDeclaration;
+      return declaration ? callee.parameters.indexOf(declaration) : -1;
+    };
+    const walk = (node) => {
+      for (const { expression } of writeTargets(node, (arg) => parameterIndex(arg) >= 0, nested))
+        if (parameterIndex(expression) >= 0) written.add(parameterIndex(expression));
+      ts.forEachChild(node, walk);
+    };
+    walk(callee.body);
+    // A result found inside a call cycle can be partial, so only an outermost one is kept.
+    if (active.size === 0) parameterCache.set(callee, written);
+    return written;
+  }
+
   function* values(symbol) {
     const target = unalias(symbol);
     if (target?.flags & ts.SymbolFlags.Value) yield target;
@@ -189,14 +269,9 @@ export function collectSchemaAccess({
         record(node, 'import', checker.getTypeOfSymbol(target));
       }
     };
-    const scanText = (node, text, spans = []) => {
+    const scanText = (node, text) => {
       for (const [, schema, name, index] of text.matchAll(SQL_WRITE)) {
-        if (index === undefined) {
-          note(node, 'write', `${identifier(schema)}.${identifier(name)}`);
-        } else {
-          const span = spans[Number(index)];
-          if (span) record(node, 'write', checker.getTypeAtLocation(span.expression));
-        }
+        if (index === undefined) note(node, 'write', `${identifier(schema)}.${identifier(name)}`);
       }
     };
     const visit = (node) => {
@@ -235,24 +310,12 @@ export function collectSchemaAccess({
         }
       }
 
-      // I3: only Drizzle builder calls can charge their first argument as a table write.
-      if (
-        ts.isCallExpression(node) &&
-        node.arguments.length &&
-        WRITE_METHODS.has(propertyName(node.expression)) &&
-        fromDrizzle(checker.getResolvedSignature(node)?.declaration)
-      ) {
-        record(node, 'write', checker.getTypeAtLocation(node.arguments[0]), { tablesOnly: true });
-      }
+      for (const { expression, tablesOnly } of writeTargets(node, () => true))
+        record(node, 'write', checker.getTypeAtLocation(expression), { tablesOnly });
 
-      // I4: scan literal text, including typed relations at template interpolation sites.
+      // I4: scan literal text for qualified names; writeTargets reads the interpolated relations.
       if (ts.isStringLiteralLike(node)) scanText(node, node.text);
-      else if (ts.isTemplateExpression(node)) {
-        const spans = node.templateSpans;
-        const text =
-          node.head.text + spans.map((span, i) => `\uE000${i}\uE000${span.literal.text}`).join('');
-        scanText(node, text, spans);
-      }
+      else if (ts.isTemplateExpression(node)) scanText(node, templateText(node));
       ts.forEachChild(node, visit);
     };
     visit(source);

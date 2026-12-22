@@ -1447,7 +1447,19 @@ const builderCases = [
     "import * as schema from '../../db/schema/shared.js';\n" +
       'const { shared: table } = schema; db.delete(table);',
   ],
+  ['table-parameter', "import { bump } from './shared-writer.js'; bump(db, sharedTable);"],
+  ['table-parameter-raw', "import { wipe } from './shared-writer.js'; wipe(sharedTable);"],
+  ['table-parameter-nested', "import { relay } from './shared-writer.js'; relay(sharedTable, db);"],
 ].map(([name, source]) => [name, dbImport + sqlImport + sharedImport + source]);
+
+// Generic writers have no table identity of their own: the caller that names the table is charged.
+const sharedWriter = [
+  dbImport + sqlImport + "import type { PgTable } from 'drizzle-orm/pg-core';",
+  'export function bump(tx: Db, table: PgTable) { return tx.insert(table); }',
+  'export const wipe = (table: PgTable) => db.execute(sql`truncate table ${table}`);',
+  'export const relay = (table: PgTable, tx: Db) => bump(tx, (table));',
+  'export const peek = (tx: Db, table: PgTable) => tx.select().from(table);',
+].join('\n');
 
 const rawCases = [
   ['sql-template', 'db.execute(sql`UPDATE finding.findings SET id = 1`);'],
@@ -1501,6 +1513,7 @@ runCase(
   {
     ...schemaTree,
     ...fixtureFiles(accessCases.map(({ name, source }) => [name, source])),
+    [taskFile('shared-writer')]: sharedWriter,
     [join(MODULES, 'tasks/raw.js')]: "export const statement = 'delete from finding.findings';",
     [join(SCHEMA_DIR, 'ownerless.ts')]:
       "import { pgSchema } from 'drizzle-orm/pg-core'; export const orphan = pgSchema('finding').table('orphan', {});",
@@ -1558,10 +1571,12 @@ runCase(
     [authSession]: `${
       dbImport + actorImport
     }db.insert(actors).values({ id: 1 }); db.update(actors).set({ id: 2 });`,
+    [taskFile('shared-writer')]: sharedWriter,
     [taskFile('reads')]: [
       dbImport,
       sqlImport,
       sharedImport,
+      "import { peek } from './shared-writer.js'; peek(db, sharedTable);",
       actorImport,
       "import { alias } from 'drizzle-orm/pg-core';",
       'db.select({ actors }).from(actors);',
@@ -1586,7 +1601,8 @@ runCase(
       findingImport,
       "import type { PgTable } from 'drizzle-orm/pg-core';",
       'function moveRows(tx: Db, table: PgTable) { tx.delete(table); }',
-      'moveRows(db, records); db.update(records);',
+      'const bump = (tx: Db, table: PgTable) => tx.insert(table);',
+      'moveRows(db, records); bump(db, records); db.update(records);',
       'db.execute(sql`truncate table finding.findings`);',
       'db.execute(sql`insert into finding.findings values (1) on conflict (id) do update set id = 1`);',
     ].join('\n'),
