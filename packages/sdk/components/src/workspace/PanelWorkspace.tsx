@@ -214,7 +214,9 @@ export type PanelWorkspaceProps = {
   /**
    * Preset id the menu arranges its panels in while stacked. A workspace nobody has touched that starts in stack starts on it (else on `initialPreset`).
    * Switching `화면 맞춤` → `아래로 쌓기` applies it only while the layout is still `initialPreset`'s arrangement, and switching back applies
-   * `initialPreset` only while it is still `stackPreset`'s: a layout the user changed is kept. An unknown id is ignored. Nothing stored is rewritten on load.
+   * `initialPreset` only while it is still `stackPreset`'s: a layout the user changed is kept. Switching back to the mode just left restores its
+   * layout and preset, sizes included, while the arrangement is unchanged (every menu, with or without `stackPreset`; ADR-0130). An unknown id is
+   * ignored. Nothing stored is rewritten on load.
    */
   stackPreset?: string;
   /**
@@ -535,7 +537,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
   } else if (!opening.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
-    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport });
+    const { state, opened, caps: nextCaps } = settleOpeningRows(storedState, opening.opened, { spec, viewport }, caps);
     setView({
       ...view,
       opening: { ...opening, viewportSettled: true, opened },

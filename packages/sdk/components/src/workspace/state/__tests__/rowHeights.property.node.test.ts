@@ -5,6 +5,7 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { applyCommand } from '../commands';
+import { stillEntered } from '../otherMode';
 import { automaticRows, layoutForDisplay, type RowCaps } from '../rows';
 import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -350,6 +351,10 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   const seenBefore = seenOf(before.state);
   const memBefore = mem(before.state);
+  // A switch back to Stack returns the rows the user left (#4493) instead of allocating them again.
+  const { otherMode, layout: left, memory } = before.state;
+  const keptRows = commands[0]?.type === 'mode' && otherMode && stillEntered(left, otherMode.entered, memory?.marked)
+    ? rowsOf({ ...before.state, layout: otherMode.layout }, d) : [];
   const beforeIds = new Set(layoutIds(before.state));
   const afterIds = new Set(layoutIds(after.state));
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
@@ -376,7 +381,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   if (after.state.layout.mode !== 'stack') return;
   if (after.state === before.state) return;
   // S2r: a replacement allocates from the current declarations, so it records them whether or not the viewport is known (P2).
-  if (law('S2r') && single && replacing) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d));
+  if (law('S2r') && single && replacing && !keptRows.length) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d));
   // Activation, maximize, restore and the shell commands return before any sizing pass.
   const pureActivation = !sized;
   const first = commands[0];
@@ -440,10 +445,13 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
       if (vis !== null) expect(r.px, `${label}: created row ${createdBy}`).toBe(fit(r.pref ?? NEW, vis, r.min));
       else expect(r.px, `${label}: created row ${createdBy} without a viewport`).toBe(r.shared && memBefore !== undefined ? keep(r.pref ?? NEW, r.min) : undefined);
     }
-    // S7: a replacement allocates a shared row from its remembered height and consumes the declarations (P2).
+    // S7: a replacement allocates a shared row from its remembered height and consumes the declarations (P2). A returned row keeps
+    // its stored px, taller than the visible height included, raised only by a new preference.
+    const keptPx = keptRows.find(row => row.panels.join() === r.panels.join())?.px;
     if (law('S7') && single && replacing && vis !== null && r.shared && memBefore !== undefined && !commands.some(cmd => cmd.type === 'reset')
       && (commands[0]!.type !== 'mode' || before.state.layout.mode === 'fit')) {
-      expect(r.px, `${label}: live allocation uses bounded memory`).toBe(fit(memBefore, vis, r.min));
+      expect(r.px, `${label}: live allocation uses bounded memory, a returned row its own height`)
+        .toBe(keptPx === undefined ? fit(memBefore, vis, r.min) : raiseTo(keptPx));
     }
     if (r.px === undefined) return;
     // An edit starts from the measured layout, so an automatic or pending row hands on the height it was drawn at (D3).
@@ -452,16 +460,18 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     const constant = moved && r.px === keep(r.pref ?? NEW, r.min);
     // A panel that returns to its recorded place brings the row height its departure record holds (placement memory).
     const returned = r.panels.some(id => arrived.includes(id) && hadRecord(id));
+    // A row returned from the kept Stack layout brings the height it was left with, a member that arrived meanwhile included (#4493).
+    const fromKept = keptRows.some(b => b.px !== undefined && keep(b.px, r.min) === r.px && (b.panels.some(id => r.panels.includes(id)) || (b.shared && r.shared)));
     // The engine divides a row's px when the row's node collapses into several rows; the floor may then apply.
     const divided = !replacing && !undivided && predecessors.some(b => drawn(b) !== undefined && (r.px! <= drawn(b)! || r.px === r.min));
     if (vis === null) {
       // S4 (O3 at ⊥): without a viewport nothing is sized; only a constant for a created or reserved row.
-      if (law('S4')) expect(inherited || divided || returned || userResize || constant || !single, `${label}: row ${r.panels.join('+')} got ${r.px}px without a viewport`).toBe(true);
+      if (law('S4')) expect(inherited || divided || returned || userResize || constant || fromKept || !single, `${label}: row ${r.panels.join('+')} got ${r.px}px without a viewport`).toBe(true);
       return;
     }
     // S5 (O3 live): a newly assigned px never exceeds the visible height.
     if (law('S5') && r.px > Math.max(r.min, vis)) {
-      expect(inherited || divided || returned || userResize || !single, `${label}: row ${r.panels.join('+')} assigned ${r.px}px above the ${vis}px viewport`).toBe(true);
+      expect(inherited || divided || returned || userResize || fromKept || !single, `${label}: row ${r.panels.join('+')} assigned ${r.px}px above the ${vis}px viewport`).toBe(true);
     }
   });
   // S8 (O6): with a viewport, a sizing transition leaves no row pending.
@@ -482,6 +492,11 @@ function expectedCaps(run: Run, before: Session, after: Session, d0: Decl, curre
   const subjects = new Set(commands.flatMap(subjectsOf));
   const resized = commands.flatMap(cmd => resizeIndex(cmd) ?? []);
   if (after.state.layout.mode !== 'stack') return [];
+  // A switch into Stack caps the rows taller than the visible height at that moment (#4493).
+  if (before.state.layout.mode === 'fit' && commands.some(cmd => cmd.type === 'mode') && run.vis !== null) {
+    const visible = run.capVis = run.vis;
+    return A.map(r => r.px !== undefined && r.px > visible);
+  }
   if (commands.length > 1) return A.map(r => r.px === undefined || r.px <= run.capVis ? false : undefined);
   return A.map((r, index) => {
     const created = r.panels.length === 1 && subjects.has(r.panels[0]!);

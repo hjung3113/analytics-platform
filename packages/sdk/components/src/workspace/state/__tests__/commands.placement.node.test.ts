@@ -159,7 +159,8 @@ it('restores the fit preset from an unchanged one-row stack preset', () => {
   const state: WorkspaceState = {
     version: 2, preset: 'stacked', layout: { mode: 'stack', rows: [{ node: root, px: 720 }] },
   };
-  expect(applyCommand(state, { type: 'mode', mode: 'fit' }, ctx)).toEqual(fit(fitRoot));
+  expect(applyCommand(state, { type: 'mode', mode: 'fit' }, ctx))
+    .toEqual({ ...fit(fitRoot), otherMode: { preset: 'stacked', layout: state.layout, entered: fit(fitRoot).layout } });
 });
 
 it('forgets a removed preference so the same panel height can be applied when it is declared again', () => {
@@ -263,8 +264,9 @@ it('keeps the live workspace geometry when a mode preset no longer matches its t
     { id: 'base', layout: group('p', 'a', 'b') },
     { id: 'stack', layout: branch('column', [30, 30, 40], p, a, b) },
   ] };
+  const stacked = { mode: 'stack' as const, rows: [{ node: edited }] };
   expect(applyCommand(input, { type: 'mode', mode: 'stack' }, { ...ctx, spec })).toEqual({
-    ...input, layout: { mode: 'stack', rows: [{ node: edited }] },
+    ...input, layout: stacked, otherMode: { preset: input.preset, layout: input.layout, entered: stacked },
   });
 });
 

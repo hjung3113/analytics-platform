@@ -162,7 +162,8 @@ it('retains the preferred companion height when automatic rows cannot both fit',
 it('bounds weights when converting tall stack rows to fit and keeps their proportions', () => {
   const ctx = context(branch('column', [1, 3], a, b), ['a', 'b']);
   const stack: WorkspaceState = { ...fit(a), layout: { mode: 'stack', rows: [{ node: a, px: 500_000 }, { node: b, px: 1_500_000 }] } };
-  expect(applyCommand(stack, { type: 'mode', mode: 'fit' }, ctx)).toEqual(fit(branch('column', [250_000, 750_000], a, b)));
+  const next = fit(branch('column', [250_000, 750_000], a, b));
+  expect(applyCommand(stack, { type: 'mode', mode: 'fit' }, ctx)).toEqual({ ...next, otherMode: { preset: 'base', layout: stack.layout, entered: next.layout } });
 });
 
 it('apportions independently saved fit-row fractions to a bounded, positive integer vector', () => {
