@@ -17,6 +17,9 @@
 //  11. Source outside tests (apps/*, packages/*) MUST NOT import a platform package `@ap/*` other than
 //      `@ap/ui`, own feature identities, and core-server-only `@ap/contract-schemas` (ADR-0097). Tests (__tests__/, tests/, test-support/, *.test.*) may import
 //      `@ap/contracts`, `@ap/server-conformance` and `@ap/http-adapter` as devDependencies.
+//      packages/shared source may also name types of exactly `@ap/contracts` (a devDependency) in a form the build erases
+//      whole: `import type`, `export type … from`, `import('…').T`. `import { type T }` is not one: `verbatimModuleSyntax`
+//      keeps it as `import {}`, which loads the module (#4478).
 //      The manifests say the same: no feature manifest (ops, apps/*, packages/*) lists an `@ap/*` package
 //      outside these runtime allowances under dependencies, peerDependencies or optionalDependencies.
 //      One lint-only exception (#1102): the exact root `eslint.config.js` of a package whose lint runs on ESLint may import
@@ -129,7 +132,7 @@ const RULES = [
   ...[FEATURE_BACKEND, FEATURE_FRONTEND, FEATURE_SHARED, FEATURE_OPS].map((scope) => ({
     scope,
     kind: 'platform-package-imports',
-    msg: 'Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas; other SDK packages remain test-only (ADR-0097)',
+    msg: 'Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas and feature-shared `import type` from @ap/contracts; other SDK packages remain test-only (ADR-0097)',
   })),
 ];
 
@@ -217,12 +220,14 @@ function collectImportSpecifiers(file, content, resolutionCache) {
     );
   }
   const out = [];
-  const record = (literal, typeOnly = false, lazy = false) => {
+  // `typeOnly`: names types only. `erased`: the emitted JavaScript has no trace of it, also under verbatimModuleSyntax.
+  const record = (literal, typeOnly = false, lazy = false, erased = false) => {
     out.push({
       specifier: literal.text,
       line: source.getLineAndCharacterOfPosition(literal.getStart(source)).line + 1,
       typeOnly,
       lazy,
+      erased,
       mode: resolutionCache && ts.getModeForUsageLocation(source, literal, BACKEND_RESOLUTION),
     });
   };
@@ -234,7 +239,10 @@ function collectImportSpecifiers(file, content, resolutionCache) {
       node.moduleSpecifier &&
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
-      record(node.moduleSpecifier, isTypeOnlyDeclaration(node));
+      const erased = ts.isImportDeclaration(node)
+        ? node.importClause?.isTypeOnly === true
+        : node.isTypeOnly === true;
+      record(node.moduleSpecifier, isTypeOnlyDeclaration(node), false, erased);
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference) &&
@@ -255,7 +263,7 @@ function collectImportSpecifiers(file, content, resolutionCache) {
       ts.isLiteralTypeNode(node.argument) &&
       ts.isStringLiteral(node.argument.literal)
     ) {
-      record(node.argument.literal, true);
+      record(node.argument.literal, true, false, true);
     }
     ts.forEachChild(node, visit);
   };
@@ -438,8 +446,9 @@ function checkRule(root, rule) {
     if (rule.kind === 'platform-package-imports') {
       if (isTestPath(root, file)) continue;
       const isLintConfig = LINT_CONFIG_FILES.has(relative(root, file));
-      for (const { specifier, line } of collectImportSpecifiers(file, content)) {
+      for (const { specifier, line, erased } of collectImportSpecifiers(file, content)) {
         if (isLintConfig && specifier === LINT_CONFIG_PACKAGE) continue;
+        if (rule.scope === FEATURE_SHARED && erased && specifier === '@ap/contracts') continue;
         if (
           /^@ap\//.test(specifier) &&
           !isFeaturePackage(specifier) &&

@@ -56,7 +56,7 @@ SDK (contracts → ui/kernel → components → shell)
                   └── apps/platform-web ┘
 ```
 
-규칙 8의 목표 경계는 접두어가 아닌 명시적인 기능 패키지 집합으로 판정한다. `@ap/*`로 이름을 바꿔도 SDK가 기능 서버·화면·공유·UI·다리를 import할 수 없으며 기존 다리의 정확한 공개 진입점 예외만 유지한다. 코어 서버의 새 포트는 `@ap/contract-schemas` 런타임 import를 허용하되 Kernel·셸·메뉴는 허용하지 않는다(ADR-0073 규칙 11 부분 대체). 패키지 이름·두 경계 lint·turbo 가드는 #1098 r에서 함께 전환했다. 정적·동적·import-type·require 검사는 같은 identity 집합을 소비하며 root 또는 slash 하위 경로만 일치한다. `@ap/feature-bridge`는 별도 소비자 어댑터로 기존 정확한 슬롯 예외만 유지한다.
+규칙 8의 목표 경계는 접두어가 아닌 명시적인 기능 패키지 집합으로 판정한다. `@ap/*`로 이름을 바꿔도 SDK가 기능 서버·화면·공유·UI·다리를 import할 수 없으며 기존 다리의 정확한 공개 진입점 예외만 유지한다. 코어 서버의 새 포트는 `@ap/contract-schemas` 런타임 import를 허용하되 Kernel·셸·메뉴는 허용하지 않는다(ADR-0073 규칙 11 부분 대체). `@ap/feature-shared` 소스는 빌드에서 통째로 지워지는 형태(`import type`·`export type … from`)로만 `@ap/contracts`의 타입을 가져온다. 값 import와 다른 SDK 패키지는 타입이라도 막고, `@ap/contracts`는 `devDependencies`에 둔다(#4478). 패키지 이름·두 경계 lint·turbo 가드는 #1098 r에서 함께 전환했다. 정적·동적·import-type·require 검사는 같은 identity 집합을 소비하며 root 또는 slash 하위 경로만 일치한다. `@ap/feature-bridge`는 별도 소비자 어댑터로 기존 정확한 슬롯 예외만 유지한다.
 
 ### 의존 방향
 
