@@ -279,6 +279,16 @@ describe.skipIf(!runIntegration)('saved view routes (#143)', () => {
     expect(await storedRow(view.id)).toBeUndefined();
   });
 
+  it.each([MS_ID, 'unset'])('#4599: a VOC view with area %s is created, listed and stored unchanged', async (area) => {
+    const filter = { view: 'triage', 'filter.analytics_area': area };
+    const created = await call('POST', '/saved-views', { surface: 'voc', name: 'By area', filter });
+    expect(created.statusCode, created.body).toBe(201);
+    const listed = await call('GET', '/saved-views?surface=voc');
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json().items).toEqual([expect.objectContaining({ id: created.json().id, filter })]);
+    expect(await storedRow(created.json().id)).toEqual({ name: 'By area', filter_payload: filter });
+  });
+
   it('#4481: lists one surface by name, whatever was changed last', async () => {
     for (const name of ['b', 'c', 'a']) await insertRow('voc', name, { view: 'inbox' });
     await insertRow('tasks', '0', {});

@@ -49,21 +49,24 @@ string counts as an absent key, and `managed_system_id: all` opens no system on
 
 | View | Mapped keys it applies | Another mapped key with a value |
 | --- | --- | --- |
-| `inbox` | Search, sort, tab, system, severity, reporter status, owner | None exists |
-| `triage` | Tab, system | Opens nothing |
+| `inbox` | Search, sort, tab, system, severity, reporter status, owner, analytics area | None exists |
+| `triage` | Tab, system, analytics area | Opens nothing |
 | `my` | None | Opens nothing |
 
 `triage` and `my` refuse the tabs `all` and `mine`.
 
+Saving `inbox` or `triage` stores the same keys. The selected VOC (`focus` in the
+address) is not stored: a view is a list filter, not one opened VOC.
+
+An analytics area is an area id or `unset` (VOCs without an area). An inbox view stored
+with an area and no tab opens without a tab, and the inbox then lists every status
+(`useInboxState.ts`).
+
 Keys outside the sidebar's key table are kept in the row and dropped on apply:
 
-- The VOC list API uses `filter.analytics_area`, `filter.trace_id`, `pin_voc_id`
-  (`triage` only) and the paging keys (`listVocsQuerySchema`,
-  `modules/voc/read/list.ts`). The opened list is read without them.
+- The VOC list API uses `filter.trace_id`, `pin_voc_id` (`triage` only) and the paging
+  keys (`listVocsQuerySchema`, `modules/voc/read/list.ts`). The opened list is read without them.
 - The API ignores an unknown key, so dropping it changes nothing.
-- An inbox address with an area and no tab lists every status; without the area the
-  inbox falls back to its default tab `untriaged` (`useInboxState.ts`). A stored area
-  without a tab or a search therefore opens another set of rows, not only a longer list.
 
 ### Differences from the Core store
 

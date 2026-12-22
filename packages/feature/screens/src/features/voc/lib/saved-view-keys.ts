@@ -11,6 +11,7 @@ export const VOC_SAVED_VIEW_KEYS = [
   { search: 'filter.severity', filter: 'filter.severity' },
   { search: 'filter.reporterStatus', filter: 'filter.reporter_facing_status' },
   { search: 'filter.owner', filter: 'filter.owner' },
+  { search: 'filter.analytics_area', filter: 'filter.analytics_area' },
 ] as const;
 
 /** /vocs route search → stored saved-view filter. `defaultView` comes from the
