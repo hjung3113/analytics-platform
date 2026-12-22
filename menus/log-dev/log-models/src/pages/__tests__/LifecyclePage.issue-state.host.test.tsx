@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
@@ -15,6 +15,7 @@ import { manifests } from '../../index';
 import type { RoundWorkspace } from '@ap/contracts';
 import { endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
+import { loadCommentEditor } from './comment-editor-support';
 
 // The real Kernel host renders the Round workbench per test; its first lazy reads can outlast the 5 s default under CI load.
 vi.setConfig({ testTimeout: 30_000 });
@@ -50,6 +51,8 @@ function LeaveQuestion() {
 let root: Root;
 let container: HTMLDivElement;
 let restoreGeometry: () => void;
+// Load the lazy comment editor first, so its import time does not count against a wait inside a test (#4079).
+beforeAll(loadCommentEditor);
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', memoryStorage());

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, waitFor as waitForDom, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
@@ -21,6 +21,7 @@ import { setRoundSourceView } from '../round-source-slot';
 import type { IssueActivityEntry, TipTapDoc, ValidationIssueDetail } from '../endpoints';
 import LifecyclePage from './LifecyclePage';
 import LegacyRoundEntry from './LegacyRoundEntry';
+import { loadCommentEditor } from './__tests__/comment-editor-support';
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -42,6 +43,8 @@ let restoreGeometry: () => void;
 let browserPreferences: ReturnType<typeof memoryStorage>;
 let root: Root;
 let container: HTMLDivElement;
+// Load the lazy comment editor first, so its import time does not count against a wait inside a test (#4079).
+beforeAll(loadCommentEditor);
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   browserPreferences = memoryStorage();
