@@ -89,6 +89,10 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       expect(await panel.getByRole('heading', { name: title }).evaluate(h => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
       const heading = (await settledBox(panel.getByRole('heading', { name: title })))!;
       expect(Math.abs(heading.y + heading.height / 2 - (menu.y + menu.height / 2)), `${title}: level with the panel menu`).toBeLessThanOrEqual(1);
+      if (title === '지표 요약') {
+        const info = (await settledBox(panel.locator('header').getByRole('button', { name: '설명', exact: true })))!;
+        expect(Math.abs(info.y + info.height / 2 - (menu.y + menu.height / 2)), 'the info button stays on the first line').toBeLessThanOrEqual(1);
+      }
     }
     const banner = pane.locator('[data-outcome-banner]');
     const strip = (await settledBox(banner))!;
@@ -105,6 +109,29 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await evidence(page, testInfo, 'board-narrow-refusal');
   });
 
+  test('가장 좁은 칸에서도 공유 안내의 패널 링크가 잘리지 않고 포커스가 보인다 (#4522)', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    const sheet = boardSheet('narrowest-refusal', '가장 좁은 칸', '1x2', [boardScreen(refused), null]);
+    sheet.arrangement = { '1x2': { columns: [25, 75], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrowest-refusal');
+    const banner = boardPane(page, 1).locator('[data-outcome-banner]');
+    await expect(banner.getByRole('button', { name: '조건 열기' })).toBeVisible();
+    await expect(banner.getByRole('button', { name: '확인할 항목' })).toBeAttached();
+    const strip = (await settledBox(banner))!;
+    for (const button of await banner.getByRole('button').all()) {
+      const name = await button.innerText();
+      const box = (await settledBox(button))!;
+      expect(box.x, name).toBeGreaterThanOrEqual(strip.x);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(strip.x + strip.width);
+      // An inner scroller clips a link that is laid out inside the strip.
+      await button.focus();
+      await expect(button, name).toBeInViewport({ ratio: 1 });
+    }
+    expect(await banner.evaluate(element => Array.from(element.querySelectorAll('*')).filter(child => getComputedStyle(child).overflowX === 'auto' && child.scrollWidth > child.clientWidth).length)).toBe(0);
+    await evidence(page, testInfo, 'board-narrowest-refusal');
+  });
+
   test('좁은 칸에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
     const sheet = boardSheet('selection', '좁은 칸 구간', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
     sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
@@ -112,6 +139,49 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await page.goto('/board?sheet=selection');
     await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
     await evidence(page, testInfo, 'board-narrow-selection');
+  });
+
+  test('가장 좁은 칸에서도 고른 구간의 글자가 요약 밖으로 나가지 않는다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('narrowest', '가장 좁은 칸', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
+    sheet.arrangement = { '1x2': { columns: [25, 75], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrowest');
+    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'board-narrowest-selection');
+  });
+
+  test('낮은 칸에서 구간을 고르면 스크롤하지 않아도 적용 버튼이 보인다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('short', '낮은 칸', '2x1', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
+    sheet.arrangement = { '2x1': { columns: [100], rows: [[45, 55]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=short');
+    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'board-short-selection');
+  });
+
+  // The pane's width changes in the DOM only, so nothing but the banner's own observer can notice it.
+  test('공유 안내 띠는 다시 그리지 않아도 칸 너비가 줄면 여러 줄의 여백을 갖춘다 (#4522)', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    await signInWithBoard(page, 'engineer', boardOf(boardSheet('drag', '너비 끌기', '1x1', [boardScreen(refused)])));
+    await page.goto('/board?sheet=drag');
+    const banner = boardPane(page, 1).locator('[data-outcome-banner]');
+    const reason = banner.getByText('집계 불가 ·', { exact: true });
+    await expect(reason).toBeVisible();
+    expect((await settledBox(banner))!.height).toBe(40);
+    const frame = await banner.evaluateHandle(element => element.parentElement!);
+    const wide = await frame.evaluate(element => element.clientWidth);
+    for (let width = wide; width >= 400; width -= 60) {
+      await frame.evaluate((element, px) => { element.style.width = `${px}px`; }, width);
+      await nextFrames(page);
+    }
+    const strip = (await settledBox(banner))!;
+    const last = (await settledBox(banner.getByRole('button', { name: '조건 열기' })))!;
+    expect(last.y, 'the actions wrapped').toBeGreaterThan((await settledBox(reason))!.y + 16);
+    expect((await settledBox(reason))!.y - strip.y).toBeGreaterThanOrEqual(7);
+    expect(strip.y + strip.height - (last.y + last.height)).toBeGreaterThanOrEqual(7);
+    await frame.evaluate(element => { element.style.width = ''; });
+    await expect.poll(async () => (await banner.boundingBox())!.height, 'one line again').toBe(40);
+    await evidence(page, testInfo, 'board-banner-resized');
   });
 
   test('칸 크기 D: 화면 안 비교, 열 조절·같은 열 접기 저장, 최대화 복원과 포커스', async ({ page }, testInfo) => {

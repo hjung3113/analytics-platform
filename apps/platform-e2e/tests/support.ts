@@ -308,6 +308,8 @@ export async function expectSelectionFooterClear(page: Page, panel: Locator) {
   const range = summary.getByText(/^선택 구간: /);
   await expect(range).toBeVisible();
   await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
+  // Laid out is not enough: a pane or page scroller may clip the footer. Nothing has scrolled since the drag ended.
+  for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
   const texts = [range, summary.getByText(/: n=\d+/)];
   const buttons = await summary.getByRole('button').all();
   const card = (await settledBox(summary))!;
@@ -322,6 +324,11 @@ export async function expectSelectionFooterClear(page: Page, panel: Locator) {
     }
   }
   expect(await summary.evaluate(element => element.scrollHeight - element.clientHeight), 'the footer does not scroll').toBeLessThanOrEqual(0);
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    expect(a.x + a.width, `${await text.innerText()} ends inside the footer`).toBeLessThanOrEqual(card.x + card.width);
+  }
+  expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth), 'the footer does not scroll sideways').toBeLessThanOrEqual(0);
 }
 
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */

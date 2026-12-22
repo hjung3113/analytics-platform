@@ -1174,7 +1174,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     selectedPoint: !!selectedPoint, pointDetail: !!(rowGroups || statusEnabled || bounds),
     pointExtremes: !!selectedPoint && (!!extremes?.has(selectedPoint.seriesId) || !!equalIds?.has(selectedPoint.seriesId)),
   });
-  const { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal({ rangeStart, focusRangeForm });
+  const { stickyFooter, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus } = useFrameFocusReveal({ rangeStart, focusRangeForm });
   function commitRange(next: Selection) {
     const snapped = snapOutward(toMs(next.from), toMs(next.to), timeBounds);
     if (!snapped) { rangeActions.snapSelect(null); return; }
@@ -1368,7 +1368,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const formatRowsRange = xType === 'time' ? fmt : labelOf;
   const renderNextAnalysisRow = (items: ReactNode) => {
     const sticky = panel && nextAnalysisTarget === undefined;
-    const row = <div ref={sticky ? stickyNextAnalysisRow : undefined} className={cn('mt-auto shrink-0 border-t border-border-subtle bg-surface-card px-2 py-1', sticky && 'sticky bottom-0')}>
+    const row = <div ref={sticky ? el => { stickyFooter.current = el; } : undefined} className={cn('mt-auto shrink-0 border-t border-border-subtle bg-surface-card px-2 py-1', sticky && 'sticky bottom-0')}>
       <div role="group" aria-label={m('chartNextAnalysis')} className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-semibold">{m('chartNextAnalysis')}</span>
         {items}
@@ -1582,7 +1582,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
-    {!previewMode && showSummary && <FrameSummary summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
+    {!previewMode && showSummary && <FrameSummary stickyRef={selection && !nextAnalysis ? stickyFooter : undefined} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
       quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} format={format} selectedSeries={selectedSeries} equalIds={equalIds}

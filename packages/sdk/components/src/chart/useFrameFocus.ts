@@ -20,12 +20,12 @@ export function useFrameFocusAnchors() {
 export function useFrameFocusReveal(
   { rangeStart, focusRangeForm }: Pick<ReturnType<typeof useFrameFocusAnchors>, 'rangeStart' | 'focusRangeForm'>,
 ) {
-  const stickyNextAnalysisRow = useRef<HTMLDivElement | null>(null);
+  const stickyFooter = useRef<HTMLElement | null>(null);
   const pendingFocusReveal = useRef<HTMLElement | null>(null);
   const [, setFocusRevealVersion] = useState(0);
   const revealWithStickyRow = useCallback((element: HTMLElement | null) => {
     if (!element || element.ownerDocument.activeElement !== element) return;
-    const row = stickyNextAnalysisRow.current;
+    const row = stickyFooter.current;
     // Reserve room for the sticky row only when it can cover the focused control.
     const rowScroller = row && !row.contains(element)
       ? scrollContainerOf(row) ?? document.scrollingElement ?? document.documentElement
@@ -56,7 +56,7 @@ export function useFrameFocusReveal(
     start?.focus({ preventScroll: true });
     revealWithStickyRow(start);
   }
-  return { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
+  return { stickyFooter, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
 }
 
 export function useFramePlotFocus() {

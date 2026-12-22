@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ApiResponse } from '@ap/contracts';
 import type { QueryState } from '@ap/kernel';
 import { QueryView } from '@ap/components';
+import { InfoTip } from '@ap/ui';
 import { answer, EQUIPMENT, type Eq } from '../equipment';
 import { guidedPage } from '../guidance';
 
@@ -43,3 +44,11 @@ export const Empty: Story = { args: { query: query('done', answer('empty')) } };
 export const Forbidden: Story = { args: { query: query('done', answer('forbidden')) } };
 /** 시간 초과(`timeout`): 다시 시도 동작. */
 export const Timeout: Story = { args: { query: query('done', answer('timeout')) } };
+/** 좁은 선언 패널의 오류 머리: 제목이 먼저 줄고, 정보 버튼과 더보기는 첫 줄에 남으며, 실패 안내만 다음 줄로 간다. */
+export const NarrowPanelHeader: Story = {
+  args: {
+    query: query('done', answer('timeout')),
+    panel: { kind: 'table', height: 120, title: '설비 가동률과 비가동 사유 요약', titleNote: <InfoTip label="안내">가동률은 관측한 시간만으로 계산합니다.</InfoTip> },
+  },
+  decorators: [Story => <div data-pane className="w-80"><Story /></div>],
+};

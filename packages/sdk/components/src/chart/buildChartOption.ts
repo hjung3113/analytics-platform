@@ -8,7 +8,7 @@ import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
 import { lineStatusSeries } from './linePointStatus';
-import { noteLabelWidths } from './annotationLayout';
+import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX, SHARE_UNIT } from './analysisChartGeometry';
 import { toMs, unknownLabel, percent } from './analysisChartShared';
 import { itemAt, lastAt } from '../itemAt';
@@ -36,6 +36,8 @@ import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxis
 
 /** Above bars (2), lines and the status marks (3). */
 const SELECTION_LABEL_Z = 5;
+const SELECTION_LABEL_GAP = 2;
+const SELECTION_LABEL_PADDING = [1, 4] as const;
 /** The plot's horizontal margin (grid left 52 + right 20). */
 export const PLOT_MARGIN = 72;
 /** Vertical clearance between rows of annotation labels, in px. */
@@ -609,12 +611,31 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : categoryRoom)) - gridRight;
   const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
-  // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).
+  // The selection label is one more row of the note labels, above the plot, so it hides no bar's end (#4522) and never lands on a note saved over
+  // it (#320). Where notes hold the first row it goes above them if the grid has the headroom, else to the next free row. Rows leave the grid alone.
+  const gridTop = !groupLayout && !horizontal && barSeries.length && (valueAxisName || rightAxisName) ? CHART_MARKS.barAxisNameTop : GRID_TOP;
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
-  const selectionLabel = { position: 'insideBottom', color: palette.selection, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [1, 4], borderRadius: 2 };
+  const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);
+  const labelRow = markFontSize + NOTE_LABEL_GAP;
+  function selectionRow({ from, to }: { from: string; to: string }) {
+    if (!i.noteSpans.length) return 0;
+    const at = (x: string) => (xType === 'time' ? toMs(x) : categories.indexOf(x));
+    const edge = xType === 'time' ? 0 : 0.5;
+    const span = { from: at(from), to: at(to) };
+    const width = measureChartText(selectionName, { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 }) + 2 * SELECTION_LABEL_PADDING[1];
+    const pad = pxPerUnit > 0 ? Math.max(0, width / pxPerUnit - Math.abs(span.to - span.from) - 2 * edge) / 2 : 0;
+    const row = selectionLabelRow(span, i.noteSpans, i.noteLevels, { edge, pad });
+    return row > 0 && gridTop >= 2 * (labelRow + SELECTION_LABEL_GAP) ? -1 : row;
+  }
+  const selectionLabel = {
+    // A horizontal chart has rows above the band, not headroom: the label sits on the gap under the last selected row, at the plot's far end.
+    ...(horizontal ? { position: ['100%', '100%'], align: 'right', verticalAlign: 'middle' }
+      : { position: ['50%', 0], align: 'center', verticalAlign: 'bottom', offset: [0, (i.selection ? selectionRow(i.selection) : 0) * labelRow - SELECTION_LABEL_GAP] }),
+    color: palette.selection, fontSize: markFontSize, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [...SELECTION_LABEL_PADDING], borderRadius: 2,
+  };
   const selectionSpan = i.selection ? {
-    name: formatText(COMPONENTS_MESSAGES.chartSelection, lang),
+    name: selectionName,
     from: { [selectionAxis]: xValue(i.selection.from) },
     to: { [selectionAxis]: xValue(i.selection.to) },
   } : null;
@@ -807,7 +828,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const option = {
     // Row-pitch mode: no containLabel, so the category band is exactly height - top - bottom = rows × pitch and row i starts at top + i × pitch (the reveal maths relies on it).
     grid: groupLayout ? { left: groupLayout.gutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false } : horizontal && i.rowPitch !== undefined ? { left: pitchGutter, right: gridRight, top: GRID_TOP, bottom: GRID_BOTTOM, containLabel: false }
-      : { left: GRID_LEFT, right: gridRight, top: !horizontal && barSeries.length && (valueAxisName || rightAxisName) ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
+      : { left: GRID_LEFT, right: gridRight, top: gridTop, bottom: GRID_BOTTOM, ...(horizontal ? { containLabel: true } : {}) },
     ...(fitY && i.axisBreak ? { graphic: [axisBreakGraphic(i.axisBreak, { left: 52, top: GRID_TOP, bottom: GRID_BOTTOM }, { line: theme.axisLine.lineStyle.color, surface: palette.labelSurface })] } : {}),
     tooltip: i.itemTooltipText ? {
       trigger: 'item', ...CHART_TOOLTIP_FIT, renderMode: 'html', textStyle: { fontSize: chartAxisFontSize() }, formatter: itemTooltip,

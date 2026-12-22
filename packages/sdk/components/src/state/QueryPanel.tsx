@@ -295,7 +295,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const delayActions = <>{narrowAction}{cancelAction}</>;
   const visibleOutcome = !loading && !query.cancelled && refusalLabel ? response : visibleError;
   const compactError = narrowHeader && visibleError !== null && !priorLabel;
-  const signal = <>
+  const titleLine = <>
     {panel.titleNote}
     {(workspace || (showDelay && !slow)) && <span role="status" className="sr-only">{showDelay && (slow ? m('panelSlow') : delayLabel)}</span>}
     {showDelay && seconds >= ELAPSED_SECONDS && <PanelBadge tone="warning">
@@ -303,13 +303,13 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     </PanelBadge>}
     {inlineDelay && delayActions}
     {query.cancelled && <PanelBadge>{m('panelCancelled')}{retry}</PanelBadge>}
-    {visibleOutcome && <PanelOutcomeDetails response={visibleOutcome} grouped={notice.grouped} priorLabel={priorLabel}
-      label={refusalLabel ?? failureNotice} isRefusal={refusalLabel !== undefined} iconOnly={Boolean(priorLabel) || (compactError && hasFailureCause)}
-      inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
     <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
       {announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
     </span>
   </>;
+  const failureSignal = visibleOutcome ? <PanelOutcomeDetails response={visibleOutcome} grouped={notice.grouped} priorLabel={priorLabel}
+    label={refusalLabel ?? failureNotice} isRefusal={refusalLabel !== undefined} iconOnly={Boolean(priorLabel) || (compactError && hasFailureCause)}
+    inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} /> : null;
   const delayOverflow = useMemo(() => !inlineDelay && (narrowQuery || cancelQuery) ? (item: QueryMenuItem) => <>
     {narrowQuery && item(m('panelNarrow'), () => narrowQuery())}
     {cancelQuery && item(t('cancel'), cancelQuery)}
@@ -354,7 +354,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     className={cn(panelClass, 'flex h-full min-h-0 flex-col focus-visible:-outline-offset-2')}
     onFocus={event => { lastFocused.current = event.target; }}
     onBlur={event => { if (event.relatedTarget && event.relatedTarget !== event.target.ownerDocument.body) lastFocused.current = null; }}>
-    {headTarget && createPortal(<div data-workspace-query-head className="flex items-center gap-1">{signal}</div>, headTarget)}
+    {headTarget && createPortal(<div data-workspace-query-head className="flex items-center gap-1">{titleLine}{failureSignal}</div>, headTarget)}
     {workspaceId && compactError && <WorkspaceRecovery id={workspaceId} response={visibleError} onRetry={retryQuery} />}
     {panel.subtitle && <p className="truncate px-4 text-xs text-text-secondary">{panel.subtitle}</p>}
     {content}{footer}
@@ -362,7 +362,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   </QueryPanelTrustContext.Provider></DeclaredQueryPanelContext.Provider>;
   return <QueryPanelTrustContext.Provider value={panelTrust}><PanelFrame ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
     className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0', fill && PAGE_FLOW_FILL_COLUMN)}
-    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} trust={dataTrust} footer={footer}
+    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} note={titleLine} badge={failureSignal} trust={dataTrust} footer={footer}
     actions={<Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={m('panelMenu', { panel: panel.title })}><MoreHorizontal aria-hidden /></Button></PopoverTrigger>
         <PopoverContent padding="compact" align="end" onCloseAutoFocus={event => {

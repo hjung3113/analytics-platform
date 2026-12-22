@@ -7,6 +7,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { expect, it } from 'vitest';
 import { bars, marks, pointKey, rows, type Mark } from './barSelectionCases';
 import { buildChartOption, resolveChartPalette, selectedPointLabelKey, type ChartOptionInput } from '../buildChartOption';
+import { applyOption } from '../EChartImpl';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { chartColorContrast, chartPointKey } from '../chartStatus';
 import { chartEChartsTheme, CHART_MARKS } from '../chartMarks';
@@ -660,5 +661,69 @@ it('paints the native selected line point fill and 1.5px ring when hovered', () 
     expect(selectedSymbol()).toHaveLength(1);
     // Keep ECharts' native hover tint while retaining the ring and opaque fill.
     expect(normalized(selectedSymbol()[0]!.style.fill)).toBe('rgba(50,117,238,1)');
+  } finally { drawn.chart.dispose(); }
+});
+
+// #4522: two layers name the selection; the reader must see the word once, after every update the app makes to a mounted chart.
+it.each(marks.filter(mark => !mark.lanes).flatMap(mark => [false, true].map(markContinuity => ({ mark, markContinuity, name: mark.name }))))(
+  'bar-paint/$name/selection-label/continuity-$markContinuity', ({ mark, markContinuity }) => {
+    const chart = echarts.init(null, geometry, { renderer: 'svg', ssr: true, width: WIDTH, height: HEIGHT });
+    const option = (selection: ChartOptionInput['selection']) =>
+      ({ ...buildChartOption(input(mark, { selected: false, overrides: { selection, markContinuity } })), animation: false });
+    let previous: Parameters<typeof applyOption>[1] = null;
+    const show = (selection: ChartOptionInput['selection']) => {
+      const next = option(selection);
+      applyOption(chart, previous, next, { zoomed: { current: false }, defaultHost: () => null, markContinuity });
+      previous = { resolved: next, envKey: 'test' };
+      return (chart.getZr().storage.getDisplayList(true) as unknown as (Painted & { z: number })[])
+        .filter(el => !el.ignore && !el.invisible && el.style.text === '선택');
+    };
+    try {
+      expect(show(null)).toHaveLength(0);
+      const picked = show({ from: rows[0]!, to: rows[0]! });
+      expect(picked).toHaveLength(1);
+      expect(picked[0]!.z, 'above the bars (z 2)').toBeGreaterThan(2);
+      expect(normalized(picked[0]!.style.fill)).toBe(paints.blue);
+      const before = atPoint(picked[0]!);
+      const replaced = show({ from: rows[2]!, to: rows[2]! });
+      expect(replaced).toHaveLength(1);
+      expect(atPoint(replaced[0]!), 'the label moved with the range').not.toEqual(before);
+      expect(chart.renderToSVGString().match(/>선택<\/text>/g)).toHaveLength(1);
+      expect(show(null)).toHaveLength(0);
+      expect(chart.renderToSVGString()).not.toContain('>선택</text>');
+    } finally { chart.dispose(); }
+  });
+
+type Placed = LabelRect & { text: string };
+function drawnLabels(drawn: Drawn): Placed[] {
+  return drawn.display().filter(el => el.style.text).map(el => ({ ...atPoint(el), text: el.style.text! }));
+}
+const note = (id: string, text: string) => ({ id, chartId: 'c', scopeId: 'MEM', from: 'Alpha', to: 'Alpha', text, at: '2026-09-01T00:00', mine: true });
+
+// #4522 UX-1: a short bar's top is its value, so the label may not sit on the bars.
+it.each(['light', 'dark'] as const)('bar-paint/selection-label/clear-of-bars-%s', surface => {
+  const mark = marks[0];
+  const select = (overrides: Partial<ChartOptionInput>) => draw(input(mark, { value: 1, surface, selected: false, overrides }));
+  const range = { from: 'Alpha', to: 'Alpha' };
+  const rest = select({}); const picked = select({ selection: range });
+  const noted = select({ selection: range, annotations: [note('a', 'PM'), note('b', 'QC')], noteSpans: [{ from: 0, to: 0 }, { from: 0, to: 0 }], noteLevels: [0, 1] });
+  try {
+    expect(picked.plot(), 'selecting does not move the plot').toEqual(rest.plot());
+    const label = drawnLabels(picked).find(item => item.text === '선택')!;
+    expect(label.y).toBeGreaterThanOrEqual(0);
+    expect(label.y + label.height, 'above the plot').toBeLessThanOrEqual(picked.plot().y);
+    const labels = drawnLabels(noted).filter(item => ['선택', 'PM', 'QC'].includes(item.text));
+    expect(labels).toHaveLength(3);
+    for (const a of labels) for (const b of labels) if (a !== b) expect(overlaps(a, b), `${a.text} / ${b.text}`).toBe(false);
+  } finally { rest.chart.dispose(); picked.chart.dispose(); noted.chart.dispose(); }
+});
+
+it('bar-paint/selection-label/horizontal sits on the row gap at the plot end', () => {
+  const mark = marks[1];
+  const drawn = draw(input(mark, { selected: false, overrides: { selection: { from: 'Alpha', to: 'Alpha' } } }));
+  try {
+    const label = drawnLabels(drawn).find(item => item.text === '선택')!;
+    expect(label.x + label.width).toBeLessThanOrEqual(drawn.plot().x + drawn.plot().width);
+    for (const index of [0, 1, 2]) expect(overlaps(label, boundsOf(drawn.datum('s0', index).layout)), rows[index]).toBe(false);
   } finally { drawn.chart.dispose(); }
 });

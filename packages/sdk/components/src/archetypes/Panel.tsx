@@ -12,8 +12,12 @@ export function Panel({ title, subtitle, actions, badge, footer, children, class
     className={className} bodyClassName={bodyClassName} id={id}>{children}</PanelFrame>;
 }
 
-export function PanelFrame({ title, subtitle, actions, badge, trust, footer, children, className, bodyClassName, id, ...section }:
-  Parameters<typeof Panel>[0] & { trust?: ReactNode }) {
+export function PanelFrame({ title, note, subtitle, actions, badge, trust, footer, children, className, bodyClassName, id, ...section }:
+  Parameters<typeof Panel>[0] & {
+    /** Stays beside the title on the first line, where the title truncates to make room. */
+    note?: ReactNode;
+    trust?: ReactNode;
+  }) {
   // The workspace tab already shows this title.
   const inPanel = useInWorkspacePanel();
   const hasBadgeSlot = badge !== undefined;
@@ -28,9 +32,12 @@ export function PanelFrame({ title, subtitle, actions, badge, trust, footer, chi
     !hasTrustSlot && !hasBadgeSlot && 'flex-wrap items-start pb-2 pt-3',
   );
   const titleGroup = <>
-    {/* A query panel's badge can carry a failure notice and its recovery button: it takes the next line when the title row is full. */}
-    {/* Without a subtitle the heading keeps the row's 36px when the notice wraps, so it stays level with the panel menu. */}
-    {hasBadgeSlot ? <div className={cn('flex min-w-0 items-center gap-2', hasTrustSlot && 'flex-wrap gap-y-1', hasTrustSlot && !subtitle && !inPanel && '[&>h2]:min-h-9 [&>h2]:content-center')}>{heading}{badge}</div> : heading}
+    {/* A query panel's badge is its failure notice and recovery button, the one item that takes the next line when the title row is full. */}
+    {/* Without a subtitle the title line keeps the row's 36px when the notice wraps, so it stays level with the panel menu. */}
+    {hasTrustSlot ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className={cn('flex min-w-0 max-w-full items-center gap-2', !subtitle && !inPanel && 'min-h-9')}>{heading}{note}</div>
+      {badge}
+    </div> : hasBadgeSlot ? <div className="flex min-w-0 items-center gap-2">{heading}{note}{badge}</div> : heading}
     {subtitle && <p className={cn('text-xs text-text-muted', hasBadgeSlot && 'truncate', hasTrustSlot && 'w-0 min-w-full')}>{subtitle}</p>}
   </>;
   return <section {...section} aria-label={regionName} aria-labelledby={!regionName && title && id ? id : undefined} className={cn('rounded-lg border border-border-subtle bg-surface-card ap-query-loading-clear', inPanel ? 'elevation-flat' : 'elevation-panel', className)}>
