@@ -124,4 +124,26 @@ describe('heatmap hover Rect on the real EChartImpl engine (#4132)', () => {
     move();
     expect(hoverRects(chart)).toHaveLength(1);
   });
+
+  // #4531: the engine drops the outline whenever it sizes the cells again, and the pointer may not have left the cell.
+  it.each(['a resize', 'a data redraw'])('outlines the cell under the pointer again after %s', async cause => {
+    const design = heatmapStates.hover;
+    if ('reason' in design) throw new Error('hover must be rendered');
+    const { spec } = design.sample;
+    const node = (next: typeof spec) => <I18nProvider><AnalysisChart chartId="heat-redraw" title={design.sample.title} unit={design.sample.unit} spec={next} /></I18nProvider>;
+    const { rerender } = render(node(spec));
+    await waitFor(() => expect(state.charts[0]?.getOption()?.series).toBeDefined());
+    const chart = state.charts[0]!;
+    const move = () => act(() => {
+      const [zrX, zrY] = chart.convertToPixel('grid', ['A', 'SYN']) as [number, number];
+      chart.getZr().handler.dispatch('mousemove', Object.assign(new MouseEvent('mousemove'), { zrX, zrY }));
+    });
+    move();
+    expect(hoverRects(chart)).toHaveLength(1);
+    if (cause === 'a resize') act(() => { chart.resize({ width: 500, height: 260 }); });
+    else rerender(node({ ...spec, cells: spec.cells.map(cell => ({ ...cell, value: (cell.value ?? 0) + 1 })) }));
+    await waitFor(() => expect(hoverRects(chart)).toHaveLength(0));
+    move();
+    expect(hoverRects(chart)).toHaveLength(1);
+  });
 });

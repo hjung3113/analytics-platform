@@ -126,6 +126,15 @@ it('draws no band when Zoom shows none of the selected time range', () => {
   expect(time('bar', 0, 1, { zoom: [60, 100] }).bands).toEqual([]);
 });
 
+// Six hourly points: the axis spans five hours, so 60% ends exactly on the fourth point and a little less ends just before it.
+it.each([59.9, 59.97, 59.999])('draws no band for a time range that starts after a visible end of %s percent (#4531)', end => {
+  expect(time('line', 3, 4, { zoom: [0, end] }).bands).toEqual([]);
+});
+
+it('keeps the strip of a time range whose first point is the visible end (#4531)', () => {
+  expect(time('line', 3, 4, { zoom: [0, 60] }).bands.map(band => band.along.map(Math.round))).toEqual([[772, 780]]);
+});
+
 it.each(['bar', 'line'] as const)('shows the band of the only bucket of a %s chart (#4531)', kind => {
   const { bands, plot } = time(kind, 0, 1, { buckets: 1 });
   expect(bands).toHaveLength(1);

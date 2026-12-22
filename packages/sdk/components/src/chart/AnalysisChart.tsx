@@ -8,7 +8,7 @@ import type { SankeySpec } from './sankeySpec';
 import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
-import { cancelBrushDrag, useBrushDragEscape } from './brushDrag';
+import { useBrushDrag } from './brushDrag';
 import { percent, unknownLabel, brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
@@ -353,8 +353,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   }, [blockedOther]);
   const brushable = isBrushableKind(spec.kind);
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
-  const liveBrushType = useRef(brushType);
-  useLayoutEffect(() => { liveBrushType.current = brushType; }, [brushType]);
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, p.unit), [spec, lang, p.unit]);
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
@@ -447,16 +445,13 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     [controlledCellSupplied, effectiveControlledKey, activeSet],
   );
   const heatmap = spec.kind === 'heatmap';
+  const dropBrushMarks = useCallback(() => { brush.current = { kind: bound ? 'invalidated' : 'idle' }; }, [bound]);
+  const brushDrag = useBrushDrag(chart, { brush: brushOptions({ heatmap }).brush, brushType, onCancel: dropBrushMarks });
   const invalidateBrush = useCallback(() => {
     if (brush.current.kind !== 'pending') return;
-    brush.current = { kind: bound ? 'invalidated' : 'idle' };
-    if (bound) cancelBrushDrag(chart.current, brushOptions({ heatmap }).brush, liveBrushType.current);
-  }, [bound, heatmap]);
-  const hovered = useRef<{ key: string; instance: ECharts } | null>(null);
-  const armBrushEscape = useBrushDragEscape(chart, () => {
-    brush.current = { kind: bound ? 'invalidated' : 'idle' };
-    cancelBrushDrag(chart.current, brushOptions({ heatmap }).brush, liveBrushType.current);
-  });
+    dropBrushMarks();
+    if (bound) brushDrag.cancel();
+  }, [bound, brushDrag, dropBrushMarks]);
   useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
   const brushReset = JSON.stringify([contextKey, brushable, bound]);
   const previousBrushReset = useRef(brushReset);
@@ -875,15 +870,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const hoverCell = (params: PlotEvent, instance: ECharts) => {
     const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
     if (!cell || brushMode) return;
-    const key = keyOf(cell.x, cell.y);
-    if (isOutlinedKey(key) || (hovered.current?.key === key && hovered.current.instance === instance)) return;
-    hovered.current = { key, instance };
+    if (isOutlinedKey(keyOf(cell.x, cell.y))) return;
     heatmapHoverByDom.get(instance.getDom())?.([cell.x, cell.y]);
   };
-  const leaveCell = (_: unknown, instance: ECharts) => {
-    hovered.current = null;
-    heatmapHoverByDom.get(instance.getDom())?.();
-  };
+  const leaveCell = (_: unknown, instance: ECharts) => { heatmapHoverByDom.get(instance.getDom())?.(); };
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
     const cell = activatingCell('click', params);
@@ -943,7 +933,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         onPointerDownCapture={brushable && brushMode ? event => {
           if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
             if (bound) brush.current = { kind: 'pending', marks: [] };
-            armBrushEscape(event);
+            brushDrag.start(event);
           }
         } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}

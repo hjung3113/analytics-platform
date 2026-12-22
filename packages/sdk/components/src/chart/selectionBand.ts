@@ -37,7 +37,8 @@ export function selectionBand(
       const [plotStart, plotEnd] = horizontal ? [y, y + height] : [x, x + width];
       const from = Math.min(...ends) - half;
       const to = Math.max(...ends) + half;
-      const visible = category ? from < plotEnd - EDGE_TOLERANCE : from <= plotEnd + EDGE_TOLERANCE;
+      // The first time may stand on the visible end itself, but not after it: half a millisecond, in px, tells the two apart.
+      const visible = category ? from < plotEnd - EDGE_TOLERANCE : from <= plotEnd + Math.abs(at(range[0] + 1) - at(range[0])) / 2;
       if (!(visible && to > plotStart + EDGE_TOLERANCE)) return;
       const end = Math.min(to, plotEnd);
       const start = Math.max(plotStart, !category && to > plotEnd ? Math.min(from, plotEnd - MIN_CUT_WIDTH) : from);

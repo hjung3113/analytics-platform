@@ -191,8 +191,9 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const toggle = panel.getByRole('button', { name: '구간 선택', exact: true });
     const cancel = async (part?: readonly [number, number]) => {
       const before = await holdRangeDrag(page, panel, 'x', part);
+      const plot = (await panel.getByRole('img').first().boundingBox())!;
+      await page.mouse.move(plot.x + plot.width + 60, plot.y + plot.height / 2, { steps: 4 });
       await page.keyboard.press('Escape');
-      await page.mouse.move(700, 450, { steps: 4 });
       await page.mouse.up();
       await nextFrames(page);
       expect(await scrollOffsets(panel), 'nothing scrolled').toEqual(before);
@@ -214,7 +215,41 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 
     await holdRangeDrag(page, panel, 'x', other);
     await page.mouse.up();
+    await expect(chosen).toBeVisible();
     await expect(chosen).not.toHaveText(kept);
+  });
+
+  // #4531: the release of a cancelled drag is still a click on the plot, which the editor took for a click outside itself.
+  test('끌기를 Escape로 취소하고 그림 위에서 버튼을 놓아도 구간 편집기는 남고, 다음 Escape나 바깥 클릭으로 닫힌다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('editor-stays', '편집기 유지', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=editor-stays');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const plot = panel.getByRole('img').first();
+    const editor = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택' });
+    const toggle = panel.getByRole('button', { name: '구간 선택', exact: true });
+    // The click that closes a dismissed popover arrives one task after the release.
+    const cancelOnPlot = async () => {
+      await holdRangeDrag(page, panel, 'x', [0.6, 0.85]);
+      await expect(editor).toBeVisible();
+      await plot.evaluate(element => { element.addEventListener('click', () => { element.setAttribute('data-clicked', ''); }, { once: true }); });
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect(plot, 'the release was a click on the plot').toHaveAttribute('data-clicked', '');
+      await plot.evaluate(element => { element.removeAttribute('data-clicked'); });
+      await nextFrames(page);
+      await expect(editor, 'the editor stays').toBeVisible();
+      await expect(panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /)).toHaveCount(0);
+    };
+
+    await cancelOnPlot();
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+
+    await toggle.click();
+    await cancelOnPlot();
+    await page.mouse.click(2, 2);
+    await expect(editor).toHaveCount(0);
   });
 
   // Focus inside the editor the drag closes used to go back to its button with a scroll, which hid the row again.
