@@ -121,8 +121,8 @@ function createViewOpened() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    // The live set: a listener that an earlier one removed is not called.
-    publish() { for (const listener of listeners) listener(); },
+    // A listener that an earlier one adds or removes during the delivery is not called.
+    publish() { for (const listener of [...listeners]) if (listeners.has(listener)) listener(); },
   };
 }
 

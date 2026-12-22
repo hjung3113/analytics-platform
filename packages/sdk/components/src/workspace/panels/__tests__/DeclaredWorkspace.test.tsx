@@ -395,18 +395,20 @@ describe('declared explanations', () => {
   });
 
   it.each([
-    ['ko', '이 패널 만든 방법', '날짜별 주문 동작', '지역 · 지역 · 매장 이름 · 담당자 · 고른 매장 · 직접 붙인 이름 · bare'],
-    ['en', 'How this panel is built', 'Orders by day actions', 'Region · Region · Store name · Clerk · Picked store · Own name · bare'],
+    ['ko', '이 패널 만든 방법', '날짜별 주문 동작', '지역 · 지역 · 매장 이름 · 담당자 · 고른 매장 · 직접 붙인 이름 · 승인 상태'],
+    ['en', 'How this panel is built', 'Orders by day actions', 'Region · Region · Store name · Clerk · Picked store · Own name · Approval status'],
   ])('names an input by the label the menu declared for its key, the panel\'s own label first (%s)', async (lang, item, actions, names) => {
     localStorage.setItem('platform:lang', lang);
     const pageKeys = ['region', 'regionBasis', 'store', 'clerk', 'picked', 'memo', 'bare'];
+    // The required label is the weakest source: every key declares one, and only `bare` has no other.
+    const required = { page: pageKeys.map(key => ({ key, label: key === 'bare' ? text('승인 상태', 'Approval status') : text('필수 조건', 'Required') })) };
     const trendPanel = { ...declared('dayTrend', ''), title: text('날짜별 주문', 'Orders by day') };
     const labelled = createRegistry({
       spaces: [testSpace({ homeMenuId: 'orders' })],
       groups: [{ id: groupId('overview'), label: text('개요', 'Overview'), icon: House, space: testSpace().id }],
       endpoints: [{ id: 'orders.people', menuId: 'orders' }],
       menus: [testMenu({
-        id: 'orders', path: '/orders', label: text('주문', 'Orders'), pageType: 'analysis', query: { mode: 'apply' }, context: contextCapabilities({ time: 'apply' }),
+        id: 'orders', path: '/orders', label: text('주문', 'Orders'), pageType: 'analysis', query: { mode: 'apply', required }, context: contextCapabilities({ time: 'apply' }),
         pageKeys, repeatedPageKeys: ['store', 'clerk', 'picked'], contextResetKeys: ['region', 'regionBasis', 'picked'],
         drill: { levels: [{ key: 'region', label: text('지역', 'Region'), basisKey: 'regionBasis', bases: [{ id: 'day', label: 'Day' }] }] },
         pageConditions: { categories: [

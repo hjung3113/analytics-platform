@@ -51,8 +51,9 @@ function useControlled(name: string, ability: { readonly value?: unknown; readon
   return controlled === true;
 }
 
-/** The names a menu declares for its own page keys, outside its panels: drill levels with their basis keys, and page conditions. */
-const menuKeyLabels = ({ drill, pageConditions }: Pick<MenuMeta, 'drill' | 'pageConditions'>): [string, Text][] => [
+/** The names a menu declares for its own page keys, outside its panels, a later one winning: required keys, drill levels with their basis keys, and page conditions. */
+const menuKeyLabels = ({ query, drill, pageConditions }: Pick<MenuMeta, 'query' | 'drill' | 'pageConditions'>): [string, Text][] => [
+  ...((query?.mode === 'apply' && query.required?.page) || []).map(({ key, label }): [string, Text] => [key, label]),
   ...(drill?.levels ?? []).flatMap(({ key, basisKey, label }): [string, Text][] => [[key, label], ...(basisKey ? [[basisKey, label] as [string, Text]] : [])]),
   ...(pageConditions?.categories ?? []).flatMap(category => pageConditionKeys(category).map((key): [string, Text] =>
     [key, (category.kind.type === 'groupedChecks' ? category.kind.lists.find(list => list.key === key)?.label : undefined) ?? category.label])),

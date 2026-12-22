@@ -531,6 +531,21 @@ it('a listener that an earlier one removes during the delivery is not called (#4
   expect(removed).not.toHaveBeenCalled();
 });
 
+it('a listener that an earlier one adds during the delivery waits for the next pick (#4493)', async () => {
+  const added = vi.fn();
+  function Second() { useSavedViewOpened(added); return null; }
+  function First() {
+    const [shown, show] = useState(false);
+    useSavedViewOpened(() => flushSync(() => show(true)));
+    return shown && <Second />;
+  }
+  await mount({ children: <First /> });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  expect(added).not.toHaveBeenCalled();
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  expect(added).toHaveBeenCalledTimes(1);
+});
+
 it('a selection restored on re-entry is not an Open (#4493)', async () => {
   const store = await mount();
   await act(async () => { await views.select('saved'); });
