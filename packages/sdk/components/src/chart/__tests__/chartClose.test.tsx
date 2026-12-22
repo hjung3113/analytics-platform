@@ -1,13 +1,14 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { commitDockPanelGeometry, observeDockPanelGeometry } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { EChart } from '../EChart';
 import EChartImpl from '../EChartImpl';
+import { chartChunk } from '../engineChunk';
 import { createHeatmapColumnAxis } from '../heatmapColumnAxis';
 
 // #4573. ECharts and zrender are real. zrender keeps the frame function it finds when it loads, so the frames are held from the start.
@@ -34,6 +35,8 @@ const HEIGHT = 360;
 let clock = 0;
 let painted = 0;
 
+// The public `EChart` loads its code on first use. Loaded here, it draws in its first commit and no test waits for the import.
+beforeAll(() => chartChunk.preload());
 beforeEach(() => {
   clock = painted = 0;
   frames.waiting.clear();
@@ -174,10 +177,10 @@ it('runs no queued paint after a hidden chart was cleared, copied at another pix
 it.each([
   { name: 'its own dispose', dispose: (chart: ECharts) => { chart.dispose(); } },
   { name: 'echarts.dispose', dispose: (chart: ECharts) => { echarts.dispose(chart); } },
-])('runs no queued paint after a consumer closed the engine of onReady with $name (#4573)', async ({ dispose }) => {
+])('runs no queued paint after a consumer closed the engine of onReady with $name (#4573)', ({ dispose }) => {
   let instance: ECharts | undefined;
   const { unmount } = render(<I18nProvider><EChart option={option} ariaLabel="plot" onReady={chart => { instance = chart; }} /></I18nProvider>);
-  await waitFor(() => { expect(instance).toBeDefined(); });
+  expect(instance).toBeDefined();
   expectSplit();
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
   dispose(instance!);
@@ -187,6 +190,22 @@ it.each([
   const before = painted;
   expect(() => { frames.run(); }).not.toThrow();
   expect(painted).toBe(before);
+});
+
+/** ECharts' own disposer, which does not go through the one `createEngine` sets on the engine. */
+const nativeDispose = (chart: ECharts) => (Object.getPrototypeOf(chart) as ECharts).dispose;
+it.each([
+  { name: 'a consumer called it', close: (chart: ECharts) => { nativeDispose(chart).call(chart); } },
+  { name: 'it was put back on the engine and the page closed', close: (chart: ECharts) => { chart.dispose = nativeDispose(chart); } },
+])('runs no queued paint after the native disposer closed the engine: $name (#4573)', ({ close }) => {
+  const { instance, unmount } = open();
+  expectSplit();
+  // Our unmount disposes again, which ECharts answers with a warning.
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  close(instance);
+  expect(() => { unmount(); }).not.toThrow();
+  expect(instance.isDisposed()).toBe(true);
+  expect(() => { frames.run(); }).not.toThrow();
 });
 
 it('runs no queued paint after a chart mounted twice by StrictMode is closed (#4573)', () => {

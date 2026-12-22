@@ -13,16 +13,18 @@ export const engineClosing = (instance: ECharts) => lifeOf(instance).signal;
 /** Creates an engine whose own `dispose` leaves nothing to run, whoever calls it: this folder, a consumer of `onReady` or `echarts.dispose` (#4573). */
 export function createEngine(...args: Parameters<typeof init>) {
   const instance = init(...args);
+  // zrender 6.1.0 leaves the next part of a progressive paint queued for a painter that is gone; the part runs only while this private id
+  // is its own. The public way, painting the emptied scene once, misses a part whose marks have already left the display list. Set on the
+  // painter, because ECharts' native disposer, which a consumer can hold, passes the wrapper below by but still ends here.
+  const painter = instance.getZr?.()?.painter as unknown as { _redrawId?: unknown; dispose?: () => void } | undefined;
+  const disposePainter = painter?.dispose;
+  if (painter && disposePainter) painter.dispose = () => { painter._redrawId = null; disposePainter.call(painter); };
   const dispose = instance.dispose;
   instance.dispose = function () {
     const life = lifeOf(instance);
     if (life.signal.aborted) return;
     life.abort();
     const zr = instance.getZr?.();
-    // zrender 6.1.0 leaves the next part of a progressive paint queued for a painter that is gone; the part runs only while this private id
-    // is its own. The public way, painting the emptied scene once, misses a part whose marks have already left the display list.
-    const painter = zr?.painter as unknown as { _redrawId?: unknown } | undefined;
-    if (painter) painter._redrawId = null;
     try {
       dispose.call(instance);
     } catch (cause) {

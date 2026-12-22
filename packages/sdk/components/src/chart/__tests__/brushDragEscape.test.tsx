@@ -5,10 +5,11 @@ import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testin
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
-import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
+import { chartChunk } from '../engineChunk';
 
 // ECharts and its BrushController stay real. jsdom needs a renderer without a canvas context.
 vi.mock('echarts/core', async importOriginal => {
@@ -31,6 +32,8 @@ function loseCapture(pointerId: number) {
 }
 
 const initialEnv = { ...echarts.env };
+// Otherwise the first wait for a chart also pays for the import of its code.
+beforeAll(() => chartChunk.preload());
 beforeEach(() => {
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; pointerType: string; isPrimary: boolean; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; this.isPrimary = init.isPrimary ?? true; } });
   engineHears('mouse');
