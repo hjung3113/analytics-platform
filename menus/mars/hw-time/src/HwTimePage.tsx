@@ -14,3 +14,5 @@ export default function HwTimePage(_props: PageProps) {
     <AnalysisWorkspace />
   </PlatformPage>;
 }
+
+// CI time measurement only (#4493); never merged.
