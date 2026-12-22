@@ -107,23 +107,25 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const fits = (words: string) => widthOf(words) <= columns.label;
   const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
   const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  /** The part's own id tells it apart, unless another part is called that; what every part is called does not. */
+  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [fullPart(other, other.part)] : []);
+  const itemNames = new Set(graph.nodes.map(itemName));
+  /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
   const partNames = new Map(graph.nodes.flatMap(node => {
     if (!node.part) return [];
     const name = fullPart(node, node.part);
     const id = node.part.kind === 'named' && !fits(name) ? oneLine(node.part.id) : name;
-    return [[node.key, siblings(node).some(other => other !== node && other.part && fullPart(other, other.part) === id) ? name : id] as const];
+    return [[node.key, itemNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
   }));
   const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
   /** Every name in the drawing: a short form may stand for one of them only. */
-  const drawnNames = [...new Set([...graph.nodes.map(itemName), ...partNames.values()])];
+  const drawnNames = [...new Set([...itemNames, ...partNames.values()])];
   // A share beside only some parts of an item would read as missing on the others.
   const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
   /** A part keeps its name; the share gives way, then the value. */
   const partWords = (node: SankeyNode): [string, string] => {
     const name = partName(node);
     const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, drawnNames), ''];
+    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, [...drawnNames, ...fullParts(node)]), ''];
   };
   /** An item keeps its value: the share gives way, then the end of the name while what is left names nothing else, then the value. The visit number stays longest, as it tells repeats apart. */
   const itemWords = (node: SankeyNode): [string, string] => {

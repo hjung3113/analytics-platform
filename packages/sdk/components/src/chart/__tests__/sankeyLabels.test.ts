@@ -120,6 +120,14 @@ describe('sankey labels: a short name names one thing', () => {
       paths: [{ steps: [{ item: 'hub', part: 'Production North' }], value: 10 }, { steps: ['east'], value: 10 }] }, { split: item => item === 'hub' });
     expect([...all].sort()).toEqual([expect.stringMatching(/^Prod.*….*ast$/), expect.stringMatching(/^Prod.*….*rth$/)]);
   });
+  const recipes = (label: string, ids: string[]) => draw({ items: [{ id: 'oven', label: 'Oven' }, { id: 'soak', label: 'Temperature soak' }], parts: { label },
+    paths: [...ids.map(part => ({ steps: [{ item: 'oven', part }], value: 10 })), { steps: ['soak'], value: 10 }] }, { split: item => item === 'oven' }).all;
+  it('does not write a part id alone when it is the name of an item', () => {
+    expect(recipes('Recipe', ['Temperature soak']).sort()).toEqual([expect.stringMatching(/^Recip.*…/), expect.stringMatching(/^Te.*…/)]);
+  });
+  it('does not shorten a part to what every part is called', () => {
+    expect(recipes('Processing chamber', ['Temperature soak', 'Bake']).filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
+  });
   it('does not write a part id alone when it is the whole name of another part', () => {
     const { all } = parts(['1', 'Chamber 1'], 'Chamber');
     expect(new Set(all.map(label => label.split('  ')[0])).size).toBe(2);
