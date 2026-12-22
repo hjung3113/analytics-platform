@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import type { MenuQuery } from '@ap/contracts';
 import { useQueryDraft } from '@ap/kernel';
 import { afterEach, expect, it, vi } from 'vitest';
