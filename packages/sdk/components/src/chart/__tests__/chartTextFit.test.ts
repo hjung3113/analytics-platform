@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fitAxisNames, fitName, fitParts, leastNameWidth, leastParts, nameIndex } from '../chartTextFit';
+import { fitAxisNames, fitName, fitParts, leastName, leastNameWidth, leastParts, nameIndex } from '../chartTextFit';
 import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
 
 const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
@@ -29,6 +29,8 @@ describe('fitName', () => {
   });
   it('says the least a name is shortened to', () => {
     expect(['Packing', 'AB CDEF', 'AB'].map(name => leastNameWidth(name, [], font))).toEqual([40, 50, 20]);
+    // A space is no letter here either.
+    expect(['Packing', 'AB CDEF', 'AB', 'A BC'].map(leastName)).toEqual(['Pac…', 'AB C…', 'AB', 'A BC']);
   });
 });
 

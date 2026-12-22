@@ -6,6 +6,7 @@ import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChart, type AnalysisChartProps } from '../AnalysisChart';
 import { CHART_HEIGHTS, CHART_MARKS } from '../chartMarks';
 import type { EChartProps } from '../EChart';
+import type { SankeyOutline } from '../sankeySeries';
 import type { SankeySelection, SankeySpec } from '../sankeySpec';
 import { mount } from './test-support';
 
@@ -29,10 +30,10 @@ afterEach(() => { cleanup(); RealPlot = undefined; vi.restoreAllMocks(); });
 
 type Data = { name: string; value: number; itemStyle: { color: string; borderColor?: string; borderWidth: number; opacity: number }; label: { formatter: string } };
 type Link = { source: string; target: string; value: number; lineStyle: { color: string; opacity: number } };
-/** The marks, each with the outline that a silent copy of it draws. */
+/** The marks, each with the outline drawn on it. */
 const series = () => {
-  const [marks = { data: [], links: [] }, outlines] = (plot.option as { series: { data: Data[]; links: Link[] }[] }).series;
-  return { ...marks, data: marks.data.map((mark, i): Data => { const { borderWidth = 0, borderColor } = outlines?.data[i]?.itemStyle ?? {}; return { ...mark, itemStyle: { ...mark.itemStyle, borderWidth, borderColor } }; }) };
+  const [marks = { data: [], links: [], outlines: [] }] = (plot.option as { series: { data: Data[]; links: Link[]; outlines: SankeyOutline[] }[] }).series;
+  return { ...marks, data: marks.data.map((mark, i): Data => { const { lineWidth: borderWidth = 0, stroke: borderColor } = marks.outlines.find(({ dataType, dataIndex }) => dataType === 'node' && dataIndex === i)?.style ?? {}; return { ...mark, itemStyle: { ...mark.itemStyle, borderWidth, borderColor } }; }) };
 };
 /** Node at a column by the plain words of its label. */
 const words = (text: string) => text.replace(/\{\w+\|([^}]*)\}/g, '$1');

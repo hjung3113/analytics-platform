@@ -3,7 +3,7 @@ import { chartFontFamily, chartMarkFontSize } from '../chartMarks';
 import { measureChartText, setChartTextMeasurer } from '../chartTextMeasure';
 import { layoutSankey } from '../sankeyLayout';
 import { buildSankey, readSankey, type SankeyNode } from '../sankeyModel';
-import { fitSankey, sankeyColors, sankeyColumns, sankeyLabels, sankeyOption, type SankeyLabels } from '../sankeyOption';
+import { fitSankey, sankeyColors, sankeyColumns, sankeyLabels, sankeyNames, sankeyOption, type SankeyLabels } from '../sankeyOption';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
 
@@ -206,7 +206,52 @@ describe('sankey labels: at every width a short form fits nothing else that is n
   });
 });
 
-describe('at every width the plot scrolls only for a word without the room of its border, and only where that keeps more', () => {
+describe('one pixel at a time, a wider plot never shows fewer columns or whole values', () => {
+  type Given = Omit<SankeySpec, 'kind' | 'paths' | 'totals'> & { paths: { steps: string[]; value: number }[] };
+  const chain = (names: string[], value = 1): Given => ({ items: names.map((label, i) => ({ id: `i${i}`, label })), paths: [{ steps: names.map((_, i) => `i${i}`), value }] });
+  const ones = (count: number) => '1'.repeat(count);
+  const [short, twins] = [chain(['ABC', 'DEF', 'GHI', 'JKL']), chain(['Production line for wafers north one two', 'Bb', 'Cc'])];
+  const visits = chain(['Receiving inspection', 'Rework', 'Dispatch']);
+  const cases: [string, Given, string][] = [
+    ['a value over the cap that nearly fits', chain(['ABC', 'DEF', 'GHI'], 148_193), 'standard units received'],
+    ['a value just under the cap', { ...chain(['Foundry line', 'Packing line', 'Dispatch']), valueFormat: () => ones(25) }, 'ea'],
+    ['a value just over the cap', { ...chain(['Foundry line', 'Packing line', 'Dispatch']), valueFormat: () => ones(26) }, 'ea'],
+    ['one long value beside short ones', { ...short, paths: [...short.paths, { steps: ['i1'], value: 5 }], valueFormat: value => value === 5 ? ones(27) : `${value}` }, 'ea'],
+    ['a value that is drawn nowhere', { ...chain([...'ABCDEFGHIJ']), valueFormat: () => ones(100) }, 'ea'],
+    ['a value whose name has no short form', { items: [...twins.items, { id: 'twin', label: 'Production line for wafers south one two' }], paths: [...twins.paths, { steps: ['twin'], value: 9 }], valueFormat: value => value === 9 ? ones(13) : `${value}` }, 'ea'],
+    ['a long last name', chain(['Aaa', 'Bbb', 'Ccc', 'Final inspection and outbound packaging'], 420), 'units'],
+    ['repeated visits', { ...visits, paths: [{ steps: ['i0', 'i1', 'i0', 'i1', 'i0', 'i2'], value: 420 }, { steps: ['i1', 'i0', 'i2'], value: 17 }] }, 'units'],
+    ['ten steps', chain(Array.from({ length: 10 }, (_, i) => `Station number ${i}`), 1_234), 'units'],
+  ];
+  afterEach(() => setChartTextMeasurer(undefined));
+  // The padding of a panel and of a full card in turn, and both for the first.
+  it.each([...cases, ...cases.slice(0, 1)].map(([name, given, unit], i) => [name, i % 2 ? 8 : 16, given, unit] as const))('%s, inset %s', { timeout: 30_000 }, (_, inset, given, unit) => {
+    setChartTextMeasurer(words => words.length * 7);
+    const spec = { kind: 'sankey', ...given } as SankeySpec;
+    const graph = buildSankey(readSankey(spec), { maxSteps: 12, maxItems: 8, minShare: 0, isSplit: () => false });
+    const [text, layout] = [sankeyText(graph, spec, 'en', unit), layoutSankey(graph, 198)];
+    const names = sankeyNames(graph, text);
+    const at = (available: number) => {
+      const { columns, labels } = fitSankey({ graph, layout, text, available, inset, names });
+      return { shown: columns.shown, pitch: columns.pitch, values: [...labels.marks].filter(([, { value }]) => value).map(([key]) => key) };
+    };
+    const up = Array.from({ length: 1_201 }, (_, i) => at(200 + i));
+    const wrong = up.flatMap(({ shown, values, pitch }, i) => {
+      const before = up[i - 1] ?? { shown: 0, values: [] };
+      return [
+        pitch - 12 < 24 - 1e-6 && 'under 24px between the bars',
+        shown < before.shown && `${before.shown} to ${shown} columns`,
+        before.values.some(key => !values.includes(key)) && `${before.values.length} to ${values.length} values`,
+      ].flatMap(what => what ? [`${200 + i}px: ${what}`] : []);
+    });
+    expect(wrong).toEqual([]);
+    expect(at(5_000).shown).toBe(Math.max(...graph.nodes.map(({ column }) => column)) + 1);
+    const down = Array.from({ length: 1_201 }, (_, i) => at(1_400 - i));
+    expect(JSON.stringify(down.reverse()) === JSON.stringify(up), 'the same on the way down').toBe(true);
+  });
+});
+
+describe('at every width the plot scrolls only where its columns do not all fit at the width their words need', () => {
   const items = (names: Record<string, string>) => Object.entries(names).map(([id, label]) => ({ id, label }));
   const line = { a: 'Receiving inspection', b: 'Surface preparation', c: 'Precision assembly', d: 'Final verification', e: 'Outbound packaging' };
   const at = (part: string) => ({ item: 'b', part });
@@ -264,17 +309,14 @@ describe('at every width the plot scrolls only for a word without the room of it
     expect(kept(sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, 400, undefined, { shown: 1 }) }))).toBe(kept(labels));
     expect(columns.shown).toBe(columns.count);
   });
-  it('stays in view when scrolling writes a larger item in the place of a smaller one and so keeps as many', () => {
+  it('stays in view for two names that no short form tells apart', () => {
     setChartTextMeasurer(words => words.length * 7);
     const names = { a: 'Production line for wafers north one two', b: 'Production line for wafers south one two', c: 'Bb' };
     const spec: SankeySpec = { kind: 'sankey', items: items(names), paths: [{ steps: ['a', 'b'], value: 9 }, { steps: ['a', 'c'], value: 1 }], valueFormat: value => value === 9 ? '1'.repeat(13) : `${value}` };
     const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
     const [text, layout] = [sankeyText(graph, spec, 'en', 'units'), layoutSankey(graph, 20, { bounded: true })];
     const { columns, labels } = fitSankey({ graph, layout, text, available: 380 });
-    const scrolled = sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, 380, undefined, { shown: 1 }) });
-    const named = ({ marks }: SankeyLabels) => graph.nodes.filter(({ key }) => marks.get(key)?.name).map(({ item }) => item);
-    expect([named(labels), named(scrolled)]).toEqual([['a', 'c'], ['a', 'b']]);
-    expect(kept(scrolled)).toBe(kept(labels));
+    expect(graph.nodes.filter(({ key }) => labels.marks.get(key)?.name).map(({ item }) => item)).toEqual(['a', 'b']);
     expect(columns.shown).toBe(columns.count);
   });
 });

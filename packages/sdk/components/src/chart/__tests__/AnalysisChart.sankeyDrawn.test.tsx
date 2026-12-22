@@ -210,7 +210,7 @@ describe('the pointer area of a thin bar', () => {
 
   it.each([
     ['equal bars', { ...uneven, paths: uneven.paths!.map(path => ({ ...path, value: 1 })) } as SankeySpec, {}],
-    ['ribbons that pass a column', { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc', d: 'Ddd' }), totals: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 }, { from: 'a', to: 'c', value: 500 }, { from: 'c', to: 'd', value: 300 }, { from: 'a', to: 'd', value: 400 }] } as SankeySpec, { '161,16': 'Bbb' }],
+    ['ribbons that pass a column', { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc', d: 'Ddd' }), totals: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 }, { from: 'a', to: 'c', value: 500 }, { from: 'c', to: 'd', value: 300 }, { from: 'a', to: 'd', value: 400 }] } as SankeySpec, { '149,16': 'Bbb' }],
   ] as [string, SankeySpec, Record<string, string>][])('covers nothing that is drawn but one pixel row of a bar under a ribbon (%s)', async (_, spec, rows) => {
     await mount(550, 80, spec);
     const marks = plot.option as { graphic: { type: string }[] };
@@ -393,8 +393,8 @@ describe('the room a Sankey gives its text', () => {
     expect([engine().bars.every(({ label }) => label!.text.includes('1'.repeat(12))), scrolls()]).toEqual([true, true]);
   });
 
-  // In a fifth of the plot, 12 + 6 + «Rec…  22,221 건» 102 + 4, and the padding of a full card on both sides.
-  it.each([['fit', 652, false], ['do not fit', 651, true]] as const)('scrolls five steps only where they %s', async (_, width, scrolled) => {
+  // Four times 12 + 6 + «Rec…  22,221 건» 102 + 4, the last column without the 4, and the padding of a full card on both sides.
+  it.each([['fit', 648, false], ['do not fit', 647, true]] as const)('scrolls five steps only where they %s', async (_, width, scrolled) => {
     await mount(width, 400, { ...split, paths: split.paths!.slice(0, 2) }, '건', chart => chart, 'full');
     const { bars, starts, width: canvas } = engine();
     expect(scrolls()).toBe(scrolled);
@@ -439,6 +439,56 @@ describe('the work of a resize', () => {
     expect(plot.option).not.toBe(option);
     expect(areas().every((shape, i) => shape === before[i])).toBe(true);
     expect(measured).toBe(0);
+  });
+});
+
+describe('the work of a pointer redraw beside a pinned item', () => {
+  type Shape = { style: { stroke?: string; lineWidth: number }; shape: { y: number; height: number } };
+  const shapes = (chart: echarts.ECharts) => (chart.getZr().storage as unknown as { getDisplayList: (update: boolean) => Shape[] }).getDisplayList(true);
+  const ringed = (chart: echarts.ECharts) => shapes(chart).filter(({ style }) => style.stroke && style.lineWidth === 1.5);
+  /** ECharts lays out each series once a redraw. */
+  const layouts = (chart: echarts.ECharts) => (chart as unknown as { getModel: () => { getSeries: () => unknown[] } }).getModel().getSeries().length;
+  const fire = (event: string, dataType: 'node' | 'edge', dataIndex: number) => { act(() => { plot.onEvents?.[event]?.({ componentType: 'series', dataType, dataIndex }, {} as never); }); };
+
+  it.each(['node', 'edge'] as const)('lays out one Sankey, adds one outline and keeps its shape (%s)', async kind => {
+    const count = 30;
+    await mount(550, 700, { kind: 'sankey', minShare: 0, maxItemsPerStep: count * 2, items: Array.from({ length: count * 2 }, (_, i) => ({ id: `i${i}`, label: `S${i}` })), paths: Array.from({ length: count }, (_, i) => ({ steps: [`i${i}`, `i${count + i}`], value: 1 })) });
+    engine();
+    const { chart } = drawn.at(-1)!;
+    const rest = shapes(chart).length;
+    fire('click', kind, 0);
+    fire('mouseover', 'node', 3);
+    chart.setOption(plot.option, true);
+    const [ring, ...more] = ringed(chart);
+    expect([ring !== undefined, more.length]).toEqual([true, 0]);
+    for (const [event, index] of [['mouseout', 3], ['mouseover', 5], ['mouseout', 5], ['mouseover', 3]] as const) {
+      const last = plot.option;
+      fire(event, 'node', index);
+      expect(plot.option).not.toBe(last);
+      chart.setOption(plot.option, true);
+      expect([layouts(chart), shapes(chart).length]).toEqual([1, rest + 1]);
+      expect(ringed(chart)[0]).toBe(ring);
+    }
+    fire('click', kind, 0);
+    chart.setOption(plot.option, true);
+    expect([ringed(chart).length, shapes(chart).length]).toEqual([0, rest]);
+  });
+
+  it('moves the outline with its mark, and leaves none where the mark is gone', async () => {
+    await mount(550, 230, { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc' }), paths: [{ steps: ['a', 'c'], value: 3 }, { steps: ['b', 'c'], value: 1 }] });
+    engine();
+    const { chart } = drawn.at(-1)!;
+    const top = () => { const { height, data } = (plot.option as unknown as { series: [{ height: number; data: { localY: number }[] }] }).series[0]; return data[1]!.localY * height; };
+    fire('click', 'node', 1);
+    chart.setOption(plot.option, true);
+    const { y, height } = { ...ringed(chart)[0]!.shape };
+    expect(y).toBeCloseTo(top());
+    resize(550, 400);
+    chart.setOption(plot.option, true);
+    expect(ringed(chart)[0]!.shape.y).toBeCloseTo(top());
+    expect(ringed(chart)[0]!.shape.height).toBeGreaterThan(height);
+    chart.setOption({ series: [] }, { replaceMerge: ['series'] });
+    expect(ringed(chart)).toEqual([]);
   });
 });
 
