@@ -51,7 +51,7 @@ import { DevTools } from './DevTools';
 import { MockNotice } from './MockNotice';
 import { MOCK_SPACE_SYSTEMS } from './mock-space-systems';
 import { mockAddressStates } from './mock-address-state-transport';
-import { e2eHooks, exposeMock } from './e2e-seams';
+import { configurationLendingDenialEnabled, e2eHooks, exposeMock } from './e2e-seams';
 import { platformAddressMode } from '../address-mode';
 
 /**
@@ -207,9 +207,6 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     spaceOf: menuId => registry.has(menuId) ? registry.spaceOf(registry.menuById(menuId))?.id : undefined,
     sessionPermissions: () => adapter.session().user.permissions,
   });
-  // Development assembly only: the black-box E2E reads the raw usage rows (not exposed by any adapter port) to check the entry's
-  // `via`/`fromMenuId` (#605). `NODE_ENV` is `development` only on the dev server and the E2E build (vitest and `--mode mock` builds differ), so never in a `--mode mock` demo build and never in a production graph.
-  if (process.env.NODE_ENV === 'development') (window as unknown as { __apUsageEvents?: () => unknown }).__apUsageEvents = () => storedUsage().map(row => ({ ...row }));
   const appAdapter: typeof adapter = { ...adapter, async auditTrail(query, signal) {
       const response = await adapter.auditTrail(query, signal);
       if (!response.data) return response;
@@ -240,14 +237,6 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
     spaceSystems: async () => MOCK_SPACE_SYSTEMS,
   };
 };
-
-// The two real sample manifests currently share analytics:view. This dev-only fixture gives HW Time
-// an independent gate so the Configuration denial can be exercised through the assembled application.
-function configurationLendingDenialEnabled() {
-  if (process.env.NODE_ENV !== 'development') return false;
-  try { return localStorage.getItem('platform:test:configuration-lending-denial') === '1'; }
-  catch { return false; /* The optional fixture is unavailable if browser storage is blocked. */ }
-}
 
 /** The Host starts this assembly with the mock-only sample menus (`startupDeclarations`), which only this assembly serves. */
 createAssembly.includesMockOnlyMenus = true;

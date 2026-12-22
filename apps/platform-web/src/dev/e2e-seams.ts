@@ -1,11 +1,14 @@
 import type { AnyMockAction, AnyMockEndpoint, createLocalSavedViewStore, createMockAdapter, DirectoryPerson } from '@ap/mock-server';
-import { setEndpointOutcome } from '@ap/mock-server';
+import { setEndpointOutcome, storedUsage } from '@ap/mock-server';
 import type { Registry } from '@ap/kernel';
+
+declare const __AP_E2E_SEAMS__: boolean;
 
 /**
  * Test seams of the development assembly (#4451). The contract suite sets `window.__apE2E` before load and reads `window.__apMock`,
- * so it never asks the dev server for a source module and runs on a built app too. Development assemblies only: a `--mode mock` demo
- * build has `NODE_ENV=production`, and a production graph never holds `src/dev`.
+ * so it never asks the dev server for a source module and runs on a built app too. On only where `e2eAppUse`
+ * (scripts/assembly-choice.ts) says so: the dev server and the suite's own build. A `--mode mock` build drops them under any
+ * `NODE_ENV`, and a production graph never holds `src/dev`.
  */
 export interface E2EHooks {
   /** Replace handlers of the mock's endpoints and actions before the adapter reads them. */
@@ -20,12 +23,34 @@ export interface E2EHooks {
   featureApiPath?: string;
 }
 
-type E2EWindow = { __apE2E?: E2EHooks; __apMock?: { setEndpointOutcome: typeof setEndpointOutcome; registry: Registry } };
+interface MockHandle {
+  setEndpointOutcome: typeof setEndpointOutcome;
+  /** The Registry the app started with: what a check observes. */
+  registry: Registry;
+  /** Every menu the app declares, whatever the startup selected: what a check expects. */
+  declaredRegistry: () => Promise<Registry>;
+}
+
+type E2EWindow = { __apE2E?: E2EHooks; __apMock?: MockHandle; __apUsageEvents?: () => unknown };
 
 export function e2eHooks(): E2EHooks {
-  return process.env.NODE_ENV === 'development' ? (window as unknown as E2EWindow).__apE2E ?? {} : {};
+  return __AP_E2E_SEAMS__ ? (window as unknown as E2EWindow).__apE2E ?? {} : {};
 }
 
 export function exposeMock(registry: Registry) {
-  if (process.env.NODE_ENV === 'development') (window as unknown as E2EWindow).__apMock = { setEndpointOutcome, registry };
+  if (!__AP_E2E_SEAMS__) return;
+  const target = window as unknown as E2EWindow;
+  target.__apMock = { setEndpointOutcome, registry, declaredRegistry: async () => (await import('../menus')).registry };
+  // The raw usage rows (not exposed by any adapter port), to check an entry's `via`/`fromMenuId` (#605).
+  target.__apUsageEvents = () => storedUsage().map(row => ({ ...row }));
+}
+
+/**
+ * The two real sample manifests share analytics:view. This fixture gives HW Time an independent gate, so the Configuration denial
+ * can be exercised through the assembled application.
+ */
+export function configurationLendingDenialEnabled(): boolean {
+  if (!__AP_E2E_SEAMS__) return false;
+  try { return localStorage.getItem('platform:test:configuration-lending-denial') === '1'; }
+  catch { return false; /* The optional fixture is unavailable if browser storage is blocked. */ }
 }

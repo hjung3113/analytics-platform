@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { ASSEMBLY_SPECIFIER, prodGraphGuard } from './scripts/prod-graph.ts';
 import { startGraphGuard } from './scripts/start-graph.ts';
 import { realDevProxy } from './scripts/real-dev-proxy.ts';
-import { chooseAssembly, MOCK_MODES, type AssemblyChoice } from './scripts/assembly-choice.ts';
+import { chooseAssembly, e2eAppUse, legacyAddressExpression, MOCK_MODES, type AssemblyChoice } from './scripts/assembly-choice.ts';
 import { firstPaint } from './scripts/first-paint.ts';
 import { screenModuleFiles } from './scripts/screen-module-files.ts';
 
@@ -80,18 +80,19 @@ async function loadWp8GrantsMockPlugin(): Promise<Plugin> {
 
 export default defineConfig(async ({ mode, command, isPreview = false }) => {
   const choice = chooseAssembly({ mode, command, isPreview, env: process.env });
-  const mockDevServer = choice.kind === 'mock' && command === 'serve' && !isPreview && mode !== 'test';
+  const e2eUse = e2eAppUse({ mode, command, isPreview, env: process.env });
   // The contract suite's build (#4451): a development build of the mock assembly that `vite preview` serves with the dev server's middlewares.
-  const e2eBuild = choice.kind === 'mock' && process.env.AP_E2E_BUILD === '1' && (command === 'build' || isPreview);
-  const mockMiddleware = mockDevServer || e2eBuild;
+  const e2eBuild = e2eUse === 'build';
+  const mockMiddleware = e2eUse !== null;
   const legacyE2e = process.env.AP_E2E_ADDRESS_MODE === 'v1'
     && (mockMiddleware || choice.kind === 'real-dev' || (mode === 'mock' && (command === 'build' || isPreview)));
   // The contract suite builds once for all its servers, so a page tells the state server apart by its port.
   const e2eStatePort = e2eBuild ? process.env.AP_E2E_STATE_PORT : undefined;
   return {
     define: {
-      __AP_E2E_LEGACY_ADDRESS__: e2eStatePort ? `(location.port !== ${JSON.stringify(e2eStatePort)})` : JSON.stringify(legacyE2e),
+      __AP_E2E_LEGACY_ADDRESS__: e2eStatePort ? legacyAddressExpression(e2eStatePort) : JSON.stringify(legacyE2e),
       __AP_MOCK_ADDRESS_MIDDLEWARE__: JSON.stringify(mockMiddleware),
+      __AP_E2E_SEAMS__: JSON.stringify(e2eUse !== null),
     },
     // Vite keys its command lock and optimized dependencies by cache directory.
     ...(legacyE2e && choice.kind === 'mock' && { cacheDir: process.env.VITE_AP_WP8_MOCK === '1' ? 'node_modules/.vite-grants' : 'node_modules/.vite-address-v1' }),

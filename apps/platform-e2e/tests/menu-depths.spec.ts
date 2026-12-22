@@ -12,19 +12,30 @@ type DrillMenu = { id: string; path: string; drill?: { levels: readonly DrillLev
 type DrillStep = { key: string; value: string; label: string; affordance: string };
 type DepthMenu = { id: string; path: string; keys: readonly string[]; labels: readonly string[] };
 
-// Ask the running app for its Registry (the mock assembly's test seam): the manifest imports and mode-dependent declarations are
-// already resolved there, exactly as the screens see them.
+type MockHandle = {
+  registry: { menus: readonly DrillMenu[] };
+  declaredRegistry(): Promise<{ menus: readonly DrillMenu[] }>;
+};
+
+// Expected menus and labels come from everything the app declares, never from the Registry it started with: a menu the startup
+// dropped would drop its own check with it.
 async function drillMenus(page: Page): Promise<DepthMenu[]> {
   await page.goto('/');
   await page.waitForFunction(() => '__apMock' in window);
-  const menus = await page.evaluate(() => {
-    const { registry } = (window as unknown as { __apMock: { registry: { menus: readonly DrillMenu[] } } }).__apMock;
-    return registry.menus.flatMap(({ id, path, drill }) => drill?.levels.length ? [{
-      id, path, keys: drill.levels.map(level => level.key),
-      labels: drill.levels.map(level => typeof level.label === 'string' ? level.label : level.label.ko),
-    }] : []);
+  const { menus, missing } = await page.evaluate(async () => {
+    const { registry, declaredRegistry } = (window as unknown as { __apMock: MockHandle }).__apMock;
+    const declared = (await declaredRegistry()).menus;
+    const mounted = new Set(registry.menus.map(menu => menu.id));
+    return {
+      missing: declared.map(menu => menu.id).filter(id => !mounted.has(id)),
+      menus: declared.flatMap(({ id, path, drill }) => drill?.levels.length ? [{
+        id, path, keys: drill.levels.map(level => level.key),
+        labels: drill.levels.map(level => typeof level.label === 'string' ? level.label : level.label.ko),
+      }] : []),
+    };
   });
-  expect(menus.length, 'drill declarations in the assembled web Registry').toBeGreaterThan(0);
+  expect(missing, 'declared menus missing from the Registry the app started with').toEqual([]);
+  expect(menus.length, 'drill declarations of the web app').toBeGreaterThan(0);
   return menus;
 }
 
@@ -290,9 +301,9 @@ async function discoverStep(page: Page, menu: DepthMenu, steps: readonly DrillSt
 /** The URL's value of the key just written and the path label the kernel shows for it. */
 async function stepLabel(page: Page, menuId: string, key: string) {
   const value = query(page).get(key)!;
-  const label = await page.evaluate(({ menuId, key, value }) => {
-    const { registry } = (window as unknown as { __apMock: { registry: { menus: readonly DrillMenu[] } } }).__apMock;
-    const level = registry.menus.find(menu => menu.id === menuId)?.drill?.levels.find(level => level.key === key);
+  const label = await page.evaluate(async ({ menuId, key, value }) => {
+    const { menus } = await (window as unknown as { __apMock: MockHandle }).__apMock.declaredRegistry();
+    const level = menus.find(menu => menu.id === menuId)?.drill?.levels.find(level => level.key === key);
     if (!level) throw new Error(`Missing drill declaration for ${menuId} / ${key}`);
     const name = typeof level.label === 'string' ? level.label : level.label.ko;
     // Kernel §6.4 (drillValueLabel): an empty or throwing formatter shows the raw value, so neither fails here.
