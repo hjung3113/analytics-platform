@@ -18,6 +18,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import { type PlatformActor, holdsPlatformPermission } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { DEFAULT_MAX_ATTEMPTS, parseQueueInput, QUEUE_INPUT_KEYS, type QueueOp, validateQueueInput } from './domain/queue-input.js';
 import { readOpinionScale } from './domain/opinion-input.js';
 import { canRestoreRequest } from './domain/request-states.js';
@@ -73,7 +74,7 @@ export function requestDigest(roundId: string, sampleManifestDigest: string, eng
 }
 
 export function requestActions(deps: RequestActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const authorizeManage = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

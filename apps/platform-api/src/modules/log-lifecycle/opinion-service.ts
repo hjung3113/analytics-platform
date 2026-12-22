@@ -7,6 +7,7 @@
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { checkOpinionScale, judgeAttemptTotals, noteBytes, opinionFingerprint, parseOpinionBody } from './domain/opinion-input.js';
 import { attemptOpinionTotals, insertOpinions, opinionsOfSubmission, ruleResultIdsByRuleId } from './repositories/opinion-write.js';
 import { getAttempt, getQueueSettings, lockRequest, subjectOf } from './repositories/queue-write.js';
@@ -23,7 +24,7 @@ export interface OpinionResultBody {
 }
 
 export function createOpinionService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   const workerWrite = createWorkerWrite(deps);
 
   async function record(caller: TokenWorkerCaller, requestId: string, attemptNo: number, rawBody: unknown): Promise<OpinionResultBody> {

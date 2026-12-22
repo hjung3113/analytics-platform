@@ -1,8 +1,7 @@
 // Analytics Area audit detail schemas (FO ADR-0017 audit-detail section,
 // Slice 2 #11). `_archived` carries `cascade_source_managed_system_id` so a
 // single BI query can join from either direction (MS archive → child AAs,
-// or AA row → parent cascade event). Imported by audit-events.ts to
-// register into AUDIT_EVENT_DETAIL_SCHEMAS.
+// or AA row → parent cascade event).
 
 import { z } from 'zod';
 

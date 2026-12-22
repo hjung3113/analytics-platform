@@ -51,6 +51,10 @@ export type CopyMachineState<T extends string = string> = {
   readonly owner: string;
   readonly addressKey: string | null;
   readonly slots: LinkedCopySlotState;
+  /** The menu view the panels belong to, as the last open or save reported it. */
+  readonly viewId: string | null;
+  /** The user replaced an unreadable copy that is still the stored one: until a save, panels without a copy are a graph of their own, never the untouched view's `null` (#4493). */
+  readonly replaced: boolean;
   readonly lifetime: object;
   readonly graph: MenuViewPanels | null;
   readonly graphKey: string;
@@ -88,7 +92,8 @@ export type CopyMachineEvent<T extends string = string> =
   | { readonly kind: 'follow' }
   | { readonly kind: 'hold'; readonly time: HeldAnalysisSelection; readonly originalReady: boolean; readonly hasPeriod: boolean; readonly itemId: T | null }
   | { readonly kind: 'revealPanel'; readonly panelId: string }
-  | { readonly kind: 'savedOpen'; readonly outcome: SavedViewPanelsOutcome }
+  | { readonly kind: 'savedOpen'; readonly outcome: SavedViewPanelsOutcome; readonly viewId?: string }
+  | { readonly kind: 'viewBound'; readonly viewId: string | null }
   | { readonly kind: 'focusCompleted'; readonly actionId: number };
 
 export function ownedAddressKey(rawLocal: string | null, rawOverride: string | null): string {
@@ -199,6 +204,8 @@ export function createCopyMachineState<T extends string = string>(owner: string)
     owner,
     addressKey: null,
     slots: PAGE_PANELS,
+    viewId: null,
+    replaced: false,
     lifetime: {},
     graph: null,
     graphKey: 'null',
@@ -213,9 +220,13 @@ function projectGraph(
   spec: LinkedCopyGraphSpec,
   slots: LinkedCopySlotState,
   target: string | null,
+  replaced: boolean,
 ): { graph: MenuViewPanels | null; graphKey: string } {
   const originalOpen = slots.original === 'open' || (slots.original === 'page' && target !== null);
-  const graph = serializeLinkedCopyGraph(spec, slots, { originalOpen });
+  const written: LinkedCopySlotState = replaced && slots.comparison === null
+    ? { original: originalOpen ? 'open' : 'closed', comparison: null }
+    : slots;
+  const graph = serializeLinkedCopyGraph(spec, written, { originalOpen });
   return { graph, graphKey: JSON.stringify(graph) };
 }
 
@@ -362,6 +373,8 @@ export function reconcileCopyMachine<T extends string>(
   const addressChanged = state.addressKey !== null && input.addressKey !== undefined && state.addressKey !== input.addressKey;
   const addressKey = input.addressKey !== undefined ? input.addressKey : state.addressKey;
   const slots = ownerChanged ? PAGE_PANELS : state.slots;
+  const viewId = ownerChanged ? null : state.viewId;
+  const replaced = !ownerChanged && state.replaced;
   let reveal = ownerChanged ? emptyReveal<T>(state.reveal.seq) : state.reveal;
   const focus = ownerChanged ? null : state.focus;
   const actionSeq = (ownerChanged || addressChanged) ? state.actionSeq + 1 : state.actionSeq;
@@ -399,7 +412,7 @@ export function reconcileCopyMachine<T extends string>(
     }
   }
 
-  const { graph, graphKey } = projectGraph(input.spec, slots, input.target);
+  const { graph, graphKey } = projectGraph(input.spec, slots, input.target, replaced);
   const graphChanged = graphKey !== state.graphKey;
   const slotsChanged = slots !== state.slots;
   if (!ownerChanged && !addressChanged && addressKey === state.addressKey && !slotsChanged && !graphChanged && reveal === state.reveal && focus === state.focus) {
@@ -410,6 +423,8 @@ export function reconcileCopyMachine<T extends string>(
     owner: input.owner,
     addressKey,
     slots,
+    viewId,
+    replaced,
     lifetime: (ownerChanged || slotsChanged || graphChanged) ? {} : state.lifetime,
     graph: graphChanged ? graph : state.graph,
     graphKey,
@@ -418,6 +433,9 @@ export function reconcileCopyMachine<T extends string>(
     actionSeq,
   };
 }
+
+const replacesUnreadable = (state: { slots: LinkedCopySlotState; replaced: boolean }) =>
+  state.replaced || state.slots.comparison?.mode === 'unreadable';
 
 /**
  * Single pure transition function for all accepted explicit/saved-view/focus events.
@@ -433,7 +451,7 @@ export function transitionCopyMachine<T extends string>(
     case 'openLocal': {
       const nextSlots = nextSlotsForOpen(base.slots, event.isSameEffectiveItem);
       const slotsChanged = nextSlots !== base.slots;
-      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target);
+      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target, base.replaced);
       const graphChanged = graphKey !== base.graphKey;
       const nextSeq = base.reveal.seq + 1;
       const nextReveal: CopyRevealState<T> = {
@@ -469,7 +487,7 @@ export function transitionCopyMachine<T extends string>(
       if (!event.originalOpen) return base;
       const nextSlots = base.slots.comparison !== null ? { ...base.slots, original: 'closed' as const } : PAGE_PANELS;
       const slotsChanged = nextSlots !== base.slots;
-      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target);
+      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target, base.replaced);
       const graphChanged = graphKey !== base.graphKey;
       const nextFocusSeq = base.focusSeq + 1;
       return {
@@ -487,12 +505,14 @@ export function transitionCopyMachine<T extends string>(
     }
     case 'closeComparison': {
       if (base.slots.comparison === null) return base;
-      const { graph, graphKey } = projectGraph(input.spec, PAGE_PANELS, input.target);
+      const replaced = replacesUnreadable(base);
+      const { graph, graphKey } = projectGraph(input.spec, PAGE_PANELS, input.target, replaced);
       const graphChanged = graphKey !== base.graphKey;
       return {
         ...base,
         addressKey: event.addressKey ?? base.addressKey,
         slots: PAGE_PANELS,
+        replaced,
         lifetime: {},
         graph: graphChanged ? graph : base.graph,
         graphKey,
@@ -512,11 +532,13 @@ export function transitionCopyMachine<T extends string>(
     case 'follow': {
       const planned = planFollowAgain(base.slots);
       if (planned.kind === 'reject') return base;
-      const { graph, graphKey } = projectGraph(input.spec, planned.nextSlots, input.target);
+      const replaced = replacesUnreadable(base);
+      const { graph, graphKey } = projectGraph(input.spec, planned.nextSlots, input.target, replaced);
       const graphChanged = graphKey !== base.graphKey;
       return {
         ...base,
         slots: planned.nextSlots,
+        replaced,
         lifetime: {},
         graph: graphChanged ? graph : base.graph,
         graphKey,
@@ -526,7 +548,7 @@ export function transitionCopyMachine<T extends string>(
     case 'hold': {
       const planned = planHold(base.slots, event.originalReady, event.hasPeriod, event.time);
       if (planned.kind === 'reject' || event.itemId === null) return base;
-      const { graph, graphKey } = projectGraph(input.spec, planned.nextSlots, input.target);
+      const { graph, graphKey } = projectGraph(input.spec, planned.nextSlots, input.target, base.replaced);
       const graphChanged = graphKey !== base.graphKey;
       const nextSeq = base.reveal.seq + 1;
       return {
@@ -558,11 +580,13 @@ export function transitionCopyMachine<T extends string>(
     }
     case 'savedOpen': {
       const nextSlots = restoreLinkedCopyGraph(input.spec, event.outcome);
-      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target);
+      const { graph, graphKey } = projectGraph(input.spec, nextSlots, input.target, false);
       const graphChanged = graphKey !== base.graphKey;
       return {
         ...base,
         slots: nextSlots,
+        viewId: event.viewId ?? null,
+        replaced: false,
         lifetime: {},
         graph: graphChanged ? graph : base.graph,
         graphKey,
@@ -570,6 +594,17 @@ export function transitionCopyMachine<T extends string>(
         focus: null,
         actionSeq: base.actionSeq + 1,
       };
+    }
+    case 'viewBound': {
+      // Changed panels have a graph, so a save that binds a view stored it: they go on as a fresh open of it. With no view bound
+      // there is no unreadable graph left to replace either.
+      if (base.replaced) {
+        return { ...base, viewId: event.viewId, replaced: false, slots: restoreLinkedCopyGraph(input.spec, base.graph) };
+      }
+      if (event.viewId === base.viewId) return base;
+      // Unreadable panels are those of the view they came from. Another view was stored with the declared ones.
+      if (base.slots.comparison?.mode !== 'unreadable') return { ...base, viewId: event.viewId };
+      return { ...base, viewId: event.viewId, slots: PAGE_PANELS, lifetime: {}, actionSeq: base.actionSeq + 1 };
     }
     case 'focusCompleted': {
       if (base.focus === null || base.focus.actionId !== event.actionId) return base;

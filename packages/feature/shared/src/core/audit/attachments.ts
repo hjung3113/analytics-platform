@@ -10,8 +10,6 @@
 // `.strict()` enforces this
 // at the schema boundary — any caller that accidentally passes a `filename`
 // field is rejected before the row is written.
-//
-// Imported by audit-events.ts to register into AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
 

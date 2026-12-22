@@ -36,7 +36,7 @@ import { createDrainState, createShutdown } from '../lib/shutdown.js';
 import { getStorage } from '../lib/storage/factory.js';
 import type { StorageBackend } from '../lib/storage/index.js';
 import { loadMenuDeclarationSetup } from '../menu-declarations.js';
-import { createAuditService } from '../modules/core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../modules/core/audit/index.js';
 import { createPlatformSystemsSync } from '../modules/managed-systems/index.js';
 import {
   type NotificationChannel,
@@ -154,7 +154,7 @@ export async function runCoreServer(
   try {
     await (deps.createPlatformSystemsSync ?? createPlatformSystemsSync)({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
       log: jobLog,
       workspaceId,
       filePath: config.PLATFORM_SYSTEMS_FILE,

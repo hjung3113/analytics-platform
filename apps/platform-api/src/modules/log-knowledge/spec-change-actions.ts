@@ -11,6 +11,7 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import {
@@ -54,7 +55,7 @@ export interface SpecChangeActionDeps {
 type AuditType = 'change_added' | 'change_retired' | 'change_confirmed';
 
 export function specChangeActions(deps: SpecChangeActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

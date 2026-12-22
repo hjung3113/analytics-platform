@@ -1,5 +1,6 @@
 import type { Db } from '../../db/client.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { FindingAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
 import type { EntityLinksService } from '../entity-links/service.js';
@@ -21,7 +22,7 @@ export interface FindingsServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   outcomeRecoveryRecorder?: OutcomeRecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<FindingAuditEvent | 'entity_link.created'>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   entityLinksService: EntityLinksService;

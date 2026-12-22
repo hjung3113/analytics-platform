@@ -17,7 +17,6 @@ import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/repla
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { AuditEventType } from '@ap/feature-shared';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -28,6 +27,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_DATASETS_AUDIT_EVENTS, type LogDatasetsAuditEvent } from './audit-events.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import { baselineDigest } from './domain/suite-digest.js';
@@ -70,7 +70,7 @@ function suiteItemReplayTargets(items: unknown) {
 }
 
 export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_DATASETS_AUDIT_EVENTS);
 
   const allowed = async (actor: PlatformActor, tx: Tx, capability: typeof DATASET_MANAGE_PERMISSION | typeof SUITE_RUN_PERMISSION) =>
     // A User never holds this capability, even with a live grant: the check service drops it for the CURRENT role (#1531, `NOT_FOR_USER_ROLE`).
@@ -80,7 +80,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
       await deps.checkService.checkCapability(actor, capability, { workspace_id: actor.workspace_id }, { tx }),
     ).allow;
 
-  const record = (tx: Tx, actor: PlatformActor, eventType: AuditEventType, subjectType: 'regression_suite' | 'suite_run', subjectId: string, detail: Record<string, unknown>) =>
+  const record = (tx: Tx, actor: PlatformActor, eventType: LogDatasetsAuditEvent, subjectType: 'regression_suite' | 'suite_run', subjectId: string, detail: Record<string, unknown>) =>
     audit.record(tx, {
       workspace_id: actor.workspace_id,
       actor_id: actor.actor_id,

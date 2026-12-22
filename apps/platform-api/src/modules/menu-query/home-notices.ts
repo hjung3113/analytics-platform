@@ -4,7 +4,7 @@
 // Every other endpoint id is an `error`, not a proxy to a fake.
 
 import type { Db } from '../../db/client.js';
-import { createAuditService } from '../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../core/audit/index.js';
 import type { EndpointResult } from '../menu-dispatch/index.js';
 import {
   markTypedHandler,
@@ -92,7 +92,7 @@ export function homeNoticesContribution(deps: HomeNoticesDeps) {
   const notices = createPlatformNoticeService({
     db: deps.db,
     checkService: deps.checkService,
-    audit: createAuditService(),
+    audit: createAuditService(CORE_AUDIT_EVENTS),
     ...(deps.now ? { now: deps.now } : {}),
   });
   return {

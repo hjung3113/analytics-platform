@@ -34,7 +34,7 @@ import {
   type StoragePutInput,
   StorageUnavailableError,
 } from '../../../lib/storage/index.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { createEntityLinksService } from '../../entity-links/service.js';
@@ -187,7 +187,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
     dbHandle = createDb(APP_URL);
     migrateHandle = createDb(MIGRATE_URL);
     storage = createFakeStorage();
-    const auditService = createAuditService();
+    const auditService = createAuditService(CORE_AUDIT_EVENTS);
     const checkService = createCheckService({ db: dbHandle.db });
     const idempotencyService = createIdempotencyService();
     const vocReadService = createVocReadService({

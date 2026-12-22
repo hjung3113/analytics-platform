@@ -1,3 +1,4 @@
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { DIAGNOSTIC_LIST_KEYS, DIAGNOSTIC_ITEM_KEYS, parseDiagnosticListParams, parseDiagnosticItemParams } from './domain/diagnostic-params.js';
 import { diagnosticTarget, listDiagnostics, readDiagnosticItem } from './repositories/diagnostic-read.js';
 import { viewerOf } from '../log-knowledge/index.js';
@@ -69,7 +70,7 @@ function declare<const Name extends string, T, Result extends EndpointResult>(
 }
 
 export function requestEndpoints(deps: LogLifecycleDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   return [
     markTypedHandler(declare(deps, 'queueStatus', [], () => ({ ok: true, value: null }), async (actor) => ({
       outcome: 'ok',

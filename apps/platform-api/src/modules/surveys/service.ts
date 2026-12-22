@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { SurveyAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -27,7 +28,7 @@ export interface SurveysServiceDeps {
   recoveryClock?: () => Date;
   recoveryRecorder?: RecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<SurveyAuditEvent>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   entityLinksService: Pick<EntityLinksService, 'getSurveyOutcomeTask' | 'setSurveyOutcomeTask'>;

@@ -75,6 +75,8 @@ export function useSavedViewPanels(options: {
         get blocked() { return committed.current.saveBlocked; },
         apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
         onViewIdChange: viewId => committed.current.onViewIdChange?.(viewId),
+        // Panels that cannot be read open as the declared ones, so those are what an untouched screen is compared with (#4493).
+        project: outcome => outcome === 'unreadable' ? null : outcome,
         single: true,
       });
       else if (!supported && release) { release(); release = undefined; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { EQV_AUDIT_EVENT_DETAIL_SCHEMAS } from '../eqv.js';
 
 const HASH = `sha256:${'a'.repeat(64)}`;
 const UUID = '6f9619ff-8b86-4d11-b42d-00c04fc964ff';
@@ -23,7 +23,7 @@ describe('eqv audit detail schemas (#1645, #1658)', () => {
     ['eqv.sample_window.retired', { equipmentId: 'eqsynth1', windowHash: HASH }],
     ['eqv.equipment.registered', { equipmentId: 'eqsynth1', vendorId: UUID, modelId: UUID }],
   ] as const)('%s accepts its detail', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(EQV_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -42,6 +42,6 @@ describe('eqv audit detail schemas (#1645, #1658)', () => {
     ['eqv.sample_window.retired', 'a bare hex hash', { equipmentId: 'eqsynth1', windowHash: 'a'.repeat(64) }],
     ['eqv.equipment.registered', 'a label', { equipmentId: 'eqsynth1', vendorId: UUID, modelId: UUID, label: 'Etcher' }],
   ] as const)('%s rejects %s', (type, _label, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(EQV_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });

@@ -28,6 +28,7 @@ import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import { grantCapability } from '../../../test-support/permissions-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
@@ -59,7 +60,7 @@ describe.skipIf(!runIntegration)('resolveVocReference mapping (#378)', () => {
     const entityLinksService = createEntityLinksService({
       db: dbHandle.db,
       checkService,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
       vocFollowUp: vocFollowUpReader,
     });

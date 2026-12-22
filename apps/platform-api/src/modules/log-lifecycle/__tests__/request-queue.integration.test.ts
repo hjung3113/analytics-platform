@@ -23,7 +23,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -1164,7 +1164,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(trail[2]).toEqual({ event_type: 'lifecycle.request.restored', subject_type: 'execution_request', actor_id: admin.id, detail: { roundId } });
       const { rows } = await dbHandle.pool.query(
         `select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`,
-        [WORKSPACE_ID, id, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE)],
+        [WORKSPACE_ID, id, JSON.stringify(SHIPPED_AUDIT_ACTIONS)],
       );
       // An empty projection still answers one all-null row carrying `total`.
       expect(rows.filter((r) => r.audit_id !== null)).toEqual([]);

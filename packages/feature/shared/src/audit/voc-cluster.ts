@@ -1,8 +1,7 @@
 // VOC Cluster audit detail schemas (Slice 5 #126).
 // Each schema describes the `detail` payload for one cluster write:
 // cluster lifecycle, membership changes, and findings created from or
-// linked to a cluster. Imported by audit-events.ts to register into
-// AUDIT_EVENT_DETAIL_SCHEMAS.
+// linked to a cluster.
 
 import { z } from 'zod';
 

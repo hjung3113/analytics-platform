@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, auditEventTypeSchema } from '../../enums/audit-events.js';
+import { ACTOR_ROLE_AUDIT_EVENT_DETAIL_SCHEMAS, ACTOR_ROLE_AUDIT_EVENT_TYPES } from '../../core/audit/actor-role.js';
 
 describe('actor_role_changed audit detail', () => {
-  const schema = AUDIT_EVENT_DETAIL_SCHEMAS.actor_role_changed;
+  const schema = ACTOR_ROLE_AUDIT_EVENT_DETAIL_SCHEMAS.actor_role_changed;
 
   it('is a registered event type', () => {
-    expect(auditEventTypeSchema.parse('actor_role_changed')).toBe('actor_role_changed');
+    expect(ACTOR_ROLE_AUDIT_EVENT_TYPES).toContain('actor_role_changed');
   });
 
   it('accepts before/after role with and without a reason', () => {

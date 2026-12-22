@@ -1,7 +1,6 @@
 // Log test dataset audit detail schemas (#1477 D-a, design docs/design/features/log-test-datasets/README.md §3). Non-sensitive and
 // body-free: ids, tag and status names, counts and the manifest digest — never a file location (`fileRef`), a hash list, a sample file
 // content, or the text of a note, purpose or reason (only its length). Those live in `log_datasets.*` (read through their endpoints).
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { BASELINE_STATUSES, CANDIDATE_ORIGINS, REVIEW_LABELS, SHARE_SCOPES } from '../enums/log-datasets.js';
 import { z } from 'zod';
@@ -174,4 +173,4 @@ export const LOG_DATASETS_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'dataset.suite_updated': datasetSuiteUpdatedDetailSchema,
   'dataset.suite_run_requested': datasetSuiteRunRequestedDetailSchema,
   'dataset.review_label_added': datasetReviewLabelAddedDetailSchema,
-} as const;
+} as const satisfies Record<(typeof LOG_DATASETS_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

@@ -10,6 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../config.js';
 import { type DbHandle, createDb } from '../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
+import { createAuditService } from '../../modules/core/audit/index.js';
+import { VOC_AUDIT_EVENTS } from '../../modules/voc/audit-events.js';
 import { buildServer } from '../../server.js';
 import { loginAs } from '../../test-support/auth.js';
 import { insertMsDirectly } from '../../test-support/core-fixtures.js';
@@ -29,6 +31,8 @@ describe.skipIf(!runIntegration)('core server without products', () => {
   let headers: Record<string, string>;
   let systemId: string;
   let vocId: string;
+  let adminId: string;
+  let auditSystemId: string | undefined;
   const fileId = randomUUID();
   const notificationId = randomUUID();
 
@@ -46,7 +50,7 @@ describe.skipIf(!runIntegration)('core server without products', () => {
       `select id from core.actors where workspace_id = $1 and external_id = 'mock-admin-1'`,
       [WORKSPACE_ID],
     );
-    const adminId = defined(rows[0], 'mock-admin-1').id;
+    adminId = defined(rows[0], 'mock-admin-1').id;
     systemId = await insertMsDirectly(dbHandle, WORKSPACE_ID, `core-server-${fileId.slice(0, 8)}`, 'Core server test');
     vocId = (await insertVocDirectly(dbHandle, WORKSPACE_ID, systemId, adminId, 'Synthetic VOC')).id;
     const storageKey = `${WORKSPACE_ID}/${fileId}/a.txt`;
@@ -72,7 +76,7 @@ describe.skipIf(!runIntegration)('core server without products', () => {
       await migrate.pool.query('delete from core.notifications where id = $1', [notificationId]);
       await migrate.pool.query('delete from voc.voc_attachments where id = $1', [fileId]);
       await migrate.pool.query('delete from voc.vocs where id = $1', [vocId]);
-      await migrate.pool.query('delete from core.managed_systems where id = $1', [systemId]);
+      await migrate.pool.query('delete from core.managed_systems where id = any($1)', [[systemId, auditSystemId].filter(Boolean)]);
     } finally {
       await migrate.close();
     }
@@ -144,6 +148,29 @@ describe.skipIf(!runIntegration)('core server without products', () => {
   it('denies a file linked to a product record', async () => {
     expect((await get(core, `/attachments/${fileId}/download`)).statusCode).toBe(403);
     expect((await get(shipped, `/attachments/${fileId}/download`)).statusCode).toBe(200);
+  });
+
+  it('records and shows its own audit events and never a product one', async () => {
+    const registered = await core.inject({
+      method: 'POST', url: '/managed-systems', headers, payload: { slug: `core-audit-${fileId.slice(0, 8)}`, name: 'Core audit test' },
+    });
+    expect(registered.statusCode).toBe(201);
+    auditSystemId = registered.json<{ id: string }>().id;
+    // The product event is written as the product writes it, with its own table.
+    await dbHandle.db.transaction((tx) =>
+      createAuditService(VOC_AUDIT_EVENTS).record(tx, {
+        workspace_id: WORKSPACE_ID, actor_id: adminId, event_type: 'internal_comment_created', subject_type: 'voc', subject_id: vocId,
+        summary: 'x', detail: { voc_id: vocId, internal_comment_id: randomUUID(), actor_id: adminId, mentions: [] },
+      }),
+    );
+    const trail = async (app: FastifyInstance, type: string, targetId: string) => {
+      const res = await app.inject({ method: 'POST', url: '/api/v1/platform/audit-trail/search', headers, payload: { type, targetId } });
+      const { outcome, data } = res.json<{ outcome: string; data?: { items: { action: string }[] } }>();
+      return { outcome, actions: data?.items.map(({ action }) => action) };
+    };
+    expect(await trail(core, 'managed_system', auditSystemId)).toEqual({ outcome: 'ok', actions: ['create'] });
+    expect(await trail(core, 'voc', vocId)).toEqual({ outcome: 'empty', actions: undefined });
+    expect(await trail(shipped, 'voc', vocId)).toEqual({ outcome: 'ok', actions: ['create'] });
   });
 
   it('refuses the task assignee filter and still lists the actors', async () => {

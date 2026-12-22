@@ -427,3 +427,63 @@ describe('copySlots machine invariants', () => {
     expect(afterOpen.actionSeq).toBe(armedHeld.actionSeq + 1);
   });
 });
+
+describe('copySlots over a saved view whose panels cannot be read (#4493)', () => {
+  const opened = (viewId = 'A') => transitionCopyMachine(createCopyMachineState<string>('u1:1:MEM'), { kind: 'savedOpen', outcome: 'unreadable', viewId }, inputFor());
+  const close = { kind: 'closeComparison' } as const;
+
+  it('writes the panels left on screen after the unreadable copy goes, whatever follows, until another open or owner', () => {
+    const unread = opened();
+    expect(unread.graph).toBeNull();
+    const closed = transitionCopyMachine(unread, close, inputFor());
+    expect(closed.graph).toEqual(GRAPH_LITERALS.po);
+    // The address takes the original away and brings it back.
+    const without = reconcileCopyMachine(closed, inputFor({ target: null }));
+    expect(without.graph).toEqual(GRAPH_LITERALS.p);
+    expect(reconcileCopyMachine(without, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    // Another item, the original closed, a hold and its close: none of them reads as the untouched view again.
+    expect(transitionCopyMachine(closed, { kind: 'openLocal', itemId: 'B', linked: true, isSameEffectiveItem: false }, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    expect(transitionCopyMachine(closed, { kind: 'closeOriginal', originalOpen: true }, inputFor({ target: null })).graph).toEqual(GRAPH_LITERALS.p);
+    const held = transitionCopyMachine(closed, { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' }, inputFor());
+    expect(held.graph).toEqual(GRAPH_LITERALS.poh);
+    expect(transitionCopyMachine(held, close, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+    // Following first and closing the copy then ends on the same screen.
+    expect(transitionCopyMachine(transitionCopyMachine(unread, { kind: 'follow' }, inputFor()), close, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+
+    expect(transitionCopyMachine(closed, { kind: 'savedOpen', outcome: null, viewId: 'B' }, inputFor()).graph).toBeNull();
+    expect(reconcileCopyMachine(closed, inputFor({ owner: 'u2:1:MEM' })).graph).toBeNull();
+  });
+
+  it('drops the unreadable copy when another view or none is bound, and keeps it for its own view', () => {
+    const unread = opened();
+    expect(transitionCopyMachine(unread, { kind: 'viewBound', viewId: 'A' }, inputFor())).toBe(unread);
+    for (const viewId of ['B', null]) {
+      const bound = transitionCopyMachine(unread, { kind: 'viewBound', viewId }, inputFor());
+      expect(bound.slots).toEqual(PAGE_PANELS);
+      expect(bound.graph).toBeNull();
+    }
+  });
+
+  it.each([['its own view', 'A'], ['another view', 'B'], ['no view', null]] as const)('continues changed panels as a fresh open of them once %s is bound', (_name, viewId) => {
+    const act = (state: ReturnType<typeof opened>, ...events: Parameters<typeof transitionCopyMachine<string>>[1][]) =>
+      events.reduce((current, event) => transitionCopyMachine(current, event, inputFor()), state);
+    const hold = { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' } as const;
+    const unread = reconcileCopyMachine(opened(), inputFor());
+    for (const changed of [act(unread, { kind: 'follow' }), act(unread, close), act(unread, close, hold)]) {
+      const bound = act(changed, { kind: 'viewBound', viewId });
+      const { slots, replaced, viewId: boundId, ...rest } = bound;
+      const { slots: _slots, replaced: was, viewId: _viewId, ...before } = changed;
+      expect([was, replaced, boundId]).toEqual([true, false, viewId]);
+      // The save changed nothing on screen: the graph, lifetime, address, reveal, focus and counters are the same.
+      expect(rest).toEqual(before);
+      expect(rest.graph).toBe(before.graph);
+      expect(rest.lifetime).toBe(before.lifetime);
+      expect(reconcileCopyMachine(bound, inputFor())).toBe(bound);
+
+      const fresh = act(unread, { kind: 'savedOpen', outcome: changed.graph, viewId: viewId ?? undefined });
+      expect(slots).toEqual(fresh.slots);
+      expect(act(bound, close).graph).toEqual(act(fresh, close).graph);
+      expect(act(bound, { kind: 'closeOriginal', originalOpen: true }).graph).toEqual(act(fresh, { kind: 'closeOriginal', originalOpen: true }).graph);
+    }
+  });
+});

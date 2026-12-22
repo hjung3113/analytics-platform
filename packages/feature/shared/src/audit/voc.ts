@@ -1,6 +1,5 @@
 // VOC audit detail schemas (Slice 3 #12 — FO ADR-0017).
 // Each schema describes the `detail` payload for one VOC domain event.
-// Imported by audit-events.ts to register into AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
 
@@ -308,9 +307,7 @@ export const VOC_RECOMMENDATION_AUDIT_EVENT_TYPES = [
   'voc_recommendation_confirmed',
 ] as const;
 
-// One detail map per tuple: the registry spreads maps in the same order as
-// the tuples, which keeps Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS) in the
-// historical event order.
+// One detail map per tuple.
 export const VOC_AUDIT_EVENT_DETAIL_SCHEMAS = {
   voc_no_follow_up_recorded: vocNoFollowUpRecordedDetailSchema,
   voc_no_follow_up_withdrawn: vocNoFollowUpWithdrawnDetailSchema,

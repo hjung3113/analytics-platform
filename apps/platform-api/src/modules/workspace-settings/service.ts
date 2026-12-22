@@ -1,4 +1,3 @@
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
   COVERAGE_METRIC_IDS,
   type CoverageThresholdPair,
@@ -10,7 +9,7 @@ import {
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
 import {
   type PermissionSelfApproval,
@@ -19,7 +18,7 @@ import {
   updateWorkspaceSettings,
 } from './repo.js';
 
-const UPDATED: AuditEventType = 'workspace_settings_updated';
+const UPDATED: CoreAuditEvent = 'workspace_settings_updated';
 const DEFAULT_PERMISSION_SELF_APPROVAL: PermissionSelfApproval = 'allowed';
 const DEFAULT_SURVEY_ANONYMITY_THRESHOLD = 5;
 

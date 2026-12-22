@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EChartsCoreOption } from 'echarts/core';
 import { buildChartOption } from '../buildChartOption';
-import { setOptionMode } from '../EChartImpl';
+import { setOptionMode } from '../optionMerge';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import type { ChartSeries } from '../AnalysisChartFrame';
 

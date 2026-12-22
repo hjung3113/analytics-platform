@@ -11,11 +11,12 @@ import type { AppConfig } from '../config.js';
 import { attachPoolErrorListener } from '../db/client.js';
 import { toJobLog } from '../lib/job-log.js';
 import { createSensitiveActorRateLimit } from '../lib/rate-limit-pg-store.js';
-import { createAuditService } from '../modules/core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService, joinAuditEvents } from '../modules/core/audit/index.js';
 import { createDashboardService, dashboardRoutes } from '../modules/dashboard/index.js';
 import { RECOVERY_RECONCILE_QUEUE, registerDashboardJobs } from '../modules/dashboard/jobs/index.js';
 import { createOwnerRecoveryRecorder } from '../modules/dashboard/truth.js';
 import type { EntityLinkProvider } from '../modules/entity-links/provider-types.js';
+import { FINDING_AUDIT_EVENTS } from '../modules/findings/audit-events.js';
 import { findingEntityLinkProvider } from '../modules/findings/entity-link-provider.js';
 import { createFindingEntityReadProvider } from '../modules/findings/entity-read-provider.js';
 import {
@@ -24,6 +25,7 @@ import {
   findingRecoveryRepairScope,
   findingsRoutes,
 } from '../modules/findings/index.js';
+import { MILESTONE_AUDIT_EVENTS } from '../modules/milestones/audit-events.js';
 import { createMilestonesService, milestonesRoutes } from '../modules/milestones/index.js';
 import {
   type NavCountsService,
@@ -35,17 +37,22 @@ import {
 import { permissionRecoveryProjection } from '../modules/permissions/index.js';
 import type { PermissionSourceSummaryProvider } from '../modules/permissions/source-summary-provider.js';
 import { createSavedViewsService, savedViewsRoutes } from '../modules/saved-views/index.js';
+import { SURVEY_AUDIT_EVENTS } from '../modules/surveys/audit-events.js';
 import { surveyEntityLinkProvider } from '../modules/surveys/entity-link-provider.js';
 import { createSurveysService, surveyRecoveryProjection, surveysRoutes } from '../modules/surveys/index.js';
 import { createOutcomeRecoveryRecorder } from '../modules/surveys/recovery-presentation.js';
+import { TASK_REQUEST_AUDIT_EVENTS } from '../modules/task-requests/audit-events.js';
 import { taskRequestEntityLinkProvider } from '../modules/task-requests/entity-link-provider.js';
 import { createTaskRequestsService, taskRequestsRoutes } from '../modules/task-requests/index.js';
+import { TASK_AUDIT_EVENTS } from '../modules/tasks/audit-events.js';
 import { taskEntityLinkProvider } from '../modules/tasks/entity-link-provider.js';
 import { createTaskEntityReadProvider } from '../modules/tasks/entity-read-provider.js';
 import { createTasksService, taskRecoveryProjection, tasksRoutes } from '../modules/tasks/index.js';
 import { taskSourceSummaryProvider } from '../modules/tasks/permission-source-projection.js';
+import { VOC_CLUSTER_AUDIT_EVENTS } from '../modules/voc-clusters/audit-events.js';
 import { vocClusterEntityLinkProvider } from '../modules/voc-clusters/entity-link-provider.js';
 import { createVocClustersService, vocClustersRoutes } from '../modules/voc-clusters/index.js';
+import { VOC_AUDIT_EVENTS } from '../modules/voc/audit-events.js';
 import { vocClusterSuggestionsRoutes } from '../modules/voc/cluster-suggestions/routes.js';
 import { createVocClusterSuggestionsService } from '../modules/voc/cluster-suggestions/service.js';
 import { createEmbeddingProvider, isEmbeddingEnabled } from '../modules/voc/embedding/factory.js';
@@ -109,13 +116,26 @@ export interface ReferenceServerOptions {
 
 export const referenceRecoveryRecorder = createOwnerRecoveryRecorder();
 
+export const referenceAuditEvents = [
+  VOC_AUDIT_EVENTS,
+  VOC_CLUSTER_AUDIT_EVENTS,
+  FINDING_AUDIT_EVENTS,
+  SURVEY_AUDIT_EVENTS,
+  TASK_REQUEST_AUDIT_EVENTS,
+  TASK_AUDIT_EVENTS,
+  MILESTONE_AUDIT_EVENTS,
+] as const;
+
+// With the core's events: a product write that also makes an entity link records `entity_link.*` itself.
+const auditService = createAuditService(joinAuditEvents(CORE_AUDIT_EVENTS, ...referenceAuditEvents));
+
 const vocReadServiceOf = ({ db, checkService, entityLinks }: ProductServiceDeps) =>
   createVocReadService({ db, checkService, entityLinksService: entityLinks });
 
 // ADR-0110 decision 3: the public part of a VOC; its own rule, never the FO ADR-0031 one.
 const vocPublicReadServiceOf = ({ db }: ProductServiceDeps) => createVocPublicReadService({ db });
 
-const findingsServiceOf = ({ db, auditService, checkService, idempotencyService, entityLinks }: ProductServiceDeps) =>
+const findingsServiceOf = ({ db, checkService, idempotencyService, entityLinks }: ProductServiceDeps) =>
   createFindingsService({
     outcomeRecoveryRecorder: createOutcomeRecoveryRecorder(),
     recoveryRecorder: referenceRecoveryRecorder,
@@ -131,7 +151,7 @@ const tasksServiceOf = (deps: ProductServiceDeps) =>
   createTasksService({
     recoveryRecorder: referenceRecoveryRecorder,
     db: deps.db,
-    auditService: deps.auditService,
+    auditService,
     checkService: deps.checkService,
     idempotencyService: deps.idempotencyService,
     vocReadService: vocReadServiceOf(deps),
@@ -143,7 +163,7 @@ const conversationServiceOf = (deps: ProductServiceDeps) =>
   createConversationService({
     recoveryRecorder: referenceRecoveryRecorder,
     db: deps.db,
-    auditService: deps.auditService,
+    auditService,
     checkService: deps.checkService,
     idempotencyService: deps.idempotencyService,
     notify: deps.notify,
@@ -153,7 +173,7 @@ const conversationServiceOf = (deps: ProductServiceDeps) =>
 const publicUpdateReviewCandidateServiceOf = (deps: ProductServiceDeps) =>
   createPublicUpdateReviewCandidateService({
     db: deps.db,
-    auditService: deps.auditService,
+    auditService,
     checkService: deps.checkService,
     conversationService: conversationServiceOf(deps),
     vocReadService: vocReadServiceOf(deps),
@@ -244,7 +264,7 @@ async function registerReferenceRoutes(
   opts: ReferenceServerOptions,
 ): Promise<LaterRoutes> {
   const { config } = opts;
-  const { db, auditService, checkService, idempotencyService, notify, boss, sessionService, workspaceId } = deps;
+  const { db, checkService, idempotencyService, notify, boss, sessionService, workspaceId } = deps;
   const { mutation, read, triage, reporterEdit, similarityPreview } = deps.rateLimitConfig;
   const recoveryRecorder = referenceRecoveryRecorder;
   const embeddingProvider = opts.embeddingProvider ?? createEmbeddingProvider(config);
@@ -498,7 +518,7 @@ export function referenceJobRegistrars({
           embeddingEnabled: isEmbeddingEnabled(config),
           publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
             db,
-            auditService: createAuditService(),
+            auditService,
             notify,
           }),
           log,

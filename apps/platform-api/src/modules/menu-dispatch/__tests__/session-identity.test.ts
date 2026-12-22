@@ -93,7 +93,7 @@ describe('dispatch session identity', () => {
     app = await transportApp(async (scoped) => {
       await scoped.register(platformPortRoutes, {
         prefix: '/api/v1/platform', db, sessionService, checkService, permissions, workspaceId: WORKSPACE,
-        entityReadProviders: createEntityReadProviderRegistry([]),
+        entityReadProviders: createEntityReadProviderRegistry([]), auditActions: {},
       });
       await scoped.register(menuQueryRoutes, {
         prefix: '/api/v1/menu-query', db, checkService, sessionService, workspaceId: WORKSPACE,

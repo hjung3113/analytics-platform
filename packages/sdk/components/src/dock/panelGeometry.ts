@@ -36,16 +36,27 @@ export function observeDockPanelGeometry(node: HTMLElement, fit: Fit) {
 /** Called once the retained panel has its final size, outside ResizeObserver delivery. */
 export function commitDockPanelGeometry(panels: readonly Element[]) {
   const listeners = panels.flatMap(panel => [...(fits.get(panel) ?? [])].map(fit => ({ panel, fit })));
-  const run = (phase: keyof Fit) => {
+  const run = (phase: 'hold' | 'fill' | 'measure') => {
     for (const { panel, fit } of listeners) if (fits.get(panel)?.has(fit)) fit[phase]?.();
   };
-  run('hold');
+  const errors: unknown[] = [];
+  // A failed hold, fill or measure ends the fit, because each phase builds on the one before it.
   try {
+    run('hold');
     // Fill height can affect scrollbar width. Commit it before reading the plot, then
     // commit the width-derived option before releasing the chart's existing draw.
     if (listeners.some(({ fit }) => fit.fill)) flushSync(() => run('fill'));
     if (listeners.some(({ fit }) => fit.measure)) flushSync(() => run('measure'));
-  } finally {
-    run('finish');
+  } catch (error) {
+    errors.push(error);
   }
+  // `finish` releases the hold, so every listener gets it even when an earlier one fails.
+  for (const { panel, fit } of listeners) {
+    try {
+      if (fits.get(panel)?.has(fit)) fit.finish?.();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) throw errors[0];
 }

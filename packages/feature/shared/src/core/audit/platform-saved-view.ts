@@ -1,5 +1,5 @@
 // Platform saved-view audit detail schemas (#1105, ADR-0099). Ids, action and version only:
-// never a view body, title, people query or secret. Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
+// never a view body, title, people query or secret.
 
 import { z } from 'zod';
 

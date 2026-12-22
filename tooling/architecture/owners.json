@@ -138,7 +138,7 @@
       "allowPeer": [],
       "allowedPeerExternals": [],
       "allowedEntryFields": ["exports", "main", "sideEffects", "types"],
-      "allowedExports": [".", "./audit-events", "./core", "./enums"]
+      "allowedExports": [".", "./core", "./enums"]
     },
     "host-app-host": {
       "description": "Generic browser composition shell hosting assemblies.",
@@ -617,16 +617,11 @@
       },
       "server-mixed": {
         "description": "Mixed-role server module pending extraction of product contributions.",
-        "allow": [
-          "@ap/feature-shared/audit-events",
-          "@ap/feature-shared/core",
-          "server-mixed",
-          "server-platform"
-        ]
+        "allow": ["@ap/feature-shared/core", "server-mixed", "server-platform"]
       },
       "server-platform": {
         "description": "Platform-centered server module.",
-        "allow": ["@ap/feature-shared/audit-events", "@ap/feature-shared/core", "server-platform"]
+        "allow": ["@ap/feature-shared/core", "server-platform"]
       },
       "server-reference": {
         "description": "Reference-product server module.",

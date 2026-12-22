@@ -6,6 +6,7 @@
 // so the engine answers `conflict`. A refusal only the database can judge is a `MenuActionInvalidError`.
 
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { randomUUID } from 'node:crypto';
 
@@ -66,7 +67,7 @@ export interface SpecActionDeps {
 type AuditType = 'draft_saved' | 'published' | 'rejected';
 
 export function specActions(deps: SpecActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

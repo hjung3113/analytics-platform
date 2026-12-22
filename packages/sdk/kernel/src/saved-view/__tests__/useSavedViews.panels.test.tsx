@@ -208,6 +208,59 @@ it('reports unreadable panels and keeps the current panels available to save', a
   });
 });
 
+const unreadable = (over: Partial<MenuView> = {}) => row({ panels: null, panelsUnreadable: true, ...over });
+
+it('leaves unreadable panels out of an overwrite when the screen panels did not change', async () => {
+  const store = await mount({ saved: unreadable() });
+  const update = vi.spyOn(store, 'update');
+  await act(async () => { await views.select('saved'); });
+  expect(views.state.modified).toBe(false);
+  expect(views.replacesUnreadablePanels()).toBe(false);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(update.mock.calls[0]?.[1]).toHaveProperty('context');
+  expect(update.mock.calls[0]?.[1]).not.toHaveProperty('panels');
+  expect(views.selected?.view).toMatchObject({ panelsUnreadable: true });
+  expect(views.state.modified).toBe(false);
+});
+
+it('reports that changed panels replace unreadable ones until the replacement is stored', async () => {
+  const store = await mount({ saved: unreadable() });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(panels));
+  expect(views.state.modified).toBe(true);
+  expect(views.replacesUnreadablePanels()).toBe(true);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(await store.get('saved')).toMatchObject({ view: { panels } });
+  expect(views.selected?.view).not.toHaveProperty('panelsUnreadable');
+  expect(views.replacesUnreadablePanels()).toBe(false);
+  expect(views.state.modified).toBe(false);
+});
+
+it.each(['conflict', 'forbidden', 'network'] as const)('still reports the replacement after a save that failed (%s)', async failure => {
+  const store = await mount({ saved: unreadable() });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(panels));
+  const update = vi.spyOn(store, 'update');
+  if (failure === 'network') update.mockRejectedValueOnce(new Error('offline'));
+  else update.mockResolvedValueOnce({ ok: false, reason: failure });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false }); });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  expect(views.selected?.view).toMatchObject({ id: 'saved', panelsUnreadable: true });
+  expect(views.replacesUnreadablePanels()).toBe(true);
+});
+
+it('writes the panels of a readable view selected after an unreadable one', async () => {
+  const store = await mount({ store: createFakeSavedViewStore([unreadable(), row({ id: 'other' })]) });
+  const update = vi.spyOn(store, 'update');
+  await act(async () => { await views.select('saved'); });
+  await act(async () => { await views.select('other'); });
+  act(() => setPanels(null));
+  expect(views.state.modified).toBe(true);
+  expect(views.replacesUnreadablePanels()).toBe(false);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(update.mock.calls[0]).toMatchObject(['other', { panels: null }, {}]);
+});
+
 it('marks a differing registered value modified and clears the flag on a structural match', async () => {
   await mount();
   await act(async () => { await views.select('saved'); });

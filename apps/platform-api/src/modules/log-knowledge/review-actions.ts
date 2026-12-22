@@ -21,6 +21,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { NormalizedProposal } from './domain/draft-input.js';
 import {
@@ -63,7 +64,7 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 export function reviewActions(deps: ReviewActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

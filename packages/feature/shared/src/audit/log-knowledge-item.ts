@@ -1,7 +1,6 @@
 // Log knowledge item audit detail schemas (#1197 w, ADR-0109). Non-sensitive and body-free: the item number and
 // title, plus what the event changed (revision number, assessment dimension and states, derivation source).
 // Comments carry only the comment and correction target IDs; a file attach only the attachment IDs (#3808 f).
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 

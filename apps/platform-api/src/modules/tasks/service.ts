@@ -53,6 +53,7 @@ import { sanitizeRichContentOrThrow } from '../../lib/rich-content/sanitize-or-t
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
 import { findWorkspaceActorIds } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { TaskAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import {
   type EntityLinkRow,
@@ -105,7 +106,7 @@ export interface TasksActor {
 export interface TasksServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<TaskAuditEvent | 'task_created_from_request' | 'task_linked_to_request'>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   notify: NotificationNotifier;

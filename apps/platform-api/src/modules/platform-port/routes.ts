@@ -12,6 +12,7 @@ import type { Db } from '../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { sendError } from '../../lib/errors.js';
 import type { SessionService } from '../auth/session-service.js';
+import type { AuditActionMap } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { platformNoticeRoutes } from '../platform-notices/index.js';
 import { createAccessDirectoryService } from './access-directory.js';
@@ -48,6 +49,8 @@ export interface PlatformPortOptions {
   /** Audit reads go through the allowlisted projection; entity reads through registered providers. */
   db: Db;
   entityReadProviders: PlatformEntityReadProviderRegistry;
+  /** Platform action of every audit event this server was built with. */
+  auditActions: AuditActionMap;
   /** This server's permission rules; bootstrap, session-state and the access directory resolve through it. */
   permissions: PlatformPermissionResolver;
   undeclaredMenuPermissions?: PlatformUsageServiceDeps['undeclaredMenuPermissions'];
@@ -63,6 +66,7 @@ export const platformPortRoutes: FastifyPluginAsync<PlatformPortOptions> = async
     db: opts.db,
     checkService: opts.checkService,
     entityReader,
+    auditActions: opts.auditActions,
   });
   const access = createAccessDirectoryService({ db: opts.db, checkService: opts.checkService, permissions: opts.permissions, ...(opts.scopeCatalog ? { scopeCatalog: opts.scopeCatalog } : {}) });
   const usage = createPlatformUsageService({ db: opts.db, checkService: opts.checkService, ...(opts.undeclaredMenuPermissions ? { undeclaredMenuPermissions: opts.undeclaredMenuPermissions } : {}) });

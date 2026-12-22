@@ -1,7 +1,6 @@
 // Log knowledge draft audit detail schemas (#1198 a). Non-sensitive and body-free: ids, the proposal type, the origin,
 // the draft revision number, the payload digest and the status before/after — never the title, body, evidence or the
 // withdraw reason or the review rationale, which live in `knowledge.draft_revision` / `knowledge.draft` (read through their endpoints).
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 

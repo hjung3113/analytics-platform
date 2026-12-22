@@ -6,10 +6,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, AUDIT_EVENT_TYPES } from '../../enums/audit-events.js';
 import { CAPABILITIES, CAPABILITY_META } from '../../core/enums/capabilities.js';
-import { findingCreatedFromSurveyResponseDetailSchema } from '../finding.js';
 import {
+  FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_DETAIL_SCHEMAS,
+  FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_TYPES,
+  findingCreatedFromSurveyResponseDetailSchema,
+} from '../finding.js';
+import {
+  SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS,
+  SURVEY_AUDIT_EVENT_TYPES,
   SURVEY_QUESTION_AUDIT_FIELDS,
   surveyClosedDetailSchema,
   surveyCreatedDetailSchema,
@@ -23,6 +28,13 @@ import {
   surveyResponseSubmittedDetailSchema,
   surveyUpdatedDetailSchema,
 } from '../survey.js';
+
+// The Survey events and the Finding event a survey response leads to.
+const AUDIT_EVENT_TYPES = [...SURVEY_AUDIT_EVENT_TYPES, ...FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_TYPES];
+const AUDIT_EVENT_DETAIL_SCHEMAS = {
+  ...SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS,
+  ...FINDING_FROM_SURVEY_RESPONSE_AUDIT_EVENT_DETAIL_SCHEMAS,
+};
 
 const U = '01919b8c-0000-7000-8000-000000000001';
 const V = '01919b8c-0000-7000-8000-000000000002';

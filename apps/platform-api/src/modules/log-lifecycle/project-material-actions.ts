@@ -12,6 +12,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { markTypedHandler, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import { lockProject } from './repositories/lifecycle-write.js';
@@ -20,7 +21,7 @@ import { fieldErrors } from './validation-issue-actions.js';
 
 const attach = z.object({ projectId: uuid, attachmentIds: attachmentIdList(uuid, PROJECT_MATERIALS_PER_ATTACH, REQUIRED) });
 const remove = z.object({ projectId: uuid, attachmentId: uuid, reason: projectMaterialDeleteReason });
-const audit = createAuditService();
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
 export function projectMaterialActions(deps: LogLifecycleDeps) {
   function action<Name extends string, T extends { projectId: string }, Data extends Record<string, unknown>>(
@@ -95,7 +96,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps) {
         const deleted = await deleteParentFile(tx, {
           attachmentId: input.attachmentId, parentKind: 'development_project', parentId: input.projectId,
           actorId: actor.actor_id, workspaceId: actor.workspace_id, reason: input.reason,
-        }, async (attachmentId) => {
+        }, { service: audit, event: 'lifecycle.project.material_deleted', summary: 'development project material deleted' }, async (attachmentId) => {
           const [event] = await tx.insert(projectMaterialDeletions).values({
             workspaceId: actor.workspace_id, projectId: input.projectId,
             attachmentId, actorId: actor.actor_id, reason: input.reason,

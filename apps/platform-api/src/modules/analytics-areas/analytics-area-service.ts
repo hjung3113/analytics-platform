@@ -18,13 +18,12 @@
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 
 import type { Db } from '../../db/client.js';
 import { analyticsAreas, managedSystems } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
@@ -32,9 +31,9 @@ import type { ActorContext, CheckService } from '../permissions/check-service.js
 // FO ADR-0017 AA slug shape — same lower-kebab rule as MS slug.
 export const AA_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
 
-const REGISTERED: AuditEventType = 'analytics_area_registered';
-const UPDATED: AuditEventType = 'analytics_area_updated';
-const ARCHIVED: AuditEventType = 'analytics_area_archived';
+const REGISTERED: CoreAuditEvent = 'analytics_area_registered';
+const UPDATED: CoreAuditEvent = 'analytics_area_updated';
+const ARCHIVED: CoreAuditEvent = 'analytics_area_archived';
 
 export interface RegisterAnalyticsAreaBody {
   managed_system_id: string;

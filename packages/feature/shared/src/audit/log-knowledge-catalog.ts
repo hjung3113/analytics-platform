@@ -1,6 +1,6 @@
 // Log knowledge catalog audit detail schemas (#1194 a, ADR-0107). Non-sensitive: code and name of a
 // catalog row plus, on update, `changes` as `{ field: [before, after] }` (a model's process mapping
-// changes as id lists). Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
+// changes as id lists).
 
 import { z } from 'zod';
 

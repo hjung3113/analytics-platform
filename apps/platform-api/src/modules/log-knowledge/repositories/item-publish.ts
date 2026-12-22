@@ -9,6 +9,7 @@ import { createAuditService } from '../../core/audit/audit-service.js';
 import type { Tx } from '../../../db/tx.js';
 import { type FieldError, MenuActionInvalidError } from '../../menu-dispatch/types.js';
 import type { PlatformActor } from '../../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from '../audit-events.js';
 import type { EvidencePointer } from '../domain/item-input.js';
 import type { ItemRelationValue } from '../domain/item-relation-input.js';
 import type { ItemSubjectValue } from '../domain/item-subject-input.js';
@@ -21,7 +22,7 @@ import { type ItemRow, type RevisionContent, appendRevision, checkOwner, insertI
 export type ItemAuditType = 'created' | 'revised' | 'assessed' | 'derived' | 'archived' | 'restored';
 type Actor = Pick<PlatformActor, 'workspace_id' | 'actor_id'>;
 
-const audit = createAuditService();
+const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
 /** The item's own audit row (`knowledge.item.<type>`), identical for every path that writes it. */
 export const recordItemAudit = (

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../../enums/audit-events.js';
+import { PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS } from '../../audit/permission.js';
 import { notificationDtoSchema, notificationEventTypeSchema } from '../../notifications.js';
 import {
   directPermissionGrantSchema,
@@ -92,21 +92,21 @@ describe('Admin permission revocation contracts (FO ADR-0061)', () => {
       reason: 'Policy hold ended.',
     };
     const selfLiftDenyDetail = { ...denyDetail, self_lift: true };
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS.permission_revoked.parse(grantDetail)).toEqual(grantDetail);
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse(denyDetail)).toEqual(
+    expect(PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_revoked.parse(grantDetail)).toEqual(grantDetail);
+    expect(PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse(denyDetail)).toEqual(
       denyDetail,
     );
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse(selfLiftDenyDetail)).toEqual(
+    expect(PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse(selfLiftDenyDetail)).toEqual(
       selfLiftDenyDetail,
     );
     expect(() =>
-      AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse({
+      PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_deny_revoked.parse({
         ...denyDetail,
         self_lift: false,
       }),
     ).toThrow(z.ZodError);
     expect(() =>
-      AUDIT_EVENT_DETAIL_SCHEMAS.permission_revoked.parse({ ...grantDetail, extra: true }),
+      PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_revoked.parse({ ...grantDetail, extra: true }),
     ).toThrow(z.ZodError);
     expect(notificationEventTypeSchema.parse('permission_grant.revoked')).toBe(
       'permission_grant.revoked',
@@ -154,7 +154,7 @@ describe('governed direct grant contracts (FO ADR-0066)', () => {
       expires_at: null,
       mode: 'create',
     };
-    const schema = AUDIT_EVENT_DETAIL_SCHEMAS.permission_granted;
+    const schema = PERMISSION_AUDIT_EVENT_DETAIL_SCHEMAS.permission_granted;
     expect(schema.parse(detail)).toEqual(detail);
     const reissue = { ...detail, mode: 'reissue', previous_grant_id: WORKSPACE_ID };
     expect(schema.parse(reissue)).toEqual(reissue);
