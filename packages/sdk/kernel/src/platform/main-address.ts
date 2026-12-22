@@ -25,7 +25,7 @@ export type Arrival = ReadArrival & {
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-/** `stamp`: the live tab the entry belongs to; absent until a host names this window's tab (ADR-0190). */
+/** `stamp`: the bound person's live tab the entry belongs to; absent while no host binds one (ADR-0190). */
 export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
@@ -75,15 +75,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
-  // The tab this window's document opened on. An entry without a stamp (pasted link, login return, an older build) belongs to it.
-  let home = initial.stamp?.tab;
-  // The signed-in person's live tab, and the ids this document held for the people before: their entries count as unstamped.
-  let named: string | undefined;
-  const earlier = new Set<string>();
-  const stampOf = (state: unknown) => {
-    const stamp = readTabStamp(state);
-    if (stamp && !earlier.has(stamp.tab)) return stamp;
-    return home === undefined ? undefined : { tab: home, side: [] };
+  // Whose tab entries are read and stamped for, while a caller holds the binding. `home` is the tab an entry of theirs without a stamp
+  // (pasted link, login return, another owner's) belongs to.
+  let binding: { owner: string; home: string } | undefined;
+  let holders = 0;
+  const bound = () => (holders > 0 ? binding : undefined);
+  const stampOf = (state: unknown): TabStamp | undefined => {
+    const held = bound();
+    return held && (readTabStamp(state, held.owner) ?? { owner: held.owner, tab: held.home, side: [] });
   };
 
   function report(name: string, defer?: 'until-layout') {
@@ -104,6 +103,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         case 'selection': memos.setSelection(change.seg, change.idx, change.url); break;
       }
     }
+  }
+
+  function announce() {
+    for (const listener of listeners) listener();
   }
 
   function publishVia(via: MainUsageVia | null, env: AddressEnvironment | undefined = environment) {
@@ -134,7 +137,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         break;
       case 'stamp': break;
     }
-    for (const listener of listeners) listener();
+    announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
 
@@ -341,7 +344,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       return {
         getSnapshot: () => read?.base === entry ? read.admitted : entry,
         adopt() {
-          if (read?.base === entry) entry = read.admitted;
+          if (read?.base === entry) {
+            // A binding may have filled the current entry after this read was taken: the stamp stays with the entry.
+            read.admitted.stamp = entry.stamp;
+            entry = read.admitted;
+          }
           decorator = addressState;
           adoptedPolicy = addressPolicy;
           // React can retain the snapshot reader until its next subscription check.
@@ -364,19 +371,29 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       for (const error of earlyRefusals.splice(0)) next(error);
     },
     publishVia,
-    /** Empty for the tab this document opened on, else the entry's tab id: what keys a screen instance. */
-    screenKey: () => (entry.stamp && entry.stamp.tab !== home ? entry.stamp.tab : ''),
+    announce,
+    /** Empty for the bound person's opening tab and without a binding, else the entry's tab id: what keys a screen instance. */
+    screenKey: () => (entry.stamp && entry.stamp.tab !== bound()?.home ? entry.stamp.tab : ''),
+    boundOwner: () => bound()?.owner,
+    holdTab() {
+      holders += 1;
+      return () => {
+        holders -= 1;
+        if (holders === 0) delete entry.stamp;
+      };
+    },
     /**
-     * Names this window's live tab for the signed-in person. The entry is filled in place: the address does not move. At the first
-     * naming the entry keeps the tab it says; a later person takes over the entry, and the side screens do not follow.
+     * Binds this window's live tab to `owner`. The entry is filled in place: the address does not move. At the first binding the entry
+     * keeps the tab its own stamp says; a later person takes over the current entry without its side screens.
      */
-    bindTab(live: string) {
-      const previous = named === live ? undefined : named;
-      if (previous !== undefined) earlier.add(previous);
-      earlier.delete(live);
-      named = live;
-      if (previous !== undefined || home === undefined) home = live;
-      if (previous !== undefined || !entry.stamp) entry.stamp = { tab: live, side: [] };
+    bindTab(owner: string, live: () => string, state: unknown) {
+      if (binding?.owner === owner) {
+        entry.stamp ??= stampOf(state);
+        return;
+      }
+      const held = binding ? undefined : readTabStamp(state, owner);
+      binding = { owner, home: held?.tab ?? live() };
+      entry.stamp = held ?? { owner, tab: binding.home, side: [] };
     },
     forgetSelection() {
       memos.invalidate('selection');
@@ -401,8 +418,7 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
     const generation = Symbol();
-    const stamp = readTabStamp(state);
-    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg, stamp }, { addressState, addressPolicy });
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg }, { addressState, addressPolicy });
   });
   const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
     [store, location, addressState, addressPolicy, arrive]);

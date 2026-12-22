@@ -20,6 +20,8 @@ describe('the live tab id of a window (#4523)', () => {
       getItem: () => { throw new DOMException('blocked', 'SecurityError'); },
       setItem: () => { throw new DOMException('blocked', 'SecurityError'); },
     });
-    expect(windowTabId('u1')).not.toBe('');
+    const held = windowTabId('u1');
+    expect(held).not.toBe('');
+    expect(windowTabId('u1')).toBe(held);
   });
 });

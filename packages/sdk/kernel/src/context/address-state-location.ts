@@ -30,6 +30,9 @@ export function retireAddressStateSession(store: AddressStateStore, userId: stri
 
 export const addressPath = (href: string) => href.split('?')[0] ?? '';
 
+/** Who a history entry's state belongs to: this person on this deployment. */
+export const historyOwner = (deployment: string, userId: string) => JSON.stringify([deployment, userId]);
+
 export function addressStateReference(href: string): { path: string; id: string } | null {
   const q = href.indexOf('?');
   if (q < 0) return null;
@@ -97,7 +100,7 @@ export function createAddressStateLocation(options: Options) {
   const { location: base, store, userId, deployment = base.absoluteUrl('/'), cacheLimits } = options;
   const getPolicy = 'getPolicy' in options ? options.getPolicy : () => options;
   const cache = createAddressStateCache(deployment, userId, cacheLimits);
-  const owner = JSON.stringify([deployment, userId]);
+  const owner = historyOwner(deployment, userId);
   const inFlight = new Map<string, { pending: Promise<void>; controller: AbortController }>();
   const slots = storeSlots.get(store) ?? { used: 0, onRelease: new Set<() => void>() };
   storeSlots.set(store, slots);

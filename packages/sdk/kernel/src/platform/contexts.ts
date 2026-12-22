@@ -79,8 +79,12 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
-  /** Names this window's tab for the signed-in person; until a host asks, no entry is stamped. */
+  /** A caller that wants the binding; the returned release ends its hold. Without a holder no entry is read or stamped. */
+  hold: () => () => void;
+  /** Binds this window's tab to the signed-in person. */
   bind: () => void;
+  /** Has subscribers read `screenKey` again. */
+  announce: () => void;
   activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
 };
 export const MainTabContext = createContext<MainTabs | null>(null);

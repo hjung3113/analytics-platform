@@ -1,7 +1,7 @@
 import { mergePlatform } from './mergePlatform';
 import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication, type ChartInput } from './subscriptions';
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { addressPath, addressStateReference } from '../context/address-state-location';
+import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
 import { addressStateId, isAddressStateHref, isShareSnapshotHref, type MainUsageVia, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
@@ -77,9 +77,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }), [commit]);
 
   const tabs = useMemo<MainTabs>(() => ({
-    subscribe: mainAddress.subscribe, screenKey: mainAddress.screenKey, bind: () => mainAddress.bindTab(windowTabId(userId)),
-    activate: (tab, href, side = []) => commit(href, 'push', { stamp: { tab, side } }),
-  }), [mainAddress, commit, userId]);
+    subscribe: mainAddress.subscribe, screenKey: mainAddress.screenKey, hold: mainAddress.holdTab, announce: mainAddress.announce,
+    bind: () => mainAddress.bindTab(historyOwner(location.absoluteUrl('/'), userId), () => windowTabId(userId), location.readState?.()),
+    activate: (tab, href, side = []) => {
+      const owner = mainAddress.boundOwner();
+      return owner !== undefined && commit(href, 'push', { stamp: { owner, tab, side } });
+    },
+  }), [mainAddress, commit, location, userId]);
   const [drafts] = useState(() => createTabDrafts(mainAddress.screenKey));
   const draftStore = useCallback(() => drafts.of(mainAddress.screenKey()), [drafts, mainAddress]);
   const runtime = useScreenRuntime(app, drafts.view);

@@ -1,4 +1,4 @@
-import { useContext, useInsertionEffect, useSyncExternalStore } from 'react';
+import { useContext, useInsertionEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import { MainTabContext } from './contexts';
 
 const noSubscribe = () => () => {};
@@ -11,14 +11,19 @@ export function useTabKey(): string {
 }
 
 /**
- * The main screen's live tab (ADR-0190). Calling this names the window's tab, so history entries carry it; the host keys the screen by `screenKey`.
+ * The main screen's live tab (ADR-0190). Calling this binds the window's tab for the signed-in person: while some caller is mounted,
+ * history entries carry it, and the host keys the screen by `screenKey`.
  * `activate` brings a tab to `href` as one Back step: no origin, no arrival focus, no scroll. False when nothing was written.
  */
 export function useMainTab() {
   const tabs = useContext(MainTabContext);
   if (!tabs) throw new Error('useMainTab outside PlatformProvider');
   const screenKey = useTabKey();
-  // Before any layout effect can write the address, so the first write already names the tab.
+  // Before any layout effect can write the address, so the first write already names the tab. The hold ends with the caller, not with a
+  // new session: `bind` then moves the binding to the person signed in.
+  useInsertionEffect(() => tabs.hold(), [tabs.hold]);
   useInsertionEffect(() => { tabs.bind(); }, [tabs]);
+  // A binding made or let go moves the screen key under screens that already read it in this commit.
+  useLayoutEffect(() => { tabs.announce(); return tabs.announce; }, [tabs]);
   return { screenKey, activate: tabs.activate };
 }
