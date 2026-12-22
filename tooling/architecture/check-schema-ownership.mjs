@@ -90,6 +90,7 @@ export function collectSchemaAccess({
   if (existsSync(dbClient)) files.push(dbClient);
   const { program, resolve } = createProgram(files, fixtureDependencies);
   const checker = program.getTypeChecker();
+  const scanned = new Set(moduleFiles.map((file) => program.getSourceFile(file)));
   const sourceOf = (file) => program.getSourceFile(file);
   const unalias = (symbol) =>
     symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
@@ -150,10 +151,22 @@ export function collectSchemaAccess({
     }
   }
 
+  // True when a scanned write site names every table it can write, so the site itself is recorded. A cast must not
+  // hide the parameter's own type, and a site outside the modules is never visited.
+  function namesItsTables(expression) {
+    if (!scanned.has(expression.getSourceFile())) return false;
+    return [expression, unwrap(expression)].every((node) => {
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+      return (type.isUnion() ? type.types : [type]).every((part) => !identities(part).next().done);
+    });
+  }
+
   // The function a call names, from its symbol: resolving every call's signature costs too much.
   function calleeOf(call) {
     const called = unwrap(call.expression);
-    const name = ts.isPropertyAccessExpression(called) ? called.name : called;
+    let name = called;
+    if (ts.isPropertyAccessExpression(called)) name = called.name;
+    else if (propertyName(called) !== undefined) name = called.argumentExpression;
     for (const declaration of unalias(checker.getSymbolAtLocation(name))?.declarations ?? []) {
       const callee = declaration.initializer ? unwrap(declaration.initializer) : declaration;
       if (ts.isFunctionLike(callee) && callee.body) return callee;
@@ -161,8 +174,8 @@ export function collectSchemaAccess({
     return undefined;
   }
 
-  // The expressions a node writes to. A function that writes a table it received has no table identity at its own
-  // write site, so the call that hands it the table is the write, charged to the caller.
+  // The expressions a node writes to. When a function writes a table it received and its own write site cannot name
+  // that table, the call that hands it the table is the write, charged to the caller.
   function* writeTargets(node, isCandidate, active) {
     if (ts.isTemplateExpression(node)) {
       for (const [, , , index] of templateText(node).matchAll(SQL_WRITE)) {
@@ -201,8 +214,10 @@ export function collectSchemaAccess({
       return declaration ? callee.parameters.indexOf(declaration) : -1;
     };
     const walk = (node) => {
-      for (const { expression } of writeTargets(node, (arg) => parameterIndex(arg) >= 0, nested))
-        if (parameterIndex(expression) >= 0) written.add(parameterIndex(expression));
+      for (const { expression } of writeTargets(node, (arg) => parameterIndex(arg) >= 0, nested)) {
+        const index = parameterIndex(expression);
+        if (index >= 0 && !namesItsTables(expression)) written.add(index);
+      }
       ts.forEachChild(node, walk);
     };
     walk(callee.body);

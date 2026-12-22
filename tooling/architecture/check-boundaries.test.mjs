@@ -1450,11 +1450,15 @@ const builderCases = [
   ['table-parameter', "import { bump } from './shared-writer.js'; bump(db, sharedTable);"],
   ['table-parameter-raw', "import { wipe } from './shared-writer.js'; wipe(sharedTable);"],
   ['table-parameter-nested', "import { relay } from './shared-writer.js'; relay(sharedTable, db);"],
+  [
+    'table-parameter-bracket',
+    "import * as writer from './shared-writer.js'; writer['bump'](db, sharedTable);",
+  ],
 ].map(([name, source]) => [name, dbImport + sqlImport + sharedImport + source]);
 
 // Generic writers have no table identity of their own: the caller that names the table is charged.
 const sharedWriter = [
-  dbImport + sqlImport + "import type { PgTable } from 'drizzle-orm/pg-core';",
+  `${dbImport}${sqlImport}import type { PgTable } from 'drizzle-orm/pg-core';`,
   'export function bump(tx: Db, table: PgTable) { return tx.insert(table); }',
   'export const wipe = (table: PgTable) => db.execute(sql`truncate table ${table}`);',
   'export const relay = (table: PgTable, tx: Db) => bump(tx, (table));',
@@ -1553,6 +1557,17 @@ const actorTree = {
 };
 const actorOwners = { ...owners, 'core.actors': 'core' };
 const actorReads = { ...sharedReads, 'core.actors': 'Fixture Actor reads' };
+// A helper that takes an owned and a shared table; `write` is its body before the shared read.
+const mixedHelper = (write) =>
+  [
+    `${dbImport}${findingImport}${actorImport}import { relay } from '../tasks/shared-writer.js';`,
+    'export function touch(tx: Db, table: typeof records | typeof actors) {',
+    `  ${write}`,
+    '  return tx.select().from(table);',
+    '}',
+    'touch(db, actors);',
+  ].join('\n');
+const mixedSurface = { [SURFACES]: surfacesOf('tasks/shared-writer') };
 const authPair = `${authSession.slice(MODULES.length + 1)} -> write core.actors`;
 const authReason = 'Fixture first-login provisioning and claim refresh';
 
@@ -1572,6 +1587,13 @@ runCase(
       dbImport + actorImport
     }db.insert(actors).values({ id: 1 }); db.update(actors).set({ id: 2 });`,
     [taskFile('shared-writer')]: sharedWriter,
+    ...mixedSurface,
+    [join(MODULES, 'findings/narrowed.ts')]: mixedHelper(
+      'if (table === records) return tx.update(table);',
+    ),
+    [join(MODULES, 'findings/narrowed-nested.ts')]: mixedHelper(
+      'if (table === records) return relay(table, tx);',
+    ),
     [taskFile('reads')]: [
       dbImport,
       sqlImport,
@@ -1620,9 +1642,44 @@ runCase(
     [SCHEMA_USER]: `${dbImport}db.query.permissionGrants.findMany();\n${findingImport}db.update(records);`,
     [join(MODULES, 'auth/another.ts')]: `${dbImport}${actorImport}db.update(actors);`,
     [authSession]: `${dbImport}${actorImport}db.insert(actors);`,
+    [taskFile('shared-writer')]: sharedWriter,
+    ...mixedSurface,
+    [join(MODULES, 'findings/unnarrowed.ts')]: mixedHelper('tx.update(table);'),
+    [join(MODULES, 'findings/unnarrowed-nested.ts')]: mixedHelper('relay(table, tx);'),
+    // The write site names only part of what it can receive.
+    [taskFile('partly-named')]: [
+      `${dbImport}${actorImport}import type { PgTable } from 'drizzle-orm/pg-core';`,
+      "import type { shared } from '../../db/schema/shared.js';",
+      'const touch = (tx: Db, table: typeof shared | PgTable) => tx.update(table);',
+      'touch(db, actors);',
+    ].join('\n'),
+    // A cast at the write site cannot hide which table the caller passes.
+    [taskFile('cast-writer')]: [
+      `${dbImport}${findingImport}${actorImport}import type { PgTable } from 'drizzle-orm/pg-core';`,
+      'export const claim = (tx: Db, table: PgTable) => tx.update(table as typeof records);',
+      'export const hide = (tx: Db, table: typeof actors) => tx.update(table as PgTable);',
+    ].join('\n'),
+    [taskFile('cast-claim')]:
+      `${dbImport}${actorImport}import { claim } from './cast-writer.js';\nclaim(db, actors);`,
+    [taskFile('cast-hide')]:
+      `${dbImport}${actorImport}import { hide } from './cast-writer.js';\nhide(db, actors);`,
+    // The write site is outside the scanned modules, so only the call is seen.
+    [join(FEATURE_BACKEND, 'src/lib/actor-writer.ts')]: [
+      "import type { Db } from '../db/client.js';",
+      "import type { actors } from '../db/schema/core.js';",
+      'export const touch = (tx: Db, table: typeof actors) => tx.update(table);',
+    ].join('\n'),
+    [taskFile('lib-writer')]:
+      `${dbImport}${actorImport}import { touch } from '../../lib/actor-writer.js';\ntouch(db, actors);`,
   },
   false,
   [
+    `${join(MODULES, 'findings/unnarrowed.ts')}:6: off-owner table write for core.actors`,
+    `${join(MODULES, 'findings/unnarrowed-nested.ts')}:6: off-owner table write for core.actors`,
+    `${taskFile('partly-named')}:6: off-owner table write for core.actors`,
+    `${taskFile('cast-claim')}:4: off-owner table write for core.actors`,
+    `${taskFile('cast-hide')}:4: off-owner table write for core.actors`,
+    `${taskFile('lib-writer')}:4: off-owner table write for core.actors`,
     `${SCHEMA_USER}:4: off-owner table write for finding.findings`,
     `${join(MODULES, 'auth/another.ts')}:3: off-owner table write for core.actors`,
   ],
