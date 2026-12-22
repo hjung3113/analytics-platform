@@ -790,7 +790,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       averageLeft: average(precision.left), averageRight: average(precision.right),
     };
   }, [precision, lang]);
-  // A menu's function is asked at every render: its settings can change behind the same function. A new writer makes the painted texts below read it.
+  // A new menu function reaches every text through a new writer. The painted texts below compare what was written, so equal text repaints nothing.
   const format = p.valueFormat ? valueWriter(p.valueFormat, precision.left, lang) : own.left;
   const formatBound = p.valueFormat || decimals !== undefined ? format : own.bound;
   const formatMark = (value: number | undefined) => value === undefined ? '—' : format(value);
@@ -963,20 +963,26 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (p.visibleSeriesIds === undefined) setHidden(new Set());
     onVisibleSeriesChange?.(allSeries.map(s => s.id));
   };
+  // The categories the zoomed plot draws; painted text is written for these alone. A row pitch scrolls and has no zoom.
+  const drawnWindow = useMemo(() => xType === 'category' && rowPitch === undefined && isZoomed ? zoomedCategories(categories, zoom) : undefined,
+    [xType, rowPitch, isZoomed, categories, zoom]);
   // The total text and its grid room come from this render's formatter (the lazy one lags a layout effect); keyed by the text so an unchanged text keeps the option.
-  const totalTextKey = useMemo(() => plotTotals ? JSON.stringify([...plotTotals].map(([x, t]) => [x, format(t.value)])) : '', [plotTotals, format]);
+  const showsTotals = valueLabels === 'total' || valueLabels === 'both';
+  const totalTextKey = useMemo(() => showsTotals && plotTotals
+    ? JSON.stringify([...plotTotals].flatMap(([x, t]) => drawnWindow?.has(x) === false ? [] : [[x, format(t.value)]])) : '', [showsTotals, plotTotals, drawnWindow, format]);
   const totalText = useMemo(() => (totalTextKey ? new Map<string, string>(JSON.parse(totalTextKey) as [string, string][]) : undefined), [totalTextKey]);
   // Segment labels are painted text as well, so they follow the same rule.
   const showsSegments = valueLabels === 'segment' || valueLabels === 'both';
-  const segmentTextKey = useMemo(() => showsSegments
-    ? JSON.stringify([...new Set(plotSeries.flatMap(s => s.points.flatMap(([, value]) => value === null ? [] : [value])))].map(value => [value, plotFormat(value)])) : '',
-  [showsSegments, plotSeries, plotFormat]);
+  // One series alone paints no segment label: its bar is the total.
+  const paintsSegments = showsSegments && horizontal && !!stacked && plotSeries.length > 1;
+  const segmentTextKey = useMemo(() => paintsSegments
+    ? JSON.stringify([...new Set(plotSeries.flatMap(s => s.points.flatMap(([x, value]) => value === null || drawnWindow?.has(x) === false ? [] : [value])))].map(value => [value, plotFormat(value)])) : '',
+  [paintsSegments, plotSeries, drawnWindow, plotFormat]);
   const segmentText = useMemo(() => (segmentTextKey ? new Map<number, string>(JSON.parse(segmentTextKey) as [number, string][]) : undefined), [segmentTextKey]);
   // A reader can add up the parts only where parts and total are both written. A menu's own function hides its digits, so it gets no note.
   const digitsUnknown = !!p.valueFormat && decimals === undefined;
-  // The open table lists every row; without it only the rows the zoomed plot draws carry written parts. A row pitch scrolls and has no zoom.
-  const partsInWindow = useMemo(() => showsSegments && !showTable && rowPitch === undefined && isZoomed ? zoomedCategories(categories, zoom) : undefined,
-    [showsSegments, showTable, rowPitch, isZoomed, categories, zoom]);
+  // The open table lists every row; without it only the rows the zoomed plot draws carry written parts.
+  const partsInWindow = showTable ? undefined : drawnWindow;
   // Held apart from the window, which changes on every step of a zoom.
   const partsByX = useMemo(() => showsSegments || showTable ? valuesByX(tableSeries) : undefined, [showsSegments, showTable, tableSeries]);
   const roundedParts = useMemo(() => {
@@ -1024,14 +1030,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const selected = new Set(selectedPointKeys);
     return plotSeries.flatMap(series => series.points.flatMap(([x, value], index) => {
       const key = chartPointKey({ seriesId: series.id, x });
-      if (value === null || x === plotOther?.key || !selected.has(key)) return [];
+      if (value === null || x === plotOther?.key || !selected.has(key) || drawnWindow?.has(x) === false) return [];
       const isBar = horizontal || series.kind === 'bar';
       const stackedBar = stacked && isBar;
       if (isBar && !barHasArea(value)) return [];
       if (!stackedBar && paintsStatusMarker(series, horizontal, statuses.get(key))) return [];
       return [{ key: selectedPointLabelKey(series.id, index), series, value }];
     }));
-  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, stacked, statuses]);
+  }, [zoomOnly, selectedPointKeys, plotSeries, plotOther?.key, horizontal, stacked, statuses, drawnWindow]);
   // Read this render's formats so the option depends on the painted text.
   const selectedPointTextKey = useMemo(() => selectedLabelPoints.length ? JSON.stringify(selectedLabelPoints.map(({ key, series, value }) => {
     const labelFormat = percent ? plotFormat : fmtOf(series);

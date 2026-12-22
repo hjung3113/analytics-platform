@@ -180,6 +180,8 @@ export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, r
       };
       return {
         value,
+        // The text is data as well as the formatter's result: a declared panel holds an equal drawing, and functions compare equal.
+        labelText: label,
         itemStyle: { color: fill, borderWidth: 0 },
         label: {
           ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,

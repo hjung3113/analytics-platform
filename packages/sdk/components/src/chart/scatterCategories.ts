@@ -2,7 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import type { CustomSeriesOption, ScatterSeriesOption } from 'echarts/charts';
 import type { XAXisComponentOption, YAXisComponentOption } from 'echarts';
 import type { ScatterPoint, ScatterSpec } from './AnalysisChart';
-import { legendColor, rowKey, type KindProjection } from './analysisChartShared';
+import { legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartGroupFont } from './chartMarks';
 import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
@@ -11,7 +11,7 @@ import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './analysisChartData';
 import { itemAt } from '../itemAt';
 import { groupedRowText, rowGroup, rowGroupRuns, rowLabel, type ChartRowGroups } from './chartRowGroups';
-import { datumTooltipText, labelDatum, type TooltipTextDatum } from './chartLabelData';
+import { labelDatum, tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
 import { distinctStatuses, statusBacking, statusBorderColor, statusFill, statusGlyph, statusKey, statusMarker, statusText } from './chartStatus';
 import { CHART_BAND_OPACITY, chartSegmentedBoundsTheme, chartTheme, token } from './EChart';
@@ -148,14 +148,15 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   if (groups) { headers.splice(3, 0, groups.header); csvHeaders.splice(3, 0, groups.header); }
   if (categories?.bounds) { headers.push(labels.lower, labels.upper); csvHeaders.push(labels.lower, labels.upper); }
   if (statuses.length) { headers.push(m('chartHeaderStatus')); csvHeaders.push(m('chartHeaderStatus')); }
-  const tableValues = base.tableValues.map((values, i) => {
-    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, i); const row = [...values];
+  const tableRow = (index: number) => {
+    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, index); const row = base.tableRow?.(index) ?? [...itemAt(base.tableValues, index)];
     if (categories) row[3] = categoryLabel;
     if (groups) row.splice(3, 0, categoryGroup);
     if (categories?.bounds) row.push(...[bound.lower, bound.upper].map(value => value === undefined ? '' : formatBound(value)));
     if (statuses.length) row.push(statusText(point.status));
     return row;
-  });
+  };
+  const tableValues = writtenOnce(() => accepted.map((_, i) => tableRow(i)));
   const csvValues = base.csvValues.map((values, i) => {
     const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, i); const row = [...values];
     if (categories) row[3] = categoryLabel;
@@ -197,7 +198,9 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     ];
   });
   return {
-    ...base, rows, headers, csvHeaders, tableValues, csvValues, legend,
+    // Not `...base`: a spread would read its table.
+    total: base.total, empty: base.empty, rows, headers, csvHeaders, tableRow, csvValues, legend,
+    get tableValues() { return tableValues(); },
     wrapColumns: statuses.length ? [headers.length - 1] : undefined,
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
     summary: [summary, ...statuses.map(status => `${statusGlyph(status)} ${status.label}: ${points.filter(point => point.status && statusKey(point.status) === statusKey(status)).length}`)].join(' · '),
@@ -209,18 +212,16 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
       const series = (original.series as ScatterSeriesOption[]).map((series, s) => ({ ...series,
         data: (series.data as { value: number[]; itemStyle: { color: string; borderColor: string; borderWidth: number } }[]).map((datum, d) => {
           const key = itemAt(base.seriesKeys, s)[d];
-          const record = pointForDatum(s, d);
-          const point = record?.point;
-          const labeled = record === undefined ? datum : { ...datum, tooltipText: datumTooltipText(headers, itemAt(tableValues, record.rowIndex)) };
-          if (!point?.status) return labeled;
+          const point = pointForDatum(s, d)?.point;
+          if (!point?.status) return datum;
           const selected = key !== undefined && chosen.has(key);
-          if (quiet) return { ...labeled, symbolSize: QUIET_SCATTER.statusSize,
-            itemStyle: { ...labeled.itemStyle, opacity: QUIET_SCATTER.statusOpacity,
+          if (quiet) return { ...datum, symbolSize: QUIET_SCATTER.statusSize,
+            itemStyle: { ...datum.itemStyle, opacity: QUIET_SCATTER.statusOpacity,
               ...(selected ? { shadowBlur: 6, shadowColor: token('chart-selection-outline') } : {}) },
             label: { ...statusMarker(point.status), show: selected, position: 'top' as const },
             emphasis: { label: { ...statusMarker(point.status), position: 'top' as const } },
           };
-          return { ...labeled, itemStyle: { ...labeled.itemStyle, borderColor: statusBorderColor(point.status, labeled.itemStyle.color), borderWidth: 2,
+          return { ...datum, itemStyle: { ...datum.itemStyle, borderColor: statusBorderColor(point.status, datum.itemStyle.color), borderWidth: 2,
             ...(key !== undefined && chosen.has(key) ? { shadowBlur: 6, shadowColor: token('chart-selection-outline') } : {}) }, label: { ...statusMarker(point.status), position: 'top' as const } };
         }),
       }));
@@ -268,10 +269,9 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         ...(groups ? { grid: { top: 32, bottom: 90, left: 48, right: 40, containLabel: true } } : {}),
         yAxis: boundValues.length ? { ...yAxis, min: (extent: { min: number; max: number }) => yRange(extent).min, max: (extent: { min: number; max: number }) => yRange(extent).max } : yAxis,
         // HTML mode escapes every consumer string; rich-text braces remain literal text, never style instructions.
-        tooltip: kindItemTooltip<{ seriesIndex?: number; dataIndex?: number; data?: Partial<TooltipTextDatum> }>(p => {
-          const item = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : series[p.seriesIndex]?.data[p.dataIndex];
-          const text = (p.data ?? (item && 'tooltipText' in item ? item : undefined))?.tooltipText;
-          return typeof text === 'string' ? [text] : undefined;
+        tooltip: kindItemTooltip<{ seriesIndex?: number; dataIndex?: number }>(p => {
+          const record = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : pointForDatum(p.seriesIndex, p.dataIndex);
+          return record && tooltipValueSegments(headers, tableRow(record.rowIndex));
         }),
         series: [
           ...series,

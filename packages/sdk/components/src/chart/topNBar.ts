@@ -4,7 +4,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import type { TopNBarSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, sumCategoryValues } from './categoryTopN';
-import type { KindProjection } from './analysisChartShared';
+import { writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartTheme, token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';
@@ -13,7 +13,6 @@ import { insideLabelStyle, segmentLabelStyle } from './chartValueLabels';
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
 import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
-import { itemAt } from '../itemAt';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
 const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
@@ -49,14 +48,16 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
     legendSeen.add(entry.colorToken); return true;
   }).map(entry => ({ label: unit ? `${entry.label} (${unit})` : entry.label, color: entry.colorToken, symbol: 'rect' }));
   const text = valueWriter(spec.valueFormat, chartPrecision(rows.map(row => row.value)), resolved);
-  const tableValues = rows.map(row => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`.trim()]);
+  const valueLabel = (row: typeof rows[number]) => `${text(row.value)} ${unit}`.trim();
+  const tableRow = (row: typeof rows[number]) => [row.groupLabel ?? row.label, valueLabel(row)];
+  const tableValues = writtenOnce(() => rows.map(tableRow));
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,
     summary: formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length, unit }),
     headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)],
     numericColumns: [1],
-    tableValues,
+    get tableValues() { return tableValues(); },
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), `${formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved)} (${unit})`], csvValues: rows.map(row => [row.groupLabel ?? row.label, row.value]),
     legend, seriesKeys: [rows.map(row => row.key)], labels,
     option: (active, fittedSplit) => {
@@ -69,15 +70,18 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
       const { axisLabel: fittedLabel, ...fittedTicks } = fittedSplit === undefined || fittedSplit === null ? {} : ticksForSplit(fittedSplit);
       return {
         grid: { ...GRID, containLabel: true },
-        tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
+        tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
+          const row = rows[p.dataIndex];
+          return row && tableRow(row);
+        }),
         xAxis: { type: 'value', min: 0,
           ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
         yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, width: ROW_LABEL_WIDTH, overflow: 'truncate', interval: 0 } },
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: ({ data }: { data?: { labelText: string } }) => data?.labelText ?? '' },
-          data: rows.map((row, index) => ({
-            value: row.value, labelText: itemAt(itemAt(tableValues, index), 1), label: insideLabel(row.color),
+          data: rows.map(row => ({
+            value: row.value, labelText: valueLabel(row), label: insideLabel(row.color),
             itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(active.includes(row.key)) },
           })) }],
       };

@@ -336,6 +336,10 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
   const totalSuffix = i.totalUnit && i.unit ? ` ${i.unit}` : '';
+  const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
+  const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
+  // A category outside the zoomed window is not drawn, so its text is not written either.
+  const isDrawn = (x: string) => visibleCategories?.has(x) !== false;
   const formattedTotal = (x: string, t: RowTotal) => i.totalText?.get(x) ?? i.valueFormat(t.value);
   const textOf = (x: string, t: RowTotal) => `${t.partial ? '≥ ' : ''}${formattedTotal(x, t)}${totalSuffix}`;
   const totalFont = totalTexts && totalSuffix ? chartFontFamily() : undefined;
@@ -345,10 +349,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       fontStyle: t.partial ? PARTIAL_TOTAL_FONT_STYLE : undefined,
     }))
     : labelWidth(`≥ ${formattedTotal(x, t)}`); // Keep the existing gutter when no unit suffix is drawn.
-  const totalRoom = totalTexts ? Math.max(...[...totalTexts].map(([x, t]) => totalWidth(x, t))) + TOTAL_GAP + PARTIAL_MARKER : 0;
+  const totalRoom = totalTexts ? Math.max(0, ...[...totalTexts].flatMap(([x, t]) => isDrawn(x) ? [totalWidth(x, t)] : [])) + TOTAL_GAP + PARTIAL_MARKER : 0;
   const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
-  const zoomedAxis = (!horizontal || i.rowPitch === undefined) && (i.zoom[0] !== 0 || i.zoom[1] !== 100);
-  const visibleCategories = zoomedAxis && xType === 'category' ? zoomedCategories(categories, i.zoom) : undefined;
   const timeBoundaries = timeBuckets?.boundaries;
   const timeWindow = zoomedAxis && timeBoundaries?.length
     ? i.zoom.map(percent => zoomEndpoint(itemAt(timeBoundaries, 0), lastAt(timeBoundaries), percent))
@@ -468,7 +470,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       label: { show: true, position: 'right', fontSize: markFontSize, fontWeight: 'bold', color: palette.totalText },
       data: categories.flatMap(x => {
         const t = totals.get(x);
-        if (!t) return [];
+        if (!t || !isDrawn(x)) return [];
         const text = textOf(x, t);
         const offset = [TOTAL_GAP + (t.partial ? PARTIAL_MARKER : 0), 0];
         return [{
@@ -501,7 +503,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // Fallbacks use the same anchors and text as the native end labels. Build reservations only for selected stacks.
   const barLabelSpace = selectedPoints.size && i.stacked && (totalTexts || barEndLabelSeries || categoryMarks)
     ? (category: string) => {
-      const total = totalTexts?.get(category);
+      const total = isDrawn(category) ? totalTexts?.get(category) : undefined;
       const rowLabel = barEndLabelSeries && i.rowLabels?.byCategory.has(category);
       const marker = categoryMarks?.byCategory.get(category);
       return {
@@ -706,7 +708,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const marker = status ? statusMarker(status) : undefined;
           const isSelected = hasSelected && y !== null && selectedPoints.has(key)
             && (kind !== 'bar' || barHasArea(y));
-          const text = isSelected && (!marker || (kind === 'bar' && i.stacked))
+          const text = isSelected && isDrawn(x) && (!marker || (kind === 'bar' && i.stacked))
             ? i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`.trim()
             : undefined;
           const selectedPaint = isSelected && barDecorations ? (barPaint ??= selectedBarPaint(palette, color)) : undefined;

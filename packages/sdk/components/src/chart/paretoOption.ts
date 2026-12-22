@@ -1,7 +1,7 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { rowKey, type KindProjection } from './analysisChartShared';
+import { rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartPrecision, percentOf, referenceText, roundingShows, sharePrecision, shareText, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, unique, type ChartRow } from './analysisChartData';
@@ -48,7 +48,8 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const text = valueWriter(spec.valueFormat, precision, lang);
   const shares = sharePrecision(cumulative.filter((_, i) => !isWhole(i)));
   const targetText = `${referenceText(percentOf(target), lang)}%`;
-  const tableValues = rows.map((row, i) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))]);
+  const tableRow = (row: typeof rows[number], i: number) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))];
+  const tableValues = writtenOnce(() => rows.map(tableRow));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
@@ -62,7 +63,8 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
     summary: total
       ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: text(total), unit, reached, pct: targetText })
       : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: text(total), unit }),
-    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel], tableValues,
+    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel],
+    get tableValues() { return tableValues(); },
     csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), `${valueHeader} (${unit})`, cumulativeLabel],
     csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value, itemAt(cumulative, i)]),
     legend: [{ label: valueHeader, color: 'chart-series-1', symbol: 'rect' }, ...(grouped ? [{ label, color: REMAINDER_COLOR, symbol: 'rect' } satisfies KindProjection['legend'][number]] : []), { label: cumulativeLabel, color: 'chart-series-2-stroke', symbol: 'line' }],
@@ -72,7 +74,10 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       const chosen = new Set(active);
       return {
         grid: { top: CHART_MARKS.barAxisNameTop, bottom: 24, left: 24, right: 48, containLabel: true },
-        tooltip: kindItemTooltip<{ dataIndex: number }>(p => tableValues[p.dataIndex]),
+        tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
+          const row = rows[p.dataIndex];
+          return row && tableRow(row, p.dataIndex);
+        }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [

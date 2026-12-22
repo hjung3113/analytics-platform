@@ -259,7 +259,7 @@ export function valueText(value: number, precision: ChartPrecision, lang: Lang):
 }
 
 /**
- * The text of every value on a chart. A menu's own format is asked at every use, because its settings can change behind the same function.
+ * The text of every value on a chart. A menu's own format is asked by the surface that shows the text, when it shows it; only the chart's own text is kept.
  * The chart's own text is written once in the writer's life, so keep the writer while the data and the language are the same.
  */
 export function textWriter(format: ((value: number) => string) | undefined, own: (value: number) => string) {

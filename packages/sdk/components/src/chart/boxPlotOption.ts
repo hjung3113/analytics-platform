@@ -1,6 +1,6 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, rowKey, type KindProjection } from './analysisChartShared';
+import { seriesColors as fills, unknownLabel, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
 import { chartDiagnostic, unique } from './analysisChartData';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
@@ -31,7 +31,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const number = valueWriter(spec.valueFormat, chartPrecision(statistics), lang);
   const text = (v?: number) => v === undefined ? unknown : `${number(v)} ${unit}`;
   const noneLabel = formatText(COMPONENTS_MESSAGES.chartNone, lang);
-  const tableValues = groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(text), g.stats?.n === undefined ? unknown : valueText(g.stats.n, WHOLE, lang), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown]);
+  const tableRow = (g: typeof groups[number]) => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(text), g.stats?.n === undefined ? unknown : valueText(g.stats.n, WHOLE, lang), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown];
+  const tableValues = writtenOnce(() => groups.map(tableRow));
   const headers = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
   const outliers = groups.flatMap((g, i) => (g.stats?.outliers ?? []).map(value => ({ group: i, value })));
   const medians = groups.flatMap((g, group) => g.stats ? [{ group, value: g.stats.median }] : []);
@@ -40,7 +41,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const yReferences = referenceValues(marks, 'y', { bandExtent: 'required' });
   return {
     rows, total: 0, empty: !groups.some(g => g.stats),
-    headers, tableValues, wrapColumns: [7],
+    headers, wrapColumns: [7],
+    get tableValues() { return tableValues(); },
     csvHeaders: headers.map((header, i) => i > 0 && i !== 6 ? `${header} (${unit})` : header),
     csvValues: groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(value => value ?? unknown), g.stats?.n ?? unknown, g.stats ? JSON.stringify(g.stats.outliers ?? []) : unknown]),
     summary: formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
@@ -60,8 +62,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           let index: number | undefined = p.dataIndex;
           if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
           else if (p.seriesIndex === 2) index = medians[p.dataIndex]?.group;
-          const values = index === undefined ? undefined : tableValues[index];
-          return values && tooltipValueSegments(headers, values);
+          const group = index === undefined ? undefined : groups[index];
+          return group && tooltipValueSegments(headers, tableRow(group));
         }),
         xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
         yAxis: [{ type: 'value', name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,

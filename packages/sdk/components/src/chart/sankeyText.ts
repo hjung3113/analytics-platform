@@ -5,7 +5,8 @@ import { SANKEY_MESSAGES } from './sankeyMessages';
 import type { SankeySpec } from './sankeySpec';
 
 type Key = keyof typeof SANKEY_MESSAGES;
-export type SankeyRow = { key: string; pinnable: boolean; cells: string[]; csv: (string | number)[] };
+/** `cells` and `csv` call the menu's format, so read them only for a row that is shown or exported. */
+export type SankeyRow = { key: string; pinnable: boolean; readonly cells: string[]; readonly csv: (string | number)[] };
 export type SankeyRows = { paths: SankeyRow[]; items: SankeyRow[]; flows: SankeyRow[] };
 
 const range = (min: number, max: number) => min === max ? `${max}` : `${min}~${max}`;
@@ -115,7 +116,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
 
-  /** One projection for the table view and the CSV, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
+  /** One projection for the table view and the CSV, each written when it is read, in the same order: every step, whatever the plot folds. A row the plot does not draw has nothing to select, and a group has no item to name. */
   function rows(): SankeyRows {
     const numbers = (value: number) => [number(value), share(value)];
     const raw = (value: number) => [value, graph.total ? Number((value / graph.total * 100).toFixed(1)) : 0];
@@ -124,20 +125,23 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
     return {
       paths: sankeyPaths(graph).map(({ key, stops, value }) => {
         const label = pathName(stops);
-        return { key, pinnable: true, cells: [label, ...numbers(value)], csv: [m('rowPath'), ...placed(''), '', '', '', label, ...raw(value)] };
+        return { key, pinnable: true, get cells() { return [label, ...numbers(value)]; }, csv: [m('rowPath'), ...placed(''), '', '', '', label, ...raw(value)] };
       }),
       items: graph.all.nodes.map(node => {
-        const held = members(node);
-        const called = node.kind === 'end' ? endOf(node) : name(node);
-        const label = held.length ? `${called} (${held.join(', ')})` : called;
+        const label = () => {
+          const held = members(node);
+          const called = node.kind === 'end' ? endOf(node) : name(node);
+          return held.length ? `${called} (${held.join(', ')})` : called;
+        };
         const place = placed(rowPlace(node));
-        return { key: node.key, pinnable: drawn.has(node.key) && node.kind !== 'other' && node.part?.kind !== 'other', cells: [...place, label, ...numbers(node.value)], csv: [m('rowItem'), ...place, label, '', '', '', ...raw(node.value)] };
+        return { key: node.key, pinnable: drawn.has(node.key) && node.kind !== 'other' && node.part?.kind !== 'other',
+          get cells() { return [...place, label(), ...numbers(node.value)]; }, get csv() { return [m('rowItem'), ...place, label(), '', '', '', ...raw(node.value)]; } };
       }),
       flows: graph.all.links.map(link => ({ link, from: nodes.get(link.source) })).sort((a, b) => (a.from?.column ?? 0) - (b.from?.column ?? 0) || b.link.value - a.link.value).map(({ link, from }) => {
         // Without an order every flow leaves the first side, so only the items name a side.
         const place = placed(graph.arrangement === 'ends' ? '' : rowPlace(from));
         const ends = [nameOf(link.source), nameOf(link.target)];
-        return { key: link.key, pinnable: drawn.has(link.key), cells: [...(graph.arrangement === 'steps' ? place : []), ...ends, ...numbers(link.value)], csv: [m('rowFlow'), ...place, '', ...ends, '', ...raw(link.value)] };
+        return { key: link.key, pinnable: drawn.has(link.key), get cells() { return [...(graph.arrangement === 'steps' ? place : []), ...ends, ...numbers(link.value)]; }, csv: [m('rowFlow'), ...place, '', ...ends, '', ...raw(link.value)] };
       }),
     };
   }
