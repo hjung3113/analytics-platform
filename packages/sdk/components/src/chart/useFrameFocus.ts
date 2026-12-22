@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { revealFocused, scrollContainerOf } from '../visibleArea';
-import type { Selection } from './useChartRange';
 
 export function useFrameFocusAnchors() {
   // Focus anchors for the confirm row (#297 UX): it unmounts on both outcomes, so its handlers hand focus back —
@@ -61,36 +60,7 @@ export function useFrameFocusReveal(
 }
 
 /** Shows a whole row of controls with the least scroll. `revealFocused` writes scroll offsets directly, so there is no motion to reduce. */
-const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
-
-/**
- * After a pointer drag settles a range, shows the action row it opened, once (#4522). The request lives for the commit that settles the drag and
- * one more, in case the URL or the menu that owns the range answers a commit later. Then it is gone whatever the range is: a missed scroll is
- * harmless, a late one is not. A chart whose actions sit in the next-analysis row leaves `dragActions` empty.
- */
-export function useDragActionsReveal(selection: Selection | null) {
-  const dragActions = useRef<HTMLDivElement | null>(null);
-  const request = useRef<{ range: Selection; commits: number } | null>(null);
-  /** null drops the request. Call it from the handler that changes the range, which also makes the commit. */
-  const requestDragReveal = useCallback((range: Selection | null) => { request.current = range && { range, commits: 2 }; }, []);
-  // No dependencies: every commit counts.
-  useLayoutEffect(() => {
-    const pending = request.current;
-    if (!pending) return;
-    pending.commits -= 1;
-    const settled = selection?.from === pending.range.from && selection.to === pending.range.to;
-    if (settled || pending.commits === 0) request.current = null;
-    if (settled) revealRow(dragActions.current);
-  });
-  return { dragActions, requestDragReveal };
-}
-
-/** Shows the apply confirmation when the action row opens it; a new period in an open one leaves the scroll alone (#4522). */
-export function useConfirmationReveal(open: boolean) {
-  const confirmation = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { if (open) revealRow(confirmation.current); }, [open]);
-  return confirmation;
-}
+export const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
 
 export function useFramePlotFocus() {
   const plotTarget = useRef<HTMLDivElement | null>(null);

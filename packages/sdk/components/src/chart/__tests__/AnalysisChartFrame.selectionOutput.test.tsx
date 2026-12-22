@@ -9,7 +9,7 @@ import { stubCompactTableGeometry } from '../../testing';
 import * as visibleArea from '../../visibleArea';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { Activity, useId, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
@@ -1988,27 +1988,113 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
-  it('waits one commit for a range the menu echoes later, and drops the request when another range comes', async () => {
-    const markSelection = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: vi.fn() } });
-    const rerender = await mountFrame(markSelection(null));
-    await watch(reveal => {
-      brush([0, 1]);
-      expect(reveal).not.toHaveBeenCalled();
-      rerender(markSelection({ from: 'a', to: 'b' }));
-      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
-      brush([1, 2]);
-      rerender(markSelection({ from: 'a', to: 'c' }));
-      rerender(markSelection({ from: 'b', to: 'c' }));
-      expect(reveal).toHaveBeenCalledTimes(1);
-    });
-  });
-
   const AB = { from: 'a', to: 'b' };
   const BC = { from: 'b', to: 'c' };
   /** A menu that keeps its own range whatever the chart proposes. */
   const kept = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: () => {} } });
 
-  it('drops the request of a declined drag after one more commit, so a later restore of the same range does not scroll', async () => {
+  // Decided for #4522 (FIX5): the drag scrolls in its own handler or not at all. The test that let a range echoed one commit later scroll is gone
+  // with the request that waited for it.
+  it('does not scroll for a range the menu takes in a later commit', async () => {
+    const rerender = await mountFrame(kept(null));
+    await watch(reveal => {
+      brush([0, 1]);
+      rerender(kept(AB));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when Reset makes the menu restore the range it declined', async () => {
+    const menu = { answer: (_: typeof AB | null) => {} };
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      menu.answer = next => { if (next === null) setRange(BC); };
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range !== undefined) menu.answer(next.range); } }} />;
+    }
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when a new period brings the declined range back', async () => {
+    const frame = (range: typeof AB, to: string) => <I18nProvider><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time}
+      period={{ from: at('00'), to: at(to) }} markSelection={{ range, onChange: () => {} }} /></I18nProvider>;
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const view = render(frame(first, '03'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      view.rerender(frame(second, '04'));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when a chart hidden under Activity comes back with the declined range', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const node = (range: typeof AB, mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical" {...kept(range)} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(AB, 'visible'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      view.rerender(node(AB, 'hidden'));
+      view.rerender(node(BC, 'hidden'));
+      view.rerender(node(BC, 'visible'));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not show an open apply confirmation again when its chart comes back under Activity', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const node = (mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node('visible'));
+    await screen.findByRole('img');
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+      view.rerender(node('hidden'));
+      view.rerender(node('visible'));
+      expect(screen.getByRole('group', { name: '구간 적용 확인' })).toBeVisible();
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('shows only the apply confirmation when the menu takes the dragged range in the same commit', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    function Menu() {
+      const [range, setRange] = useState(first);
+      return <div onClickCapture={() => setRange(second)}>
+        <AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} markSelection={{ range, onChange: () => {} }} />
+      </div>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(screen.getByRole('group', { name: '구간 적용 확인' }), expect.anything());
+    });
+  });
+
+  it('does not scroll for a declined drag, nor when the menu restores that range later', async () => {
     const rerender = await mountFrame(kept(AB));
     await watch(reveal => {
       brush([1, 2]);
@@ -2020,7 +2106,7 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
-  it('drops the request on a drag with no area', async () => {
+  it('does not scroll for a drag with no area after a declined one', async () => {
     const rerender = await mountFrame(kept(AB));
     await watch(reveal => {
       brush([1, 2]);
@@ -2030,7 +2116,7 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
-  it('drops the request on a drag that fails to snap', async () => {
+  it('does not scroll for a drag that fails to snap after a declined one', async () => {
     const first = { from: at('00'), to: at('01') };
     const second = { from: at('01'), to: at('02') };
     const rerender = await mountFrame({ ...time, ...kept(first) }, period);
@@ -2043,7 +2129,7 @@ describe('one reveal of the action row after a pointer drag (#4522)', () => {
     });
   });
 
-  it('drops the request when the reader clears the range, even if the menu answers with the declined one', async () => {
+  it('does not scroll to the actions when the reader clears the range and the menu answers with the declined one', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     function Menu() {
       const [range, setRange] = useState(AB);

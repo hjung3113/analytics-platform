@@ -12,7 +12,7 @@ import { isNotApplicable } from './chartApplicability';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, type DrillNavigationOptions, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
@@ -60,7 +60,7 @@ import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { useConfirmationReveal, useDragActionsReveal, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -685,16 +685,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const labelOf = (x: string) => groupedRowText(rowGroups, x);
   const categoryTableLabel = (x: string) => x === categoryOther?.key ? categoryOther.groupLabel : rowLabel(rowGroups, x);
   const timeBounds = useMemo(() => (xType === 'time' ? timeBoundaries(heldSeries, global.from, global.to) : []), [xType, heldSeries, global.from, global.to]);
-  const { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, clearOutput, writeRange: publishRange } = useFrameSelectionOutput({
+  const { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, clearOutput, writeRange } = useFrameSelectionOutput({
     outputShape: host.outputShape, xType, realCategories, rowGroups, timeBounds, series: heldSeries, output, range,
     outputSuspended, priorResult, rangeActions, closeEditor, markSelection: p.markSelection, startAlign,
   });
-  const { dragActions, requestDragReveal } = useDragActionsReveal(selection);
-  const writeRange = useCallback((next: Selection | null) => {
-    // Any new range or clear replaces what an earlier drag asked to show.
-    requestDragReveal(null);
-    publishRange(next);
-  }, [requestDragReveal, publishRange]);
+  // Empty while the next-analysis row holds the actions.
+  const dragActions = useRef<HTMLDivElement | null>(null);
+  const confirmation = useRef<HTMLDivElement | null>(null);
+  const committedSelection = useRef(selection);
+  useLayoutEffect(() => { committedSelection.current = selection; }, [selection]);
   const statusParts = (x: string) => displayed.flatMap(s => { const status = statuses.get(chartPointKey({ seriesId: s.id, x })); return status ? [{ id: s.id, name: s.name, status, csvLabel: frameStatusCsvLabel(s, horizontal, status) }] : []; });
   // StartAlign turns Brush off: x is no longer one value scale, so a dragged range would not mean seconds.
   const brushMode = !priorResult && range.brushMode && !startAlign && !outputSuspended;
@@ -1050,38 +1049,41 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (writesSet) choosePoint(point, { add, publish });
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, publishOnPointClick, choosePoint, horizontal, onActiveCategoryChange]);
 
-  const settleDrag = useCallback((range: Selection | null) => {
-    if (range && rangeEditorOpen) {
-      // The same press closes the open editor as an outside click, but only after this commit, and the quick ranges then join the action row.
-      // Closed from here, the popover hands focus back to its button with a scroll, which would undo the reveal: move focus there first.
-      brushToggle.current?.focus({ preventScroll: true });
+  /**
+   * Commits a dragged range at once, then shows the action row it opened (#4522). Nothing waits: a range the URL or the menu takes later, or
+   * declines, does not scroll, because a missed scroll is harmless and a late one is not.
+   */
+  const settleDrag = useCallback((range: Selection, commit: () => void) => {
+    // Closing the editor hands focus back to its button with a scroll, which would undo the reveal: move focus there first.
+    if (rangeEditorOpen) brushToggle.current?.focus({ preventScroll: true });
+    flushSync(() => {
+      commit();
+      // The quick ranges join the action row once the editor is closed, so the row is measured without it.
       setRangeEditorOpen(false);
-    }
-    requestDragReveal(range);
-  }, [rangeEditorOpen, brushToggle, setRangeEditorOpen, requestDragReveal]);
+    });
+    const settled = committedSelection.current;
+    if (settled?.from === range.from && settled.to === range.to) revealRow(dragActions.current);
+  }, [rangeEditorOpen, brushToggle, setRangeEditorOpen]);
   const onEvents = useMemo(() => ({
     // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
     ...(yFit ? { updated: (_: unknown, instance: ECharts) => syncAxisBreak(instance) } : {}),
     brushEnd: (params: { areas?: { coordRange?: [number, number] }[] }, instance: ECharts) => {
       const brushed = params.areas?.[0]?.coordRange;
       instance.dispatchAction({ type: 'brush', areas: [] });
-      requestDragReveal(null);
       if (!brushed || outputSuspended || priorResult) return;
       if (xType === 'time') {
         // Same snap as the keyboard path, then clip. A zero-width drag only drops an open confirm.
         const snapped = snapOutward(brushed[0], brushed[1], timeBounds);
         if (!snapped) { rangeActions.snapSelect(null); return; }
         const result = clipToPeriod(snapped, global.from, global.to, compare && canCompare);
-        rangeActions.snapSelect(result);
-        writeRange(result.range);
-        settleDrag(result.range);
-        if (!result.range) closeEditor();
+        const commit = () => { rangeActions.snapSelect(result); writeRange(result.range); };
+        if (result.range) settleDrag(result.range, commit);
+        else { commit(); closeEditor(); }
       } else {
         const a = realCategories[Math.max(0, Math.round(brushed[0]))]; const b = realCategories[Math.min(realCategories.length - 1, Math.round(brushed[1]))];
         const next = a && b ? { from: a, to: b } : null;
-        rangeActions.categorySelect(next);
-        if (next) writeRange(next);
-        settleDrag(next);
+        if (next) settleDrag(next, () => { rangeActions.categorySelect(next); writeRange(next); });
+        else rangeActions.categorySelect(null);
       }
     },
     datazoom: (_: unknown, instance: ECharts) => {
@@ -1120,7 +1122,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, requestDragReveal, settleDrag, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
+  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, settleDrag, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1276,8 +1278,6 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       revealWithStickyRow(confirmPeriodButton.current);
     }
   }, [p.nextAnalysis, preview, revealWithStickyRow]);
-  // The next-analysis row focuses and reveals its confirm button itself, above.
-  const confirmation = useConfirmationReveal(!p.nextAnalysis && !!preview);
   const restoreConfirmationFocus = (fallback: HTMLElement | null) => {
     const restore = returnFromConfirmation.current;
     returnFromConfirmation.current = undefined;
@@ -1316,7 +1316,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     claimsFocus: true,
     onSelect: returnFocus => {
       returnFromConfirmation.current = returnFocus;
-      rangeActions.setPreview(selection);
+      // The next-analysis row focuses and reveals its confirm button itself, above.
+      if (p.nextAnalysis) { rangeActions.setPreview(selection); return; }
+      flushSync(() => { rangeActions.setPreview(selection); });
+      revealRow(confirmation.current);
     },
   } : null;
   const applyRange = applyRangeAction && <NextAnalysisActionButton action={applyRangeAction} buttonRef={applyRangeButton} />;

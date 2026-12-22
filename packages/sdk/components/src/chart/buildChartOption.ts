@@ -615,17 +615,19 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // The selection label is one more row of the note labels, above the plot, so it hides no bar's end (#4522) and never lands on a note saved over
   // it (#320). Where notes hold the first row it goes above them if the grid has the headroom, else to the next free row. Rows leave the grid alone.
   const gridTop = !groupLayout && !horizontal && barSeries.length && (valueAxisName || rightAxisName) ? CHART_MARKS.barAxisNameTop : GRID_TOP;
+  const axisNameGap = Math.min(AXIS_NAME_GAP, gridRight);
+  const axisNameMaxWidth = Math.max(0, i.chartWidth - gridRight);
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
   const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);
+  const selectionWidth = i.selection ? measureChartText(selectionName, { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 }) + 2 * SELECTION_LABEL_PADDING[1] : 0;
   const labelRow = markFontSize + NOTE_LABEL_GAP;
   function selectionRow({ from, to }: { from: string; to: string }) {
     if (!i.noteSpans.length) return 0;
     const at = (x: string) => (xType === 'time' ? toMs(x) : categories.indexOf(x));
     const edge = xType === 'time' ? 0 : 0.5;
     const span = { from: at(from), to: at(to) };
-    const width = measureChartText(selectionName, { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 }) + 2 * SELECTION_LABEL_PADDING[1];
-    const pad = pxPerUnit > 0 ? Math.max(0, width / pxPerUnit - Math.abs(span.to - span.from) - 2 * edge) / 2 : 0;
+    const pad = pxPerUnit > 0 ? Math.max(0, selectionWidth / pxPerUnit - Math.abs(span.to - span.from) - 2 * edge) / 2 : 0;
     const row = selectionLabelRow(span, i.noteSpans, i.noteLevels, { edge, pad });
     return row > 0 && gridTop >= 2 * (labelRow + SELECTION_LABEL_GAP) ? -1 : row;
   }
@@ -633,10 +635,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
   function horizontalSelectionLabel() {
     const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
-    // Without a row pitch the value axis name ends beside the plot, on its bottom edge.
-    const nameWidth = i.rowPitch === undefined && !lanes && valueAxisName ? measureChartText(valueAxisName, rowAxisFont()) - Math.min(AXIS_NAME_GAP, gridRight) : 0;
+    // Without a row pitch the value axis name ends beside the plot, on its bottom edge, cut to the canvas.
+    const nameInset = i.rowPitch === undefined && !lanes && valueAxisName
+      ? Math.min(measureChartText(valueAxisName, rowAxisFont()), axisNameMaxWidth) - axisNameGap + SELECTION_LABEL_PADDING[1] : 0;
     return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, selectionChip,
-      nameWidth > 0 ? Math.ceil(nameWidth) + SELECTION_LABEL_PADDING[1] : 0);
+      selectionWidth, Math.max(0, Math.ceil(nameInset)));
   }
   function verticalSelectionLabel(selection: { from: string; to: string }) {
     return { ...selectionChip, padding: [...SELECTION_LABEL_PADDING], textBorderWidth: 0,
@@ -856,9 +859,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         ...shareAxis, name: valueAxisName,
         // Keep the horizontal end name inside the canvas without moving the ticks or row gutters.
         ...(i.rowPitch === undefined ? {
-          nameGap: Math.min(AXIS_NAME_GAP, gridRight),
+          nameGap: axisNameGap,
           nameTextStyle: { align: 'right', verticalAlign: 'bottom' },
-          nameTruncate: { maxWidth: Math.max(0, i.chartWidth - gridRight) },
+          nameTruncate: { maxWidth: axisNameMaxWidth },
         } : {}),
         splitLine: theme.splitLine, ...valueAxisTicks } : timeBuckets
       ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...timeAxisTicks(timeBuckets, i.zoom, plotWidth) }
