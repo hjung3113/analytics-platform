@@ -271,10 +271,10 @@ function sourceOf(outDir: string, emitted: string): string {
 const isInstalled = (path: string): boolean => path.split(sep).includes('node_modules');
 
 /**
- * The files a booted child loaded, from all coverage records it left (`NODE_V8_COVERAGE`): the scripts V8 ran from a
- * `file:` address, installed dependencies left out. They are listed after the loader resolved them, so an escape by
- * relative path, an `exports` condition, a computed `import()` and the imports inside workspace packages show in it. No
- * record at all is an error.
+ * The files named in the coverage records of `recordDir` (`NODE_V8_COVERAGE`): scripts V8 ran from a `file:` address, with
+ * installed dependencies left out. They are listed as the loader resolved them, so an escape by relative path, an
+ * `exports` condition, a computed `import()` and the imports inside workspace packages show in it. A directory without a
+ * record is an error; which process left a record is not checked.
  */
 function loadedFiles(recordDir: string): string[] {
   const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
@@ -304,7 +304,7 @@ function loadedSources(outDir: string, loaded: readonly string[]): string[] {
 
 /**
  * The workspace package files behind the package names that emitted files import, also in a lazy `import()` that boot does
- * not reach. TypeScript's preprocessor reads the names, a literal `require()` included; built-in and installed packages are
+ * not reach. TypeScript's preprocessor reports the names, a literal `require()` included; built-in and installed packages are
  * left out. A name written as a path must be exactly an emitted file. A package name is resolved in a child with the
  * boot's loader, from the importing file and under the conditions of an `import`.
  */
@@ -351,7 +351,7 @@ async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, s
 /**
  * What a list of source files holds of the products: a module by name (its `serverModules` role), a shared definition outside
  * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file is a product's
- * when no server-platform module owns a table in it, as in boundary rule 14.
+ * when no server-platform module owns a table or view in it, as in boundary rule 14; one without a known owner is an error.
  */
 async function productReach(files: readonly string[]): Promise<string[]> {
   const { owners, serverModules } = JSON.parse(readFileSync(OWNERS_JSON, 'utf8')) as {
@@ -669,20 +669,15 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 });
 
 // What the test classifies as a product's in the core: nothing, and a new entry fails (#4466). It is a tripwire, not proof
-// that the core holds no product code. Known gaps:
-// - loaded by the boot (`loadedFiles`): only scripts that ran in this one start, ready check and shutdown and stand in a
-//   record under a `file:` address outside `node_modules`. A JSON file is no script. A record that was cut short, or that
-//   a worker or child process never left, can go unnoticed. The records are not checked to come from the booted process
-//   alone.
-// - emitted: a type-only import of a product package, which the output no longer has.
-// - behind an import (`workspaceImports`): a name the preprocessor does not report, such as a computed one; the CommonJS
-//   target of a package `require()` where it differs from the `import` one; what the found file imports itself. A
-//   relative `require()` without a file extension is not resolved at all: it fails the test, product or not.
-// - classification (`productReach`): by module, package and path, and a schema file by the owners of the tables and views
-//   it exports; no other content is read. Today the core loads the log archive reader compiled into
-//   `@ap/contract-schemas/log-archive-inspector`, which counts as SDK. A schema file with a table of any
-//   server-platform module is accepted whole, product tables in it included (`core.saved_views`). Product behaviour inside
-//   mixed modules is not counted.
+// that the core holds no product code. `loadedFiles`, `workspaceImports` and `productReach` decide what it sees. Among what
+// it can miss:
+// - a file the boot loads that no coverage record names under a `file:` address outside `node_modules`, such as JSON;
+// - a type-only import of a product package, which the output no longer has;
+// - an import name the preprocessor does not report, such as a computed one, and a `require()` target that differs from the
+//   `import` one;
+// - what a package file imports, when the boot does not run it;
+// - product code in a file that counts as the platform's or the SDK's. Today: the log archive reader compiled into
+//   `@ap/contract-schemas/log-archive-inspector`, the table `core.saved_views`, and the mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
