@@ -217,7 +217,7 @@ export async function registerAttachmentsPurge(
   const queues = await boss.getQueues([ATTACHMENTS_PURGE_QUEUE]);
   if (queues.length === 0) {
     throw new Error(
-      `pg-boss queue '${ATTACHMENTS_PURGE_QUEUE}' is not pre-created. Run migrations (ADR-0008 + PLAN-22 C4b).`,
+      `pg-boss queue '${ATTACHMENTS_PURGE_QUEUE}' is not pre-created. Run migrations (FO ADR-0008 + PLAN-22 C4b).`,
     );
   }
 
