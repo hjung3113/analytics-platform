@@ -1,6 +1,6 @@
 # 남은 일 한눈에 보기
 
-> 마지막 갱신 2026-12-20(v0.67.1·sdk-v0.67.1 발행, v0.67.2 범위 기록). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
+> 마지막 갱신 2026-12-22(v0.67.2 발행, SDK는 발행하지 않음). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
 
 ## 지금 어디까지
 
@@ -34,7 +34,7 @@
 
 **`v0.67.1`·`sdk-v0.67.1`(2026-12-20 발행).** [#4431](https://github.com/hjung3113/analytics-platform/issues/4431)의 승인 범위를 병합했다. 기능은 그대로다. 속도: 데이터가 많은 선 차트와 열지도에서 마우스를 더 빨리 따라오는 안내선, 크기가 정해진 컨테이너에서 열릴 때 한 번만 그리는 차트(#4426), 670KB에서 516KB로 줄인 시작 파일(gzip, 개발 장비 기준)(#4380). 결함: 화면이 뜨는 동안 끌던 패널 경계가 되돌아가던 것(#4429), 글꼴이 늦게 도착하면 차트 기호가 임시 글꼴 모양으로 남던 것(#4442). 모습: 앱 안과 같은 글꼴과 색을 쓰는 첫 표시 틀(#4380). 시작 파일 목표 250KB와 여는 속도 목표 10배에 이르지 못해 #4380은 열어 둔다. 분석 흐름(#4381)은 다음 마이너다. [범위·병합 결과](releases/v0.67.1.md), [SDK 변경 기록](../packages/sdk/CHANGELOG.md).
 
-**`v0.67.2`(진행 중).** [#4443](https://github.com/hjung3113/analytics-platform/issues/4443)에서 모든 화면과 동작의 시간을 재고, 느리면 사용에 큰 지장이 생기는 동작을 `v0.67.0`보다 5배 이상 빠르게 한다. #4380의 남은 속도 작업을 함께 다룬다. [범위](releases/v0.67.2.md).
+**`v0.67.2`(2026-12-22 발행, SDK 발행 없음).** [#4443](https://github.com/hjung3113/analytics-platform/issues/4443)에서 모든 화면과 동작의 시간을 재고 `v0.67.0`보다 빠르게 했다. CPU 6배에서 337개 동작 가운데 283개가 같거나 빨라졌고 213개는 범위가 겹치지 않게 좋아졌으나, 5배 이상은 없다(최대 3.03배). 5배 목표가 같은 종류의 가장 빠른 화면 값보다 낮은 141개와 남은 44개는 [릴리스 문서](releases/v0.67.2.md)에 있다. 앱 안에서 MCC·WPT·RCC를 열 때 파일 두 개를 더 받는 대가(+14ms, 6배)를 받아들였다. 소유자가 2026-12-22에 지금 수준으로 마무리하라고 했다. SDK 조각은 다음 SDK 마이너에서 발행한다.
 
 끝난 릴리스(`v0.62.0` 이전)와 끝난 갈래(FeedbackOps 합류·구조·용어 정리·소개 사이트·플랫폼 API 토큰)의 문단은 [release-history.md](release-history.md)에 있다.
 
