@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { IncompleteRecording, analyze, clip, resolveWindow } from './analyze.mjs';
+import { IncompleteRecording, analyze, clip, hasOpenWork, resolveWindow } from './analyze.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const loadFixture = name => JSON.parse(readFileSync(join(here, 'fixtures', `${name}.json`), 'utf8'));
@@ -357,4 +357,18 @@ test('C4: continuous recording with zero or one in-window Commit throws Incomple
     () => analyze(oneCommit, continuousAction),
     err => err instanceof IncompleteRecording && err.code === 'NO_FRAME_GAPS',
   );
+});
+
+test('open work: a timer or a request without its end, and only one that can still answer in the time left', () => {
+  const [ended, timerSet, interval] = ['discrete', 'window', 'continuous'].map(loadFixture);
+  const without = (recording, name) => drop(recording, e => e.name === name).events;
+  assert.equal(hasOpenWork(ended.events, 60_000), false);
+  assert.equal(hasOpenWork(without(ended, 'ResourceFinish'), 60_000), true);
+  assert.equal(hasOpenWork(timerSet.events, 60_000), true);
+  // Its timer is due after the time left, like the minutes-long timers of a cache.
+  assert.equal(hasOpenWork(timerSet.events, -10_000), false);
+  assert.equal(hasOpenWork(interval.events, 60_000), false);
+  // An interval that only fired goes on.
+  assert.equal(hasOpenWork(without(interval, 'TimerRemove'), 60_000), true);
+  assert.equal(hasOpenWork(without(ended, 'ap:t0'), 60_000), true);
 });

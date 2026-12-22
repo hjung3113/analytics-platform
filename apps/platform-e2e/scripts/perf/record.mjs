@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCALE, NET_PROFILES, VIEWPORT, isDocumentOpen, lineOf } from './conditions.mjs';
 import { BOOTSTRAP_PATH, serveStatic } from './serve.mjs';
 import { installErrorLog, installProbe, QUIET_MS } from './probe.mjs';
-import { PRE_INPUT_MS } from './analyze.mjs';
+import { PRE_INPUT_MS, hasOpenWork } from './analyze.mjs';
 import { RawPage } from './raw-page.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +63,7 @@ export function guardedLaunchOptions(browserType) {
 export const STOP_MARGIN_MS = 80;
 const DIAG_TIMEOUT_MS = 5_000;
 const PARK_TIMEOUT_MS = 3_000;
+/** The bound of the reads before the input, and of those after the stop when the page had nothing left on its way. */
 const EFFECT_TIMEOUT_MS = 5_000;
 const EFFECT_POLL_MS = 100;
 
@@ -552,7 +553,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       ? Math.min(actionTimeoutMs, (action.windowMs ?? 0) + 10_000)
       : actionTimeoutMs;
     reportPhase('waiting-t0');
-    await awaitStop(page, rule, Date.now() + timeoutMs, {
+    const endsAt = Date.now() + timeoutMs;
+    await awaitStop(page, rule, endsAt, {
       timeoutMs,
       onPhase: (phase, lastStatus) => { assertBuild(); reportPhase(phase, lastStatus); },
     }).catch(err => {
@@ -566,7 +568,11 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     const traced = await session.stopTrace();
     tracing = false;
     // Read only here: a read between `ap:t0` and `ap:stop` would be part of what is measured.
-    if (action.effect) await assertEffect(page, action, effectBefore, effectTimeoutMs);
+    if (action.effect) {
+      // A slow answer gets what the attempt has left; a page with nothing on its way is given up early.
+      const leftMs = Math.max(0, endsAt - Date.now());
+      await assertEffect(page, action, effectBefore, hasOpenWork(traced.events, leftMs) ? leftMs : Math.min(effectTimeoutMs, leftMs));
+    }
     recording = {
       events: traced.events,
       meta: {

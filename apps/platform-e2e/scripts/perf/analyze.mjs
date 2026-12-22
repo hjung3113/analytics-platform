@@ -356,6 +356,27 @@ function collectRequests(events, win) {
   return [...byId.values()];
 }
 
+/**
+ * Whether the page still had work on its way when the recording stopped: a request without its end, or a timer that is set and
+ * due within `leftMs` of the stop (the mock answers on timers). Work set before the trace began is not in it, but that is not
+ * the input's. True when the recording cannot tell. It decides how long to wait for an effect, never a number.
+ */
+export function hasOpenWork(events, leftMs) {
+  const t0 = events.find(e => e.name === 'ap:t0');
+  const stop = events.findLast(e => e.name === 'ap:stop');
+  if (!t0 || !stop) return true;
+  const latest = stop.ts + leftMs * US_PER_MS;
+  const open = new Map();
+  for (const e of events.filter(event => event.pid === t0.pid).sort((a, b) => a.ts - b.ts)) {
+    const { timerId, timeout, singleShot, requestId } = e.args?.data ?? {};
+    if (e.name === 'TimerInstall') open.set(timerId, { due: e.ts + timeout * US_PER_MS, singleShot });
+    else if (e.name === 'TimerRemove' || (e.name === 'TimerFire' && open.get(timerId)?.singleShot)) open.delete(timerId);
+    else if (e.name === 'ResourceSendRequest') open.set(requestId, { due: stop.ts });
+    else if (e.name === 'ResourceFinish') open.delete(requestId);
+  }
+  return [...open.values()].some(({ due }) => due <= latest);
+}
+
 function analyzeProfile(events, win, reactRegion) {
   const profiles = events.filter(e => e.name === 'Profile' && win.onMain(e));
   if (!profiles.length) return null;
