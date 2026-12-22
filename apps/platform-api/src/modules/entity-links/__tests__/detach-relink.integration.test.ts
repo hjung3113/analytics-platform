@@ -1,30 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
+import { defined } from '../../../test-support/defined.js';
+import { findingTaskCommands } from '../../../test-support/finding-task-commands.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
+import { type Lock, whileLockHeld } from '../../../test-support/lock-wait.js';
 import { grantCapability } from '../../../test-support/permissions-fixtures.js';
-import {
-  cleanupSystemRecoveryFixtures,
-  deleteRecoveryFixtureParents,
-} from '../../../test-support/recovery-fixtures.js';
+import { cleanupSeededWorkspace } from '../../../test-support/seeded-workspace.js';
 import { insertTaskRequestRow, insertTaskRow } from '../../../test-support/task-fixtures.js';
-import {
-  cleanupTestActorsByExternalIdPrefix,
-  insertVocDirectly,
-} from '../../../test-support/voc-fixtures.js';
+import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
-const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
-const PREFIX = 'it-1174-detach';
+const runIntegration = Boolean(APP_URL && MIGRATE_URL && process.env.WORKSPACE_ID);
+const WORKSPACE_ID = randomUUID();
+const PREFIX = `it-1174-detach-${WORKSPACE_ID}`;
 
-describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE_ID)('detach and relink (#1174a)', () => {
+describe.skipIf(!runIntegration)('detach and relink (#1174a)', () => {
   let handle: DbHandle;
   let migrate: DbHandle;
   let app: FastifyInstance;
@@ -117,7 +115,11 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE_ID)('detach and relink (#
     process.env.NODE_ENV = 'test';
     handle = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
-    app = await buildServer({ config: loadConfig(), dbHandle: handle });
+    await migrate.pool.query('insert into core.workspaces (id,name) values ($1,$2)', [
+      WORKSPACE_ID,
+      PREFIX,
+    ]);
+    app = await buildServer({ config: { ...loadConfig(), WORKSPACE_ID }, dbHandle: handle });
     await app.ready();
     for (const role of ['admin', 'developer'] as const) {
       const actor = await insertActorRow(handle, {
@@ -143,31 +145,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE_ID)('detach and relink (#
     ]);
   });
   afterAll(async () => {
-    await cleanupSystemRecoveryFixtures(migrate, WORKSPACE_ID, `${PREFIX}%`);
-    for (const [table, column] of [
-      ['core.entity_links', 'managed_system_id'],
-      ['finding.findings', 'primary_managed_system_id'],
-      ['task.tasks', 'primary_managed_system_id'],
-      ['task_request.task_requests', 'primary_managed_system_id'],
-      ['voc.vocs', 'primary_managed_system_id'],
-    ]) {
-      await migrate.pool.query(
-        `delete from ${table} where workspace_id=$1 and ${column} in (select id from core.managed_systems where workspace_id=$1 and slug like $2)`,
-        [WORKSPACE_ID, `${PREFIX}%`],
-      );
-    }
-    for (const table of ['permission.permission_grants', 'permission.permission_denies']) {
-      await migrate.pool.query(`delete from ${table} where actor_id=any($1::uuid[])`, [
-        [admin, developer],
-      ]);
-    }
-    await deleteRecoveryFixtureParents(
-      migrate,
-      'delete from core.managed_systems where workspace_id=$1 and slug like $2',
-      [WORKSPACE_ID, `${PREFIX}%`],
-    );
-    await cleanupTestActorsByExternalIdPrefix(migrate, WORKSPACE_ID, PREFIX);
     await app.close();
+    await cleanupSeededWorkspace(migrate, WORKSPACE_ID);
     await handle.close();
     await migrate.close();
   });
@@ -324,4 +303,292 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE_ID)('detach and relink (#
       expect(await executionNone(f.ms)).not.toContain(f.finding);
     },
   );
+
+  describe('several Tasks of one Finding (#4482)', () => {
+    let tasks: ReturnType<typeof findingTaskCommands>;
+    const actorIds: string[] = [];
+    const recoveryLock: Lock = [
+      "SELECT pg_advisory_xact_lock(hashtextextended('recovery-command:' || $1,0))",
+      [WORKSPACE_ID],
+    ];
+
+    beforeAll(async () => {
+      for (const name of ['requester', 'reviewer', 'converter']) {
+        const externalId = `${PREFIX}-${name}`;
+        const actor = await insertActorRow(handle, {
+          workspaceId: WORKSPACE_ID,
+          externalId,
+          roleLevel: 'admin',
+        });
+        actorIds.push(actor.id);
+        cookies[name] = await loginAs(app, externalId);
+      }
+      tasks = findingTaskCommands(app, {
+        requester: defined(cookies.requester),
+        reviewer: defined(cookies.reviewer),
+        converter: defined(cookies.converter),
+      });
+    });
+    beforeEach(async () => {
+      await handle.pool.query('delete from core.rate_limits where key=any($1::text[])', [
+        actorIds.map((id) => `${WORKSPACE_ID}:${id}`),
+      ]);
+    });
+
+    /** The stored field, the answer of the Finding read, and the Task links, oldest first. */
+    async function relation(finding: string) {
+      const field = await handle.pool.query<{ linked_task_id: string | null }>(
+        'select linked_task_id from finding.findings where id=$1',
+        [finding],
+      );
+      const links = await handle.pool.query<{ target_id: string; status: string }>(
+        `select target_id,status from core.entity_links_app where workspace_id=$1 and source_type='finding' and source_id=$2 and target_type='task' and relation_type='requested_task' order by created_at,id`,
+        [WORKSPACE_ID, finding],
+      );
+      const targets = (active: boolean) =>
+        links.rows.filter((l) => (l.status === 'active') === active).map((l) => l.target_id);
+      return {
+        field: defined(field.rows[0]).linked_task_id,
+        answer: await projection(finding),
+        active: targets(true),
+        past: targets(false),
+      };
+    }
+    async function detachTask(finding: string, task: string) {
+      const row = (await activeTaskLinks(finding)).find((l) => l.target_id === task);
+      const response = await detach(defined(row).id);
+      expect(response.statusCode).toBe(200);
+      return defined(row).id;
+    }
+    /** What a Task keeps about its origin: the request column and the active `converted_to` link. */
+    async function provenance(task: string) {
+      return (
+        await handle.pool.query<{ request: string; converted_from: string }>(
+          `select t.source_task_request_id as request, l.source_id as converted_from
+             from task.tasks t join core.entity_links_app l on l.target_type='task' and l.target_id=t.id
+              and l.source_type='task_request' and l.relation_type='converted_to' and l.status='active'
+            where t.id=$1`,
+          [task],
+        )
+      ).rows;
+    }
+
+    it('keeps the first of two Tasks converted one after the other', async () => {
+      const f = await fixture();
+      const first = await tasks.convertNew(f.finding);
+      const second = await tasks.convertNew(f.finding);
+      expect(await relation(f.finding)).toEqual({
+        field: first,
+        answer: first,
+        active: [first, second],
+        past: [],
+      });
+    });
+
+    it('refuses to link either of two linked Tasks again', async () => {
+      const f = await fixture();
+      const linked = [await tasks.convertNew(f.finding), await tasks.convertNew(f.finding)];
+      const before = await relation(f.finding);
+      for (const task of linked) {
+        const refused = await link(f.finding, task);
+        expect(refused.statusCode).toBe(422);
+        expect(refused.json().detail.fields).toEqual([
+          { path: ['linked_task_id'], code: 'already_linked' },
+        ]);
+      }
+      expect(await relation(f.finding)).toEqual(before);
+    });
+
+    it('keeps the Task whose conversion got the lock first when two run at the same time', async () => {
+      const f = await fixture();
+      const requests = [
+        await tasks.approvedRequest(f.finding),
+        await tasks.approvedRequest(f.finding),
+      ] as const;
+      const [first, second] = await whileLockHeld(handle.pool, recoveryLock, async (lock) => {
+        const one = tasks.convert(requests[0]);
+        await lock.waitForBlocked(1);
+        const two = tasks.convert(requests[1]);
+        await lock.waitForBlocked(2);
+        await lock.release();
+        return Promise.all([one, two]);
+      });
+      expect(await relation(f.finding)).toEqual({
+        field: first,
+        answer: first,
+        active: [first, second],
+        past: [],
+      });
+    });
+
+    it('keeps the lock winner even when the other link has the older creation time', async () => {
+      const f = await fixture();
+      const early = await tasks.approvedRequest(f.finding);
+      const winner = await tasks.approvedRequest(f.finding);
+      let markBegun = () => {};
+      let openGate = () => {};
+      const begun = new Promise<void>((resolve) => (markBegun = resolve));
+      const gate = new Promise<void>((resolve) => (openGate = resolve));
+      const transaction = handle.db.transaction.bind(handle.db);
+      // Holds one conversion between BEGIN, which sets its links' creation time, and its lock.
+      const spy = vi.spyOn(handle.db, 'transaction').mockImplementationOnce((work, config) =>
+        transaction(async (tx) => {
+          markBegun();
+          await gate;
+          return work(tx);
+        }, config),
+      );
+      const pending = tasks.convert(early);
+      try {
+        // A conversion that ends before its transaction fails here instead of leaving the test waiting.
+        await Promise.race([
+          begun,
+          pending.then(() => Promise.reject(new Error('converted without a transaction'))),
+        ]);
+        const chosen = await tasks.convert(winner);
+        openGate();
+        const older = await pending;
+        expect(await relation(f.finding)).toEqual({
+          field: chosen,
+          answer: chosen,
+          active: [older, chosen],
+          past: [],
+        });
+      } finally {
+        openGate();
+        await Promise.allSettled([pending]);
+        spy.mockRestore();
+      }
+    });
+
+    it('keeps the field when the other link is detached, clears it with the last one and relinks', async () => {
+      const f = await fixture();
+      const requests = [
+        await tasks.approvedRequest(f.finding),
+        await tasks.approvedRequest(f.finding),
+      ] as const;
+      const first = await tasks.convert(requests[0]);
+      const second = await tasks.convert(requests[1]);
+      const origins = async () => [await provenance(first), await provenance(second)];
+      const expected = requests.map((id) => [{ request: id, converted_from: id }]);
+      expect(await origins()).toEqual(expected);
+
+      await detachTask(f.finding, second);
+      expect(await relation(f.finding)).toEqual({
+        field: first,
+        answer: first,
+        active: [first],
+        past: [second],
+      });
+      expect(await origins()).toEqual(expected);
+
+      await detachTask(f.finding, first);
+      expect(await relation(f.finding)).toEqual({
+        field: null,
+        answer: null,
+        active: [],
+        past: [first, second],
+      });
+      expect(await origins()).toEqual(expected);
+
+      expect((await link(f.finding, second)).json()).toMatchObject({ linked_task_id: second });
+      expect(await relation(f.finding)).toEqual({
+        field: second,
+        answer: second,
+        active: [second],
+        past: [first, second],
+      });
+    });
+
+    it('leaves the field on a detached Task while another link is active', async () => {
+      const f = await fixture();
+      const first = await tasks.convertNew(f.finding);
+      const second = await tasks.convertNew(f.finding);
+      const stale = { field: first, answer: first, active: [second], past: [first] };
+      const detached = await detachTask(f.finding, first);
+      expect(await relation(f.finding)).toEqual(stale);
+
+      // Neither command can move the field: the stale Task is refused and the active one is a no-op.
+      expect((await link(f.finding, first)).statusCode).toBe(422);
+      const unchanged = await link(f.finding, second);
+      expect(unchanged.statusCode).toBe(200);
+      expect(unchanged.json().linked_task_id).toBe(first);
+      expect(await relation(f.finding)).toEqual(stale);
+
+      const stored = await handle.pool.query(
+        'select status,detached_by,detach_reason,detached_at from core.entity_links_app where id=$1',
+        [detached],
+      );
+      expect(stored.rows).toEqual([
+        {
+          status: 'detached',
+          detached_by: admin,
+          detach_reason: 'Remove execution/evidence',
+          detached_at: expect.any(Date),
+        },
+      ]);
+      const listed = await app.inject({
+        method: 'GET',
+        url: `/entity-links?source_type=finding&source_id=${f.finding}`,
+        headers: headers(),
+      });
+      const linkedTasks = listed
+        .json<{ items: { target_type: string; target_id: string }[] }>()
+        .items.filter((item) => item.target_type === 'task')
+        .map((item) => item.target_id);
+      expect(linkedTasks).toEqual([second]);
+
+      await detachTask(f.finding, second);
+      expect(await relation(f.finding)).toEqual({
+        field: null,
+        answer: null,
+        active: [],
+        past: [first, second],
+      });
+    });
+
+    it('sets the field without a Task link when the request link was detached before conversion', async () => {
+      const f = await fixture();
+      const request = await tasks.approvedRequest(f.finding);
+      const requestLink = await handle.pool.query<{ id: string }>(
+        `select id from core.entity_links_app where source_type='finding' and source_id=$1 and target_type='task_request' and target_id=$2`,
+        [f.finding, request],
+      );
+      expect((await detach(defined(requestLink.rows[0]).id)).statusCode).toBe(200);
+      const task = await tasks.convert(request);
+      expect(await relation(f.finding)).toEqual({ field: task, answer: task, active: [], past: [] });
+      expect(await provenance(task)).toEqual([{ request, converted_from: request }]);
+      // The queue reads links, so it offers a Finding whose answer names a Task.
+      expect(await executionNone(f.ms)).toContain(f.finding);
+    });
+
+    it('changes neither field nor links when the Managed System is archived, and refuses to archive a Finding', async () => {
+      const f = await fixture();
+      const first = await tasks.convertNew(f.finding);
+      const second = await tasks.convertNew(f.finding);
+      const before = await relation(f.finding);
+      const refused = await app.inject({
+        method: 'PATCH',
+        url: `/findings/${f.finding}`,
+        headers: { ...headers(), 'idempotency-key': randomUUID() },
+        payload: { status: 'archived', reason: 'Synthetic reason' },
+      });
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().detail.fields).toEqual([
+        { path: ['status'], code: 'unsupported_target' },
+      ]);
+      const archived = await app.inject({
+        method: 'POST',
+        url: `/managed-systems/${f.ms}/archive`,
+        headers: { ...headers(), 'idempotency-key': randomUUID() },
+        payload: { reason: 'Synthetic reason' },
+      });
+      expect(archived.statusCode).toBe(200);
+      expect(await relation(f.finding)).toEqual(before);
+      await detachTask(f.finding, second);
+      await detachTask(f.finding, first);
+      expect(await relation(f.finding)).toMatchObject({ field: null, answer: null, active: [] });
+      expect((await link(f.finding, first)).statusCode).toBe(200);
+    });
+  });
 });
