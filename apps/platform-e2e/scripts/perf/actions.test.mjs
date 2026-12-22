@@ -31,11 +31,12 @@ test('action ids are unique', () => {
   assert.equal(new Set(actions.map(action => action.id)).size, actions.length);
 });
 
-/** The CLAS flow chart as its two actions see it: a time axis drawing, a zoom and a reset button. */
+/** The CLAS flow chart as its two actions see it: a time axis canvas, a zoom and a reset button. `view.pressed` lists the input the page got. */
 async function clasPage(run, { zooms = true } = {}) {
-  const view = { axis: 'whole' };
-  const canvas = { toDataURL: () => view.axis };
+  const view = { axis: 'whole', width: 900, pressed: [] };
+  const canvas = { get width() { return view.width; }, height: 40, toDataURL: () => `${view.width} ${view.axis}` };
   const press = name => {
+    view.pressed.push(name);
     if (name === '확대 초기화') view.axis = 'whole'; else if (zooms) view.axis = 'zoomed';
   };
   const button = name => ({ first: () => button(name), click: async () => press(name) });
@@ -45,16 +46,24 @@ async function clasPage(run, { zooms = true } = {}) {
 }
 const byId = id => actions.find(action => action.id === id);
 
-test('CLAS zoom reset: a zoom that was never drawn fails the setup', async () => {
-  await clasPage(page => assert.rejects(byId('analysis.clas.zoomReset.drawn').setup(page), /^Error: analysis\.clas\.zoomReset\.drawn: .*never drawn/), { zooms: false });
+test('CLAS zoom in: another drawing at the same size is its effect, and the check sends no input', async () => {
+  const { input, effect } = byId('analysis.clas.zoomIn');
   await clasPage(async (page, view) => {
-    // The press draws nothing; something else paints the axis once while the setup waits for the zoom.
-    page.waitForTimeout = async () => { page.waitForTimeout = async () => {}; view.axis = 'whole, painted again'; };
-    await assert.rejects(byId('analysis.clas.zoomReset.drawn').setup(page), /never drawn/);
-  }, { zooms: false });
+    const before = await effect.changes(page);
+    assert.equal(await effect.changes(page), before);
+    await input(page);
+    assert.notEqual(await effect.changes(page), before);
+    assert.notEqual(await effect.changes(page), before);
+    assert.deepEqual(view.pressed, ['확대']);
+  });
+  await clasPage(async (page, view) => {
+    const before = await effect.changes(page);
+    view.width = 880;
+    assert.equal(await effect.changes(page), before);
+  });
 });
 
-test('CLAS zoom reset: only the drawing of the whole range is its effect', async () => {
+test('CLAS zoom reset: only the drawing from before the zoom of the setup is its effect, and the check sends no input', async () => {
   await clasPage(async (page, view) => {
     const { setup, input, effect } = byId('analysis.clas.zoomReset.drawn');
     await setup(page);
@@ -63,23 +72,12 @@ test('CLAS zoom reset: only the drawing of the whole range is its effect', async
     assert.equal(await effect.changes(page), before);
     await input(page);
     assert.notEqual(await effect.changes(page), before);
+    assert.deepEqual(view.pressed, ['확대', '확대 초기화']);
   });
 });
 
-test('CLAS zoom in: only the drawing that a zoom from the whole range gives is its effect, on every read', async () => {
-  const { input, effect } = byId('analysis.clas.zoomIn');
-  await clasPage(async page => {
-    const before = await effect.changes(page);
-    assert.equal(await effect.changes(page), before);
-    await input(page);
-    assert.notEqual(await effect.changes(page), before);
-  });
-  // Any press draws the chart anew, so a stray painting is gone after a reset as well.
-  await clasPage(async (page, view) => {
-    const before = await effect.changes(page);
-    view.axis = 'whole, painted again';
-    for (let read = 0; read < 3; read++) assert.equal(await effect.changes(page), before);
-  });
+test('CLAS zoom reset: a zoom that was never drawn fails the setup', async () => {
+  await clasPage(page => assert.rejects(byId('analysis.clas.zoomReset.drawn').setup(page), /^Error: analysis\.clas\.zoomReset\.drawn: .*never drawn/), { zooms: false });
 });
 
 test('an id whose start or meaning changed is not used again', () => {

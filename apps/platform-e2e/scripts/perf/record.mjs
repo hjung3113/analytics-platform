@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCALE, NET_PROFILES, VIEWPORT, isDocumentOpen, lineOf } from './conditions.mjs';
 import { BOOTSTRAP_PATH, serveStatic } from './serve.mjs';
 import { installErrorLog, installProbe, QUIET_MS } from './probe.mjs';
-import { PRE_INPUT_MS, hasOpenWork } from './analyze.mjs';
+import { PRE_INPUT_MS } from './analyze.mjs';
 import { RawPage } from './raw-page.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,7 +63,7 @@ export function guardedLaunchOptions(browserType) {
 export const STOP_MARGIN_MS = 80;
 const DIAG_TIMEOUT_MS = 5_000;
 const PARK_TIMEOUT_MS = 3_000;
-/** The bound of the reads before the input, and of those after the stop when the page had nothing left on its way. */
+/** The bound of the reads before the input. */
 const EFFECT_TIMEOUT_MS = 5_000;
 const EFFECT_POLL_MS = 100;
 
@@ -379,16 +379,16 @@ export class Site {
   }
 }
 
-/** Reads until `accept(value, previous, reads)` holds; `null` when the bound passes first. */
-async function readUntil(page, read, accept, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
+/** Reads until `accept(value, previous, reads)` holds; `null` when `deadline` passes first. Reads at least once. */
+async function readUntil(page, read, accept, deadline) {
   let previous;
   for (let reads = 0; ; reads++) {
     const value = await read();
     if (accept(value, previous, reads)) return { value };
     if (Date.now() >= deadline) return null;
     previous = value;
-    await page.waitForTimeout(EFFECT_POLL_MS);
+    // The last read is at the deadline, not up to one poll after it.
+    await page.waitForTimeout(Math.max(0, Math.min(EFFECT_POLL_MS, deadline - Date.now())));
   }
 }
 
@@ -405,24 +405,24 @@ const expectedOf = action => action.effect?.expected
 async function assertNotYet(page, action, timeoutMs) {
   const { done, first, effect } = action;
   for (const spec of [done === 'settle' ? null : done, first, effect?.shows]) {
-    if (spec && !await readUntil(page, () => isPresent(page, spec), present => !present, timeoutMs)) {
+    if (spec && !await readUntil(page, () => isPresent(page, spec), present => !present, Date.now() + timeoutMs)) {
       throw new Error(`${action.id}: already true before the input: ${spec === effect?.shows ? effect.expected : JSON.stringify(spec)}`);
     }
   }
   if (!effect?.changes) return undefined;
-  const still = await readUntil(page, () => effect.changes(page), (value, previous, reads) => reads > 0 && value === previous, timeoutMs);
+  const still = await readUntil(page, () => effect.changes(page), (value, previous, reads) => reads > 0 && value === previous, Date.now() + timeoutMs);
   if (!still) throw new Error(`${action.id}: still changing before the input, so its effect cannot be told: ${effect.expected}`);
   return still.value;
 }
 
-/** After the trace ended: the input did what the action is named for. The reads repeat, because a slow effect is still one. */
-async function assertEffect(page, { id, effect }, before, timeoutMs) {
+/** After the trace ended: the input did what the action is named for. The reads go on until the attempt's deadline, because a slow effect is still one. */
+async function assertEffect(page, { id, effect }, before, deadline) {
   let cause = '';
   const happened = await readUntil(
     page,
     () => (effect.shows ? isPresent(page, effect.shows) : effect.changes(page).then(value => value !== before)),
     Boolean,
-    timeoutMs,
+    deadline,
   ).catch(error => { cause = ` (${error.message})`; });
   // The id comes first: a reason that starts with `locator.` would be tried again.
   if (!happened) throw new Error(`${id}: the input had no effect, expected ${effect.expected}${cause}`);
@@ -568,11 +568,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     const traced = await session.stopTrace();
     tracing = false;
     // Read only here: a read between `ap:t0` and `ap:stop` would be part of what is measured.
-    if (action.effect) {
-      // A slow answer gets what the attempt has left; a page with nothing on its way is given up early.
-      const leftMs = Math.max(0, endsAt - Date.now());
-      await assertEffect(page, action, effectBefore, hasOpenWork(traced.events, leftMs) ? leftMs : Math.min(effectTimeoutMs, leftMs));
-    }
+    if (action.effect) await assertEffect(page, action, effectBefore, endsAt);
     recording = {
       events: traced.events,
       meta: {

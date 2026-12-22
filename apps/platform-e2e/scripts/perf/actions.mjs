@@ -9,7 +9,7 @@
 // - `effect` is what the input must bring about when `done` alone would also come from an input that does nothing (`'settle'`,
 //   a gesture, a fixed window, a menu that closed): `{ expected, shows }` with an observable that is absent before the input,
 //   or `{ expected, changes }` with a `page => value` that must differ afterwards. Read outside the trace; it ends nothing.
-//   It must not hold while the write or read it stands for is still pending or was refused, nor come from an unrelated repaint.
+//   It names positive content: it must not hold while its write or read is pending, or ended refused, empty or in an error.
 // - `fresh: true` runs in a new browser context (empty cache; the `--net` line).
 
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
@@ -202,6 +202,8 @@ add({ id: 'shell.theme.toDefault', area: 'shell', kind: 'window', windowMs: 800,
   input: async page => { await page.evaluate(() => { window.__perfProbe.markInput('script'); document.documentElement.removeAttribute('data-theme'); }); },
   effect: { expected: 'another accent colour', changes: accent } });
 
+/** PHOTO0103's own StGroup in the open tab of its detail drawer: the drawer is there at once, its fields only once they are read. */
+const drawerRead = { expected: 'the fields of PHOTO0103 in the drawer', shows: { css: '[role="dialog"] [role="tabpanel"][data-state="active"]', text: 'STG-PHOTO-A' } };
 /** The 설비 마스터 table with its read answered: a condition is in force on the screen at once, its rows only later. */
 const equipmentRead = '[aria-label="설비 마스터 목록"][aria-busy="false"]';
 
@@ -291,46 +293,27 @@ add({ id: 'analysis.chart.panLeft', area: 'analysis', start: HW, setup: click(tr
   // A locked range disables both directions, the left end only one.
   effect: { expected: 'the zoomed chart at its left end', shows: { css: '[data-dock-panel="default-trend"]:has(button[aria-label="오른쪽으로 이동"]:enabled) button[aria-label="왼쪽으로 이동"]:disabled' } } });
 // Nothing in the page's elements says that the CLAS flow chart is zoomed, only its drawing: read the small time-axis canvas in the
-// page, because a screenshot would scroll to it. The first read of a document keeps the drawing of the whole range.
-const clasDrawing = page => page.evaluate(() => {
-  const drawing = document.querySelector('[data-analysis-section="flow"] canvas').toDataURL();
-  window.__perfClasWhole ??= drawing;
-  return { drawing, whole: drawing === window.__perfClasWhole };
+// page, because a screenshot would scroll to it. The first read of a document keeps the drawing of the whole range. Reads only.
+const clasAxis = page => page.evaluate(() => {
+  const canvas = document.querySelector('[data-analysis-section="flow"] canvas');
+  const now = { size: `${canvas.width}x${canvas.height}`, drawing: canvas.toDataURL() };
+  const start = (window.__perfClasStart ??= now);
+  return { whole: now.drawing === start.drawing, zoomed: now.size === start.size && now.drawing !== start.drawing };
 });
-const clasWhole = async page => (await clasDrawing(page)).whole;
-/** Waits up to 5 s for a drawing. */
-const clasDrawn = async (page, wanted) => {
-  for (let read = 0; read < 50; read++) {
-    if (wanted(await clasDrawing(page))) return true;
+const clasWhole = async page => (await clasAxis(page)).whole;
+const clasZoomed = async page => (await clasAxis(page)).zoomed;
+const clasZoom = click(page => page.getByRole('button', { name: '확대', exact: true }).first());
+add({ id: 'analysis.clas.zoomIn', area: 'analysis', start: CLAS, input: clasZoom, done: 'settle',
+  effect: { expected: 'another drawing of the flow chart at the same size', changes: clasZoomed } });
+add({ id: 'analysis.clas.zoomReset.drawn', area: 'analysis', start: CLAS, setup: async page => {
+  await clasAxis(page);
+  await clasZoom(page);
+  for (let read = 0; !await clasZoomed(page); read++) {
+    if (read === 50) throw new Error('analysis.clas.zoomReset.drawn: the zoom of the setup was never drawn');
     await page.waitForTimeout(100);
   }
-  return false;
-};
-const clasZoom = click(page => page.getByRole('button', { name: '확대', exact: true }).first());
-const clasReset = click(page => page.getByRole('button', { name: '확대 초기화', exact: true }));
-/**
- * Whether the chart is zoomed. Another drawing alone may be a repaint, and a reset wipes that too, so it must be exactly what
- * «확대» draws from the whole range. Leaves the zoom drawn, or else the whole range, so that a later read cannot take its own zoom for the input's.
- */
-const clasZoomed = async page => {
-  const { drawing, whole } = await clasDrawing(page);
-  if (whole) return false;
-  await clasReset(page);
-  if (!await clasDrawn(page, now => now.whole)) return false;
-  await clasZoom(page);
-  if (await clasDrawn(page, now => now.drawing === drawing)) return true;
-  await clasReset(page);
-  await clasDrawn(page, now => now.whole);
-  return false;
-};
-add({ id: 'analysis.clas.zoomIn', area: 'analysis', start: CLAS, input: clasZoom, done: 'settle',
-  effect: { expected: 'the flow chart as one zoom from the whole range draws it', changes: clasZoomed } });
-add({ id: 'analysis.clas.zoomReset.drawn', area: 'analysis', start: CLAS, setup: async page => {
-  await clasWhole(page);
-  await clasZoom(page);
-  if (!await clasDrawn(page, now => !now.whole) || !await clasZoomed(page)) throw new Error('analysis.clas.zoomReset.drawn: the zoom of the setup was never drawn');
-}, input: clasReset, done: 'settle',
-  effect: { expected: 'the flow chart drawn at its whole range again', changes: clasWhole } });
+}, input: click(page => page.getByRole('button', { name: '확대 초기화', exact: true })), done: 'settle',
+  effect: { expected: 'the flow chart drawn as before the zoom', changes: clasWhole } });
 add({ id: 'panel.add.open', area: 'analysis', start: HW, input: click(page => page.getByRole('button', { name: '패널 추가', exact: true })), done: dialog('패널 추가') });
 add({ id: 'panel.add', area: 'analysis', start: HW, setup: async page => { await page.getByRole('button', { name: '패널 추가', exact: true }).click(); await page.getByRole('dialog', { name: '패널 추가', exact: true }).waitFor(); },
   input: click(page => page.getByRole('dialog', { name: '패널 추가', exact: true }).getByRole('option', { name: /설비 × Module 히트맵/ })), done: { gone: dialog('패널 추가') }, anywhere: true,
@@ -420,7 +403,7 @@ add({ id: 'table.row.select', area: 'tables', start: EQUIPMENT, input: click(pag
   effect: { expected: 'every row of the page selected', shows: { css: '[aria-label="현재 페이지 전체 선택"][aria-checked="true"]' } } });
 add({ id: 'table.row.deselect', area: 'tables', start: EQUIPMENT, setup: click(page => page.locator('[aria-label="선택 PHOTO0103"]')), input: click(page => page.locator('[aria-label="선택 PHOTO0103"]')), done: 'settle',
   effect: { expected: 'PHOTO0103 not selected', shows: { css: '[aria-label="선택 PHOTO0103"][aria-checked="false"]' } } });
-add({ id: 'table.row.open', area: 'tables', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: 'PHOTO0103 보기', exact: true })), done: { css: '[role="dialog"] [data-detail-panel-close], [role="dialog"]' } });
+add({ id: 'table.row.open', area: 'tables', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: 'PHOTO0103 보기', exact: true })), done: { css: '[role="dialog"] [data-detail-panel-close], [role="dialog"]' }, effect: drawerRead });
 add({ id: 'table.export.menu', area: 'tables', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: '내보내기', exact: true })), done: { role: 'menuitem', min: 2 } });
 // The file leaving the page is the observable of an export (nothing in the page names it): the harness ends the window on the download event.
 add({ id: 'table.export.csv', area: 'tables', start: EQUIPMENT, download: true, setup: click(page => main(page).getByRole('button', { name: '내보내기', exact: true })), input: click(page => page.getByRole('menuitem', { name: /CSV/ })), done: null });
@@ -428,10 +411,10 @@ add({ id: 'table.export.xlsx', area: 'tables', start: EQUIPMENT, download: true,
 
 // 5. Management screens: a detail drawer, its tabs, and a form (카탈로그 관리 › 모델 등록).
 
-add({ id: 'manage.drawer.open', area: 'management', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: 'PHOTO0103 보기', exact: true })), done: { role: 'button', name: '상세 닫기' } });
+add({ id: 'manage.drawer.open', area: 'management', start: EQUIPMENT, input: click(page => main(page).getByRole('button', { name: 'PHOTO0103 보기', exact: true })), done: { role: 'button', name: '상세 닫기' }, effect: drawerRead });
 add({ id: 'manage.drawer.tab', area: 'management', start: EQUIPMENT, setup: async page => { await main(page).getByRole('button', { name: 'PHOTO0103 보기', exact: true }).click(); await page.getByRole('button', { name: '상세 닫기' }).waitFor(); },
   input: click(page => page.getByRole('dialog').getByRole('tab', { name: /유효구간 이력/ })), done: 'settle', anywhere: true,
-  effect: { expected: '«유효구간 이력» selected with its content read', shows: { css: '[role="dialog"]:not(:has([role="tabpanel"][data-state="active"] [aria-busy="true"])) [role="tab"][aria-selected="true"]', text: '유효구간 이력' } } });
+  effect: { expected: 'an attribute version in the selected «유효구간 이력»', shows: { css: '[role="dialog"] [role="tabpanel"][data-state="active"] h3', text: '속성 버전' } } });
 add({ id: 'manage.drawer.close', area: 'management', start: `${EQUIPMENT}&focus=PHOTO0103`, setup: async page => { await page.getByRole('button', { name: '상세 닫기' }).waitFor(); }, input: click(page => page.getByRole('button', { name: '상세 닫기', exact: true })), done: { gone: { role: 'button', name: '상세 닫기' } } });
 const form = page => page.getByRole('dialog', { name: '모델 등록', exact: true });
 const formOpen = async page => { await main(page).getByRole('button', { name: '모델 등록', exact: true }).click(); await form(page).waitFor(); };
@@ -483,7 +466,8 @@ const investigation = '/log-dev/log-explorer-view/14730000-0000-4000-8000-000000
 const explorerOpen = async page => { await main(page).getByRole('button', { name: 'source-b:1 상세', exact: true }).waitFor(); };
 const explorer = { area: 'heavy', role: 'engineer', start: investigation, setup: explorerOpen };
 add({ ...explorer, id: 'explorer.open', input: click(page => main(page).getByRole('button', { name: 'source-b:1 상세', exact: true })), done: { role: 'heading', name: '원문 줄' } });
-// Typing only edits the draft (Enter applies it): `explorer.query` times applying a condition, up to the change of the rows.
+// Typing only edits the draft (Enter applies it). `explorer.query` times applying a condition up to the closed dialog and a quiet page;
+// its rows are checked after the recording.
 add({ ...explorer, id: 'explorer.search.draft', input: async page => main(page).getByRole('searchbox').first().type('Pump', { delay: 15 }), done: 'settle',
   effect: { expected: 'the typed draft in the search box, not applied', shows: { css: 'main input[value="Pump"]' } } });
 add({ ...explorer, id: 'explorer.query', setup: async page => { await explorerOpen(page); await main(page).getByRole('button', { name: /^조회 조건/ }).click(); await page.getByRole('dialog', { name: '조회 조건', exact: true }).getByLabel('Module', { exact: true }).fill('module-a'); },

@@ -2,7 +2,7 @@
 // and the CPU throttle of a warm context (fake browser and CDP session).
 // Run: node --test apps/platform-e2e/scripts/perf/*.test.mjs
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -74,13 +74,14 @@ function makeFakeBrowser(log, faults) {
     unroute: async () => {},
     getByRole: () => ({ getByRole: () => ({ first: () => ({ waitFor: async () => {} }) }) }),
     locator: () => ({ innerText: async () => { await step('page-text'); return 'body'; } }),
-    waitForTimeout: ms => new Promise(done => setTimeout(done, Math.min(ms, 20))),
+    waitForTimeout: async ms => { if (faults.spend) faults.spend(ms); else await new Promise(done => setTimeout(done, Math.min(ms, 20))); },
     screenshot: () => step('screenshot'),
     waitForEvent: async () => { throw new Error('no download'); },
     async evaluate(fn, arg) {
       const source = String(fn);
       if (faults.present && source.includes('__perfProbe.present')) return faults.present(arg);
       if (source.includes('__perfProbe?.status')) {
+        faults.spend?.(450);
         const t0 = faults.neverStarts ? null : 0;
         return { status: { t0, first: 10, done: 20, lastChange: 20, closed: null }, now: 500 };
       }
@@ -144,14 +145,13 @@ function makeFakeBrowser(log, faults) {
     async newContext() {
       faults.ownedContexts = (faults.ownedContexts ?? 0) + 1;
       let traced = null;
-      let collected = null;
       const cdp = {
-        on: (event, listener) => { if (event === 'Tracing.dataCollected') collected = listener; },
+        on() {},
         once: (_event, done) => { traced = done; },
         async send(method, params) {
           if (method === 'Emulation.setCPUThrottlingRate') return step(`rate:${params.rate}`);
           if (method === 'Tracing.start') faults.onTraceStart?.();
-          if (method === 'Tracing.end') { await step('trace-end'); if (faults.traceEvents) collected({ value: faults.traceEvents }); traced({ dataLossOccurred: false }); }
+          if (method === 'Tracing.end') { await step('trace-end'); faults.spend?.(1000); traced({ dataLossOccurred: false }); }
           return undefined;
         },
       };
@@ -581,24 +581,21 @@ test('effect: a failed read is the action\'s own failure, not a locator failure 
   });
 });
 
-// A recording that ends with a 350 ms reply still due (`window`), and one whose timers and requests all ended (`discrete`).
-const eventsOf = name => JSON.parse(readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), 'utf8')).events;
-for (const [name, fixture, shownAtS, passes, from, to] of [
-  ['a slow answer still on its way when the recording ended is waited for', 'window', 40, true, 40, 41],
-  ['an answer that never comes costs no more than the attempt has left', 'window', Infinity, false, 58, 62],
-  ['a page with nothing on its way is given up early', 'discrete', Infinity, false, 4, 7],
-]) {
-  test(`effect: ${name}`, async t => {
+for (const [name, answerAt, passes] of [['just inside', 11_970, true], ['just after', 12_030, false]]) {
+  test(`effect: an answer ${name} the attempt's deadline, with the stop and the trace drain on the same clock`, async t => {
     await withSite(async ({ act, faults, site }) => {
-      site.options.timeout = 60_000;
-      faults.traceEvents = eventsOf(fixture);
+      site.options.timeout = 12_000;
       let sinceInput = null;
-      // One read of the page takes a second of the attempt.
-      faults.present = () => { if (sinceInput === null) return false; t.mock.timers.tick(1000); return ++sinceInput >= shownAtS; };
-      const { error, recording } = await act({ ...SHOWS, input: async () => { sinceInput = 0; t.mock.timers.enable({ apis: ['Date'], now: Date.now() }); } });
-      if (passes) { assert.equal(error, null); assert.ok(recording); }
-      else { assert.match(error?.message ?? 'no error', /^a\.test: the input had no effect/); assert.equal(recording, null); }
-      assert.ok(sinceInput >= from && sinceInput <= to, `${sinceInput} s`);
+      faults.present = () => sinceInput !== null && sinceInput >= answerAt;
+      const { error, recording } = await act({ ...SHOWS, input: async () => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        sinceInput = 0;
+        faults.spend = ms => { sinceInput += ms; t.mock.timers.tick(ms); };
+      } });
+      if (passes) { assert.equal(error, null); assert.ok(recording); return; }
+      assert.match(error?.message ?? 'no error', /^a\.test: the input had no effect/);
+      assert.equal(recording, null);
+      assert.equal(sinceInput, 12_000);
     });
   });
 }
