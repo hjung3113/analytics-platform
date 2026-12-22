@@ -32,7 +32,7 @@ function loseCapture(pointerId: number) {
 
 const initialEnv = { ...echarts.env };
 beforeEach(() => {
-  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; pointerType: string; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; } });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; pointerType: string; isPrimary: boolean; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; this.isPrimary = init.isPrimary ?? true; } });
   engineHears('mouse');
   captured.clear();
   Object.assign(Element.prototype, {
@@ -103,7 +103,9 @@ async function markOf(node: React.ReactNode, value: number[]) {
   const { chart, at, click, ...page } = await mount(node);
   const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, value) as unknown as [number, number];
   const mark: [number, number] = [x / 420, y / 260];
-  return { ...page, mark, press: () => { at('mousedown', ...mark); }, release: () => { at('mouseup', ...mark); click(...mark); } };
+  /** The menu Windows opens when the other button is released with Ctrl while the primary one is held. */
+  const ctrlMenu = () => fireEvent.contextMenu(page.image.querySelector('svg')!, { ctrlKey: true, button: 2, buttons: 1, clientX: x, clientY: y });
+  return { ...page, mark, ctrlMenu, press: () => { at('mousedown', ...mark); }, release: () => { at('mouseup', ...mark); click(...mark); } };
 }
 /** A frame shows no summary region until something is selected. */
 const summary = () => screen.queryByRole('region', { name: '선택 요약' })?.textContent ?? '';
@@ -149,12 +151,17 @@ it.each(INPUTS.flatMap(hears => [
   { hears, name: 'a heatmap cell', spec: heatmap, value: [0, 0], chosen: 'Y1 · X1' },
 ]))('does not select $name when a press on it was cancelled and released there, with $hears events (#4531)', async ({ hears, spec, value, chosen }) => {
   engineHears(hears);
-  const { input, escape, mark, press, release } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} />, value);
+  const { input, escape, mark, ctrlMenu, press, release } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} />, value);
   const empty = summary();
   press(); escape(); release();
   expect(summary(), 'Escape').toBe(empty);
   press(); escape(); input('down', 0.99, 0.99, { pointerId: 2 }); input('up', 0.99, 0.99, { pointerId: 2 }); release();
   expect(summary(), 'another pointer pressed elsewhere before the release').toBe(empty);
+  press(); escape(); input('down', ...mark, { button: 2 }); release();
+  expect(summary(), 'the other button pressed there before the release').toBe(empty);
+  input('up', ...mark, { button: 2 });
+  press(); escape(); ctrlMenu(); release();
+  expect(summary(), 'Ctrl and the other button before the release').toBe(empty);
   press(); toggleBrush(); release();
   expect(summary(), 'range selection turned off while pressed').toBe(empty);
   // The release is never seen. With another button down, the next press has no pointerdown of its own, which an engine that hears pointers misses.
@@ -167,18 +174,23 @@ it.each(INPUTS.flatMap(hears => [
 it('does not select a mark when a touch on it was cancelled and lifted there (#4531)', async () => {
   Object.assign(echarts.env, { pointerEventsSupported: false, touchEventsSupported: true });
   const { image, mark: [x, y], escape } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={scatter} />, [2, 2]);
-  const touch = (type: 'start' | 'end') => act(() => {
-    // jsdom has no layout to place a finger by, so it carries its own offsets.
-    const finger = { identifier: 1, clientX: 420 * x, clientY: 260 * y, offsetX: 420 * x, offsetY: 260 * y };
+  // jsdom has no layout to place a finger by, so each carries its own offsets.
+  const finger = (identifier: number, left: number, top: number) => ({ identifier, clientX: 420 * left, clientY: 260 * top, offsetX: 420 * left, offsetY: 260 * top });
+  const first = finger(1, x, y);
+  const second = finger(2, 0.99, 0.99);
+  const touch = (type: 'start' | 'end', changed: typeof first, down: (typeof first)[]) => act(() => {
     const target = image.querySelector('svg')!;
-    target.dispatchEvent(new PointerEvent(type === 'start' ? 'pointerdown' : 'pointerup', { bubbles: true, button: 0, pointerId: 1, pointerType: 'touch', clientX: finger.clientX, clientY: finger.clientY }));
-    target.dispatchEvent(Object.assign(new Event(`touch${type}`, { bubbles: true, cancelable: true }), { touches: type === 'start' ? [finger] : [], targetTouches: type === 'start' ? [finger] : [], changedTouches: [finger] }));
+    const { identifier: pointerId, clientX, clientY } = changed;
+    target.dispatchEvent(new PointerEvent(type === 'start' ? 'pointerdown' : 'pointerup', { bubbles: true, button: 0, pointerId, isPrimary: pointerId === 1, pointerType: 'touch', clientX, clientY }));
+    target.dispatchEvent(Object.assign(new Event(`touch${type}`, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [changed] }));
   });
   const empty = summary();
   // zrender makes the click from the `touchend` itself.
-  touch('start'); escape(); touch('end');
+  touch('start', first, [first]); escape(); touch('end', first, []);
   expect(summary()).toBe(empty);
-  touch('start'); touch('end');
+  touch('start', first, [first]); escape(); touch('start', second, [first, second]); touch('end', first, [second]); touch('end', second, []);
+  expect(summary(), 'a second finger outside the plot before the release').toBe(empty);
+  touch('start', first, [first]); touch('end', first, []);
   expect(summary(), 'a tap still selects').toContain('Alpha');
 });
 
