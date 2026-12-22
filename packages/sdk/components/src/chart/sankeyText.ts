@@ -22,8 +22,8 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, uni
   const labels = new Map([...spec.items].reverse().map(({ id, label }) => [id, label]));
   const item = (id: string | undefined) => labels.get(id ?? '') ?? id ?? '';
   const number = (value: number) => spec.valueFormat?.(value) ?? formatNumber(value, lang);
-  // Korean counters and «%» attach to the number.
-  const amount = (value: number) => `${number(value)}${/^[가-힣%]/.test(unit) || !unit ? '' : ' '}${unit}`;
+  // As in every other chart, a space stands before the unit; only «%» attaches to the number.
+  const amount = (value: number) => `${number(value)}${!unit || unit.startsWith('%') ? '' : ' '}${unit}`;
   const share = (value: number) => percent(graph.total ? value / graph.total * 100 : 0);
   const partId = (id: string) => [spec.parts?.label, id].filter(Boolean).join(' ');
   const part = (value: SankeyPart, members: number) => value.kind === 'named' ? partId(value.id) : value.kind === 'none' ? m('noPart') : m('other', { n: members });

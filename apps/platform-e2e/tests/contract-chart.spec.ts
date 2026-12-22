@@ -397,9 +397,9 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     // Of the four items at step 4, «수리» is the second.
     for (let i = 0; i < 4; i += 1) await plot.press('ArrowUp');
     await plot.press('ArrowDown');
-    await expect(reading).toContainText('수리 · 95건');
+    await expect(reading).toContainText('수리 · 95 건');
     await plot.press('Enter');
-    await expect(workspace.getByRole('region', { name: '선택 요약' })).toContainText('수리 · 95건');
+    await expect(workspace.getByRole('region', { name: '선택 요약' })).toContainText('수리 · 95 건');
 
     // «출하» at step 6 is 275 units; the 95 that were repaired arrive in the lit part of its ribbon.
     const measure = () => canvas.evaluate(element => {
