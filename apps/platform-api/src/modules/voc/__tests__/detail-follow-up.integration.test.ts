@@ -22,6 +22,7 @@ import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLink, createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../read-service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(
@@ -418,6 +419,7 @@ describe.skipIf(!runIntegration)('VOC detail follow-up provenance (#1225)', () =
       checkService,
       auditService: createAuditService(),
       providers: buildEntityLinkProviders(),
+      vocFollowUp: vocFollowUpReader,
     });
     const reader = createVocReadService({ db: db.db, checkService, entityLinksService });
     await db.db.transaction(async (tx) => {

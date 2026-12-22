@@ -10,6 +10,7 @@ import { createIdempotencyService } from '../../core/idempotency/idempotency-ser
 import { createEntityLinksService } from '../../entity-links/service.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createFindingsService, type FindingsService } from '../service.js';
+import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -45,6 +46,7 @@ describe.skipIf(!runIntegration)('finding display_id assignment (#142)', () => {
         checkService,
         auditService,
         providers: buildEntityLinkProviders(),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
 

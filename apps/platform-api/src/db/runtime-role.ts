@@ -35,7 +35,7 @@ interface ConnectedRoleRow {
   rolreplication: boolean;
 }
 
-// Thrown for every guard rejection. index.ts prints only these messages;
+// Thrown for every guard rejection. entrypoints/run-core-server.ts prints only these messages;
 // anything else (driver errors) is reported generically so a connection error
 // can never echo a DSN.
 export class RuntimeRoleError extends Error {

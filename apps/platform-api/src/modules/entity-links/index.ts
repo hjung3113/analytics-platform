@@ -5,6 +5,7 @@ export {
   type EntityLinksServiceDeps,
   type EntityLinksActor,
 } from './service.js';
+export type { FindingExecutionReconciler, VocFollowUpReader } from './ports.js';
 export type { EntityLinkRow, LinkEndpointRow } from './repo.js';
 export { resolveVocEndpoint } from './repo.js';
 export {

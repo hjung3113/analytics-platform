@@ -1,6 +1,6 @@
 // Process root logger (FO ADR-0013: logs-first observability via stdout JSON).
 //
-// One pino instance per process: src/index.ts creates it once and hands it to
+// One pino instance per process: entrypoints/run-core-server.ts creates it once and hands it to
 // both the job wrapper (`toJobLog` in lib/job-log.ts) and Fastify
 // (`buildServer({ logger })` → `loggerInstance`), so request logs and job
 // logs share level + redaction.

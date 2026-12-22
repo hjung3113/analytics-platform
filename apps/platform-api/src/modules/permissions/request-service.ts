@@ -4,7 +4,7 @@ import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { findCoveringSiteGrant, requestScope, requestedScopeFields, scopeFields, scopeCatalogCandidates } from './site-scope-policy.js';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import type { RecoveryRecorder } from '../../db/recovery-recorder.js';
 import { RECOVERY_PERMISSION_ACTIVE_STATUSES } from './recovery-read.js';
 // Permission-request application service. Owns permission request commands and
 // permission_requests read models per

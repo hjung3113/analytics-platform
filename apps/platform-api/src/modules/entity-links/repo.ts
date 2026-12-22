@@ -13,7 +13,6 @@ import type { Db } from '../../db/client.js';
 import { vocs } from '../../db/schema/voc.js';
 import { sqlTextArray, sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
-import { vocFollowUpRootsSql } from '../voc/read-projections.js';
 
 export interface LinkEndpointRow {
   workspace_id: string;
@@ -547,14 +546,10 @@ export async function detachEntityLink(
   return row ? mapEntityLinkRow(row) : null;
 }
 
-/** Owner-backed roots for VOC detail; includes command-only Cluster evidence_of. */
-export async function selectVocFollowUpRoots(
-  db: Tx,
-  workspaceId: string,
-  vocId: string,
-): Promise<EntityLinkRow[]> {
+/** Runs an owner's selection of whole `entity_links_app` rows, aliased `el`, oldest first. */
+export async function selectOrderedEntityLinks(db: Tx, linksSql: SQL): Promise<EntityLinkRow[]> {
   const result = await db.execute<StoredEntityLinkStates>(sql`
-    ${vocFollowUpRootsSql(workspaceId, vocId)} ORDER BY el.created_at, el.id
+    ${linksSql} ORDER BY el.created_at, el.id
   `);
   return result.rows.map(mapEntityLinkRow);
 }

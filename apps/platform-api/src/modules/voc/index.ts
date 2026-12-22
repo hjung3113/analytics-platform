@@ -13,8 +13,6 @@ export type {
   CountVocsQuery,
   VocCountReader,
   VocDetailReader,
-  VocAttachmentReader,
-  VocPublicAttachmentReader,
   VocDisplayIdReader,
   VocGroupedCountArgs,
   VocGroupedCountReader,
