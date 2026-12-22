@@ -1,9 +1,7 @@
 /** What the layout looks like on screen, derived from the caller's tree, the maximized panel and the container width. Pure. */
-import { panelOrder, type FreeNode } from './engine/tree';
+import { panelOrder, type Dir, type FreeNode } from './engine/tree';
 import { sumWeights } from './engine/shares';
 import { dockGroups, type DockNode } from './schema';
-
-type Dir = 'row' | 'column';
 
 /**
  * Narrow display: one group of every panel, showing the first group's active panel (or the choice). Tabs are in `order` when the caller

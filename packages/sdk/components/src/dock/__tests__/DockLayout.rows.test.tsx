@@ -9,8 +9,7 @@ import { Profiler } from 'react';
 import { column, fitFixture, group, installResizeObserver, row, stackFixture } from './harness';
 import { DockLayout, DockLayoutBase } from '../DockLayout';
 import { resizeBranchBoundary } from '../engine/edit';
-import { nodeAt, type StackRow } from '../engine/tree';
-import { layoutAddress, layoutPath } from '../engineModel';
+import { layoutAddress, layoutPath, nodeAt, type StackRow } from '../engine/tree';
 import type { DockEdit, DockRows } from '../dockTypes';
 import type { DockNode } from '../schema';
 

@@ -1,9 +1,7 @@
-import { layoutAddress, type LayoutAddress } from '../engineModel';
 import { drawTracks, type Limits } from './draw';
 import { CAP, FULL, allot, divmod, rebase, refine, roundProduct, sumWeights } from './shares';
-import { flattenChild, isStackRowNode, locate, locatePanel, panelOrder, type FlattenShares, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from './tree';
+import { flattenChild, isStackRowNode, layoutAddress, locate, locatePanel, panelOrder, type Edge, type FlattenShares, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type LayoutAddress, type StackRow } from './tree';
 
-type Edge = 'left' | 'right' | 'top' | 'bottom';
 type Fraction = { w: number; of: number };
 type SlotBase = {
   panels: string[];
