@@ -1,6 +1,6 @@
 import type { DockBoundary } from './displayModel';
 import type { DockEdit } from './dockTypes';
-import type { LayoutAddress } from './engineModel';
+import type { Dir, LayoutAddress } from './engine/tree';
 import type { DragPoint } from '../workspace/usePointerDrag';
 
 export type Box = { width: number; height: number };
@@ -84,7 +84,7 @@ export function rowSeparatorIdentity(index: number, before: readonly string[], a
 
 export function splitSeparatorIdentity(
   address: LayoutAddress,
-  dir: 'row' | 'column',
+  dir: Dir,
   index: number,
   before: readonly string[],
   after: readonly string[],

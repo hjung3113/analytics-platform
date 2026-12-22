@@ -2,11 +2,31 @@ import { isRecord } from '@ap/contracts';
 import { CAP, FULL, allot, refine, sumWeights } from './shares';
 
 export type Weight = number;
+/** A side of a group or of the whole layout. */
+export type Edge = 'left' | 'right' | 'top' | 'bottom';
+/** The axis a branch splits its children along. */
+export type Dir = 'row' | 'column';
 export type FreeGroup = { type: 'group'; panels: string[]; active: string };
-export type FreeBranch = { type: 'branch'; dir: 'row' | 'column'; sizes: Weight[]; children: FreeNode[] };
+export type FreeBranch = { type: 'branch'; dir: Dir; sizes: Weight[]; children: FreeNode[] };
 export type FreeNode = FreeGroup | FreeBranch;
 export type StackRow = { node: FreeGroup | (FreeBranch & { dir: 'row' }); px?: number };
 export type Layout = { mode: 'fit'; root: FreeNode } | { mode: 'stack'; rows: StackRow[] };
+
+export type LayoutAddress = { row: number; path: readonly number[] };
+type PathSpace = 'screen' | 'drawing';
+
+/** The screen unwraps a lone Stack row; the drawing keeps its row index. */
+export function layoutAddress(layout: Layout, path: readonly number[], space: PathSpace = 'screen'): LayoutAddress | undefined {
+  if (layout.mode === 'fit' || (space === 'screen' && layout.rows.length === 1)) return { row: 0, path };
+  const [row, ...branch] = path;
+  return row === undefined ? undefined : { row, path: branch };
+}
+
+export function layoutPath(layout: Layout, address: LayoutAddress, space: PathSpace = 'screen'): number[] {
+  return layout.mode === 'fit' || (space === 'screen' && layout.rows.length === 1)
+    ? [...address.path]
+    : [address.row, ...address.path];
+}
 
 export function isBranchRecord(node: Record<string, unknown>): node is Record<string, unknown> & {
   type: 'branch'; dir: FreeBranch['dir']; children: unknown[];

@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
-import { layoutAddress } from '../../../dock/engineModel';
-import { panelOrder } from '../../../dock/engine/tree';
+import { layoutAddress, panelOrder } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
