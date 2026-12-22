@@ -102,6 +102,12 @@ export function fitName(name: string, width: number, others: OtherNames, font: C
   return namesNothing(head + tail) || ambiguous(name, others, head, tail) ? '' : `${head}${ELLIPSIS}${tail}`;
 }
 
+/** The first three letters of a name with an ellipsis, or the whole of one that has no more: the least there is of it, whatever else is called so. */
+export function leastName(name: string): string {
+  const start = new RegExp(`^(?:\\s*\\S){0,${LEAST_LETTERS}}`, 'u').exec(name)?.[0] ?? '';
+  return start === name ? name : start + ELLIPSIS;
+}
+
 /** The least width in which `fitName` writes the name at all: more letters fit no more names, so the shortest clear form tells it. */
 export function leastNameWidth(name: string, others: OtherNames, font: ChartTextFont, { keepEnd = false } = {}): number {
   const letters = [...name];

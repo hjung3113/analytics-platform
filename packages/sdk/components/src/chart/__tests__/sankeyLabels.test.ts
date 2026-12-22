@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chartFontFamily, chartMarkFontSize } from '../chartMarks';
 import { measureChartText, setChartTextMeasurer } from '../chartTextMeasure';
 import { layoutSankey } from '../sankeyLayout';
-import { buildSankey, readSankey } from '../sankeyModel';
+import { buildSankey, readSankey, type SankeyNode } from '../sankeyModel';
 import { fitSankey, sankeyColors, sankeyColumns, sankeyLabels, sankeyOption, type SankeyLabels } from '../sankeyOption';
 import type { SankeySpec } from '../sankeySpec';
 import { sankeyText } from '../sankeyText';
@@ -206,7 +206,7 @@ describe('sankey labels: at every width a short form fits nothing else that is n
   });
 });
 
-describe('at every width the plot scrolls only where that keeps more words', () => {
+describe('at every width the plot scrolls only for a word without the room of its border, and only where that keeps more', () => {
   const items = (names: Record<string, string>) => Object.entries(names).map(([id, label]) => ({ id, label }));
   const line = { a: 'Receiving inspection', b: 'Surface preparation', c: 'Precision assembly', d: 'Final verification', e: 'Outbound packaging' };
   const at = (part: string) => ({ item: 'b', part });
@@ -216,6 +216,11 @@ describe('at every width the plot scrolls only where that keeps more words', () 
     ['columns without an order', { items: items(line), totals: [{ from: 'a', to: 'b', value: 320 }, { from: 'a', to: 'c', value: 180 }, { from: 'b', to: 'd', value: 250 }, { from: 'c', to: 'd', value: 60 }, { from: 'c', to: 'e', value: 90 }] }],
   ];
   const kept = ({ marks }: SankeyLabels) => [...marks.values()].reduce((sum, { name, value }) => sum + Number(name !== '') + Number(value !== ''), 0);
+  /** Its value, up to 200px, beside three letters: the room below which a lost word is a reason to scroll. */
+  const border = (text: ReturnType<typeof sankeyText>, node: SankeyNode) => {
+    const name = node.part?.kind === 'named' ? node.part.id : text.item(node.item);
+    return widthOf([...name].length > 3 ? `${name.slice(0, 3)}…  ` : `${name}  `) + Math.min(200, widthOf(text.amount(node.value)));
+  };
   it.each(samples)('%s', (_, given) => {
     const spec = { kind: 'sankey', ...given } as SankeySpec;
     const graph = buildSankey(readSankey(spec), { maxSteps: 8, maxItems: 8, minShare: 0, isSplit: ({ item }) => item === 'b' && spec.parts !== undefined });
@@ -232,9 +237,16 @@ describe('at every width the plot scrolls only where that keeps more words', () 
         expect(label, `${width}: ${name}  ${value}`).toBeLessThanOrEqual(end + 1e-3);
         if (value) expect(value.split(' · ')[0]).toBe(text.amount(node.value));
       }
+      const nodes = [...graph.nodes, ...graph.wholes.values()];
+      const end = columns.count - 1;
+      const least = (columns: number[]) => Math.max(0, ...nodes.filter(({ column }) => columns.includes(column)).map(node => border(text, node)));
+      const short = sankeyColumns(graph, width, inset, { last: least([end]) });
+      const wide = short.label + 1e-3 >= least([end]) && short.between + 1e-3 >= least(Array.from({ length: end }, (_, column) => column));
+      if (wide) expect(scrolls, `${width} has room for every value beside three letters`).toBe(false);
       const inView = kept(sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, width, inset) }));
       if (scrolls) expect(kept(labels), `${width} scrolls`).toBeGreaterThan(inView);
-      else for (let shown = 1; shown < columns.count; shown += 1) {
+      // A name lost in the room of its border is read by pointer, keyboard and table: it is no reason to scroll.
+      else if (!wide) for (let shown = 1; shown < columns.count; shown += 1) {
         expect(kept(sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, width, inset, { shown }) })), `${width} does not scroll, ${shown} columns at once`).toBeLessThanOrEqual(kept(labels));
       }
     }
@@ -250,6 +262,19 @@ describe('at every width the plot scrolls only where that keeps more words', () 
     const { columns, labels } = fitSankey({ graph, layout, text, available: 400 });
     expect(kept(labels)).toBeLessThan(2 * graph.nodes.length);
     expect(kept(sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, 400, undefined, { shown: 1 }) }))).toBe(kept(labels));
+    expect(columns.shown).toBe(columns.count);
+  });
+  it('stays in view when scrolling writes a larger item in the place of a smaller one and so keeps as many', () => {
+    setChartTextMeasurer(words => words.length * 7);
+    const names = { a: 'Production line for wafers north one two', b: 'Production line for wafers south one two', c: 'Bb' };
+    const spec: SankeySpec = { kind: 'sankey', items: items(names), paths: [{ steps: ['a', 'b'], value: 9 }, { steps: ['a', 'c'], value: 1 }], valueFormat: value => value === 9 ? '1'.repeat(13) : `${value}` };
+    const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
+    const [text, layout] = [sankeyText(graph, spec, 'en', 'units'), layoutSankey(graph, 20, { bounded: true })];
+    const { columns, labels } = fitSankey({ graph, layout, text, available: 380 });
+    const scrolled = sankeyLabels({ graph, layout, text, columns: sankeyColumns(graph, 380, undefined, { shown: 1 }) });
+    const named = ({ marks }: SankeyLabels) => graph.nodes.filter(({ key }) => marks.get(key)?.name).map(({ item }) => item);
+    expect([named(labels), named(scrolled)]).toEqual([['a', 'c'], ['a', 'b']]);
+    expect(kept(scrolled)).toBe(kept(labels));
     expect(columns.shown).toBe(columns.count);
   });
 });

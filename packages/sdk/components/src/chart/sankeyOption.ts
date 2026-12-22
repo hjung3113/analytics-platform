@@ -3,7 +3,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { token } from './EChart';
 import { CHART_MARKS, chartFontFamily, chartMarkFontSize, selectionRing, timelineCorners } from './chartMarks';
-import { fitParts, fittedWidth, leastParts, nameIndex, PART_GAP, partsFit, VALUE_GAP, wholeParts, type ChartTextParts, type FittedParts, type OtherNames } from './chartTextFit';
+import { fitParts, fittedWidth, leastName, leastNameWidth, leastParts, nameIndex, PART_GAP, partsFit, VALUE_GAP, wholeParts, type ChartTextParts, type FittedParts, type OtherNames } from './chartTextFit';
 import { measureChartText } from './chartTextMeasure';
 import { kindItemTooltip } from './kindItemTooltip';
 import { SANKEY_LABEL, thinned, type Box, type SankeyLayout } from './sankeyLayout';
@@ -20,14 +20,16 @@ const CARD_INSET = 16;
 const LABEL_SPACE = 6;
 /** The most px a value may ask of the width of its column. */
 const MAX_VALUE = 200;
-/** The same for the shortest form of a name that fits no other name. */
-const MAX_NAME = 120;
 /** Free px after a label, before the next node. */
 const LABEL_END = 4;
 /** Least px between the bars of two columns, whatever words stand there. */
 const FLOW_ROOM = 24;
 /** A bar lower than this has a pointer area of this height around it, as far as the bars above and below leave it. */
 const POINTER_HEIGHT = 16;
+/** A bar lower than this can lie between two pixels, where a ribbon that passes over its place would answer for it. */
+const PIXEL = 1;
+/** Within the z of the series: over a ribbon (0) and under a bar (10). */
+const OVER_RIBBONS = 5;
 /** Rounding in the place of a column takes no room from a text that just fits. */
 const ROUNDING = 1e-6;
 /* eslint-disable shadcn/no-raw-colors -- theme token names for token(), not classes */
@@ -96,7 +98,7 @@ type NodeWords = {
   keepEnd: boolean;
   others: OtherNames;
 };
-/** The least room for the name of a node and for its value beside it, and the part of that room a value may not ask for. */
+/** The least room in which a node has a clear name, and has its value beside it, and the part of that room a value may not ask for. */
 type NodeNeed = { name: number; value: number; over: number };
 
 /** The words of a graph before there is a room for them, read and compared once: a fit looks each node up. Held by the caller between fits in one font. */
@@ -150,20 +152,33 @@ export function sankeyNames(graph: SankeyGraph, text: SankeyText) {
   };
   const columns: NodeWords[][] = Array.from({ length: Math.max(0, ...graph.nodes.map(node => node.column)) + 1 }, () => []);
   for (const node of graph.nodes) columns[node.column]?.push(wordsOf(node));
-  let needs: Map<NodeWords, NodeNeed> | undefined;
-  const own = {
+  return {
     /** The nodes of each column, and the split items over their parts. */
     columns, wholes: wholes.map(wordsOf),
     steps: columns.map((_, column) => oneLine(text.column(column))),
-    /** Measured when a drawing first loses a word. */
-    need: (words: NodeWords) => {
-      needs ??= new Map([...columns.flat(), ...own.wholes].map(each => [each, needOf(each)]));
-      return needs.get(words) ?? needOf(words);
-    },
+    /** Both are measured once a drawing has lost a word. */
+    need: once(needOf), border: once(borderOf),
   };
-  return own;
 }
 export type SankeyNames = ReturnType<typeof sankeyNames>;
+
+function once<T>(read: (words: NodeWords) => T): (words: NodeWords) => T {
+  const held = new Map<NodeWords, T>();
+  return words => {
+    const known = held.get(words) ?? read(words);
+    held.set(words, known);
+    return known;
+  };
+}
+
+/**
+ * The room every column should have: the value of a node, up to `MAX_VALUE`, beside three letters of its name. A word lost in less is a reason to
+ * scroll. One lost in more is read by pointer, keyboard and table, as its shortest clear form is longer.
+ */
+function borderOf({ parts, id }: NodeWords): number {
+  const font = labelFont();
+  return measureChartText(leastName(id ?? parts.name) + (parts.value && VALUE_GAP), font) + Math.min(MAX_VALUE, measureChartText(parts.value, font));
+}
 
 function needOf({ parts, id, keepEnd, others }: NodeWords): NodeNeed {
   const font = labelFont();
@@ -221,15 +236,16 @@ export function sankeyLabels({ graph, layout, columns, text, names = sankeyNames
 }
 
 /**
- * How many columns a plot that scrolls shows at once: as many as keep every name and value that asks for room. A node asks for its shortest
- * clear name with its value; without the value where no column can hold it, or only one wider than a value may ask for; and for nothing where
- * the name has no room either, or gives way to a larger item's beside it.
+ * How many columns a plot that scrolls shows at once: as many as keep every name and value that `asks`. A node asks for its shortest clear name
+ * with its value; without the value where no column can hold it, or only one wider than a value may ask for; and for nothing where the name alone
+ * is longer than its border, or gives way to a larger item's beside it.
  */
-function columnsShown(names: SankeyNames, layout: SankeyLayout, available: number, inset: number): number {
+function columnsShown(names: SankeyNames, layout: SankeyLayout, available: number, inset: number, asks: (words: NodeWords) => boolean): number {
   const atOnce = (label: number) => Math.floor((available - inset) / (NODE_WIDTH + Math.max(FLOW_ROOM, LABEL_SPACE + scrolledEnd(inset) + label)));
   const holding = (words: NodeWords) => {
+    if (!asks(words)) return 0;
     const { name, value, over } = names.need(words);
-    if (name > MAX_NAME) return 0;
+    if (name > names.border(words)) return 0;
     const both = atOnce(value);
     return both > 0 && both === atOnce(value - over) ? both : atOnce(name);
   };
@@ -241,33 +257,70 @@ function columnsShown(names: SankeyNames, layout: SankeyLayout, available: numbe
   return Math.max(1, Math.min(atOnce(0), ...asked, ...names.wholes.map(holding).filter(Boolean)));
 }
 
+/** A finished drawing, how many names and values it keeps, and the nodes that lost one of theirs, each with whether its column is under its border. */
+type Fit = { columns: SankeyColumns; labels: SankeyLabels; kept: number; lost: ReadonlyMap<NodeWords, boolean> };
+function finished(names: SankeyNames, columns: SankeyColumns, labels: SankeyLabels): Fit {
+  let kept = 0;
+  const lost = new Map<NodeWords, boolean>();
+  for (const words of [...names.columns.flat(), ...names.wholes]) {
+    const { name, value } = labels.marks.get(words.node.key) ?? { name: '', value: '' };
+    kept += (name ? 1 : 0) + (value ? 1 : 0);
+    if (!name || (words.parts.value && !value)) lost.set(words, labelRoom(columns, words.node.column) < names.border(words));
+  }
+  return { columns, labels, kept, lost };
+}
+/** Whether every word that is lost has the room of its border. */
+const holds = ({ lost }: Fit) => ![...lost.values()].includes(true);
+/** Whether a plot should scroll: it keeps more, and a word among it that was lost for want of room. One lost for another reason is none to scroll for. */
+const worthScrolling = (next: Fit, fit: Fit) => next.kept > fit.kept && [...fit.lost].some(([{ node: { key } }, short]) => {
+  const [was, is] = [fit.labels.marks.get(key), next.labels.marks.get(key)];
+  return short && ((!was?.name && !!is?.name) || (!was?.value && !!is?.value));
+});
+
 /**
- * The columns of a plot and the words in them, chosen between two finished drawings: one with all columns in view, and one that scrolls. The
- * second is made only where the first lost a word, and taken only where it keeps more names and values.
+ * The columns of a plot and the words in them: the first of at most three finished drawings that loses no word for want of room. One has all columns
+ * in view and the last label whole; one has them in view and the last label short, with the freed room in the other columns; and one scrolls.
+ * Where each loses some it is the one that keeps most, the earlier of two equal ones.
  */
 export function fitSankey({ graph, layout, text, available, inset = CARD_INSET, names = sankeyNames(graph, text) }: {
   graph: SankeyGraph; layout: SankeyLayout; text: SankeyText; available: number; inset?: number; names?: SankeyNames;
 }): { columns: SankeyColumns; labels: SankeyLabels } {
   const font = labelFont();
-  // The last column is written in its equal share. What it wrote is what it keeps free: in just that room the same words fit.
   const even = sankeyColumns(graph, available, inset);
   const end = even.count - 1;
+  const besideStep = (width: number) => width - NODE_WIDTH - LABEL_SPACE;
+  /** All columns in view, the last one with `width` for its words; none where the bars of two columns do not stand clear of each other. */
+  const inView = (width: number, written?: ColumnWords): Fit | undefined => {
+    const columns = sankeyColumns(graph, available, inset, { last: width });
+    if (end > 0 && columns.pitch < NODE_WIDTH + FLOW_ROOM) return undefined;
+    return finished(names, columns, drawingOf(names.columns.map((_, column) => column === end && written ? written : fitColumn(names, layout, column, labelRoom(columns, column)))));
+  };
+  // The last column is written in its equal share. What it wrote is what it keeps free: in just that room the same words fit.
   const last = fitColumn(names, layout, end, labelRoom(even, end));
-  const lastWidth = Math.max(measureChartText(last.step, font) - NODE_WIDTH - LABEL_SPACE, ...[...last.marks.values()].map(words => fittedWidth(words, font)));
-  const flat = sankeyColumns(graph, available, inset, { last: lastWidth });
-  const inView = { columns: flat, labels: drawingOf(names.columns.map((_, column) => column === end ? last : fitColumn(names, layout, column, labelRoom(flat, column)))) };
-  const kept = ({ labels }: typeof inView) => [...labels.marks.values()].reduce((sum, { name, value }) => sum + (name ? 1 : 0) + (value ? 1 : 0), 0);
-  const clear = end < 1 || flat.pitch >= NODE_WIDTH + FLOW_ROOM;
-  if (clear && kept(inView) === 2 * (graph.nodes.length + names.wholes.length)) return inView;
-  const shown = columnsShown(names, layout, available, inset);
-  if (clear && shown >= even.count) return inView;
+  const wholeWidth = Math.max(besideStep(measureChartText(last.step, font)), ...[...last.marks.values()].map(words => fittedWidth(words, font)));
+  let best = inView(wholeWidth, last);
+  if (best && holds(best)) return best;
+  if (end > 0) {
+    // The least room for the same names, the same values and a clear step name.
+    const leastWidth = Math.max(last.step ? besideStep(leastNameWidth(names.steps[end] ?? '', names.steps, font)) : 0, ...[...(names.columns[end] ?? []), ...names.wholes.filter(({ node }) => node.column === end)].map(words => {
+      const written = last.marks.get(words.node.key);
+      return !written?.name ? 0 : names.need(words)[written.value ? 'value' : 'name'];
+    }));
+    const short = leastWidth < wholeWidth ? inView(leastWidth) : undefined;
+    if (short && (!best || short.kept > best.kept)) best = short;
+    if (short && holds(short)) return best ?? short;
+  }
+  const shown = columnsShown(names, layout, available, inset, words => best?.lost.get(words) !== false);
+  if (best && shown >= even.count) return best;
   const columns = sankeyColumns(graph, available, inset, { shown: Math.min(shown, even.count) });
-  const scrolled = { columns, labels: sankeyLabels({ graph, layout, columns, text, names }) };
-  // Where the bars of all columns do not stand clear of each other there is only the drawing that scrolls.
-  return clear && kept(scrolled) <= kept(inView) ? inView : scrolled;
+  const scrolled = finished(names, columns, sankeyLabels({ graph, layout, columns, text, names }));
+  return best && !worthScrolling(scrolled, best) ? best : scrolled;
 }
 
-/** The pointer area around each low bar, as far as the bars above and below leave it. It depends on where the bars stand, not on what is lit. */
+/**
+ * The pointer area around each low bar, as far as the bars above and below leave it, and one row of pixels `over` the ribbons for a bar that can lie
+ * between two pixels. They depend on where the bars stand, not on what is lit.
+ */
 export function sankeyAreas(graph: SankeyGraph, layout: SankeyLayout, columns: SankeyColumns) {
   const head = sankeyHead(graph);
   const bars: { key: string; top: number; bottom: number }[][] = Array.from({ length: columns.count }, () => []);
@@ -275,13 +328,20 @@ export function sankeyAreas(graph: SankeyGraph, layout: SankeyLayout, columns: S
     const box = layout.nodes.get(key);
     if (box) bars[column]?.push({ key, top: box.y, bottom: box.y + box.height });
   }
+  /** The columns a ribbon passes without stopping. */
+  const passed = new Set<number>();
+  const columnOf = new Map(graph.nodes.map(node => [node.key, node.column]));
+  for (const { source, target } of graph.links) for (let column = (columnOf.get(source) ?? 0) + 1; column < (columnOf.get(target) ?? 0); column += 1) passed.add(column);
   return bars.flatMap((own, column) => own.sort((a, b) => a.top - b.top).flatMap(({ key, top, bottom }, i) => {
     if (bottom - top >= POINTER_HEIGHT) return [];
     const middle = (top + bottom) / 2;
     const [above, below] = [own[i - 1], own[i + 1]];
     const from = Math.max(middle - POINTER_HEIGHT / 2, above ? (above.bottom + top) / 2 : -Infinity);
     const to = Math.min(middle + POINTER_HEIGHT / 2, below ? (bottom + below.top) / 2 : Infinity);
-    return [{ key, shape: { x: columns.left + columns.x(column), y: head + from, width: NODE_WIDTH, height: to - from } }];
+    const area = (y: number, height: number) => ({ x: columns.left + columns.x(column), y: head + y, width: NODE_WIDTH, height });
+    // Around the nearest whole px, so it holds one pixel and not two, and no pixel of a bar 1px away.
+    const row = passed.has(column) && bottom - top < PIXEL ? [{ key, over: true, shape: area(Math.round(head + middle) - head - PIXEL / 2, PIXEL) }] : [];
+    return [{ key, over: false, shape: area(from, to - from) }, ...row];
   }));
 }
 
@@ -374,8 +434,10 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     }] : [];
   });
 
-  // Under the series, so a bar, a ribbon or a word that is drawn there answers first.
-  const pointerAreas = areas.map(({ key, shape }) => ({ type: 'rect', id: `area-${key}`, name: key, tooltip: { formatter: tooltip.formatter }, z: 1, invisible: true, shape }));
+  // Under the series, so a bar, a ribbon or a word that is drawn there answers first; the row of a bar that a ribbon can cover is over the ribbons alone.
+  const pointerAreas = areas.map(({ key, over, shape }) => ({
+    type: 'rect', id: `${over ? 'row' : 'area'}-${key}`, name: key, tooltip: { formatter: tooltip.formatter }, ...(over ? { z: 2, z2: OVER_RIBBONS } : { z: 1 }), invisible: true, shape,
+  }));
 
   const frame = {
     type: 'sankey', left: columns.left, top: head, width: columns.plot, height: Math.max(boxHeight, 1),

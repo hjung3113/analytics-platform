@@ -209,16 +209,18 @@ describe('the pointer area of a thin bar', () => {
   });
 
   it.each([
-    ['equal bars', { ...uneven, paths: uneven.paths!.map(path => ({ ...path, value: 1 })) } as SankeySpec],
-    ['ribbons that pass a column', { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc', d: 'Ddd' }), totals: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 }, { from: 'a', to: 'c', value: 500 }, { from: 'c', to: 'd', value: 300 }, { from: 'a', to: 'd', value: 400 }] } as SankeySpec],
-  ])('covers nothing that is drawn (%s)', async (_, spec) => {
+    ['equal bars', { ...uneven, paths: uneven.paths!.map(path => ({ ...path, value: 1 })) } as SankeySpec, {}],
+    ['ribbons that pass a column', { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc', d: 'Ddd' }), totals: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 }, { from: 'a', to: 'c', value: 500 }, { from: 'c', to: 'd', value: 300 }, { from: 'a', to: 'd', value: 400 }] } as SankeySpec, { '161,16': 'Bbb' }],
+  ] as [string, SankeySpec, Record<string, string>][])('covers nothing that is drawn but one pixel row of a bar under a ribbon (%s)', async (_, spec, rows) => {
     await mount(550, 80, spec);
     const marks = plot.option as { graphic: { type: string }[] };
     const [withAreas, drawnOnly] = [engine(plot.option, { mouse: true }), engine({ ...plot.option, graphic: marks.graphic.filter(({ type }) => type === 'text') }, { mouse: true })];
     let added = 0;
     for (const x of new Set(withAreas.bars.map(bar => Math.round(bar.x)))) for (let y = 0; y < plot.height!; y += 1) {
       const [tip, before] = [withAreas.reads(x, y), drawnOnly.reads(x, y)];
-      if (before) expect(tip, `${x},${y}`).toBe(before); else if (tip) added += 1;
+      const own = rows[`${x},${y}`];
+      if (own) { expect(before).toContain('→'); expect(tip).toContain(own); }
+      else if (before) expect(tip, `${x},${y}`).toBe(before); else if (tip) added += 1;
     }
     expect(added).toBeGreaterThan(0);
   });
@@ -259,6 +261,34 @@ describe('a whole CSS pixel for every bar, whatever is outlined', () => {
       act(() => { plotBox().focus(); });
       for (let i = 0; i < count(); i += 1) { allReached(`${i} focused`); fireEvent.keyDown(plotBox(), { key: 'ArrowDown' }); }
     });
+  });
+
+  /** A linear congruential sequence, so that each run draws the same graphs. */
+  const random = (seed: number) => () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+  it.each([0, 1, 2, 3])('where ribbons pass between the bars of random graphs (%s)', async group => {
+    let [thin, seen] = [0, 0];
+    for (let graph = group * 15 + 1; graph <= group * 15 + 15; graph += 1) {
+      const next = random(graph * 7_919);
+      const count = 5 + Math.floor(next() * 4);
+      const totals = Array.from({ length: count }, (_, from) => Array.from({ length: count - from - 1 }, (_, i) => ({ from: `i${from}`, to: `i${from + i + 1}`, value: Math.ceil(10 ** (next() * 6)) }))).flat().filter(() => next() < 0.6);
+      await mount(550, 80 + Math.floor(next() * 80), { kind: 'sankey', minShare: 0, maxItemsPerStep: 12, items: stations.slice(0, count), totals });
+      const { bars, reads } = engine(plot.option, { mouse: true });
+      const { tooltip, series: [{ data: nodes, height }] } = plot.option as unknown as { tooltip: { formatter: (params: object) => string }; series: [{ data: { value: number; depth: number }[]; height: number }] };
+      const fullest = Math.max(...nodes.map(({ depth }) => nodes.filter(other => other.depth === depth).reduce((sum, { value }) => sum + value, 0)));
+      const own = document.createElement('div');
+      bars.forEach((bar, dataIndex) => {
+        if (bars.some(other => other !== bar && Math.abs(other.x - bar.x) < 1 && Math.abs(other.y - bar.y) < 1)) return;
+        own.innerHTML = tooltip.formatter({ componentType: 'series', dataType: 'node', dataIndex });
+        // Its own pixel lies on the bar or, for a thin one, in the area of 16px around it.
+        expect(Array.from({ length: 19 }, (_, i) => Math.round(bar.y) + (i % 2 ? -1 : 1) * Math.ceil(i / 2)).some(y => reads(Math.round(bar.x), y) === own.textContent), `graph ${graph}: ${own.textContent}`).toBe(true);
+        seen += 1;
+        if (bar.value * height / fullest < 1) thin += 1;
+      });
+      cleanup();
+      for (const { chart, root } of drawn.splice(0)) { chart.dispose(); root.remove(); }
+    }
+    expect(seen).toBeGreaterThan(60);
+    expect(thin).toBeGreaterThan(5);
   });
 
   it('with a split item selected as a whole', async () => {
@@ -342,6 +372,15 @@ describe('the room a Sankey gives its text', () => {
     const { bars, width } = engine();
     expect(bars.map(({ label }) => label?.text)).toEqual([expect.stringMatching(/^ABC  1 건/), 'XYZ', expect.stringMatching(/^DEF  1 건/)]);
     expect([width, scrolls()]).toEqual([340, false]);
+  });
+
+  it('shortens the last label before it scrolls', async () => {
+    // «Alp…», the gap and the 151px value take 193px. The last label, 179px whole, leaves them 174 of the 400, and more once it is short.
+    await mount(400, 230, { kind: 'sankey', items: labelled({ a: 'Alphabet line', b: 'Outbound packaging 1', c: 'End' }), paths: [{ steps: ['a', 'b'], value: 1 }, { steps: ['a', 'c'], value: 1 }], valueFormat: value => value === 2 ? '1'.repeat(19) : `${value}` });
+    const { bars, width } = engine();
+    expect([width, scrolls()]).toEqual([400, false]);
+    expect(bars.map(({ label }) => label?.text)).toEqual([expect.stringContaining(`${'1'.repeat(19)} 건`), expect.stringMatching(/^Out.*…  1 건$/), expect.stringMatching(/^End  1 건/)]);
+    expect(bars[0]!.label!.right).toBeLessThanOrEqual(bars[1]!.x - 6);
   });
 
   it('scrolls for a value that only the wider columns of a scrolled plot hold', async () => {
