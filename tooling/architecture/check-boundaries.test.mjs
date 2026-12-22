@@ -506,6 +506,53 @@ runCase(
   ],
 );
 
+// #4478: the shared package may name contract types, in the forms the build erases whole.
+runCase(
+  'rule 11 allows feature/shared type-only imports and re-exports from @ap/contracts',
+  {
+    ...zero,
+    [join(FEATURE_SHARED, 'src', 'row-reference.ts')]: [
+      "import type { RowReference } from '@ap/contracts';",
+      "export type { RowReferenceRead } from '@ap/contracts';",
+      "export type Rows = import('@ap/contracts').RowReference[];",
+    ].join('\n'),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 11 rejects every other @ap/contracts form and any other SDK type in feature/shared',
+  {
+    ...zero,
+    [join(FEATURE_SHARED, 'src', 'probe.ts')]: [
+      "import { ROW_REFERENCE_LIMITS } from '@ap/contracts';",
+      "export { ROW_REFERENCE_LIMITS as LIMITS } from '@ap/contracts';",
+      "export * from '@ap/contracts';",
+      "const lazy = import('@ap/contracts');",
+      // verbatimModuleSyntax keeps these two as `import {}` / `export {}`, which load the module.
+      "import { type RowReference } from '@ap/contracts';",
+      "export { type RowReferenceRead } from '@ap/contracts';",
+      "import type { Vocab } from '@ap/contracts/build';",
+      "import type { Registry } from '@ap/kernel';",
+      "import type { Wire } from '@ap/contract-schemas';",
+    ].join('\n'),
+  },
+  false,
+  [1, 2, 3, 4, 5, 6, 7, 8, 9].map((line) => `${FEATURE_SHARED}/src/probe.ts:${line}:`),
+);
+
+runCase(
+  'rule 11 keeps the contract type exception to feature/shared',
+  {
+    ...zero,
+    [join(FEATURE_BACKEND, 'src', 'probe.ts')]: "import type { Text } from '@ap/contracts';\n",
+    [join(FEATURE_FRONTEND, 'src', 'probe.ts')]: "import type { Text } from '@ap/contracts';\n",
+  },
+  false,
+  [`${FEATURE_BACKEND}/src/probe.ts:1`, `${FEATURE_FRONTEND}/src/probe.ts:1`],
+);
+
 runCase(
   'rule 11 allows @ap/ui as a runtime dependency and other @ap/* packages as devDependencies',
   {

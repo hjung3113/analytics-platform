@@ -28,8 +28,8 @@ RUN pnpm install --filter @ap/platform-api... --frozen-lockfile
 
 # Sources only for what the build reads: contract-schemas (emits dist, extends @ap/tsconfig), feature-shared (extends
 # ops/platform-api/tsconfig.base.json) and the API itself. The schema package also compiles the pure contracts
-# policies (share snapshot, saved view, app-relative path) from contracts into its own dist. The API has no runtime
-# dependency on the contracts package.
+# policies (share snapshot, saved view, app-relative path) from contracts into its own dist, and feature-shared takes
+# types from it (`import type`, erased). The API has no runtime dependency on the contracts package.
 COPY packages/sdk/contracts/src ./packages/sdk/contracts/src
 COPY packages/sdk/contract-schemas ./packages/sdk/contract-schemas
 COPY packages/feature/shared ./packages/feature/shared
