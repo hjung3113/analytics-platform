@@ -72,6 +72,7 @@ const WATCHED = [
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
+  { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   // #4443: the cold-open check. `base-path.spec.ts` sets `e2e_base_path`, it is never a main-config filter.
@@ -93,6 +94,7 @@ const STORYBOOK_INPUTS = [
   /^packages\/sdk\/ui\/src\/rich-content\/(?:RichEditor(?:Impl)?|toolbar\/AttachButton)\.tsx$/,
   /^packages\/sdk\/components\/src\/(?:RadioGroup|forms\/FormSurface|people\/(?:EntityPicker|PersonPicker)|activity\/RichCommentComposer|status-change\/StatusChangeControl)\.tsx$/,
   /^packages\/sdk\/components\/src\/visibleArea\.ts$/,
+  /^packages\/sdk\/components\/src\/(?:state\/StatCard|archetypes\/Panel|chart\/FrameSummary)\.tsx$/,
   /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
   /^tooling\/storybook\//,
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
@@ -303,6 +305,12 @@ function selfTest() {
   ].filter(file => !surfaces.has(file)), []);
   const missingSurfaces = [...surfaces].filter(file => !pr([file], all).e2e.split(' ').includes(HELD_SURFACES_SPEC));
   check('watch: every held-surfaces import selects its spec', [missingSurfaces.length, ...missingSurfaces.slice(0, 10)], [0]);
+  const fieldRows = fixtureImportClosure(repo, 'apps/platform-web/src/dev/fixtures/field-rows/index.html');
+  const fieldRowsOwn = [...fieldRows].filter(path => path.startsWith('apps/platform-web/src/dev/'));
+  check('watch: the field-rows page and the fixture it imports each select its spec', fieldRowsOwn.map(path => [path, pr([path], all).e2e]), [
+    ['apps/platform-web/src/dev/fixtures/field-rows/index.html', 'contract-field-rows.spec.ts'],
+    ['apps/platform-web/src/dev/__tests__/field-rows.fixture.tsx', 'contract-field-rows.spec.ts'],
+  ]);
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
@@ -637,6 +645,8 @@ function selfTest() {
       ['apps/platform-e2e/playwright.config.ts', false],
       ['.github/scripts/last-green-main-sha.mjs', false],
       ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+      ['packages/sdk/components/src/chart/FrameSummary.tsx', true],
+      ['packages/sdk/components/src/state/__tests__/StatCard.test.tsx', false],
       ['packages/sdk/components/src/drawer/DetailDrawer.tsx', true],
       ['packages/sdk/components/src/drawer/DetailRegions.tsx', true],
       [`${C}drawer/__fixtures__/other.design.ts`, false],
@@ -658,6 +668,9 @@ function selfTest() {
       'packages/sdk/ui/src/components/KeyboardShortcut.tsx',
       'packages/sdk/ui/src/decision-rules/DecisionRules.tsx',
       'packages/sdk/components/src/visibleArea.ts',
+      // #4522: narrow-pane geometry that only the Storybook suite measures.
+      'packages/sdk/components/src/state/StatCard.tsx',
+      'packages/sdk/components/src/archetypes/Panel.tsx',
     ]) {
       const producerCommit = commit(`Storybook producer only: ${path}`, [path]);
       check(`storybook: PR changes only ${path}`,

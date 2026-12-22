@@ -59,6 +59,9 @@ export function useFrameFocusReveal(
   return { stickyNextAnalysisRow, revealWithStickyRow, focusAndQueueReveal, onRangeEditorFocus };
 }
 
+/** Shows a whole row of controls with the least scroll. `revealFocused` writes scroll offsets directly, so there is no motion to reduce. */
+export const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
+
 export function useFramePlotFocus() {
   const plotTarget = useRef<HTMLDivElement | null>(null);
   const restoreFocus = useRef(false);
