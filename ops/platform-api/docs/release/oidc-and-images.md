@@ -108,7 +108,7 @@ The `edge` service (nginx, image from `apps/platform-web/Dockerfile`, config `op
   Read an answer only when it is a 200 with a JavaScript `content-type`. Any other type or status (an ingress login page, for example) tells nothing about compression, and neither does the «No asset path» message.
   - `content-encoding: br` from the first address: Brotli reaches the client. Without it the site still works, with larger downloads.
   - `br` from the edge only: the ingress is the cause. It drops `br` from `Accept-Encoding`, or decodes or recompresses the answer. Ask its operator to pass `Accept-Encoding` and `Content-Encoding` through.
-  - No `br` from the edge either: it runs an image from before this feature. Replace the web image and recreate `edge`.
+  - Compare the two answers only when both are a 200 with JavaScript. No `br` from the edge either: check the image `edge` runs with `node ops/platform-api/edge/brotli-image-check.mjs <image>` (from the repository root), and replace the web image and recreate `edge` only when that check fails. A file that would not shrink has no Brotli copy by design.
 - **TLS.** Terminated by the company ingress in front of the edge; certificates are not handled here.
 
 Operator runbooks for this stack, with `P` as above (`$P exec backend node dist/cli/<name>.js …` for CLIs):

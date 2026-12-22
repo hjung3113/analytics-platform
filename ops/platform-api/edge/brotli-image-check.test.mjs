@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -155,8 +156,9 @@ test('the copies in the image are compared with their originals', async () => {
 // The container's life, with a stub `docker` on PATH that logs each call and whether the scratch directory was there.
 const checker = fileURLToPath(new URL('brotli-image-check.mjs', import.meta.url));
 
-/** Runs the check on a stub image. `port` is what the stub publishes, `fail` the docker commands that fail. */
-function runCheck(t, { port = 1, fail = '', scratch = true } = {}) {
+/** Runs the check on a stub image. `port` is what the stub publishes, `fail` the docker commands that fail, and
+ * `locked` makes the copied files undeletable, as an image with a read-only directory does. */
+function runCheck(t, { port = 1, fail = '', scratch = true, locked = false } = {}) {
   const dir = mkdtempSync(join(root, 'stub-'));
   const tmp = join(dir, 'tmp');
   const log = join(dir, 'log');
@@ -169,7 +171,7 @@ echo "scratch=$(ls "$TMPDIR" 2>/dev/null) $*" >> "$STUB_LOG"
 case " $STUB_FAIL " in *" $1 "*) echo "stub $1 failed" >&2; exit 1 ;; esac
 case "$1" in
   run) echo container-id ;;
-  cp) cp -R "$STUB_IMAGE/$(basename "$3")" "$3" ;;
+  cp) cp -R "$STUB_IMAGE/$(basename "$3")" "$3" && { [ -z "$STUB_LOCKED" ] || chmod 555 "$3"; } ;;
   port) echo "127.0.0.1:$STUB_PORT" ;;
 esac
 `,
@@ -184,9 +186,15 @@ esac
       STUB_IMAGE: root,
       STUB_FAIL: fail,
       STUB_PORT: String(port),
+      STUB_LOCKED: locked ? '1' : '',
     },
   });
-  t.after(() => child.kill('SIGKILL'));
+  t.after(() => {
+    child.kill('SIGKILL');
+    if (!locked) return;
+    for (const entry of readdirSync(tmp, { recursive: true, withFileTypes: true }))
+      if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o755);
+  });
   let stderr = '';
   child.stderr.on('data', (chunk) => {
     stderr += chunk;
@@ -204,13 +212,18 @@ esac
   return { child, done };
 }
 
-/** The container started by the first call is the one removed by the last, and no scratch directory stays. */
-function assertCleaned({ calls, left }) {
+/** The container started by the first call is the one removed by the last. */
+function assertContainerRemoved({ calls }) {
   const [, scratch, name] = calls[0].match(/^scratch=(\S+) run .*--name (\S+) /) ?? [];
   assert.ok(scratch, `the scratch directory exists before the container: ${calls[0]}`);
   assert.match(calls[0], / --rm /);
   assert.ok(calls.at(-1).endsWith(` rm --force --volumes ${name}`), calls.at(-1));
-  assert.deepEqual(left, []);
+}
+
+/** The container is removed and no scratch directory stays. */
+function assertCleaned(result) {
+  assertContainerRemoved(result);
+  assert.deepEqual(result.left, []);
 }
 
 test('no scratch directory: no container is started', async (t) => {
@@ -250,11 +263,27 @@ test('a container that cannot be removed is named, and the first error stays', a
   assert.deepEqual(left, []);
 });
 
-for (const [signal, code] of [
-  ['SIGINT', 130],
-  ['SIGTERM', 143],
+// Root deletes from a read-only directory, so the fault cannot be made there.
+const skip = process.getuid?.() === 0 && 'root can delete everything';
+
+test('an undeletable scratch directory: the container is removed', { skip }, async (t) => {
+  const result = await runCheck(t, { fail: 'port', locked: true }).done;
+  assert.equal(result.code, 1);
+  assertContainerRemoved(result);
+  assert.match(result.stderr, /stub port failed/);
+  assert.equal(result.left.length, 1);
+  assert.ok(result.stderr.includes(`${result.left[0]} was not deleted`), result.stderr);
+});
+
+for (const [signal, code, locked] of [
+  ['SIGINT', 130, false],
+  ['SIGTERM', 143, false],
+  ['SIGTERM', 143, true],
 ]) {
-  test(`${signal} while the edge is asked: the container and the scratch directory are removed`, async (t) => {
+  const removed = locked
+    ? 'the container is removed though the scratch directory cannot be'
+    : 'the container and the scratch directory are removed';
+  test(`${signal} while the edge is asked: ${removed}`, { skip: locked && skip }, async (t) => {
     // The first request proves the check is past `docker run` and waiting for the edge.
     let asked;
     const waiting = new Promise((resolve) => {
@@ -266,11 +295,12 @@ for (const [signal, code] of [
     });
     await new Promise((resolve) => edge.listen(0, '127.0.0.1', resolve));
     t.after(() => edge.close());
-    const { child, done } = runCheck(t, { port: edge.address().port });
+    const { child, done } = runCheck(t, { port: edge.address().port, locked });
     await waiting;
     child.kill(signal);
     const result = await done;
     assert.equal(result.code, code, result.stderr);
-    assertCleaned(result);
+    if (locked) assertContainerRemoved(result);
+    else assertCleaned(result);
   });
 }

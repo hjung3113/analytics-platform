@@ -231,9 +231,15 @@ export async function checkImage(image) {
   // the container can be removed even when `docker run` fails halfway or a signal arrives before its answer is read.
   const root = mkdtempSync(join(tmpdir(), 'ap-edge-brotli-'));
   const container = basename(root);
+  // Neither step throws: each runs whatever happens to the other, and the error that ended the check stays the one reported.
   const cleanUp = () => {
-    rmSync(root, { recursive: true, force: true });
     removeContainer(container);
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      process.stderr.write(`brotli-image-check: ${root} was not deleted (${error.message})\n`);
+      process.exitCode = 1;
+    }
   };
   // An exit from a signal skips `finally`.
   const onSignal = (signal) => {
