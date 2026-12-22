@@ -46,7 +46,7 @@ node sdk-bundle-check.mjs installed                     # @ap/* 패키지가 하
 ```sh
 pnpm dev     # vite dev 서버: 첫 화면(키트 개요)
 pnpm build   # 운영 빌드(dist/)
-pnpm check   # import 경계 + tsc + vitest 렌더 시험
+pnpm check   # import 경계 → tsc → vitest 렌더 시험. 앞 단계가 실패하면 멈춘다
 pnpm build:real # 실어댑터 빌드(dist/): vite build --mode real
 ```
 
@@ -110,7 +110,7 @@ pnpm install --frozen-lockfile && node sdk-bundle-check.mjs installed && pnpm ch
 ## 지킬 것
 
 - 사내 조립 저장소에서는 규정을 확인하기 전까지 외부 클라우드 코딩 에이전트와 원격 LLM을 쓰지 않는다. 공개 CI로 검증할 수 없는 가장 큰 반출 경로이기 때문이다.
-- 플랫폼 패키지는 공개 진입으로만 import한다(각 패키지 `package.json`의 `exports`에 있는 것). `node_modules` 안의 경로, 이 폴더 밖의 경로, 선언되지 않은 `@ap/*` 진입은 `check-imports.mjs`가 파일과 줄을 적고 거부한다. 그런 파일은 다음 버전에서 말없이 옮겨질 수 있다. `dockview-react`, `echarts` 같은 서드파티의 공개 진입은 막지 않는다.
+- 플랫폼 패키지는 공개 진입으로만 import한다(각 패키지 `package.json`의 `exports`에 있는 것). `node_modules` 안의 경로, 이 폴더 밖의 경로, `exports`가 내주지 않는 `@ap/*` 진입은 `check-imports.mjs`가 스크립트와 스타일 시트에서 찾아 파일과 줄을 적고 거부한다. 그런 파일은 다음 버전에서 말없이 옮겨질 수 있다. `public/` 안의 파일과 판단할 수 없는 import(별칭, 없는 파일, 설치되지 않은 패키지)는 통과시킨다. 풀리지 않는 import는 다음 단계인 `tsc`나 빌드가 거부한다. `dockview-react`, `echarts` 같은 서드파티의 공개 진입은 막지 않는다.
 - 산출물(`dist/`)에는 `.map` 파일과 외부 origin이 없어야 한다. 공개 CI가 이 키트의 빌드를 검사한다.
 - 메뉴 lint 프리셋과 메뉴 생성기는 이 버전에 들어 있지 않다(ADR-0142 Deferred). 메뉴는 견본을 복사해 만든다.
 - 공개 저장소에 올리는 예시와 재현은 합성 이름만 쓴다(ADR-0151). 사내 `.npmrc`·lockfile·로그·화면은 공개 이슈에 붙이지 않는다.

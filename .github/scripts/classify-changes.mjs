@@ -4,8 +4,8 @@
 //         that code or a test reads (CODE_READS_MD, #1884); the heavy steps then skip.
 //   site  'false' only for a pull request with a non-empty diff that touches nothing the intro-site captures depend on (#608).
 //   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs, outside-consumer check and upgrade gate read
-//         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, root package.json, lockfile, workspace yaml,
-//         and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
+//         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, .nvmrc, root package.json, lockfile,
+//         workspace yaml, the packed SDK READMEs and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
 //   server 'false' only for a PR that cannot affect the API integration suite.
 //   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
 //   full  'true' for a manual run with full=true (weekly cold run), and whenever this script cannot decide: the consumers then run cold
@@ -20,12 +20,15 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releasePackages } from '../../tooling/sdk/sdk-exports.mjs';
+import { SDK_PACKAGES, releasePackages } from '../../tooling/sdk/sdk-exports.mjs';
 
 export const DOCS_ONLY = /(\.md$|^\.agents\/)/;
+// The packer copies the README of each SDK package into its tarball and refuses one that needs the repository (sdk-pack.mjs, #4467).
+const PACKED_README = new RegExp(`^packages/sdk/(?:${SDK_PACKAGES.join('|')})/README\\.md$`);
 // Markdown (or another docs-only path) that code or a test reads as input (#1884): a PR that changes only these must still run the tests, or main is the first to fail.
 // When a test or script starts reading another .md file, add its path here; the self-test checks each pattern still matches a tracked file.
 export const CODE_READS_MD = [
+  PACKED_README,
   /^(menus\/[^/]+\/[^/]+|platform\/[^/]+)\/CHANGELOG\.md$/, // tooling/gen-menu repo-invariants: first heading = package.json version
   /^packages\/eqv\/assets\/primitives\/README\.md$/, // eqv core/renderer tests: the token table
   /^packages\/eqv\/fixtures\/[^/]+\/README\.md$/, // eqv core occurrence test
@@ -47,9 +50,10 @@ const SITE_FILES = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|GLOSSAR
 const ZERO_SHA = /^0+$/;
 // Everything `sdk:pack` and `sdk:consumer-check` read: the release package dirs come from the release list, so a new package is covered.
 const SDK_DIRS = [...new Set(['packages/sdk/', 'tooling/sdk/', 'tooling/tsconfig/', 'patches/', ...releasePackages().map((p) => `${p.dir}/`)])];
-// The upgrade gate runs the kit browser checks: their config, their specs and what the config imports (#4467).
-const SDK_BROWSER_FILES = /^apps\/platform-e2e\/(?:playwright\.kit\.config\.ts$|tests-kit\/|tests-real\/port\.ts$|contract-reporter\.ts$)/;
-const SDK_ROOT_FILES = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
+// The upgrade gate runs the kit browser checks: their config, their specs, what the config imports and the package that brings Playwright (#4467).
+// The unit tests beside the specs (*.test.mjs) run in Platform static, not in the gate.
+const SDK_BROWSER_FILES = /^apps\/platform-e2e\/(?:package\.json$|playwright\.kit\.config\.ts$|tests-kit\/(?!.*\.test\.mjs$)|tests-real\/port\.ts$|contract-reporter\.ts$)/;
+const SDK_ROOT_FILES = /^(\.nvmrc|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
 export const isSdkPath = (file) => SDK_DIRS.some((dir) => file.startsWith(dir)) || SDK_ROOT_FILES.test(file) || SDK_BROWSER_FILES.test(file);
 
 /** 'false' only for a pull request with a known diff that changes no SDK code; anything else runs the SDK kit check. */
@@ -227,7 +231,7 @@ export function serverChanged({ event, files }, cwd) {
   const inDir = (file, dirs) => [...dirs].some((dir) => file.startsWith(`${dir}/`));
   const serverInputsChanged = files.some((file) => {
     if (matchesInputs(file)) return true;
-    if (docsOnly(file)) return false;
+    if (docsOnly(file) || PACKED_README.test(file)) return false; // The packer reads those READMEs, the API suite does not.
     // Markdown outside every workspace is read by API tests only through a declared input, so the CODE_READS_MD entries
     // that feed other packages' tests (Storybook quotes the contract) do not reach the API suite.
     if (DOCS_ONLY.test(file) && !inDir(file, byDir.keys())) return false;
@@ -351,6 +355,8 @@ function selfTest() {
   check('pr: menu README (not read by code) → code=false', pr(['menus/mars/hw-time/README.md']).code, F);
   check('pr: nested menu CHANGELOG (not a package root) → code=false', pr(['menus/mars/hw-time/docs/CHANGELOG.md']).code, F);
   check('pr: packages/sdk CHANGELOG (not read by code) → code=false', pr(['packages/sdk/CHANGELOG.md']).code, F);
+  for (const name of SDK_PACKAGES) check(`pr: packed README of ${name} → code=true`, pr([`packages/sdk/${name}/README.md`]).code, T);
+  check('pr: SDK README the packer does not copy → code=false', pr(['packages/sdk/contract-schemas/README.md']).code, F);
   // Each pattern still matches a tracked file, so a moved file cannot silently fall out of the list.
   const tracked = (() => { try { return lines(git(['ls-files', '*.md', '.agents/'], resolve(fileURLToPath(import.meta.url), '../../..'))); } catch { return null; } })();
   if (tracked) for (const pattern of CODE_READS_MD) check(`CODE_READS_MD ${pattern} matches a tracked file`, tracked.some((f) => pattern.test(f)), true);
@@ -389,11 +395,15 @@ function selfTest() {
   check('sdk: pr menus only → false', sdk('pull_request', ['menus/mars/hw-time/src/x.ts']), F);
   for (const { dir } of releasePackages()) check(`sdk: pr ${dir} → true`, sdk('pull_request', [`${dir}/src/index.ts`]), T);
   // #4467: what the upgrade gate reads outside the SDK folders: its browser checks and the files they import.
-  for (const f of ['apps/platform-e2e/playwright.kit.config.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'apps/platform-e2e/tests-real/port.ts', 'apps/platform-e2e/contract-reporter.ts']) {
+  for (const f of ['apps/platform-e2e/playwright.kit.config.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'apps/platform-e2e/tests-real/port.ts', 'apps/platform-e2e/contract-reporter.ts',
+    'apps/platform-e2e/package.json', '.nvmrc', ...SDK_PACKAGES.map((name) => `packages/sdk/${name}/README.md`)]) {
     check(`sdk: pr ${f} → true`, sdk('pull_request', [f]), T);
     check(`repo file exists: ${f}`, existsSync(resolve(fileURLToPath(import.meta.url), '../../..', f)), true);
   }
   check('sdk: pr neighbours of the gate inputs → false', sdk('pull_request', ['apps/platform-e2e/playwright.config.ts', 'apps/platform-e2e/tests/a.spec.ts', 'apps/platform-e2e/tests-real/a.spec.ts']), F);
+  check('sdk: pr kit wiring unit test (Platform static runs it) → false', sdk('pull_request', ['apps/platform-e2e/tests-kit/wiring.test.mjs']), F);
+  check('sdk: pr other package manifest and root config → false', sdk('pull_request', ['apps/platform-web/package.json', '.gitignore']), F);
+  check('sdk: pr README the packer does not copy → false', sdk('pull_request', ['packages/sdk/contract-schemas/README.md', 'packages/sdk/ui/src/README.md']), F);
   check('sdk: pr workspace yaml → true', sdk('pull_request', ['pnpm-workspace.yaml']), T);
   check('sdk: pr patches → true', sdk('pull_request', ['patches/x.patch']), T);
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);
@@ -505,6 +515,7 @@ function selfTest() {
   check('server: mixed diff → true', server('pull_request', ['packages/sdk/ui/src/a.tsx', 'menus/log-dev/log-knowledge/src/endpoints.ts']), T);
   check('server: unknown diff → true', server('pull_request', null), T);
   check('server: empty diff → true', server('pull_request', []), T);
+  check('server: packed SDK README → false', server('pull_request', SDK_PACKAGES.map((name) => `packages/sdk/${name}/README.md`)), F);
   check('server: push → true', server('push', ['packages/sdk/ui/src/a.tsx']), T);
   check('server: dispatch → true', server('workflow_dispatch', []), T);
   check('push: diff known → code=true site=true full=false', classify({ event: 'push', files: ['docs/a.md'] }), out(T, T, F));
