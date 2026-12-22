@@ -359,11 +359,13 @@ jobs:
       # #1678: the production edge image (nginx + the real bundle, apps/platform-web/Dockerfile) is built from that dist and its
       # config is checked with `nginx -t` (the entrypoint renders the template first; the backend upstream is a runtime variable,
       # so no backend is needed). A broken Dockerfile, empty bundle or nginx syntax error fails here, not at the install site.
+      # #4550: the running image is then asked for its assets with and without `br`, and every Brotli copy is decoded.
       - name: Edge image builds and nginx -t passes
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name != 'pull_request' }}
         run: |
           DOCKER_BUILDKIT=1 docker build -f apps/platform-web/Dockerfile -t platform-release-web:ci .
           docker run --rm --memory 256m platform-release-web:ci nginx -t
+          node ops/platform-api/edge/brotli-image-check.mjs platform-release-web:ci
       # Entries older than 7 days are dropped before the save (a failure here must not skip the save). GitHub evicts the least recently used caches above the repository limit (10 GB).
       - name: Prune turbo cache
         if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}
