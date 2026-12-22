@@ -81,5 +81,5 @@ test('CLAS zoom reset: a zoom that was never drawn fails the setup', async () =>
 });
 
 test('an id whose start or meaning changed is not used again', () => {
-  for (const id of ['analysis.clas.zoomReset', 'explorer.search']) assert.equal(byId(id), undefined, id);
+  for (const id of ['analysis.clas.zoomReset', 'explorer.search', 'explorer.query']) assert.equal(byId(id), undefined, id);
 });

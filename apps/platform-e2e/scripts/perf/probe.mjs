@@ -108,6 +108,27 @@ export function installProbe() {
     return hits > 0;
   };
 
+  /**
+   * The first data region on screen that holds no data, in words; `null` when there is none. Such a region is a table without one
+   * row under its header, or what the app draws in place of data: its notice (an icon before a title), a panel's own empty, failed or
+   * refused state, a grouped notice, or a loading block. Every region counts, so a table under an open dialog does too.
+   */
+  const emptyRegion = () => {
+    const seen = selector => [...document.querySelectorAll(selector)].filter(element => matches(element, {}));
+    const words = element => (nameOf(element) || element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    // Only the row's own `aria-hidden` counts: an open menu hides the whole app behind it that way.
+    const isRow = row => !row.closest('thead') && !row.matches('[aria-hidden="true"]') && !row.querySelector('[role="columnheader"]');
+    const table = seen('table,[role="table"],[role="grid"],[role="treegrid"]').find(element => ![...element.querySelectorAll('tr,[role="row"]')].some(isRow));
+    if (table) return `table «${words(table)}» without a row`;
+    const [notice] = seen([
+      ':is([role="status"],[role="alert"]):has(> div:first-child > span:first-child > svg)',
+      '[aria-busy="false"] > [role="group"]:has(> span)',
+      '[data-widget-state]',
+      '[role="status"][aria-busy="true"]',
+    ].join());
+    return notice ? `notice «${words(notice)}» in place of data` : null;
+  };
+
   let armed = null;
   let rafId = null;
   const observedResize = new WeakSet();
@@ -210,6 +231,7 @@ export function installProbe() {
 
   const probe = {
     present,
+    emptyRegion,
     arm({ done = null, first = undefined, nav = false, anywhere = false, hover = false } = {}) {
       armed = {
         t0: nav ? 0 : null,

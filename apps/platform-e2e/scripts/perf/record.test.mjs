@@ -80,6 +80,7 @@ function makeFakeBrowser(log, faults) {
     async evaluate(fn, arg) {
       const source = String(fn);
       if (faults.present && source.includes('__perfProbe.present')) return faults.present(arg);
+      if (faults.emptyRegion && source.includes('__perfProbe.emptyRegion')) return faults.emptyRegion();
       if (source.includes('__perfProbe?.status')) {
         faults.spend?.(450);
         const t0 = faults.neverStarts ? null : 0;
@@ -599,6 +600,47 @@ for (const [name, answerAt, passes] of [['just inside', 11_970, true], ['just af
     });
   });
 }
+
+for (const [name, rows, overrides, passes] of [
+  ['no row', 0, SHOWS, false],
+  ['no row, on an action with a named end only,', 0, { done: PANEL }, false],
+  ['no row, declared as the expected end,', 0, { ...SHOWS, endsEmpty: true }, true],
+  ['one row', 1, SHOWS, true],
+]) {
+  test(`effect: a region with ${name} ${passes ? 'records' : 'fails with the action and the region'}`, async () => {
+    await withSite(async ({ act, faults }) => {
+      let done = false;
+      faults.present = () => done;
+      faults.emptyRegion = () => (rows === 0 ? 'table «events» without a row' : null);
+      const { error, recording } = await act({ ...overrides, input: async () => { done = true; } });
+      if (passes) { assert.equal(error, null); assert.ok(recording); return; }
+      assert.match(error?.message ?? 'no error', /^a\.test: .*table «events» without a row/);
+      assert.equal(recording, null);
+    });
+  });
+}
+
+test('effect: rows that come after the effect are waited for, and read only after the trace', async () => {
+  await withSite(async ({ act, faults, log }) => {
+    let done = false, reads = 0;
+    faults.present = () => done;
+    faults.emptyRegion = () => { log.push('rows'); return ++reads > 2 ? null : 'table «events» without a row'; };
+    const { error, log: steps } = await act({ ...SHOWS, input: async () => { done = true; } });
+    assert.equal(error, null);
+    assert.equal(reads, 3);
+    assert.ok(steps.indexOf('rows') > steps.indexOf('trace-end'), `${steps}`);
+  });
+});
+
+test('effect: an action that ends on arriving at a screen makes no claim about its data', async () => {
+  await withSite(async ({ act, faults }) => {
+    let done = false;
+    faults.present = () => done;
+    faults.emptyRegion = () => 'notice «no server»';
+    const { error } = await act({ done: 'settle', first: PANEL, input: async () => { done = true; } });
+    assert.equal(error, null);
+  });
+});
 
 test('effect: a stop timeout names the action and what it waited for', async () => {
   await withSite(async ({ act, faults }) => {

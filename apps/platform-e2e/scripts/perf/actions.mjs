@@ -2,7 +2,7 @@
 // runs as, its setup, its input and the observable that means "done". Derived from the registered menus
 // (`menus/*/*/src/index.ts`, `platform/*/src/index.ts`) and from what the specs in `tests/` drive. Synthetic data and ids only.
 //
-// An action: `{ id, area, role, start, setup?, input, done, first?, effect?, fresh?, nav?, anywhere?, kind?, note? }`.
+// An action: `{ id, area, role, start, setup?, input, done, first?, effect?, endsEmpty?, fresh?, nav?, anywhere?, kind?, note? }`.
 // - `start` is loaded and settled outside the measured window; `nav: true` makes the document load itself the input.
 // - `input` is the one user gesture that starts the clock (its first trusted event).
 // - `done` is an observable (`probe.mjs`) or `'settle'` (last painted change before 300 ms of quiet); `null` for a continuous gesture.
@@ -10,6 +10,7 @@
 //   a gesture, a fixed window, a menu that closed): `{ expected, shows }` with an observable that is absent before the input,
 //   or `{ expected, changes }` with a `page => value` that must differ afterwards. Read outside the trace; it ends nothing.
 //   It names positive content: it must not hold while its write or read is pending, or ended refused, empty or in an error.
+// - `endsEmpty: true` declares that the screen is to end with an empty data region; without it one fails the attempt (`record.mjs`).
 // - `fresh: true` runs in a new browser context (empty cache; the `--net` line).
 
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
@@ -466,13 +467,14 @@ const investigation = '/log-dev/log-explorer-view/14730000-0000-4000-8000-000000
 const explorerOpen = async page => { await main(page).getByRole('button', { name: 'source-b:1 상세', exact: true }).waitFor(); };
 const explorer = { area: 'heavy', role: 'engineer', start: investigation, setup: explorerOpen };
 add({ ...explorer, id: 'explorer.open', input: click(page => main(page).getByRole('button', { name: 'source-b:1 상세', exact: true })), done: { role: 'heading', name: '원문 줄' } });
-// Typing only edits the draft (Enter applies it). `explorer.query` times applying a condition up to the closed dialog and a quiet page;
+// Typing only edits the draft (Enter applies it). `explorer.query.module` times applying a condition up to the closed dialog and a quiet page;
 // its rows are checked after the recording.
 add({ ...explorer, id: 'explorer.search.draft', input: async page => main(page).getByRole('searchbox').first().type('Pump', { delay: 15 }), done: 'settle',
   effect: { expected: 'the typed draft in the search box, not applied', shows: { css: 'main input[value="Pump"]' } } });
-add({ ...explorer, id: 'explorer.query', setup: async page => { await explorerOpen(page); await main(page).getByRole('button', { name: /^조회 조건/ }).click(); await page.getByRole('dialog', { name: '조회 조건', exact: true }).getByLabel('Module', { exact: true }).fill('module-a'); },
+add({ ...explorer, id: 'explorer.query.module', setup: async page => { await explorerOpen(page); await main(page).getByRole('button', { name: /^조회 조건/ }).click(); await page.getByRole('dialog', { name: '조회 조건', exact: true }).getByLabel('Module', { exact: true }).fill('Module 1'); },
   input: click(page => page.getByRole('dialog', { name: '조회 조건', exact: true }).getByRole('button', { name: '적용', exact: true })), done: { gone: dialog('조회 조건') },
-  effect: { expected: 'the Module condition with its rows read', shows: { css: 'main:has([aria-label="원본 이벤트 목록"][aria-busy="false"]) span', text: 'Module module-a' } } });
+  // Lines alternate between two Modules, so line 2 comes first only when the condition is applied.
+  effect: { expected: 'line 2, of Module 1, as the first row', shows: { css: '[aria-label="원본 이벤트 목록"][aria-busy="false"] [data-index="0"][data-row-id="1:2"]', text: 'Module 1' } } });
 add({ ...explorer, id: 'explorer.scroll', kind: 'continuous',   input: async page => { const box = await main(page).boundingBox(); await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, 500)); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.mouse.wheel(0, 800); await page.waitForTimeout(500); await page.evaluate(() => window.__perfProbe.endContinuous()); },
   effect: { expected: 'later rows on screen without the first', shows: { css: 'main:not(:has([data-index="0"])) [data-index]' } } });
 add({ ...explorer, id: 'explorer.nextRange', input: click(page => main(page).getByRole('button', { name: '다음 범위', exact: true })), done: 'settle',
@@ -496,6 +498,7 @@ export const leftOut = [
   ['sharing a view with people (view.share.save)', 'in the mock assembly «현재 조건 공유» produces the link dialog (there is no one to share with): view.share and view.share.close are timed'],
   ['panel.resize, panel.tab.switch, analysis.chart.zoomWheel, analysis.mark.choose, table.scroll, view.open, shell.theme.toDark, shell.theme.toLight',
     'their inputs changed nothing, so their old times say nothing. panel.resize.release already covers the resize; the others are replaced under new ids (panel.tab.show, analysis.chart.zoomShiftWheel, analysis.mark.pick, table.scroll.rows, view.restore, shell.theme.toViolet/toDefault) so that no old time is compared with them'],
+  ['explorer.query', 'its Module «module-a» is not in the fixture, so it timed 0 rows; explorer.query.module applies «Module 1», which has rows'],
   ['analysis.clas.zoomReset, explorer.search',
     'analysis.clas.zoomReset.drawn starts from a zoom that is already drawn, the old one could still be drawing it; explorer.search never searched, so its unchanged input is now called explorer.search.draft'],
   ['table.sort on 변경 감사', 'its columns carry filter chips and no sort control in the mock; sorting is timed on the 설비 마스터 header'],

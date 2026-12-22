@@ -415,17 +415,24 @@ async function assertNotYet(page, action, timeoutMs) {
   return still.value;
 }
 
-/** After the trace ended: the input did what the action is named for. The reads go on until the attempt's deadline, because a slow effect is still one. */
-async function assertEffect(page, { id, effect }, before, deadline) {
+/**
+ * After the trace ended: the input did what the action is named for, and no data region of the screen it leaves is empty, unless the
+ * action says so (`endsEmpty`). The reads go on until the attempt's deadline, because a slow answer is still one.
+ */
+async function assertEnd(page, { id, effect, endsEmpty }, before, deadline) {
+  let happened = !effect;
+  let empty = null;
   let cause = '';
-  const happened = await readUntil(
-    page,
-    () => (effect.shows ? isPresent(page, effect.shows) : effect.changes(page).then(value => value !== before)),
-    Boolean,
-    deadline,
-  ).catch(error => { cause = ` (${error.message})`; });
+  const ended = await readUntil(page, async () => {
+    empty = null;
+    if (effect) happened = await (effect.shows ? isPresent(page, effect.shows) : effect.changes(page).then(value => value !== before));
+    if (happened && !endsEmpty) empty = await page.evaluate(() => window.__perfProbe.emptyRegion());
+    return happened && !empty;
+  }, Boolean, deadline).catch(error => { cause = ` (${error.message})`; });
+  if (ended) return;
   // The id comes first: a reason that starts with `locator.` would be tried again.
   if (!happened) throw new Error(`${id}: the input had no effect, expected ${effect.expected}${cause}`);
+  throw new Error(`${id}: the screen it leaves has no data: ${empty ?? 'it could not be read'}${cause}`);
 }
 
 export const ruleOf = action => ({
@@ -568,7 +575,8 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     const traced = await session.stopTrace();
     tracing = false;
     // Read only here: a read between `ap:t0` and `ap:stop` would be part of what is measured.
-    if (action.effect) await assertEffect(page, action, effectBefore, endsAt);
+    // An action that ends on `first` times arriving at a screen, whatever that screen has to show.
+    if (!action.first) await assertEnd(page, action, effectBefore, endsAt);
     recording = {
       events: traced.events,
       meta: {
