@@ -970,7 +970,7 @@ retention job (usage is unlimited with a manual delete path, docs/05; client-err
 
 ## DB time budgets (#1266)
 
-The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/index.ts`) bounds how long
+The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/entrypoints/run-core-server.ts`) bounds how long
 a request can hold a connection or wait for one. Operator pools (`seed`, migrations, tests calling
 `createDb(url)` without options) keep the server defaults, so long migrations are never cut.
 

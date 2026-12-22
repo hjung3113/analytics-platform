@@ -1,4 +1,4 @@
-// Permissions module barrel. External consumers (server.ts wiring, future
+// Permissions module barrel. External consumers (composition/core-server.ts wiring, future
 // modules that need to assert capability gates) import from here.
 
 export {

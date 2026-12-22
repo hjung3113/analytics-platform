@@ -16,7 +16,7 @@
 //      and enforced while streaming; the throw is mapped to `attachment.too_large`.
 // Steps 2-5 live in `upload-part.ts`, shared with `POST /platform/files` (#1741).
 //
-// Rate-limit: 20/min per actor (admin bypass follow-up — server.ts already
+// Rate-limit: 20/min per actor (admin bypass follow-up — lib/rate-limit-tiers.ts already
 // carries a TODO for the admin-role helper).
 
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';

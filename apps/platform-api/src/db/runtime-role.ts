@@ -6,7 +6,7 @@
 // attributes in pg_roles, so a misconfigured or swapped URL fails at boot
 // rather than at the first privilege error.
 //
-// Scope: called only from src/index.ts. Migration/seed CLIs (drizzle-kit,
+// Scope: called only from src/entrypoints/run-core-server.ts. Migration/seed CLIs (drizzle-kit,
 // src/seed/*) connect as platform_migrate via DATABASE_URL_MIGRATE and must NOT
 // pass through this guard. buildServer and tests are unaffected.
 

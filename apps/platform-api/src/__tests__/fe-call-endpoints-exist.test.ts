@@ -13,7 +13,7 @@
  *       - `apiClient('METHOD', '/foo'...)` / template literal `\`/foo/...\``
  *       - `fetch('/foo', ...)` / `fetch(\`/foo/...\`)`
  *   - Reduce each match to its root prefix (`/foo`).
- *   - Assert each root prefix is registered in BE (`server.ts` +
+ *   - Assert each root prefix is registered in BE (`composition/core-server.ts` +
  *     `modules/*\/routes.ts` + `modules/* /*-routes.ts`) in either fastify
  *     form — `app.route({ url: '/foo' })` or `app.get('/foo', ...)` — or
  *     listed in KNOWN_FE_ONLY.
@@ -42,7 +42,7 @@ const FE_SRC = path.join(REPO_ROOT, 'packages/feature/screens/src');
 const BE_SRC = path.join(REPO_ROOT, 'apps/platform-api/src');
 
 // ─── BE-side route discovery ───────────────────────────────────────────────
-// Walk server.ts + every top-level `routes.ts` / `*-routes.ts` in each module
+// Walk composition/core-server.ts + every top-level `routes.ts` / `*-routes.ts` in each module
 // (the latter so file naming variants — e.g. `list-actors-routes.ts` — are not
 // silently missed), plus the direct `*.ts` children of `modules/<name>/routes/`
 // when a module splits its routes into a directory (e.g. `voc/routes/`), plus
