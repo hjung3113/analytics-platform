@@ -76,7 +76,7 @@ function extractRouteUrls(source: string): string[] {
 
 function collectBackendRoutes(): Set<string> {
   const urls: string[] = [];
-  urls.push(...extractRouteUrls(fs.readFileSync(path.join(BE_SRC, 'server.ts'), 'utf8')));
+  urls.push(...extractRouteUrls(fs.readFileSync(path.join(BE_SRC, 'composition/core-server.ts'), 'utf8')));
   const modulesDir = path.join(BE_SRC, 'modules');
   for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;

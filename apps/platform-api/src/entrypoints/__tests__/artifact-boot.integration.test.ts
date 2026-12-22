@@ -510,16 +510,8 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 // product behaviour inside mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [
   '@ap/feature-shared',
-  '@eqv/core',
   'dashboard',
-  'eqv',
   'findings',
-  'improvement-items',
-  'log-datasets',
-  'log-explorer',
-  'log-knowledge',
-  'log-lifecycle',
-  'log-rules',
   'milestones',
   'nav',
   'saved-views',

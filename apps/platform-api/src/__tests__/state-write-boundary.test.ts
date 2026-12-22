@@ -536,7 +536,7 @@ const boundaries: readonly StateWriteBoundary[] = [
         file: 'modules/permissions/decision-service.ts',
         writers: {
           createDecisionService: [
-            'server.ts',
+            'composition/core-server.ts',
             'modules/permissions/index.ts',
             'modules/permissions/services.ts',
           ],
@@ -546,7 +546,7 @@ const boundaries: readonly StateWriteBoundary[] = [
         file: 'modules/permissions/request-service.ts',
         writers: {
           createRequestService: [
-            'server.ts',
+            'composition/core-server.ts',
             'modules/permissions/index.ts',
             'modules/permissions/services.ts',
           ],
