@@ -155,8 +155,11 @@ describe('sankey labels: at every width a short form fits nothing else that is n
       paths: [{ steps: [at('hub', 'Production line North'), 'end'], value: 10 }, { steps: [at('hub', 'Production line South'), 'end'], value: 10 }, { steps: ['east', 'end'], value: 10 }] }, 'hub'],
   ];
   const [, ovens] = cases[1]!;
+  const twoOvens = (label: string, first: string, second: string): Given => ({ items: items({ oven: 'Oven', load: 'Load', prep: 'Prep', cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label },
+    paths: [{ steps: [at('oven', first), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['load', 'prep', at('oven', second), 'ship'], value: 30 }] });
   it.each([...cases.map(([name, given, item, maxItems]) => [name, given, (id: string) => id === item, maxItems] as const),
     ['parts of one item that is split at one step only', ovens, (id: string, step?: number) => id === 'oven' && step === 1, undefined] as const,
+    ['a part whose id is what another part is called', twoOvens('Recipe', 'Recipe 17', '17'), (id: string) => id === 'oven', undefined] as const,
   ])('%s', (_, given, split, maxItems) => {
     let shortened = 0;
     for (let width = 250; width <= 1100; width += 6) {
@@ -165,21 +168,34 @@ describe('sankey labels: at every width a short form fits nothing else that is n
         const [name, visits] = [text.item(node.item), text.visits(node)];
         return [[name, name], [name, visits ? `${name} · ${visits}` : name]] as const;
       });
-      const partIds = new Set(given.paths?.flatMap(({ steps }) => steps.flatMap(step => typeof step === 'string' || !step.part ? [] : [step.part])));
+      const whole = new Map<string, string>();
+      graph.nodes.forEach((node, i) => {
+        const [words = ''] = (all[i] ?? '').split('  ');
+        if (node.part?.kind !== 'named' || !words) return;
+        expect(whole.get(words) ?? node.part.id, `${width}: ${words}`).toBe(node.part.id);
+        whole.set(words, node.part.id);
+      });
       graph.nodes.forEach((node, i) => {
         const [words = ''] = (all[i] ?? '').split('  ');
         const [head, tail] = words.split('…');
+        if (node.part?.kind === 'named' && !words) shortened += 1; // Nothing tells it apart in this room, so nothing is drawn.
         if (tail === undefined || head === undefined || node.part?.kind === 'other' || node.item === undefined) return;
         shortened += 1;
         const own = node.part?.kind === 'named' ? node.part.id : text.item(node.item);
         const others = [...visited.filter(([name]) => node.part || name !== own).map(([, words]) => words),
           ...all.filter((other, at) => at !== i && graph.nodes[at]?.part && !other.includes('…')).map(other => other.split('  ')[0] ?? ''),
-          ...(node.part ? [...partIds].filter(id => id !== own).map(id => `${given.parts.label} ${id}`) : [])];
+          ...(node.part ? graph.nodes.filter(other => other.part && other.ref === node.ref).flatMap(other => other.part?.kind === 'named' ? [other.part.id] : [...other.members.keys()]).filter(id => id !== own).map(id => `${given.parts.label} ${id}`) : [])];
         // A part alone is called by its id where that is an item's name too: the host gave both the same words.
         expect(others.filter(other => other !== own && other.startsWith(head) && other.endsWith(tail)), `${width}: ${words}`).toEqual([]);
       });
     }
     expect(shortened).toBeGreaterThan(0);
+  });
+  it('keeps the end of a part whose id came with spaces after it', () => {
+    const padded = 'Temperature soak        ';
+    const { all } = draw({ items: items({ oven: 'Oven', soak: padded, cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [{ steps: [at('oven', padded), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['soak', 'cool', 'inspect', 'ship'], value: 40 }] }, { split: item => item === 'oven', width: 496 });
+    expect(all.filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
   });
   it('does not depend on the name of a step that is folded', () => {
     const first = (third: string) => draw({ items: items({ a: 'Final inspection North', b: 'Packing', c: third }), paths: [{ steps: ['a', 'b', 'c'], value: 60 }] }, { width: 372, maxSteps: 2 }).at(0);

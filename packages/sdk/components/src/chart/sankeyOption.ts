@@ -47,8 +47,8 @@ export type SankeyColumns = ReturnType<typeof sankeyColumns>;
 /** Every word in the plot has the size and weight of an axis label. */
 const labelFont = () => ({ fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
 const widthOf = (words: string) => measureChartText(words, labelFont());
-/** The canvas breaks a line at a control character, and `{}|` are its rich-text marks. */
-const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ');
+/** The canvas breaks a line at a control character, and `{}|` are its rich-text marks. Spaces around a name are no part of it. */
+const oneLine = (words: string) => words.replace(/[{}|\p{Cc}]/gu, ' ').trim();
 /** The start of a text that fits with an ellipsis; empty when not even one letter does. */
 function start(text: string, width: number): string {
   const letters = [...text];
@@ -109,13 +109,13 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
   /** The full name of every part beside this one, those grouped as the rest too. */
   const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
-  const itemNames = new Set(graph.nodes.map(itemName));
+  const fullNames = new Set(graph.nodes.flatMap(node => [itemName(node), ...(node.part ? [fullPart(node, node.part)] : [])]));
   /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
   const partNames = new Map(graph.nodes.flatMap(node => {
     if (!node.part) return [];
     const name = fullPart(node, node.part);
     const id = node.part.kind === 'named' && !fits(name) ? oneLine(node.part.id) : name;
-    return [[node.key, itemNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
+    return [[node.key, fullNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
   }));
   const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
   const visitsOf = (node: SankeyNode) => { const visits = oneLine(text.visits(node)); return visits && ` · ${visits}`; };
