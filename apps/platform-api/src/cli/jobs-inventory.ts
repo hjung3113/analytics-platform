@@ -10,7 +10,9 @@
 // never selected or printed (they hold actor ids and summaries).
 // Exit codes: 0 ok, 1 failure, 2 usage error.
 
-import pg from 'pg';
+import type pg from 'pg';
+
+import { createCliPool } from './pool.js';
 
 export const JOB_STATES = [
   'created',
@@ -95,7 +97,7 @@ async function main(): Promise<void> {
   const filter = parseInventoryArgs(process.argv.slice(2));
   const url = process.env.DATABASE_URL;
   if (!url) throw new UsageError('DATABASE_URL is required.');
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
+  const pool = createCliPool({ connectionString: url, max: 1 });
   try {
     const rows = await collectInventory(pool, filter);
     console.info(JSON.stringify({ filter, groups: rows }, null, 2));
