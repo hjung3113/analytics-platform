@@ -98,6 +98,22 @@ test('only a PR with code=false or server=false may skip integration; server PRs
   }
 });
 
+// #4467: the upgrade gate runs on a PR under the same condition as the tarball step of Platform static, and beside that job.
+test('the SDK upgrade gate runs on a PR unless sdk=false, and never waits for Platform static', () => {
+  const jobs = workflowJobs(workflow);
+  const gate = jobs.get('sdk-upgrade-gate');
+  for (const [outputs, active] of [
+    [{ code: 'true', sdk: 'true' }, true], [{ code: 'true', sdk: 'false' }, false], [{ code: 'false', sdk: 'false' }, false], [{}, true],
+  ]) assert.equal(prJobActive(gate.condition, outputs), active, JSON.stringify(outputs));
+  assert.equal(prJobActive(gate.condition, { code: 'true', sdk: 'false' }, 'failure'), true, 'a failed Changes job runs the gate');
+  assert.ok(!gate.needs.includes('platform-static'));
+  assert.ok(jobs.get('platform-contracts-e2e').needs.includes('sdk-upgrade-gate'), 'a required aggregate reads the result');
+  assert.equal(prJobActive(jobs.get('sdk-upgrade-gate-selftest').condition, {}), false, 'the self-test stays off PRs');
+  const step = parse(workflow).jobs['platform-static'].steps.find(({ name }) => name === 'SDK release tarballs and outside consumer');
+  const sdkTerm = "(github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false')";
+  for (const condition of [step.if, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+});
+
 test('pull requests run CI on open, synchronize and reopen', () => {
   assert.deepEqual(parse(workflow).on.pull_request.types, ['opened', 'synchronize', 'reopened']);
 });
@@ -545,7 +561,7 @@ test('both required aggregate jobs run on live events when a prerequisite failed
 test('PR job graph stays within the CI runner slot budget', () => {
   const budget = JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8'));
   const jobs = workflowJobs(workflow);
-  const wired = (classify, e2e) => resolveChangesJob(workflow, { isPr: true, classify, e2e }).outputs;
+  const wired = (classify, e2e) => resolveChangesJob(workflow, { isPr: true, classify: { sdk: 'true', ...classify }, e2e }).outputs;
   const scenarios = [
     ...['true', ''].flatMap((code) => ['true', 'false', ''].flatMap((server) =>
       ['all', 'none', 'base-path-only', 'contract-shell.spec.ts', ''].map((e2e) =>

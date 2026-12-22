@@ -6,6 +6,6 @@
     "dev": "vite",
     "build": "vite build --mode mock",
     "build:real": "vite build --mode real",
-    "check": "tsc --noEmit -p tsconfig.json && vitest run"
+    "check": "node check-imports.mjs && tsc --noEmit -p tsconfig.json && vitest run"
   }
 }
