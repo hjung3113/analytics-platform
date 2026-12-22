@@ -102,7 +102,6 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
 
   const styled = (style: 'name' | 'value', words: string) => words && `{${style}|${words}}`;
   const itemName = (node: SankeyNode) => oneLine(node.kind === 'item' ? text.item(node.item) : text.base(node));
-  const drawnNames = [...new Set(graph.nodes.map(itemName))];
   const amount = (node: SankeyNode) => `  ${oneLine(text.amount(node.value))}`;
   const amountShare = (node: SankeyNode) => `${amount(node)} · ${text.share(node.value)}`;
   const fits = (words: string) => widthOf(words) <= columns.label;
@@ -116,15 +115,17 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     return [[node.key, siblings(node).some(other => other !== node && other.part && fullPart(other, other.part) === id) ? name : id] as const];
   }));
   const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
+  /** Every name in the drawing: a short form may stand for one of them only. */
+  const drawnNames = [...new Set([...graph.nodes.map(itemName), ...partNames.values()])];
   // A share beside only some parts of an item would read as missing on the others.
   const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
   /** A part keeps its name; the share gives way, then the value. */
   const partWords = (node: SankeyNode): [string, string] => {
     const name = partName(node);
     const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, siblings(node).map(partName)), ''];
+    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, drawnNames), ''];
   };
-  /** An item keeps its value: the share gives way, then the end of the name while what is left names no other item, then the value. The visit number stays longest, as it tells repeats apart. */
+  /** An item keeps its value: the share gives way, then the end of the name while what is left names nothing else, then the value. The visit number stays longest, as it tells repeats apart. */
   const itemWords = (node: SankeyNode): [string, string] => {
     const name = itemName(node);
     const visits = oneLine(text.visits(node));

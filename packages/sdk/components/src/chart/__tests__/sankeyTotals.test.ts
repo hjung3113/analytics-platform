@@ -50,6 +50,10 @@ describe('sankey totals: what an item is worth', () => {
     const spec = specOf({ totals: [{ from: 'a', to: part('b', '1'), value: large }, { from: part('b', '1'), to: 'c', value: large - 1 }, { from: part('b', '2'), to: 'c', value: 1 }] });
     expect(draw(spec, { split: item => item === 'b' }).unsplit).toEqual(['b']);
   });
+  it('stays whole when the sum of its parts is too large for a number', () => {
+    const spec = specOf({ totals: [{ from: 'a', to: part('b', '1'), value: 1e308, step: 1 }, { from: part('b', '2'), to: 'c', value: 1e308, step: 2 }] });
+    expect(draw(spec, { split: item => item === 'b' }).unsplit).toEqual(['b']);
+  });
   it('splits when the parts differ from the item by no more than adding fractions can', () => {
     // 0.1 and 0.7 have no exact binary form, so summing them by part and as a whole ends in different last digits.
     const spec = specOf({ totals: Array.from({ length: 300 }, (_, i) => ({ from: 'a', to: part('b', String(i % 3)), value: i % 2 ? 0.1 : 0.7 })) });

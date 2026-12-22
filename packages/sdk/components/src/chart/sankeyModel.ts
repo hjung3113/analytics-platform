@@ -233,7 +233,8 @@ function conserved({ whole, parts }: ItemTally): boolean {
   const divided = sum([...parts.values()].map(part => part.worth));
   const exact = whole.integers && Number.isSafeInteger(whole.worth) && Number.isSafeInteger(divided);
   const rounding = exact ? 0 : (whole.counts + parts.size) * Number.EPSILON * Math.max(divided, whole.worth);
-  return Math.abs(divided - whole.worth) <= rounding;
+  // A sum too large for a number is Infinity, and so would be what it may be off by.
+  return Number.isFinite(divided) && Math.abs(divided - whole.worth) <= rounding;
 }
 
 function partsOf({ whole, parts }: ItemTally): SankeyNode['parts'] {

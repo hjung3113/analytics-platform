@@ -115,6 +115,11 @@ describe('sankey labels: a short name names one thing', () => {
     expect(starts.length).toBeGreaterThan(0);
     expect(starts.filter(label => !/orth|outh/.test(label))).toEqual([]);
   });
+  it('tells a shortened part from another item', () => {
+    const { all } = draw({ items: [{ id: 'hub', label: 'Hub' }, { id: 'east', label: 'Production East' }], parts: { label: 'Slot' }, valueFormat: () => '1'.repeat(30),
+      paths: [{ steps: [{ item: 'hub', part: 'Production North' }], value: 10 }, { steps: ['east'], value: 10 }] }, { split: item => item === 'hub' });
+    expect([...all].sort()).toEqual([expect.stringMatching(/^Prod.*….*ast$/), expect.stringMatching(/^Prod.*….*rth$/)]);
+  });
   it('does not write a part id alone when it is the whole name of another part', () => {
     const { all } = parts(['1', 'Chamber 1'], 'Chamber');
     expect(new Set(all.map(label => label.split('  ')[0])).size).toBe(2);

@@ -219,7 +219,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const keyAt = (params: PlotEvent) => built.keyAt(params);
   /**
    * The mark under the pointer. zrender keeps its last hovered mark when the pointer leaves the canvas, so a return to that mark sends
-   * `mousemove` and no `mouseover`. Both come here: every move keeps the place, and only a new mark lights.
+   * `mousemove` and no `mouseover`. Both come here: every move keeps the place, and a mark lights when the pointer comes to it.
    */
   const point = (params: PlotEvent) => {
     if (repeating.current) return;
