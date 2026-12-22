@@ -63,12 +63,14 @@ describe('#4481 the address a stored VOC view opens', () => {
   });
 
   // The opened list does not apply these keys, whether the list API would use them or not: a move must report such a row.
-  it.each(['filter.analytics_area', 'filter.trace_id', 'pin_voc_id', 'cursor', 'limit', 'filter.not_a_key'])('drops the stored %s', async key => {
+  it.each(['filter.trace_id', 'pin_voc_id', 'cursor', 'limit', 'filter.not_a_key'])('drops the stored %s', async key => {
     expect(await opened([{ view: 'inbox', tab: 'high', [key]: MS_ID }])).toEqual(['/flow/inbox?tab=high']);
   });
 
-  it('opens a stored area without a tab as the plain inbox, which has a default tab', async () => {
-    expect(await opened([{ view: 'inbox', 'filter.analytics_area': MS_ID }])).toEqual(['/flow/inbox']);
+  it('opens a stored area on both views, and adds no tab to one stored without it', async () => {
+    expect(await opened([
+      { view: 'inbox', tab: 'high', 'filter.analytics_area': MS_ID }, { view: 'inbox', 'filter.analytics_area': MS_ID }, { view: 'triage', 'filter.analytics_area': 'unset' },
+    ])).toEqual([`/flow/inbox?area=${MS_ID}&tab=high`, `/flow/inbox?area=${MS_ID}`, '/flow/triage?area=unset']);
   });
 
   it('stays where it is for a triage view with a key only the inbox has', async () => {
