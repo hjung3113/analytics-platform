@@ -27,6 +27,7 @@ export function useSavedViewTableState(preferenceKey: string, options: { value: 
       const supported = resolveSavedViewSupport(menu, supports) !== undefined;
       if (supported && !release) release = slots.register('tables', preferenceKey, {
         get value() { return committed.current.value; },
+        get ready() { return committed.current.ready; },
         apply: entry => committed.current.apply(entry),
         accepts: entry => committed.current.ready !== false && (!entry.groups || committed.current.basis === undefined || entry.groups.basis === committed.current.basis),
         project: entry => committed.current.project?.(entry) ?? entry,

@@ -5,7 +5,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { followHeldSets, groupId, spaceId, type MenuView, type MenuViewPanels, type Result, type SavedViewEntry, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewOpened, useSavedViewPanels, useSavedViewSupport } from '../../index';
-import { PaneScreenProvider, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
+import { PaneScreenProvider, useHostPlatform, useSavedViewTableState, useSavedViews, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
 import { AppContext, LentPanelPlatformContext } from '../../platform/contexts';
 
@@ -723,6 +723,36 @@ it('a retry after a conflict asks again about what the newer version would lose 
   await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
   await waitFor(() => expect(views.selected?.view.version).toBe(5));
   expect(start.overwriteLoss()).toEqual({ crossScope: null, unreadablePanels: true });
+});
+
+it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592)', async () => {
+  const screenPanels = instancesOf('shown');
+  const screenTable = { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } };
+  function Table() { useSavedViewTableState('raw', { value: screenTable, apply: () => {} }); return null; }
+  const store = await mount({ store: createFakeSavedViewStore([row({ context: day })]), declared: timed, children: <><Platform /><Table /></> });
+  await act(async () => { await views.select('saved'); });
+  act(() => setPanels(screenPanels));
+  const start = views.startSave();
+  const theirs = { ...row({ context: day, panels: arrived }), version: 2 };
+  store.rows.set('saved', theirs);
+  // The host edits what it was given, the screen edits what it registered.
+  start.view!.view.version = 2;
+  start.context.from = '2026-08-01T12:00:00';
+  screenPanels.instances[0]!.id = 'changed';
+  screenTable.groups.items[0]!.label = 'changed';
+  // The list reread is held, so the retry has only the copy the screen already had to start from.
+  const reread = held4592();
+  const { list } = store;
+  store.list = async (...args) => { await reread.promise; return list(...args); };
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  await act(async () => { expect(await start.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  expect(store.rows.get('saved')).toEqual(theirs);
+  const held = { context: day, panels: instancesOf('shown'), tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } } } };
+  await act(async () => { reread.release(); });
+  await waitFor(() => expect(views.selected?.view.version).toBe(2));
+  await act(async () => { expect(await start.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(store.rows.get('saved')).toMatchObject({ ...held, version: 3 });
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: held } }); });
 });
 
 it('a view deleted after the start is refused by the store and nothing else is written (#4592)', async () => {

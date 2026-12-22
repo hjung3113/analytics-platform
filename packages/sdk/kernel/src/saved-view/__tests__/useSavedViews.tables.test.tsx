@@ -207,3 +207,30 @@ describe('a board pane beside a main screen of the same menu and Scope (#4584)',
     for (const id of ['p1', 'p2']) expect(pane(id).views.selected).toBeNull();
   });
 });
+
+it('leaves a table that is not ready out of every save: a stored entry stays, a missing one stays missing (#4592)', async () => {
+  let setReady!: (ready: boolean) => void;
+  function LoadingTable() {
+    const [ready, update] = useState(false); setReady = update;
+    useSavedViewTableState('loading', { value: {}, basis: '[]', ready, apply: applied });
+    return null;
+  }
+  function Screen() { useSavedViewSupport(support); views = useSavedViews(); return <LoadingTable />; }
+  const store = createFakeSavedViewStore([row('group', { tables: { loading: grouped } }), row('old')]);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  const tablesOf = (id: string) => { const view = store.rows.get(id); return view?.kind === 'menu-view' ? view.tables ?? {} : undefined; };
+  await act(async () => { await views.select('old'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('old')).toEqual({});
+  await act(async () => { await views.select('group'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('group')).toEqual({ loading: grouped });
+  const start = views.startSave();
+  act(() => setReady(true));
+  await act(async () => { expect(await start.saveAs({ kind: 'menu-view', name: 'Copy' })).toMatchObject({ ok: true, value: { view: { tables: { loading: grouped } } } }); });
+  // Ready now, so what it shows is its value.
+  await act(async () => { await views.select('group'); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+  expect(tablesOf('group')).toEqual({ loading: {} });
+});

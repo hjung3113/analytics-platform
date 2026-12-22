@@ -32,7 +32,10 @@ export type SaveInput = {
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED;
 /** What an overwrite would lose from the stored view, for the shell to ask about first. */
 type OverwriteLoss = { crossScope: SavedViews['crossScopeSave']; unreadablePanels: boolean };
-/** One save, holding what was on screen when the user started it (#4592). Nothing that happens to the screen afterwards changes or refuses it. */
+/**
+ * One save, holding its own copy of what was on screen when the user started it (#4592). Nothing that happens to the screen afterwards, and no edit of what is
+ * returned here, changes what it writes. Both writes refuse once the store, session, user, menu or Scope is another one or the screen is gone.
+ */
 type SaveStart = {
   /** Why no save can start here: a save block, or a screen that is gone or whose panels are not ready. Both writes then return it. */
   refused: Extract<SaveResult, { ok: false }> | null;
@@ -618,12 +621,13 @@ function useSavedViewController(
   }, [refresh]);
   const startSave = useCallback((): SaveStart => {
     if (!enabled || !support) return NO_START;
-    const { applied, selected, host: { appliedUrl, scope } } = live.current;
+    const { applied, selected: shown, host: { appliedUrl, scope } } = live.current;
     const { scopeId } = applied.global;
-    const captured = captureApplied(applied, support);
-    const tables = slots?.capture<TableViewState>('tables');
     const panelCapture = panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT);
-    const panels = panelCapture?.value;
+    const read = { selected: shown, captured: captureApplied(applied, support), tables: slots?.capture<TableViewState>('tables'), panels: panelCapture?.value };
+    // The screen and the list keep the values just read, and the host gets its own copy of what it shows: the writes and a retry use only this one.
+    const { selected, captured, tables, panels } = structuredClone(read);
+    const given = structuredClone({ view: selected, context: captured.context });
     // Panels are not ready while a confirmed pick waits for its address, and while the page that holds them is not mounted: a save would mix two screens or store none.
     const { selection, content } = selectionRunner.get();
     const pageAway = content === 'loading' || (scopeId !== null && scope.status !== 'valid');
@@ -656,7 +660,7 @@ function useSavedViewController(
     };
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
     return {
-      refused, view: selected, context: captured.context,
+      refused, ...given,
       overwriteLoss: () => {
         const view = readBase()?.view;
         const loss = { crossScope: crossScopeOf(view, scopeId), unreadablePanels: view !== undefined && unreadable(view) && (panels ?? null) !== null };
