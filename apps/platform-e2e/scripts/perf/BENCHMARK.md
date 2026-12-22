@@ -36,10 +36,17 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The error list of a first or repeat open is narrower than Playwright's: Chromium's log errors for the whole attempt, but uncaught errors, unhandled rejections and `console.error` only from the last document, and only while it still answers. Errors inside workers and the details of cross-origin script errors are not seen. Requests made inside a web worker of a first or repeat open are not in the origin ledger (no shipped screen starts a worker while it opens; Excel export does, on demand).
 
+- The app states its own facts (`platform:dock-gesture`, `workspace-edit`, `chart-range`, `dock-layout`) as marks only on a page that asked before the app loaded; `installProbe` asks on both page kinds. Read them as the owner of the fact words them: `edited` is an edit handed out, and only `edits` says the workspace took it; `rangeDrawn` is a draw applied, not a presented frame.
+
+- `gesture`, `edits`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the window holds no such mark, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
+
+- Compare builds with `compare.mjs` over one run of three sites: main, a second copy of the same main build, and the trial. A median difference `inside` the largest same-build difference shows no change; `outside` is a difference to explain, not a failure. Use five rounds or more: with fewer, two identical builds can fall outside by chance. It exits non-zero only when samples cannot be compared (missing or failed sample, `--profile`, different run conditions).
+
 ## Files
 
 - `conditions.mjs`: viewport, locale, `--net` lines and the stated run conditions. `raw-page.mjs`: the page of first and repeat opens and its state table. `serve.mjs`: static server, build kind, production session.
 
 - `record.mjs` (`guardedLaunchOptions`, `defaultChromiumExecutable`), `launch-browser.sh`: guarded browser launch.
 - `launch.live.mjs`: C15 binary check, `Runtime` check and crash teardown of the open page (real browser). `record.test.mjs`: C18 resolver paths, the warm-context throttle and the open page, no browser.
+- `compare.mjs`: trial against main within the same-build spread.
 - `analyze.mjs`, `measure.mjs`, `trace-contract.mjs`, `supervise.mjs`, `origin.mjs`: analyzer, benchmark, trace contract, supervisor, ledger.

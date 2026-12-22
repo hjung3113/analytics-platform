@@ -66,9 +66,23 @@ export function summarize(records, { repeat }) {
       requests: pick('requests'),
       download: round1(pick('download')),
       load: round1(median(ok.map(record => record.meta?.loadavg?.[0]).filter(Number.isFinite))),
+      observed: observedNotes(ok),
       timers: [...new Set(ok.flatMap(record => record.mockTimers ?? []))].sort((a, b) => a - b),
     };
   });
+}
+
+/** What the app stated about itself in these runs; empty for a build that states nothing. */
+function observedNotes(runs) {
+  const gestures = [...new Set(runs.flatMap(run => run.gesture ?? []))];
+  const ranges = runs.map(run => run.rangeDrawn).filter(Number.isFinite);
+  const opened = runs.filter(run => typeof run.layoutCorrected === 'boolean');
+  const corrected = opened.filter(run => run.layoutCorrected).length;
+  return [
+    gestures.length ? `gesture ${gestures.join(', ')}` : '',
+    ranges.length ? `range drawn ${round1(median(ranges))} ms` : '',
+    corrected ? `layout corrected ${corrected}/${opened.length}` : '',
+  ].filter(Boolean);
 }
 
 const lineText = line => (line.bitsPerSecond ? `\`${line.name}\` (${line.latencyMs} ms latency, ${line.bitsPerSecond / 1e6} Mbit/s)` : 'no limit');
@@ -108,6 +122,7 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin,
     const notes = [
       row.absent ? '!absent (observable already on screen before the input)' : '',
       row.retried ? `${row.retried} retried` : '',
+      ...row.observed,
     ].filter(Boolean).join('; ');
     lines.push(`| ${i + 1} | \`${row.site}/${row.id}\` | ${row.area} | ${row.role} | ${row.runs - row.failed}/${row.runs} | ${numbers}${kind} | ${cell(row.first)} | ${cell(row.busy)} | ${cell(row.longestTask)} | ${cell(row.shift)} | ${cell(row.shiftNoRecentInput)} | ${cell(row.mockWait)} | ${row.kind === 'continuous' ? '–' : cell(row.doneNet)} | ${cell(row.kb)} / ${cell(row.requests)} | ${cell(row.download)} | ${cell(row.load)} | ${row.unstable ? '**unstable**' : ''} | ${notes} |`);
   });

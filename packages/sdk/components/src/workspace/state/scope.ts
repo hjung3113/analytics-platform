@@ -43,10 +43,16 @@ export function applyWorkspaceCommands(
   previous: RowProjection,
   commands: readonly Command[],
   ctx: Ctx,
+  /** Called for each command that changed the state. A projection leaves it out. */
+  onAccepted?: (command: Command) => void,
 ): RowProjection {
   let move: RowMove | undefined;
   const onRowMove = previous.caps ? (edit: RowMove) => { move = edit; } : undefined;
-  const state = commands.reduce((state, command) => applyCommand(state, command, ctx, onRowMove), previous.state);
+  const state = commands.reduce((state, command) => {
+    const next = applyCommand(state, command, ctx, onRowMove);
+    if (next !== state) onAccepted?.(command);
+    return next;
+  }, previous.state);
   // A switch into Stack draws a row kept taller than the visible area at that height; the stored height stays.
   if (previous.state.layout.mode === 'fit' && state.layout.mode === 'stack') {
     return { state, caps: ctx.viewport ? openingRowCaps(state.layout, ctx.viewport.visible) : null };

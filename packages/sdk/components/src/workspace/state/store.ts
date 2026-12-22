@@ -11,8 +11,14 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
+import { observe } from '../../observation';
 import type { RowCaps } from './rows';
 import type { Command, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+
+/** A command that changed the workspace, whoever sent it. */
+const stateAcceptedEdit = (command: Command) => {
+  observe('workspace-edit', () => ({ command: command.type, kind: command.type === 'engineEdit' ? command.edit.kind : null }));
+};
 
 export type Scope = string | null;
 
@@ -393,6 +399,7 @@ export function createMemoryHandle(
         { state: base.state, caps: base.caps },
         commands,
         { spec, viewport },
+        stateAcceptedEdit,
       );
       if (next.state === base.state && next.caps === base.caps) return;
       const changed = next.state !== base.state;
@@ -516,6 +523,7 @@ export function holdWorkspace(
         { state: base.state, caps: base.caps },
         commands,
         { spec, viewport },
+        stateAcceptedEdit,
       );
       if (next.state === base.state && next.caps === base.caps) return;
       const changed = next.state !== base.state;
