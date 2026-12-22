@@ -6,7 +6,7 @@
 // `app.close()` is invoked.
 //
 // We don't fire a real SIGTERM here; signal-handler timing is too brittle.
-// Instead we replay the orchestration logic from src/index.ts inline and
+// Instead we replay the orchestration logic from entrypoints/run-core-server.ts inline and
 // assert call order.
 
 import { Readable } from 'node:stream';
@@ -208,7 +208,7 @@ describe.skipIf(!runIntegration)('graceful shutdown ordering', () => {
       return result;
     }) as () => Promise<undefined>;
 
-    // Replay the production shutdown sequence from src/index.ts.
+    // Replay the production shutdown sequence from entrypoints/run-core-server.ts.
     await shutdownBoss(boss);
     await app.close();
     await dbHandle.close();

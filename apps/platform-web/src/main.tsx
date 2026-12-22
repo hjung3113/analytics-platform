@@ -56,6 +56,7 @@ void startAppHost({
   spaceIdMigrations: SPACE_ID_MIGRATIONS,
   equipmentAxes: EQUIPMENT_AXES,
   productName: 'Analytics Platform',
+  mainTabs: true,
   queryHistory: createLocalQueryHistoryStore(),
   slots: useAppSlots,
   onAssembly: (assembly) => {

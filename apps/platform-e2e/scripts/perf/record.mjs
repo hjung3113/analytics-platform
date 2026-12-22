@@ -4,9 +4,11 @@
 import { readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveStatic } from './serve.mjs';
-import { installProbe, QUIET_MS } from './probe.mjs';
+import { LOCALE, NET_PROFILES, VIEWPORT, isDocumentOpen, lineOf } from './conditions.mjs';
+import { BOOTSTRAP_PATH, serveStatic } from './serve.mjs';
+import { installErrorLog, installProbe, QUIET_MS } from './probe.mjs';
 import { PRE_INPUT_MS } from './analyze.mjs';
+import { RawPage } from './raw-page.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const LAUNCH_WRAPPER_PATH = join(here, 'launch-browser.sh');
@@ -58,8 +60,6 @@ export function guardedLaunchOptions(browserType) {
   };
 }
 
-export const VIEWPORT = { width: 1440, height: 900 };
-export const FIRST_VISIT_NETWORK = { latency: 40, bitsPerSecond: 10_000_000 };
 export const STOP_MARGIN_MS = 80;
 const DIAG_TIMEOUT_MS = 5_000;
 const PARK_TIMEOUT_MS = 3_000;
@@ -167,22 +167,28 @@ export class TraceSession {
     await this.cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   }
 
-  async init({ firstVisit }) {
+  /** Sets the CPU rate and the line, a name of `NET_PROFILES`. */
+  async init({ line }) {
     await this.throttle();
-    if (firstVisit) {
+    const profile = NET_PROFILES[line];
+    if (profile) {
       await this.cdp.send('Network.enable');
       await this.cdp.send('Network.emulateNetworkConditions', {
         offline: false,
-        latency: FIRST_VISIT_NETWORK.latency,
-        downloadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
-        uploadThroughput: FIRST_VISIT_NETWORK.bitsPerSecond / 8,
+        latency: profile.latencyMs,
+        downloadThroughput: profile.bitsPerSecond / 8,
+        uploadThroughput: profile.bitsPerSecond / 8,
       });
     }
   }
 
   async startTrace() {
     this.events = [];
-    this.completePromise = new Promise(done => this.cdp.once('Tracing.tracingComplete', done));
+    this.completePromise = new Promise((done, fail) => {
+      this.cdp.once('Tracing.tracingComplete', done);
+      this.cdp.onLost?.(fail); // only the raw page reports its loss; a silent live transport stays with the supervisor
+    });
+    this.completePromise.catch(() => { /* a loss before `stopTrace` waits here also rejects its command */ });
     const categories = this.profile ? PROFILE_CATEGORIES : TRACE_CATEGORIES;
     await this.cdp.send('Tracing.start', { categories, transferMode: 'ReportEvents' });
   }
@@ -199,15 +205,6 @@ export class TraceSession {
       eventCount: this.events.length,
     };
   }
-}
-
-async function networkOff(session) {
-  await session.cdp.send('Network.emulateNetworkConditions', {
-    offline: false,
-    latency: 0,
-    downloadThroughput: -1,
-    uploadThroughput: -1,
-  });
 }
 
 async function settle(page, maxWaitMs = 30_000) {
@@ -242,11 +239,49 @@ async function parkWarm(session, timeoutMs) {
   }
 }
 
+/** `[function, argument]` of every script that runs before a page's own scripts, for both page kinds. */
+const initScripts = role => [
+  [installProbe],
+  [roleValue => localStorage.setItem('platform:role', JSON.stringify(roleValue)), role],
+  [roleKey => {
+    for (const k of Object.keys(localStorage)) if (k !== roleKey) localStorage.removeItem(k);
+    for (const k of Object.keys(sessionStorage)) if (k !== 'ap-perf-nav') sessionStorage.removeItem(k);
+    localStorage.setItem('platform:lang', 'ko');
+  }, 'platform:role'],
+];
+
+/**
+ * The steps of one action through Playwright's own locators, routes and events; `RawPage` has the same ones. `release`
+ * ends the error listeners, because a warm page outlives its action.
+ */
+function playwrightSteps(page) {
+  const errors = [];
+  const onError = error => errors.push(String(error).slice(0, 200));
+  const onConsole = message => { if (message.type() === 'error') errors.push(message.text().slice(0, 200)); };
+  page.on('pageerror', onError);
+  page.on('console', onConsole);
+  return {
+    release() {
+      page.off('pageerror', onError);
+      page.off('console', onConsole);
+    },
+    async openBlank(url, body) {
+      await page.route(url, route => route.fulfill({ status: 200, contentType: 'text/html', body }));
+      await page.goto(url);
+      await page.unroute(url);
+    },
+    waitForHeading: timeout => page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout }),
+    bodyText: timeout => page.locator('body').innerText({ timeout }),
+    pageErrors: async () => errors,
+  };
+}
+
 /** One built app: its origin and reusable warm browser contexts, reporting requests via `onRequest`. */
 export class Site {
-  constructor({ name, target }, browser, options, onRequest = null) {
+  constructor({ name, target, build = 'mock' }, browser, options, onRequest = null) {
     this.name = name;
     this.target = target;
+    this.build = build;
     this.browser = browser;
     this.options = options;
     this.onRequest = onRequest;
@@ -261,33 +296,50 @@ export class Site {
       this.url = this.target.replace(/\/$/, '');
       return;
     }
-    this.server = await serveStatic(resolve(this.target));
+    this.server = await serveStatic(resolve(this.target), { build: this.build, serverMs: this.options.serverMs });
     this.url = this.server.url;
   }
 
-  async context({ role = 'admin', fresh = false } = {}) {
+  /** Hands one request to the ledger and keeps, for the life of the context, whether its app asked for the server session. */
+  #sawRequest(entry, url) {
+    if (URL.parse(url)?.pathname === BOOTSTRAP_PATH) entry.askedBootstrap = true;
+    this.onRequest?.({ site: this.name, contextId: entry.contextId, url, baseURL: this.url });
+  }
+
+  /** The page of a first or repeat open, in a context of its own that Playwright does not own. */
+  async documentPage({ role, line }) {
+    const contextId = `${this.name}:ctx-${++this.contextSeq}`;
+    const entry = { contextId, fresh: true, askedBootstrap: false };
+    const page = await RawPage.open(this.browser, {
+      initScripts: [...initScripts(role), [installErrorLog]],
+      onRequest: url => this.#sawRequest(entry, url),
+    });
+    try {
+      const session = new TraceSession(page, page, this.options);
+      await session.init({ line });
+      return Object.assign(entry, { context: page, page, session });
+    } catch (error) {
+      await page.close();
+      throw error;
+    }
+  }
+
+  async context({ role = 'admin', fresh = false, line = 'none' } = {}) {
     const key = `${role}:${fresh}`;
     if (!fresh && this.contexts.has(key)) return this.contexts.get(key);
     const budgetMs = this.options.timeout ?? 60_000;
-    const context = await this.browser.newContext({ viewport: VIEWPORT, locale: 'ko-KR' });
+    const context = await this.browser.newContext({ viewport: VIEWPORT, locale: LOCALE });
     const contextId = `${this.name}:ctx-${++this.contextSeq}`;
+    const entry = { context, contextId, fresh, askedBootstrap: false };
     try {
-      context.on('request', request => {
-        this.onRequest?.({ site: this.name, contextId, url: request.url(), baseURL: this.url });
-      });
-      await context.addInitScript(installProbe);
-      await context.addInitScript(roleValue => localStorage.setItem('platform:role', JSON.stringify(roleValue)), role);
-      await context.addInitScript(roleKey => {
-        for (const k of Object.keys(localStorage)) if (k !== roleKey) localStorage.removeItem(k);
-        for (const k of Object.keys(sessionStorage)) if (k !== 'ap-perf-nav') sessionStorage.removeItem(k);
-        localStorage.setItem('platform:lang', 'ko');
-      }, 'platform:role');
+      context.on('request', request => this.#sawRequest(entry, request.url()));
+      for (const [fn, arg] of initScripts(role)) await context.addInitScript(fn, arg);
       const page = await context.newPage();
       page.setDefaultTimeout(Math.min(12_000, Math.max(budgetMs, 1)));
       const cdp = await context.newCDPSession(page);
       const session = new TraceSession(page, cdp, this.options);
-      await session.init({ firstVisit: fresh });
-      const entry = { context, contextId, page, session, fresh };
+      await session.init({ line });
+      Object.assign(entry, { page, session });
       if (!fresh) this.contexts.set(key, entry);
       return entry;
     } catch (error) {
@@ -351,7 +403,8 @@ export const ruleOf = action => ({
  * The rate command waits for the page's main thread, while closing the context still works. So a page whose
  * body or screenshot read failed is not parked, and a park is bounded (`PARK_TIMEOUT_MS`): a hang would run
  * into the supervisor's deadline and lose the captured result.
- * A fresh context is never parked: it closes when its action ends.
+ * A fresh context is never parked: it closes when its action ends. The page of a first or repeat open has its own table
+ * in `raw-page.mjs`.
  */
 export async function recordAction(site, action, { round, repeat, attemptId, emitPhase = null }) {
   const reportPhase = (phase, lastStatus = null) => emitPhase?.({ attemptId, phase, lastStatus });
@@ -360,22 +413,30 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
   const parkTimeoutMs = Math.min(PARK_TIMEOUT_MS, Math.max(actionTimeoutMs, 1));
 
   reportPhase('context-open');
-  const { context, contextId, page, session } = await site.context({
-    role: action.role ?? 'admin',
-    fresh: action.fresh === true,
-  });
-
-  const errors = [];
-  const onError = error => errors.push(String(error).slice(0, 200));
-  const onConsole = message => { if (message.type() === 'error') errors.push(message.text().slice(0, 200)); };
-  page.on('pageerror', onError);
-  page.on('console', onConsole);
+  const role = action.role ?? 'admin';
+  const line = lineOf(action, site.options.net);
+  const entry = isDocumentOpen(action)
+    ? await site.documentPage({ role, line })
+    : await site.context({ role, fresh: action.fresh === true, line });
+  const { context, contextId, page, session } = entry;
+  const steps = isDocumentOpen(action) ? page : playwrightSteps(page);
+  // What the loaded app asks for is the evidence of its build. Asking is wrong for a mock build at any time; never having
+  // asked is wrong for a production build only once its document has opened.
+  const assertBuild = ({ opened = false } = {}) => {
+    if (site.build === 'mock' && entry.askedBootstrap) {
+      throw new Error(`site ${site.name} was taken for a mock build but asked for ${BOOTSTRAP_PATH}: it is a production build`);
+    }
+    if (opened && site.build === 'production' && !entry.askedBootstrap) {
+      throw new Error(`site ${site.name} was taken for a production build but never asked for ${BOOTSTRAP_PATH}: it is a mock build`);
+    }
+  };
 
   let tracing = false;
   let answers = true;
   let absentBefore = null;
   let recording = null;
   let error = null;
+  let errors = [];
   let screenshot = null;
   let pageText = null;
   const failuresDir = `${site.options.out}/failures`;
@@ -386,15 +447,11 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     let spec;
     if (action.nav) {
       spec = { done: 'settle', first: action.first, nav: true };
-      const blank = '**/__perf-blank';
-      await page.route(blank, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>blank</title>' }));
-      await page.goto(`${site.url}/__perf-blank`);
-      await page.unroute(blank);
+      await steps.openBlank(`${site.url}/__perf-blank`, '<!doctype html><title>blank</title>');
       if (action.warm) {
         await page.goto(site.url + action.start, { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) });
-        await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) });
+        await steps.waitForHeading(Math.min(30_000, actionTimeoutMs));
         await settle(page, actionTimeoutMs);
-        await networkOff(session);
       }
       await page.evaluate(
         s => { sessionStorage.setItem('ap-perf-nav', JSON.stringify(s)); window.name = 'ap-perf-nav'; },
@@ -402,7 +459,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       );
     } else {
       await page.goto(site.url + (action.start ?? '/home'), { waitUntil: 'load', timeout: Math.min(120_000, actionTimeoutMs) });
-      await page.getByRole('main').getByRole('heading', { level: 1 }).first().waitFor({ timeout: Math.min(30_000, actionTimeoutMs) });
+      await steps.waitForHeading(Math.min(30_000, actionTimeoutMs));
       await page.evaluate(() => document.fonts.ready);
       await settle(page, actionTimeoutMs);
       if (action.setup) {
@@ -447,8 +504,9 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
     reportPhase('waiting-t0');
     await awaitStop(page, rule, Date.now() + timeoutMs, {
       timeoutMs,
-      onPhase: (phase, lastStatus) => reportPhase(phase, lastStatus),
+      onPhase: (phase, lastStatus) => { assertBuild(); reportPhase(phase, lastStatus); },
     });
+    assertBuild({ opened: true });
     await page.evaluate(() => performance.mark('ap:stop'));
     await page.evaluate(() => window.__perfProbe?.disarm?.());
     reportPhase('tracing-end');
@@ -458,23 +516,27 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       events: traced.events,
       meta: {
         actionId: action.id,
-        url: page.url(),
+        url: await page.url(),
         dataLossOccurred: traced.dataLossOccurred,
         traceEndMs: traced.traceEndMs,
         eventCount: traced.eventCount,
       },
     };
+    errors = await steps.pageErrors(diagTimeoutMs);
   } catch (err) {
     error = err;
+    // The wrong build is the cause of whatever wait failed first.
+    try { assertBuild(); } catch (wrongBuild) { error = wrongBuild; }
     reportPhase('error-diagnostics');
     try {
-      // L8: Read failure page text with Playwright's native locator timeout.
-      const text = await page.locator('body').innerText({ timeout: diagTimeoutMs });
+      // L8: Read failure page text with the page's own bounded read.
+      const text = await steps.bodyText(diagTimeoutMs);
       pageText = text.slice(0, 200);
     } catch {
       pageText = null;
       answers = false;
     }
+    errors = await steps.pageErrors(diagTimeoutMs);
     if (tracing) {
       reportPhase('tracing-end');
       try {
@@ -496,6 +558,7 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       screenshot = null;
     }
   } finally {
+    steps.release?.();
     // A warm context is kept only when its trace stopped cleanly, its page answers and it is parked.
     const keep = !action.fresh && !tracing && answers && await parkWarm(session, parkTimeoutMs);
     if (!keep) {
@@ -504,8 +567,6 @@ export async function recordAction(site, action, { round, repeat, attemptId, emi
       // Fresh context closes before returning so teardown requests are included in the reply.
       await context.close();
     }
-    page.off('pageerror', onError);
-    page.off('console', onConsole);
   }
 
   return { recording, contextId, absentBefore, error, errors: errors.slice(0, 5), screenshot, pageText };

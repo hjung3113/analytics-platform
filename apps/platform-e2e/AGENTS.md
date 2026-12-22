@@ -5,10 +5,11 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 ## What is checked
 
 - Prove a check guards the contract by breaking the Kernel guard and seeing it fail (PR body "mutation check"); likewise when you fix or add one.
-- **Known gap:** server-side menu-permission denial is covered only by the mock-server unit test (`packages/host/mock-server/src/__tests__/menu-permission.test.ts`): the client route gate renders first, so the UI cannot show it and "direct URL denied" observes the client gate. Space-entry denial (§9.1) is the same: E2E observes the `RouteOutlet` client gate.
+- **Known gap:** only the mock-server unit test (`packages/host/mock-server/src/__tests__/menu-permission.test.ts`) covers server-side menu-permission denial: E2E observes the client route gate, which renders first. Space-entry denial (§9.1) is the same (`RouteOutlet`).
 
 ## Rules
 
+- The suite builds the app once per run and serves that build on all three servers, so there are no source modules to route or import. Reach the mock only through the test seam in [`e2e-seams.ts`](../platform-web/src/dev/e2e-seams.ts). `E2E_DEV_SERVER=1` uses the dev server while you edit the app.
 - Drive the app through the UI with no `@ap/*` imports. Use `./origin-guard` for `test` and `expect`; attach a listener yourself to any context opened via `browser.newContext()`.
 - Selectors use roles and accessible names (Korean UI); update them when copy changes.
 - Attach evidence screenshots with `evidence(page, testInfo, name)` at the moment the contract is visible (right after a transition).
@@ -21,7 +22,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 
 ### Action-speed benchmark (`scripts/perf/`)
 
-- Rules and reasons: [BENCHMARK.md](scripts/perf/BENCHMARK.md); they bind, because a rule kept only in a review is lost.
+- Rules and reasons: [BENCHMARK.md](scripts/perf/BENCHMARK.md) (binding).
 - Metrics come only from `analyze(recording, action)` over one immutable trace: collectors drift apart.
 - Launch the binary Playwright selects by default, so overhead and trace checks compare one browser.
 
@@ -34,12 +35,12 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - To drag after zoom: move the pointer to an empty spot over the figure, wheel-zoom (a pointer outside the figure does not zoom), drag press → several move steps → release, then compare the tick strip at the same spot.
 - Drag-and-drop: press → several move steps → release. Wait for `panesLoaded` first (indicator visible, no busy skeletons); replacing a target mid-drag loses the drop under CI throttling.
 - Workspace height mode (#686, #3548): poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match; select it by the [workspace key and scope index rules](../../docs/contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822). A narrow panel can still fix row px. Seed a `2x1` sheet to test stacking in a board cell.
-- Sequential Tab loops use a generous cap (300) plus a reach assertion. On failure, read the error-context snapshot for the focus position first (#356).
+- Sequential Tab loops use a generous cap (300) plus a reach assertion. On failure, first find the focus in the error-context snapshot (#356).
 
 ## Running and reporting
 
-- Give `PLAYWRIGHT_BROWSERS_PATH` the same value for install and run; an old folder from another path lacks the current revision and fails every launch (#608).
-- Port taken: find the PID with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, check its ownership with `lsof -a -p <PID> -d cwd`, never kill another checkout's server; pick another port.
+- Give `PLAYWRIGHT_BROWSERS_PATH` the same value for install and run, or every launch can fail on a missing revision (#608).
+- Port taken: check the owner (`lsof -nP -iTCP:<port> -sTCP:LISTEN`, then `lsof -a -p <PID> -d cwd`), never kill another checkout's; pick another port.
 - CI sharding (#666):
   - To reproduce one shard run `pnpm e2e --shard=2/8`; never put `--` before the argument (Playwright reads it as a file filter).
   - Re-measure the weights from a merged report when a spec grows or a new slow spec lands.

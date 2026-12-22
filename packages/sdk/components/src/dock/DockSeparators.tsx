@@ -6,9 +6,8 @@ import { dockBoundaries, pairBounds, topLevelRows, type DockBoundary, type Panel
 import type { DockEdit, DockRows, DockSeparatorInfo } from './dockTypes';
 import { dockGroups } from './schema';
 import type { DockNode } from './schema';
-import type { Layout } from './engine/tree';
+import { layoutAddress, type Layout } from './engine/tree';
 import { UNIT } from './engine/shares';
-import { layoutAddress } from './engineModel';
 import { DOCK_GAP, separatorKey } from './layoutGeometry';
 import type { DrawnSeparator, measureDock } from './layoutGeometry';
 import {

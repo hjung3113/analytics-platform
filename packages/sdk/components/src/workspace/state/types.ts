@@ -1,10 +1,10 @@
 import type { Slot } from '../../dock/engine/edit';
-import type { Box, CornerAlignment, Edge } from '../../dock/engine/shell';
-import type { Layout } from '../../dock/engine/tree';
+import type { Box, CornerAlignment } from '../../dock/engine/shell';
+import type { Edge, Layout } from '../../dock/engine/tree';
 
-export type { Layout, StackRow } from '../../dock/engine/tree';
+export type { Edge, Layout, StackRow } from '../../dock/engine/tree';
 
-export type { Box, CornerAlignment, Edge } from '../../dock/engine/shell';
+export type { Box, CornerAlignment } from '../../dock/engine/shell';
 export type Fraction = { w: number; of: number };
 export type PanelPlace =
   | { at: 'free' }
@@ -76,6 +76,8 @@ export type WorkspaceSpec = {
   initialMode?: 'fit' | 'stack';
   stackPreset?: string;
   below?: readonly string[];
+  /** Panels that arrive beside their neighbour in the current preset instead of the primary. */
+  presetIds?: readonly string[];
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   sharedRows?: readonly SharedRow[];
   features?: {

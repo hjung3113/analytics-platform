@@ -97,6 +97,7 @@ export interface PlatformFilesRoutesOptions {
   /** The one admission shared with `POST /attachments`: both routes buffer into the same memory budget. */
   uploadAdmission: UploadAdmission;
   workspaceId: string;
+  /** Judges `POST /files/log-archive`; without it that route is not mounted. */
   canUploadLogArchive?: (actor: ReturnType<typeof platformActorOf>) => Promise<boolean>;
   rateLimitConfig?: { attachmentMutation: Record<string, unknown>; receivedLogUpload: Record<string, unknown> };
 }
@@ -329,7 +330,7 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
     return { ok: true, data: { id, name, size, mimeType, sha256: read.file.sha256 }, replayed: read.replayed };
   });
 
-  uploadRoute(PLATFORM_LOG_ARCHIVE_PATH, { requestBodyTimeoutMs: DATA_FILE_BODY_TIMEOUT_MS }, async (req, actor, key, reply) => {
+  if (opts.canUploadLogArchive) uploadRoute(PLATFORM_LOG_ARCHIVE_PATH, { requestBodyTimeoutMs: DATA_FILE_BODY_TIMEOUT_MS }, async (req, actor, key, reply) => {
     // The response socket can also close after the entire multipart body has arrived, while inspection or staging runs.
     const abort = new AbortController();
     const onClose = () => abort.abort();

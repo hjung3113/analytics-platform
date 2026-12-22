@@ -1,11 +1,7 @@
 import type { Tx } from '../../db/tx.js';
 import { selectActiveLinksForEndpoint } from '../entity-links/commands.js';
+import type { FindingExecutionReconciler } from '../entity-links/index.js';
 import { lockFindingById, updateFindingLinkedTask } from './repo.js';
-
-export type FindingExecutionReconciler = (
-  tx: Tx,
-  input: { workspaceId: string; findingId: string },
-) => Promise<void>;
 
 export async function activeFindingTaskLinks(
   tx: Tx,

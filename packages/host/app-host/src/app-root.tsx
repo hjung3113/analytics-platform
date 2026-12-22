@@ -11,7 +11,7 @@ import type { HostAssembly } from './types';
  * `children`, and `<AppShell productName={productName}><RouteOutlet /></AppShell>`. `slots` is a ready object; a caller that rebuilds it re-renders the shell through
  * the provider's context (the Host subscribes to no store of its own).
  */
-export function AppRoot({ assembly, registry, queryHistory, location, slots, spaceIdMigrations, equipmentAxes, productName, children }: {
+export function AppRoot({ assembly, registry, queryHistory, location, slots, spaceIdMigrations, equipmentAxes, productName, mainTabs, children }: {
   assembly: HostAssembly;
   registry: Registry;
   queryHistory: QueryHistoryStore;
@@ -20,10 +20,11 @@ export function AppRoot({ assembly, registry, queryHistory, location, slots, spa
   spaceIdMigrations?: Readonly<Record<string, string>>;
   equipmentAxes: readonly EquipmentAxisDescriptor[];
   productName?: string;
+  mainTabs?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <PlatformProvider downloadAhead={downloadAhead} serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} addressMode={assembly.addressMode} addressStates={assembly.addressStates} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
+    <PlatformProvider downloadAhead={downloadAhead} mainTabs={mainTabs} serverPreferences={assembly.serverPreferences} spaceIdMigrations={spaceIdMigrations} queryHistory={queryHistory} savedViews={assembly.savedViews} shareSnapshots={assembly.shareSnapshots} addressMode={assembly.addressMode} addressStates={assembly.addressStates} equipmentAxes={equipmentAxes} adapter={assembly.adapter} registry={registry} location={location} slots={slots}>
       {children}
       {assembly.invalidation && <EndpointInvalidationBridge source={assembly.invalidation} />}
       <AppShell productName={productName}><RouteOutlet /></AppShell>

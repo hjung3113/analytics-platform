@@ -37,6 +37,17 @@ describe('startAppHost', () => {
     expect(await screen.findByText('menu first')).toBeInTheDocument();
   });
 
+  it.each([[true, 't-window'], [undefined, undefined]])('keeps live tabs on the main screen only when the host asks for them: mainTabs %s (#4523)', async (mainTabs, expected) => {
+    sessionStorage.setItem('platform:tab:' + testAssembly().adapter.session().user.id, 't-window');
+    onTestFinished(() => { sessionStorage.clear(); });
+    let navigate: ReturnType<typeof usePlatform>['navigate'] | undefined;
+    const Probe = () => { ({ navigate } = usePlatform()); return null; };
+    await start({ mainTabs, children: () => <Probe /> });
+    await screen.findByText('menu first');
+    act(() => { navigate?.('/first?v=1', { replace: true }); });
+    expect((window.history.state as { apTab?: { tab: string } } | null)?.apTab?.tab).toBe(expected);
+  });
+
   it('passes the host option productName to the shell: the tab title ends with it (#1944)', async () => {
     await start({ productName: 'Synthetic Product' });
     expect(await screen.findByText('menu first', {}, { timeout: 30_000 })).toBeInTheDocument();

@@ -439,7 +439,8 @@ const IMPLEMENTED: readonly PortMethod[] = [
 
 /**
  * Served in part (#1106 menu-query, #1193 menu-action; ADR-0095 §1). `POST /api/v1/menu-query` answers the Scope-less endpoints
- * that the modules register in `createMenuDispatchRegistry` (server.ts: notices, log knowledge, improvement items, log lifecycle,
+ * that the modules register in `createMenuDispatchRegistry` (composition/core-server.ts, which adds notices itself; products in
+ * menu-contributions.ts: log knowledge, improvement items, log lifecycle,
  * log explorer, log rules, investigation, eqv, log datasets). The Scope-requiring analytical endpoints are refused at registration
  * (#1087), so the port is not complete. The production run judges every Scope-less endpoint listed in `MENU_PARAMS` as executed
  * `menuQuery` checks (`implemented` below adds `menuQuery` to IMPLEMENTED for the run only); the checks that need a site stay

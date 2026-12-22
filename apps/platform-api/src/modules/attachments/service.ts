@@ -40,7 +40,6 @@ import { StorageUnavailableError } from '../../lib/storage/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
-import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
   type AttachmentReadAdmission,
   type AttachmentReadRow,
@@ -49,6 +48,8 @@ import {
   type AttachmentLinkRow,
   type AttachmentParentKind,
   type AttachmentParentReader,
+  type VocAttachmentReader,
+  type VocPublicAttachmentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
 import { intakeLogArchive } from './log-archive.js';
@@ -86,7 +87,8 @@ export interface AttachmentsServiceDeps {
   /** Server-supplied runner for the database work inside a preview slot. */
   transactionUntil?: (signal: AbortSignal) => RunTransaction;
   idempotencyService: IdempotencyService;
-  vocReadService: VocAttachmentReader;
+  /** Operator / reporter arm of the `voc` parent; absent = no `voc` reader, so a file linked to a VOC is denied. */
+  vocReadService?: VocAttachmentReader;
   /** Resume-token key from `ATTACHMENT_PREVIEW_RESUME_KEY` (never an IdP credential); absent = a process-local key. */
   previewSigningKey?: string;
   /** Public-read arm of the download entitlement (ADR-0110 decision 3); absent = no public arm. */
@@ -379,12 +381,13 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // The `voc` parent reader: the pre-#1451 rules unchanged. The operator / reporter rule decides first; only when it
   // denies does the public-read arm get a say, and a denial there re-raises the original error.
   async function assertVocOperatorOrReporterEntitlement(
+    vocReader: VocAttachmentReader,
     actor: DownloadAttachmentActor,
     row: DownloadRow,
   ): Promise<void> {
     if (row.voc_id) {
       try {
-        const detail = await deps.vocReadService.getVocDetail({
+        const detail = await vocReader.getVocDetail({
           actor,
           vocId: row.voc_id,
         });
@@ -412,7 +415,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         throw err;
       }
     } else if (row.comment_id) {
-      const allowed = await deps.vocReadService.canReadConversationEntry({
+      const allowed = await vocReader.canReadConversationEntry({
         actor,
         kind: row.comment_kind ?? '',
         entryId: row.comment_id,
@@ -443,22 +446,25 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return false;
   }
 
-  const vocParent: AttachmentParentReader = {
+  const vocParent = (vocReader: VocAttachmentReader): AttachmentParentReader => ({
     kind: 'voc',
     async assertCanRead({ actor, row }) {
       try {
-        await assertVocOperatorOrReporterEntitlement(actor, row);
+        await assertVocOperatorOrReporterEntitlement(vocReader, actor, row);
       } catch (err) {
         if (!(err instanceof HttpError) || err.code !== 'permission.denied') throw err;
         if (!(await publicArmAllows(actor, row))) throw err;
       }
     },
-  };
+  });
 
   // The one read gate (rq7 Q29): entitlement by parent kind, then the kind's read audit. Every byte-returning read of
   // a stored attachment goes through it (`readUnlinkedUpload` reads only the caller's own unlinked upload, which has no
   // parent to judge or audit).
-  const gate = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
+  const gate = createAttachmentReadGate([
+    ...(deps.vocReadService ? [vocParent(deps.vocReadService)] : []),
+    ...(deps.parents ?? []),
+  ]);
   const runTransaction: RunTransaction = work => deps.db.transaction(work);
 
   // Slot-holding readers call this after acquiring the slot.

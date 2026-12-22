@@ -2,10 +2,9 @@ import { isRecord } from '@ap/contracts';
 import { activate, insert, insertDrop, removePanels, resizeBranchBoundary, resizeLayout, resizePair } from './engine/edit';
 import { normalizeTree } from './engine/normalize';
 import { CAP, FULL, UNIT, sumWeights } from './engine/shares';
-import { isBranchRecord, locate, panelOrder as enginePanelOrder, readingOrder, type FreeNode, type Layout } from './engine/tree';
+import { isBranchRecord, locate, panelOrder as enginePanelOrder, readingOrder, type Edge as DockEdge, type FreeNode, type Layout } from './engine/tree';
 import { percentToUnits, weightFromPercent, type DockNode } from './schema';
 
-type DockEdge = 'left' | 'right' | 'top' | 'bottom';
 type DockDropPosition = 'center' | DockEdge;
 export { readDockShare as readLegacyPercent } from './schema';
 

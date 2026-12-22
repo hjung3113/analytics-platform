@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { DockDropPosition } from './percent';
 import type { Target } from './engine/edit';
-import type { LayoutAddress } from './engineModel';
 import type { Limits } from './engine/draw';
-import type { FreeNode } from './engine/tree';
+import type { FreeNode, LayoutAddress } from './engine/tree';
 import type { DockNode, DockFloatingPanel } from './schema';
 
 export type DockEdit =

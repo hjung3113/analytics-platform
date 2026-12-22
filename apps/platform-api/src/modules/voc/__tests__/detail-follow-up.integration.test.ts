@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
@@ -22,6 +23,7 @@ import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLink, createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../read-service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(
@@ -417,7 +419,8 @@ describe.skipIf(!runIntegration)('VOC detail follow-up provenance (#1225)', () =
       db: db.db,
       checkService,
       auditService: createAuditService(),
-      providers: buildEntityLinkProviders(),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+      vocFollowUp: vocFollowUpReader,
     });
     const reader = createVocReadService({ db: db.db, checkService, entityLinksService });
     await db.db.transaction(async (tx) => {

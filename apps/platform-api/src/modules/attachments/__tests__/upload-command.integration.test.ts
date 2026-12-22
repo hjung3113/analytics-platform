@@ -26,6 +26,7 @@ import Fastify from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import {
   type StorageBackend,
@@ -40,6 +41,7 @@ import { createEntityLinksService } from '../../entity-links/service.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../../voc/read-service.js';
 import { type AttachmentsService, createAttachmentsService } from '../service.js';
+import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -195,7 +197,8 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
         db: dbHandle.db,
         checkService,
         auditService,
-        providers: buildEntityLinkProviders(),
+        providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     serviceDeps = {

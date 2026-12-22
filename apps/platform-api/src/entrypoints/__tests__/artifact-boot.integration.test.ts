@@ -8,21 +8,32 @@
 // with all dependencies healthy and clean SIGTERM exit 0 — once with jobs
 // enabled and once with JOBS_DISABLED=true — then asserts the shared DB's
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
+//
+// The second suite (#4466 slice 2a) boots the core entry from source on a clone emptied of seed, suite and product
+// rows (`emptyScratchDb`), and pins the product modules its closure (`tsconfig.core.json`) still reaches. Nothing
+// ships a core build yet, so it lists the closure without emitting.
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { truncateProductTables } from '../../test-support/reset-database.js';
+
 const PACKAGE_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const DIST_ENTRY = fileURLToPath(new URL('../../../dist/index.js', import.meta.url));
+const CORE_ENTRY = fileURLToPath(new URL('../core.ts', import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL('../../../../..', import.meta.url));
+const MIGRATIONS_DIR = join(PACKAGE_ROOT, 'migrations');
+const OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/owners.json');
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -155,13 +166,14 @@ async function dropScratchDb(config: ScratchDbConfig | undefined): Promise<void>
   }
 }
 
-async function buildArtifact(): Promise<void> {
+async function runPnpm(args: readonly string[]): Promise<string> {
   try {
-    await execFileAsync('pnpm', ['run', 'build'], {
+    const { stdout } = await execFileAsync('pnpm', [...args], {
       cwd: PACKAGE_ROOT,
       maxBuffer: 10 * 1024 * 1024,
       timeout: BUILD_CMD_TIMEOUT_MS,
     });
+    return stdout;
   } catch (err) {
     const detail = err as {
       message?: string;
@@ -171,16 +183,62 @@ async function buildArtifact(): Promise<void> {
       stderr?: string;
     };
     const parts = [
-      `pnpm --filter @ap/platform-api build failed (code=${String(detail.code ?? 'unknown')}, signal=${String(detail.signal ?? 'none')})`,
+      `pnpm ${args.join(' ')} failed (code=${String(detail.code ?? 'unknown')}, signal=${String(detail.signal ?? 'none')})`,
       detail.message ?? '',
       detail.stdout ? `stdout:\n${detail.stdout}` : '',
       detail.stderr ? `stderr:\n${detail.stderr}` : '',
     ].filter(Boolean);
     throw new Error(parts.join('\n'));
   }
+}
+
+async function buildArtifact(): Promise<void> {
+  await runPnpm(['run', 'build']);
   if (!existsSync(DIST_ENTRY)) {
     throw new Error(`pnpm --filter @ap/platform-api build succeeded but did not emit ${DIST_ENTRY}`);
   }
+}
+
+/**
+ * The source files the core entry reaches, as `/`-separated repository paths without installed dependencies. The
+ * compiler resolves them from `tsconfig.core.json` and writes nothing.
+ */
+async function listCoreClosure(): Promise<string[]> {
+  const stdout = await runPnpm(['exec', 'tsc', '-p', 'tsconfig.core.json', '--listFilesOnly']);
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => relative(REPO_ROOT, line).split(sep).join('/'))
+    .filter((file) => !file.split('/').includes('node_modules'));
+}
+
+/** Product modules (by `serverModules` role) and product workspace packages (by owner role) in a file closure. */
+function productReach(files: readonly string[]): string[] {
+  const { owners, serverModules } = JSON.parse(readFileSync(OWNERS_JSON, 'utf8')) as {
+    owners: Record<string, string>;
+    serverModules: { modules: Record<string, string> };
+  };
+  const packageDirs = Object.keys(owners);
+  const reached = new Set<string>();
+  const productDirs = new Set<string>();
+  for (const file of files) {
+    const module = /^apps\/platform-api\/src\/modules\/([^/]+)\//.exec(file)?.[1];
+    if (module) {
+      const role = serverModules.modules[module];
+      if (!role) throw new Error(`module ${module} has no serverModules role in owners.json`);
+      if (role === 'server-reference' || role === 'server-log-eqv') reached.add(module);
+      continue;
+    }
+    const dir = packageDirs.find((candidate) => file.startsWith(`${candidate}/`));
+    if (!dir) throw new Error(`${file} is in no workspace package owners.json names`);
+    if (/^(feature|eqv)-/.test(owners[dir] ?? '')) productDirs.add(dir);
+  }
+  for (const dir of productDirs) {
+    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, dir, 'package.json'), 'utf8')) as { name: string };
+    reached.add(manifest.name);
+  }
+  return [...reached].sort();
 }
 
 async function startStorageStub(): Promise<{ endpoint: string; headBucketCount: () => number; close: () => Promise<void> }> {
@@ -256,7 +314,7 @@ async function waitForReady(
   throw lastError instanceof Error ? lastError : new Error('timed out waiting for readiness');
 }
 
-async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>) {
+async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>, entry: string = DIST_ENTRY) {
   const port = await freePort();
   const storageStub = await startStorageStub();
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
@@ -265,7 +323,7 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
   // point at TypeScript source (staged to JS only in apps/platform-api/Dockerfile). Running
   // compiled dist/index.js with --import tsx exercises the emitted API runner and signal wiring;
   // release package resolution without tsx is verified by the container image build.
-  const child = spawn(process.execPath, ['--import', TSX_LOADER, DIST_ENTRY], {
+  const child = spawn(process.execPath, ['--import', TSX_LOADER, entry], {
     env: {
       ...childEnv,
       NODE_ENV: 'development',
@@ -330,6 +388,75 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
   }
 }
 
+/**
+ * Clones the integration database into `config.scratchDb`. The source must have no open connection. `onCreated` runs
+ * as soon as the database exists, so the caller drops it even when closing the admin connection fails.
+ */
+async function cloneScratchDb(config: ScratchDbConfig, onCreated: () => void): Promise<void> {
+  const admin = new pg.Client({ connectionString: config.adminUrl });
+  await admin.connect();
+  const startMs = performance.now();
+  try {
+    await admin.query(
+      `CREATE DATABASE ${quoteIdent(config.scratchDb)} WITH TEMPLATE ${quoteIdent(config.sourceDb)}`,
+    );
+    onCreated();
+  } finally {
+    await admin.end();
+  }
+  const elapsedSec = ((performance.now() - startMs) / 1000).toFixed(2);
+  console.info(`[artifact-boot] cloned ${config.sourceDb} -> ${config.scratchDb} in ${elapsedSec}s`);
+}
+
+/**
+ * The queues the migration SQL creates: the first value of each row in every `INSERT INTO pgboss.queue (name, …) VALUES`.
+ * The insert inside pg-boss's own `create_queue` function names a parameter instead of a literal, so it adds none.
+ */
+function migrationQueueNames(): string[] {
+  const names = new Set<string>();
+  for (const file of readdirSync(MIGRATIONS_DIR).filter((entry) => entry.endsWith('.sql'))) {
+    const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8').replace(/--.*$/gm, '');
+    for (const [, rows = ''] of sql.matchAll(/INSERT\s+INTO\s+pgboss\.queue\s*\(\s*name\b[^)]*\)\s*VALUES([^;]*)/gi)) {
+      for (const [, name = ''] of rows.matchAll(/\(\s*'([^']+)'/g)) names.add(name);
+    }
+  }
+  return [...names].sort();
+}
+
+async function withScratchAdmin<T>(config: ScratchDbConfig, run: (client: pg.Client) => Promise<T>): Promise<T> {
+  const url = new URL(config.adminUrl);
+  url.pathname = `/${encodeURIComponent(config.scratchDb)}`;
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
+  try {
+    return await run(client);
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * Removes from a scratch clone the seed, other suites' rows and every other row `truncateProductTables` clears (it
+ * keeps one reference table a migration fills), all queued jobs and schedules, and every queue no migration creates
+ * (pg-boss adds its own at every start). What pg-boss wrote at run time on the rows that remain stays: timestamps and
+ * cached counts in `pgboss.version` and `pgboss.queue`. So the core boot test proves that the core boots without seed
+ * or product rows, not that it boots on a freshly migrated database.
+ */
+async function emptyScratchDb(config: ScratchDbConfig): Promise<void> {
+  await withScratchAdmin(config, async (client) => {
+    await truncateProductTables(client);
+    await client.query('TRUNCATE pgboss.job, pgboss.schedule');
+    await client.query('DELETE FROM pgboss.queue WHERE name <> ALL($1::text[])', [migrationQueueNames()]);
+  });
+}
+
+async function queueNames(config: ScratchDbConfig): Promise<string[]> {
+  return withScratchAdmin(config, async (client) => {
+    const { rows } = await client.query<{ name: string }>('SELECT name FROM pgboss.queue');
+    return rows.map((row) => row.name).sort();
+  });
+}
+
 describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 slice 1)', () => {
   let scratch: ScratchDbConfig | undefined;
   let sharedBefore: ManagedSystemCounts | undefined;
@@ -338,19 +465,9 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
     const config = resolveScratchDbConfig();
     await buildArtifact();
     sharedBefore = await queryManagedSystemCounts(APP_URL);
-    const admin = new pg.Client({ connectionString: config.adminUrl });
-    await admin.connect();
-    const startMs = performance.now();
-    try {
-      await admin.query(
-        `CREATE DATABASE ${quoteIdent(config.scratchDb)} WITH TEMPLATE ${quoteIdent(config.sourceDb)}`,
-      );
+    await cloneScratchDb(config, () => {
       scratch = config;
-    } finally {
-      await admin.end();
-    }
-    const elapsedSec = ((performance.now() - startMs) / 1000).toFixed(2);
-    console.info(`[artifact-boot] cloned ${config.sourceDb} -> ${config.scratchDb} in ${elapsedSec}s`);
+    });
   }, BUILD_HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -385,4 +502,46 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
     expect(stdout).toContain('shutting down');
     expect(stdout).not.toContain('storage: materialized');
   }, 65_000);
+});
+
+// The product modules and packages the core entry still reaches. This list only shrinks: a new name fails, and a
+// name that is no longer reached fails until it is deleted. The goal is an empty list (#4466).
+// An empty list does not prove the core free of product code: it counts neither product files under `db/schema/` nor
+// product behaviour inside mixed modules.
+const CORE_PRODUCT_REACH: readonly string[] = ['@ap/feature-shared'];
+
+describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice 2a)', () => {
+  let scratch: ScratchDbConfig | undefined;
+  let closure: string[] = [];
+
+  beforeAll(async () => {
+    const config = resolveScratchDbConfig();
+    closure = await listCoreClosure();
+    await cloneScratchDb(config, () => {
+      scratch = config;
+    });
+    await emptyScratchDb(config);
+  }, BUILD_HOOK_TIMEOUT_MS);
+
+  afterAll(async () => {
+    const config = scratch;
+    scratch = undefined;
+    await dropScratchDb(config);
+  });
+
+  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200 and exits 0 on SIGTERM', async () => {
+    if (!scratch) throw new Error('scratch database was not initialized');
+    const migrationQueues = migrationQueueNames();
+    expect(migrationQueues).not.toEqual([]);
+    expect(await queueNames(scratch)).toEqual(migrationQueues);
+    const { exited } = await bootAndStop(scratch.scratchAppUrl, { JOBS_DISABLED: 'false' }, CORE_ENTRY);
+    expect(exited).toEqual({ code: 0, signal: null });
+  }, 65_000);
+
+  it('reaches exactly the recorded product modules and packages', () => {
+    expect(closure).toContain('apps/platform-api/src/entrypoints/core.ts');
+    // An entry closure holds no test code. The whole package's file list does, and it is not this entry's.
+    expect(closure.filter((file) => /\/(__tests__|test-support)\//.test(file))).toEqual([]);
+    expect(productReach(closure)).toEqual([...CORE_PRODUCT_REACH].sort());
+  });
 });

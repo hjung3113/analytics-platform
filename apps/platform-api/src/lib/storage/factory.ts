@@ -125,10 +125,11 @@ export interface GetStorageOptions {
   /**
    * Structured job log (FO ADR-0013). Honored only on the call that CREATES the
    * cached singleton — later `getStorage()` calls return the same proxy and
-   * ignore their opts. Production wiring (src/index.ts) therefore passes
-   * `{ log: jobLog }` on the FIRST call (before buildServer's bare
-   * `getStorage()`), so the `storage: materialized` line lands on the root
-   * logger.
+   * ignore their opts. The runner (entrypoints/run-core-server.ts) supplies the
+   * resolver and the attachment-purge registrar (composition/core-jobs.ts) makes
+   * the first call, with `{ log: jobLog }`, so the `storage: materialized` line
+   * lands on the root logger. With `JOBS_DISABLED` that registrar is skipped and
+   * the server builder's bare `getStorage()` may create the singleton: no line.
    */
   log?: JobLog;
 }
@@ -165,7 +166,7 @@ export function getStorage(
       endpointOrigin = 'invalid';
     }
     // One structured line per process. Bucket + origin only — no creds, no
-    // raw endpoint. `opts.log` is undefined on non-product paths (server.ts
+    // raw endpoint. `opts.log` is undefined on non-product paths (core-server.ts
     // reuse, tests): log nothing, never console.
     opts?.log?.info('storage: materialized', {
       bucket: cfg.bucket,

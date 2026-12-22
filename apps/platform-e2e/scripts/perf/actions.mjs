@@ -6,7 +6,7 @@
 // - `start` is loaded and settled outside the measured window; `nav: true` makes the document load itself the input.
 // - `input` is the one user gesture that starts the clock (its first trusted event).
 // - `done` is an observable (`probe.mjs`) or `'settle'` (last painted change before 300 ms of quiet); `null` for a continuous gesture.
-// - `fresh: true` runs in a new browser context (empty cache; 40 ms / 10 Mbit/s network).
+// - `fresh: true` runs in a new browser context (empty cache; the `--net` line).
 
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
 const mars = (path, more = '') => `/mars/${path}?v=1&scopeId=MEM&${PERIOD}${more}`;
@@ -157,7 +157,7 @@ const add = action => actionList.push({ role: 'admin', ...action });
 // 1. Opening: every registered route, three ways.
 for (const [id, start, heading, palette] of ROUTES) {
   const first = heading === null ? { role: 'heading', level: 1 } : H(heading);
-  add({ id: `open.${id}.first`, area: 'opening', nav: true, fresh: true, start, first, note: 'first visit: empty cache, 40 ms / 10 Mbit/s' });
+  add({ id: `open.${id}.first`, area: 'opening', nav: true, fresh: true, start, first, note: 'first visit: empty cache, `--net` line' });
   add({ id: `open.${id}.repeat`, area: 'opening', nav: true, fresh: true, warm: true, start, first, note: 'repeat visit in the same browser: cache kept' });
   if (palette) add({ id: `open.${id}.inapp`, area: 'opening', start: id === 'equipment-master' ? '/home' : EQUIPMENT, palette, setup: openInApp,
     input: async page => page.keyboard.press('Enter'), done: 'settle', first, anywhere: true, note: `command palette → ${palette} → Enter` });

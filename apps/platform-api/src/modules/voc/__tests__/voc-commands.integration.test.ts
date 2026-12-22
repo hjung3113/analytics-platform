@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
@@ -33,6 +34,7 @@ import { createCheckService } from '../../permissions/check-service.js';
 import { type ConversationService, createConversationService } from '../conversation-service.js';
 import { createVocReadService } from '../read-service.js';
 import { type VocService, createVocService } from '../service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -142,7 +144,8 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
         db: dbHandle.db,
         checkService,
         auditService,
-        providers: buildEntityLinkProviders(),
+        providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     vocService = createVocService({

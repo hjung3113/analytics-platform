@@ -1,7 +1,7 @@
 // `POST /api/v1/menu-query` — the read port of the business menus (ADR-0095 §1). The route and the
 // judgment order live in `menu-dispatch` (real-server-checklist §3 steps 1–10); this plugin only
 // fixes what the route serves when no registry is passed: `home.notices`, the first endpoint
-// (#1106). `server.ts` passes the shared registry that every module contributes to, so the same
+// (#1106). `composition/core-server.ts` passes the shared registry that every module contributes to, so the same
 // registry also feeds `POST /api/v1/menu-action`.
 
 import type { FastifyPluginAsync } from 'fastify';

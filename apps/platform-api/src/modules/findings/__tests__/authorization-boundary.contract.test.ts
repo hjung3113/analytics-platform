@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import type { HttpError } from '../../../lib/errors.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -35,6 +36,7 @@ import { type VocClustersService, createVocClustersService } from '../../voc-clu
 import { type FindingsService, createFindingsService } from '../service.js';
 import { insertFindingRow } from './_seed-helpers.js';
 import { defined } from '../../../test-support/defined.js';
+import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -143,7 +145,8 @@ describe.skipIf(!runIntegration)('Finding authorization consumer contract (#169)
       db: dbHandle.db,
       auditService,
       checkService,
-      providers: buildEntityLinkProviders(),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+      vocFollowUp: vocFollowUpReader,
     });
     findingsService = createFindingsService({
       db: dbHandle.db,

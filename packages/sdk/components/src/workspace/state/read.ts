@@ -1,41 +1,12 @@
-import { CAP, sumWeights } from '../../dock/engine/shares';
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
-import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
-import { weightFromPercent } from '../../dock/schema';
-import { validPreferred } from '../../dock/workspaceGeometry';
+import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
+import { presetOf, presetRoot } from './preset';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
-import { reconcileStage, singleGroup } from './stage';
-import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
-
-function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
-  const { sizes } = branch;
-  if (!Array.isArray(sizes) || sizes.length !== count) return undefined;
-  let largest = 0;
-  for (const size of sizes) {
-    if (!validPreferred(size)) return undefined;
-    largest = Math.max(largest, size);
-  }
-  const scaled = sizes.map(size => size / largest);
-  const total = scaled.reduce((sum, size) => sum + size, 0);
-  for (const [index, size] of scaled.entries()) {
-    const share = size / total * 100;
-    if (share === 0) return undefined;
-    scaled[index] = weightFromPercent(share);
-  }
-  return sumWeights(scaled) <= CAP ? scaled : undefined;
-}
-
-export function presetRoot(preset: WorkspacePreset | undefined, ids: readonly string[], fallback: string): FreeNode {
-  try {
-    return normalizeTree(preset?.layout, new Set(ids), declaredWeights) ?? singleGroup(fallback);
-  } catch {
-    // A malformed preset falls back to the primary group. The stage places the other panels.
-    return singleGroup(fallback);
-  }
-}
+import { reconcileStage } from './stage';
+import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
   if (layout.mode === 'fit') {
@@ -54,12 +25,6 @@ function repairedLayout(layout: Layout): Layout | null {
   if (!rows.length) return null;
   return rows.length === layout.rows.length && rows.every((row, index) => row === layout.rows[index])
     ? layout : { mode: 'stack', rows };
-}
-
-export function presetOf(spec: WorkspaceSpec, id: string): WorkspacePreset | undefined {
-  return spec.presets.find((preset) => preset.id === id)
-    ?? spec.presets.find((preset) => preset.id === spec.initialPreset)
-    ?? spec.presets[0];
 }
 
 export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 'stack', presetId }: { mode?: Layout['mode']; presetId?: string } = {}): WorkspaceState {

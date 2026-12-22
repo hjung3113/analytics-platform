@@ -204,7 +204,7 @@
     },
     {
       "target": "voc-clusters/read-projections",
-      "reason": "Documented cluster-membership provenance read projection (readVocClusterMemberships) for Entity Links."
+      "reason": "Documented cluster-membership provenance read projection (readVocClusterMemberships) for VOC's follow-up reader."
     },
     {
       "target": "voc-clusters/recovery-read",
@@ -217,10 +217,6 @@
     {
       "target": "voc/index",
       "reason": "Public barrel for VOC read service types, row locking, evidence sources, and recovery/permission projections."
-    },
-    {
-      "target": "voc/read-projections",
-      "reason": "Documented VOC follow-up presence-root SQL projection (vocFollowUpRootsSql) for Entity Links."
     },
     {
       "target": "voc/recovery-read",

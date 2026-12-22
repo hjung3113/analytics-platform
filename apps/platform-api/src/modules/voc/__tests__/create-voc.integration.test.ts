@@ -1286,7 +1286,7 @@ describe.skipIf(!runIntegration)('POST /vocs (#13)', () => {
 
   // ── 17. Rate limit ────────────────────────────────────────────────────
   it('exceeding mutation tier → 429 rate_limited.actor with retry-after', async () => {
-    // Mutation tier: max=10 / 60s (server.ts mutationKeyGenerator). After
+    // Mutation tier: max=10 / 60s (lib/rate-limit-tiers.ts; key generator in composition/core-transport.ts). After
     // adversarial review fix API-C-2 the keyGenerator resolves actor_id
     // from the session cookie BEFORE requireSession runs, so the bucket
     // is reliably per-Actor. We can now assert the strict contract:

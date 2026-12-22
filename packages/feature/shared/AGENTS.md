@@ -9,6 +9,7 @@
 ## Forbidden Content
 
 - Imports from `apps/platform-api`, `packages/feature/screens`, or `src/ui`.
+- SDK imports in source, except types of exactly `@ap/contracts` through `import type`, `export type … from` or `import('…').T` (boundary rule 11): take a contract type from there instead of copying it. A value stays a copy pinned by a test.
 - Database access; HTTP clients; React components or hooks.
 - Permission decisions with runtime authority; domain workflow orchestration; Managed System default owner/reviewer resolution logic.
 

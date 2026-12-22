@@ -62,11 +62,14 @@ function makeFakeBrowser(log, faults) {
     if (faults[name]) throw new Error(`${name} failed`);
   };
   const page = {
-    on() {},
-    off() {},
+    on() { faults.listeners = (faults.listeners ?? 0) + 1; },
+    off() { faults.listeners -= 1; },
     setDefaultTimeout() {},
     url: () => 'http://app.test/home',
-    goto: () => step('goto'),
+    async goto(url) {
+      await step('goto');
+      for (const asked of [url, ...(faults.requests ?? [])]) faults.onOwnedRequest?.({ url: () => asked });
+    },
     route: () => step('route'),
     unroute: async () => {},
     getByRole: () => ({ getByRole: () => ({ first: () => ({ waitFor: async () => {} }) }) }),
@@ -83,7 +86,61 @@ function makeFakeBrowser(log, faults) {
     },
   };
   return {
+    /** The browser-level session: `Target.sendMessageToTarget` carries the page's own commands. */
+    async newBrowserCDPSession() {
+      const listeners = new Map();
+      const emit = (event, payload) => { for (const listener of listeners.get(event) ?? []) listener(payload); };
+      const pageEvent = (method, params = {}) => emit('Target.receivedMessageFromTarget', { sessionId: 's1', message: JSON.stringify({ method, params }) });
+      const answer = async (method, params) => {
+        faults.sent?.push([method, params]);
+        if (faults.crashOn === method) { pageEvent('Inspector.targetCrashed'); return new Promise(() => {}); }
+        if (faults.loseOn === method) { emit('Target.detachedFromTarget', { sessionId: 's1' }); return new Promise(() => {}); }
+        if (faults[method] === 'silent') return new Promise(() => {});
+        if (method === 'Log.enable' && faults.logError) pageEvent('Log.entryAdded', { entry: { level: 'error', text: faults.logError } });
+        if (faults[method] === 'refused') throw new Error(`${method} refused`);
+        if (method === 'Emulation.setCPUThrottlingRate') return step(`rate:${params.rate}`);
+        if (method === 'Fetch.enable') return step('route');
+        if (method === 'Page.navigate') {
+          await step('goto');
+          for (const url of [params.url, ...(faults.requests ?? [])]) pageEvent('Network.requestWillBeSent', { request: { url } });
+          pageEvent('Page.frameNavigated', { frame: { id: 'f1', loaderId: 'l1', url: params.url } });
+          return { frameId: 'f1', loaderId: 'l1', errorText: faults.errorText };
+        }
+        if (method === 'Page.captureScreenshot') { await step('screenshot'); return { data: '' }; }
+        if (method === 'Tracing.end' && faults.loseAfterEnd) {
+          setImmediate(() => emit('Target.detachedFromTarget', { sessionId: 's1' })); // after the reply, and no `tracingComplete`
+          return {};
+        }
+        if (method === 'Tracing.end') { await step('trace-end'); pageEvent('Tracing.tracingComplete', { dataLossOccurred: false }); }
+        if (method === 'Runtime.evaluate') {
+          const source = params.expression;
+          if (source.includes('__perfErrors')) return { result: { value: ['Error: in-page'] } };
+          if (source.includes('innerText')) { await step('page-text'); return { result: { value: 'raw body' } }; }
+          if (source.includes('readyState') || source.includes('present')) return { result: { value: true } };
+          return { result: { value: await page.evaluate(source) } };
+        }
+        return {};
+      };
+      return {
+        on: (event, listener) => { listeners.set(event, [...(listeners.get(event) ?? []), listener]); },
+        async detach() { log.push('detach'); },
+        async send(method, params) {
+          if (method === 'Target.createBrowserContext') return { browserContextId: 'c1' };
+          if (method === 'Target.createTarget') return { targetId: 't1' };
+          if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+          if (method === 'Target.disposeBrowserContext') { log.push('close'); return {}; }
+          if (method !== 'Target.sendMessageToTarget') throw new Error(`unexpected browser command ${method}`);
+          const { id, method: name, params: args } = JSON.parse(params.message);
+          answer(name, args).then(
+            result => ({ id, result: result ?? {} }),
+            error => ({ id, error: { message: error.message } }),
+          ).then(reply => emit('Target.receivedMessageFromTarget', { sessionId: 's1', message: JSON.stringify(reply) }));
+          return {};
+        },
+      };
+    },
     async newContext() {
+      faults.ownedContexts = (faults.ownedContexts ?? 0) + 1;
       let traced = null;
       const cdp = {
         on() {},
@@ -95,7 +152,7 @@ function makeFakeBrowser(log, faults) {
         },
       };
       return {
-        on() {},
+        on: (event, listener) => { if (event === 'request') faults.onOwnedRequest = listener; },
         addInitScript: async () => {},
         newPage: async () => page,
         newCDPSession: async () => cdp,
@@ -109,17 +166,18 @@ function makeFakeBrowser(log, faults) {
   };
 }
 
-async function withSite(run) {
+async function withSite(run, { net, build, onRequest = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perf-throttle-'));
   const log = [];
   const faults = {};
-  const options = { cpu: 6, profile: false, timeout: 150, out: dir };
-  const site = new Site({ name: 'a', target: 'http://app.test' }, makeFakeBrowser(log, faults), options);
+  const options = { cpu: 6, profile: false, timeout: 150, out: dir, net };
+  const site = new Site({ name: 'a', target: 'http://app.test', build }, makeFakeBrowser(log, faults), options, onRequest);
   const act = async (overrides = {}) => {
     log.length = 0;
     const action = { id: 'a.test', done: { role: 'dialog' }, input: async () => { log.push('input'); }, ...overrides };
     const result = await recordAction(site, action, { round: 1, repeat: 1, attemptId: 1 });
-    return { ...result, log: [...log] };
+    // `detach` ends the browser-level session of an open page after its context closed; it is not an action step.
+    return { ...result, log: log.filter(entry => entry !== 'detach'), detached: log.at(-1) === 'detach' };
   };
   try {
     await site.open();
@@ -264,3 +322,154 @@ for (const [name, overrides, check] of [
     });
   });
 }
+
+// --- First and repeat opens: a page Playwright does not own, so `Runtime` stays off (#4443) ---
+
+const FIRST = { nav: true, fresh: true, start: '/home' };
+const REPEAT = { ...FIRST, warm: true };
+
+for (const [name, overrides] of [['first', FIRST], ['repeat', REPEAT]]) {
+  test(`open page: a ${name} open never enables Runtime and creates no Playwright context`, async () => {
+    await withSite(async ({ act, faults }) => {
+      faults.sent = [];
+      const result = await act(overrides);
+      assert.equal(result.error, null);
+      assert.ok(result.recording);
+      assert.equal(faults.ownedContexts, undefined);
+      assert.ok(faults.sent.some(([method]) => method === 'Page.navigate'));
+      assert.deepEqual(faults.sent.filter(([method]) => method === 'Runtime.enable'), []);
+    });
+  });
+}
+
+const line = (latency, throughput) => ({ offline: false, latency, downloadThroughput: throughput, uploadThroughput: throughput });
+for (const [net, expected] of [
+  [undefined, [line(40, 1_250_000)]],
+  ['10mbit', [line(40, 1_250_000)]],
+  ['lan', [line(5, 12_500_000)]],
+  ['none', []],
+]) {
+  test(`open page: --net ${net ?? '(default)'} sets the line of a first open and leaves a repeat open without a limit`, async () => {
+    await withSite(async ({ act, faults }) => {
+      const linesOf = async overrides => {
+        faults.sent = [];
+        assert.equal((await act(overrides)).error, null);
+        return faults.sent.filter(([method]) => method === 'Network.emulateNetworkConditions').map(([, params]) => params);
+      };
+      assert.deepEqual(await linesOf(FIRST), expected);
+      assert.deepEqual(await linesOf(REPEAT), []);
+    }, { net });
+  });
+}
+
+test('open page: every request reaches the origin ledger under the page context, data: URLs excepted', async () => {
+  const seen = [];
+  await withSite(async ({ act, faults }) => {
+    faults.requests = ['http://other.test/beacon.png', 'data:image/png;base64,AA'];
+    const { contextId } = await act(FIRST);
+    assert.ok(seen.some(entry => entry.url === 'http://app.test/home'));
+    assert.ok(seen.some(entry => entry.url === 'http://other.test/beacon.png'));
+    assert.ok(!seen.some(entry => entry.url.startsWith('data:')));
+    for (const entry of seen) assert.deepEqual([entry.site, entry.contextId, entry.baseURL], ['a', contextId, 'http://app.test']);
+  }, { onRequest: entry => seen.push(entry) });
+});
+
+for (const [name, fault, expected, reads] of [
+  ['a failed navigation', { goto: true }, /goto failed/, true],
+  ['a navigation the network refused', { errorText: 'net::ERR_CONNECTION_REFUSED' }, /net::ERR_CONNECTION_REFUSED/, true],
+  ['a stop timeout', { neverStarts: true }, /stop timeout/, true],
+  ['a trace that cannot be stopped', { 'trace-end': true }, /trace-end failed/, true],
+  ['a page crash', { crashOn: 'Tracing.start' }, /page crashed/, false],
+  ['a lost session', { loseOn: 'Tracing.start' }, /session lost/, false],
+  ['a session lost after the trace end replied', { loseAfterEnd: true }, /session lost/, false],
+]) {
+  test(`open page: ${name} keeps the reason and leaves no context behind`, { timeout: 5_000 }, async () => {
+    await withSite(async ({ act, faults }) => {
+      Object.assign(faults, fault);
+      const result = await act(FIRST);
+      assert.match(result.error.message, expected);
+      assert.equal(result.recording, null);
+      assert.equal(result.pageText, reads ? 'raw body' : null);
+      assert.deepEqual(result.errors, reads ? ['Error: in-page'] : []);
+      assert.equal(result.screenshot !== null, reads);
+      assert.equal(result.log.at(-1), 'close', `${result.log}`);
+      assert.equal(result.detached, true);
+    });
+  });
+}
+
+test('open page: failure diagnostics that never reply are bounded and keep the action error', { timeout: 5_000 }, async () => {
+  await withSite(async ({ act, faults }) => {
+    Object.assign(faults, { neverStarts: true, 'Page.captureScreenshot': 'silent' });
+    const result = await act(FIRST);
+    assert.match(result.error.message, /stop timeout/);
+    assert.equal(result.screenshot, null);
+    assert.equal(result.log.at(-1), 'close');
+  });
+});
+
+test('open page: script errors come before browser log errors, so refused data requests cannot push them out', async () => {
+  await withSite(async ({ act, faults }) => {
+    faults.logError = 'status of 404';
+    assert.deepEqual((await act(FIRST)).errors, ['Error: in-page', 'status of 404']);
+  });
+});
+
+for (const [name, fault, expected] of [
+  ['page setup', { 'Page.enable': 'refused' }, /Page\.enable refused/],
+  ['trace session', { 'rate:6': true }, /rate:6 failed/],
+]) {
+  test(`open page: a ${name} command that fails disposes the half-open context`, async () => {
+    await withSite(async ({ act, faults, log }) => {
+      Object.assign(faults, fault);
+      await assert.rejects(() => act(FIRST), expected);
+      assert.deepEqual(log.slice(-2), ['close', 'detach']);
+    });
+  });
+}
+
+test('warm context: an action leaves no error listener on the page it hands on', async () => {
+  await withSite(async ({ act, faults }) => {
+    await act();
+    await act();
+    assert.equal(faults.listeners, 0);
+  });
+});
+
+test('open page: a site taken for a mock build that asks for the bootstrap fails at once with the reason', async () => {
+  await withSite(async ({ act, faults }) => {
+    Object.assign(faults, { neverStarts: true, requests: ['http://app.test/api/v1/platform/bootstrap'] });
+    const result = await act(FIRST);
+    assert.match(result.error.message, /site a .*production build/);
+    assert.equal(result.log.at(-1), 'close');
+  });
+});
+
+const BOOTSTRAP = 'http://app.test/api/v1/platform/bootstrap';
+for (const [kind, overrides] of [['document', FIRST], ['Playwright', {}]]) {
+  test(`build identity: a ${kind} page fails when what its app asks for contradicts the site's build`, async () => {
+    for (const [build, requests, expected] of [
+      ['mock', [], null],
+      ['mock', [BOOTSTRAP], /site a .*mock build.*production build/],
+      ['production', [BOOTSTRAP], null],
+      ['production', [], /site a .*production build.*mock build/],
+    ]) {
+      await withSite(async ({ act, faults }) => {
+        faults.requests = requests;
+        const { error, recording } = await act(overrides);
+        if (expected) assert.match(error?.message ?? 'no error', expected, `${build} ${requests}`);
+        else assert.equal(error, null, `${build} ${requests}`);
+        assert.equal(recording === null, expected !== null);
+      }, { build });
+    }
+  });
+}
+
+test('build identity: a warm context keeps what its app asked for in an earlier action', async () => {
+  await withSite(async ({ act, faults }) => {
+    faults.requests = [BOOTSTRAP];
+    assert.equal((await act()).error, null);
+    faults.requests = [];
+    assert.equal((await act()).error, null);
+  }, { build: 'production' });
+});

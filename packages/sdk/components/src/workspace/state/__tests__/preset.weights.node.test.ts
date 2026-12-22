@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { presetRoot } from '../read';
+import { presetRoot } from '../preset';
 import type { WorkspacePreset } from '../types';
 import { UNIT } from '../../../dock/engine/shares';
 

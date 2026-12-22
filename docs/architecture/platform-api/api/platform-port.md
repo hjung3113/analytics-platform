@@ -2,7 +2,7 @@
 
 This file owns what the core server implements of the platform port: routes, supported types, gates and exclusions. Method meaning is [`real-server-checklist.md`](../../../integration/real-server-checklist.md) §2. The wire format is [`http-adapter-contract.md`](../../../integration/http-adapter-contract.md).
 
-`getEntity` and `entityAudit` answer the entity types registered in `PlatformEntityReadProviderRegistry` (`apps/platform-api/src/modules/platform-entity-read/index.ts`, assembled in `apps/platform-api/src/entity-read-providers.ts`): currently `voc`, `finding`, and `task`. Each registration declares its allowlisted `extraFields` and the core copies only the base fields plus those. An unregistered type behaves as an unknown entity type (`error` "Unknown entity type").
+`getEntity` and `entityAudit` answer the entity types registered in `PlatformEntityReadProviderRegistry` (`apps/platform-api/src/modules/platform-entity-read/index.ts`, contributed by `apps/platform-api/src/composition/reference.ts`): currently `voc`, `finding`, and `task`. Each registration declares its allowlisted `extraFields` and the core copies only the base fields plus those. An unregistered type behaves as an unknown entity type (`error` "Unknown entity type").
 
 Implemented (#620): `GET /bootstrap` (session, permissions from the platform vocabulary table, `defaultRangeTo`, `sessionVersion`, `csrfToken`) and `GET /session-state` (`sessionVersion` only; does not touch `last_seen_at`). Server-wide: `X-Correlation-Id` is adopted when it matches `^[A-Za-z0-9._-]{1,128}$`, otherwise generated as `srv-<epoch-ms>-<random>`, echoed on every response and logged as `request_id`. `requireCsrf` (exported from the module) checks `X-CSRF-Token` against `core.sessions.csrf_token` and replies `403 { code: 'csrf.invalid' }`; the write routes below apply it.
 
@@ -72,7 +72,7 @@ Which of the 32 `PlatformAdapter` methods this server answers. `implemented`: se
 
 `POST /api/v1/platform/files/data-file`(#3807, ADR-0140 개정): `data-file` 프로필. 게이트·동시 올리기 슬롯·결과 형태·감사는 위와 같고 다른 점만 적는다. 한도는 64 MiB이고 본문은 메모리에 모으지 않고 저장소로 흘려보낸다(첨부 모듈 ATT-13). 형식은 선언한 MIME이 아니라 확장자(`.csv .tsv .txt .log .xlsx`, 대소문자 무관)와 내용으로 판정한다: 처음 64 KiB에 NUL 바이트가 있는 텍스트 파일(UTF-16 포함)이나 zip 서명으로 시작하지 않는 `.xlsx`는 `type_mismatch`, 그 밖의 확장자(`.xls` 포함)는 `unsupported_type`이다. 기록하는 MIME은 확장자의 것(`DATA_FILE_MIME_TYPES`)이고 성공 응답에 바이트의 `sha256`이 있다. 멱등 지문에 프로필이 들어가 같은 키를 두 경로에 쓰면 `conflict`다. 운영 엣지는 이 경로만 66m까지 통과시킨다.
 
-`POST /api/v1/platform/files/log-archive`(#3933)는 받은 로그 올리기 경로다. 공통 게이트에 Round 관리 권한(`lifecycle:round-manage`)을 더하고, gzip 또는 ZIP 파일을 압축 상태로 최대 32 MiB까지 받는다. 성공 응답의 `data`에는 압축 파일의 `sha256`과 엔트리별 이름·순서·해시·줄 수·압축 해제 바이트 수를 담은 `archiveEntries`가 추가된다. 검사 거절은 `invalid`와 `fieldErrors`의 `file` 오류 코드로 답한다. 전체 영수증 필드와 거절 코드는 [받은 로그 올리기 계약](attachments.md#received-log-upload-3933)에 있다.
+`POST /api/v1/platform/files/log-archive`(#3933)는 받은 로그 올리기 경로다. Log 제품이 서버 조립에 Round 관리 권한을 넘길 때만 등록되고, 넘기지 않으면 모르는 경로로 404를 답한다(#4466). 공통 게이트에 Round 관리 권한(`lifecycle:round-manage`)을 더하고, gzip 또는 ZIP 파일을 압축 상태로 최대 32 MiB까지 받는다. 성공 응답의 `data`에는 압축 파일의 `sha256`과 엔트리별 이름·순서·해시·줄 수·압축 해제 바이트 수를 담은 `archiveEntries`가 추가된다. 검사 거절은 `invalid`와 `fieldErrors`의 `file` 오류 코드로 답한다. 전체 영수증 필드와 거절 코드는 [받은 로그 올리기 계약](attachments.md#received-log-upload-3933)에 있다.
 
 받은 로그 올리기 전용 등급(`receivedLogUpload`)은 쿠키 세션에서 확인한 작업 공간과 행위자마다 60초 고정 구간에 120건이다. 세션이 없거나 행위자를 확인할 수 없으면 요청 IP마다 같은 구간에 20건을 적용한다. Bearer 요청은 유효한 세션 쿠키를 함께 보내도 토큰 사용을 거절하기 전에 IP의 20건 한도에 포함된다. 한도 안에서도 이 경로에는 로그인 세션이 필요하므로 유효한 토큰을 `permission.session_required`로 거절한다.
 

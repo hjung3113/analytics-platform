@@ -3,7 +3,6 @@ import { expect, test } from './origin-guard';
 import { evidence, signInAs } from './support';
 
 const FEATURE_API = '/_mock/wp8-grants';
-const GRANTS_OPT_IN = /import\.meta\.env\.VITE_AP_WP8_MOCK === ['"]1['"]\s*&&\s*window\.location\.pathname\.endsWith\(['"]\/operations\/permission-grants['"]\)/;
 const PX_TOLERANCE = 1;
 const WORKSPACE = 'd1000000-0000-4000-8000-000000000001';
 const ACTOR = { id: 'd1000000-0000-4000-8000-000000000002', display_name: '정민수' };
@@ -54,13 +53,7 @@ const request = {
 async function mockTaskReads(page: Page, path: string) {
   // Opt this page into the dev Feature API seam used by the grants preview.
   // The normal mock assembly still shows its real-server-required state.
-  await page.route('**/src/dev/mock-assembly.tsx*', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    expect(GRANTS_OPT_IN.test(source), 'dev Feature API opt-in exists').toBe(true);
-    const optIn = source.replace(GRANTS_OPT_IN, `window.location.pathname === ${JSON.stringify(path)}`);
-    await route.fulfill({ response, body: optIn });
-  });
+  await page.addInitScript(featureApiPath => { Object.assign(window, { __apE2E: { featureApiPath } }); }, path);
 
   const responses: Record<string, unknown> = {
     '/me': { actor: { ...ACTOR, role_level: 'admin' }, workspace_id: WORKSPACE },
