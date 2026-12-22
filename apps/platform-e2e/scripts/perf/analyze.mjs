@@ -87,24 +87,29 @@ const kindOf = action => {
 const USER_INPUT = new Set(['pointerdown', 'keydown', 'wheel', 'input', 'touchstart']);
 
 /**
- * The drawings of each dock that were shown: a main-thread Commit followed them before the dock's next drawing. One that was not
- * passes its `first` to its successor, and one that repeats what was already shown is not another drawing.
+ * The drawings of each dock that were shown, in one walk over both ordered lists: a dock's drawing waits for the next main-thread
+ * Commit. A drawing that replaces a waiting one takes over its `first`, one that repeats what was already shown is not another
+ * drawing, and one still waiting at the end was not shown.
  */
 function shownLayouts(layouts, commits) {
   const shown = [];
+  const waiting = new Map();
   const lastOf = new Map();
-  layouts.forEach((layout, index) => {
-    const { ts, dock, first, ...drawn } = layout;
-    const next = layouts.slice(index + 1).find(other => other.dock === dock);
-    if (next && !commits.some(commit => commit.ts >= ts && commit.ts <= next.ts)) {
-      next.first ||= first;
-      return;
+  let next = 0;
+  for (const commit of commits) {
+    for (; next < layouts.length && layouts[next].ts <= commit.ts; next++) {
+      const layout = layouts[next];
+      waiting.set(layout.dock, { ...layout, first: layout.first || waiting.get(layout.dock)?.first === true });
     }
-    const text = JSON.stringify(drawn);
-    if (lastOf.get(dock) === text) return;
-    lastOf.set(dock, text);
-    shown.push(layout);
-  });
+    for (const layout of waiting.values()) {
+      const { ts: _ts, dock, first: _first, ...drawn } = layout;
+      const text = JSON.stringify(drawn);
+      if (lastOf.get(dock) === text) continue;
+      lastOf.set(dock, text);
+      shown.push(layout);
+    }
+    waiting.clear();
+  }
   return shown;
 }
 
@@ -122,7 +127,7 @@ function readObservations(events, { stopTs, ...measured }) {
     .map(e => ({ ts: e.ts, ...detailOf(e) }));
   const orNull = (list, value) => (list.length ? value(list) : null);
 
-  const layouts = shownLayouts(stated('dock-layout'), win.commits);
+  const layouts = shownLayouts(stated('dock-layout'), win.commits.filter(commit => inside({ ...commit, ts: commit.ts + commit.dur })));
   const inputs = events.filter(e => e.name === 'EventDispatch' && USER_INPUT.has(e.args?.data?.type) && inside(e));
   const corrected = first => {
     const next = layouts.find(layout => layout.dock === first.dock && layout.ts >= first.ts && !layout.first);
@@ -130,7 +135,7 @@ function readObservations(events, { stopTs, ...measured }) {
   };
   return {
     gesture: orNull(stated('dock-gesture'), list => list.map(gesture => gesture.outcome)),
-    edits: orNull(stated('workspace-edit'), list => ({ count: list.length, commands: list.map(edit => (edit.kind ? `${edit.command}:${edit.kind}` : edit.command)) })),
+    edits: orNull(stated('workspace-edit'), list => ({ count: list.length, commands: list.map(edit => edit.commands.join('+')) })),
     rangeDrawn: orNull(stated('chart-range'), list => round1((list.at(-1).ts - win.start) / US_PER_MS)),
     layouts: orNull(layouts, list => list.length),
     layoutCorrected: orNull(layouts.filter(layout => layout.first), firsts => firsts.some(corrected)),

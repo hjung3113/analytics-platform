@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
-import { observe } from '../observation';
+import { observe, observing } from '../observation';
 import type { DockEdit, DockRows } from './dockTypes';
 import type { Layout } from './engine/tree';
 import type { DockBoundary } from './displayModel';
@@ -31,9 +31,9 @@ export { EDGE_SCROLL_ZONE } from './dockSashRow';
 
 /** States how a gesture that started ended. Call it before closing the record, so each one is stated once. `edited` says the edit was handed
  * out, not that its owner took it. */
-function stateOutcome({ phase, kind, descriptor }: GestureRecord, outcome: 'edited' | 'unchanged' | 'refused' | 'revoked') {
-  if (phase === 'Starting' || phase === 'Closed') return;
-  observe('dock-gesture', () => ({ kind, boundary: descriptor.identity, outcome }));
+function stateOutcome(record: GestureRecord, outcome: 'edited' | 'unchanged' | 'refused' | 'revoked') {
+  if (!observing() || record.phase === 'Starting' || record.phase === 'Closed') return;
+  observe('dock-gesture', { kind: record.kind, boundary: record.descriptor.identity, outcome });
 }
 
 type Settings = {

@@ -71,3 +71,13 @@ it('states a range set while the panel is hidden only when the panel draws it', 
   await frame();
   expect(seen.of('chart-range')).toMatchObject([{ start: 25, end: 75 }]);
 });
+
+it('decides when the engine starts whether to watch: a page opts in before it loads', async () => {
+  seen.stop();
+  const view = render(tree(option([1, 2, 3, 4])));
+  await frame();
+  seen = collectMarks();
+  zoom(view, 25, 75);
+  await frame();
+  expect(seen.of('chart-range')).toEqual([]);
+});

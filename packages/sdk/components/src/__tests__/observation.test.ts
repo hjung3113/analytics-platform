@@ -4,18 +4,16 @@ import { collectMarks } from './observedMarks';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('marks nothing and builds no detail unless the page opted in', () => {
+it('marks nothing unless the page opted in', () => {
   const mark = vi.spyOn(performance, 'mark');
-  const detail = vi.fn(() => ({ a: 1 }));
-  observe('sample', detail);
-  expect(detail).not.toHaveBeenCalled();
+  observe('sample', { a: 1 });
   expect(mark).not.toHaveBeenCalled();
 });
 
 it('states the fact as a platform mark once the page opted in', () => {
   const seen = collectMarks();
   try {
-    observe('sample', () => ({ a: 1 }));
+    observe('sample', { a: 1 });
     expect(seen.marks).toEqual([{ name: 'platform:sample', detail: { a: 1 } }]);
   } finally { seen.stop(); }
 });

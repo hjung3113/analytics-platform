@@ -48,11 +48,11 @@ test('gestures and accepted edits are listed in time order; a refused edit leave
   const result = read([
     mark('dock-gesture', 3, { kind: 'split', boundary: 'x', outcome: 'refused' }),
     mark('dock-gesture', 1, { kind: 'split', boundary: 'x', outcome: 'edited' }),
-    mark('workspace-edit', 2, { command: 'engineEdit', kind: 'resize' }),
-    mark('workspace-edit', 4, { command: 'reset', kind: null }),
+    mark('workspace-edit', 2, { commands: ['engineEdit:resize'] }),
+    mark('workspace-edit', 4, { commands: ['show', 'activate'] }),
   ]);
   assert.deepEqual(result.gesture, ['edited', 'refused']);
-  assert.deepEqual(result.edits, { count: 2, commands: ['engineEdit:resize', 'reset'] });
+  assert.deepEqual(result.edits, { count: 2, commands: ['engineEdit:resize', 'show+activate'] });
   assert.equal(read([mark('dock-gesture', 1, { outcome: 'edited' })]).edits, null);
 });
 
@@ -83,6 +83,12 @@ test('a drawing with no Commit before the next one of its dock was never shown',
   assert.deepEqual(layoutsOf([layout(1, true), commitAt(2), layout(3, false), layout(4, false, { left: 1 })]), [1, false]);
 });
 
+test('the last drawing of a dock also needs a Commit before ap:stop', () => {
+  assert.deepEqual(layoutsOf([layout(1, true), layout(stopMs - 0.001, false)]), [1, false]);
+  assert.deepEqual(layoutsOf([layout(1, true), layout(stopMs - 1, false), commitAt(stopMs + 1)]), [1, false]);
+  assert.deepEqual(layoutsOf([layout(stopMs - 0.001, true)]), [null, null]);
+});
+
 test('marks between the end of the window and ap:stop are read; marks after ap:stop are not', () => {
   const recording = loadFixture('continuous');
   const drag = { id: 'synthetic.drag', kind: 'continuous' };
@@ -95,7 +101,7 @@ test('marks between the end of the window and ap:stop are read; marks after ap:s
   assert.deepEqual(analyze(append(recording, [settled(stopTs + 1000)]), drag), base);
   // A correction after `done` is the case the field exists for.
   const doneMs = (win.end - win.start) / 1000;
-  assert.deepEqual(layoutsOf([layout(1, true), layout(doneMs + 40, false)]), [2, true]);
+  assert.deepEqual(layoutsOf([layout(1, true), layout(doneMs + 40, false), commitAt(doneMs + 41)]), [2, true]);
 });
 
 test('panel.resize ends on its separator; panel.resize.release starts there and ends lower', async () => {

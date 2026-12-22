@@ -103,7 +103,7 @@ export default function DockEngine(props: DockEngineProps) {
     if (text === stated.current) return;
     const first = stated.current === undefined;
     stated.current = text;
-    observe('dock-layout', () => ({ dock: instanceId, first, ...drawn }));
+    observe('dock-layout', { dock: instanceId, first, ...drawn });
   }, [instanceId, height, groups, roots]);
 
   const editRef = useRef(onEdit);

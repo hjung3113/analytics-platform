@@ -441,7 +441,6 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
 function rangeReporter(instance: ECharts, name: () => string | undefined) {
   const painted = new Map<string, string>();
   return () => {
-    if (!observing()) return;
     const seen = new Set<string>();
     for (const zoom of zoomModels((instance as unknown as ModelAccess).getModel?.())) {
       zoom.eachTargetAxis((dimension, index) => {
@@ -455,7 +454,7 @@ function rangeReporter(instance: ECharts, name: () => string | undefined) {
         const range = percent[0] === 0 && percent[1] === 100 ? 'full' : JSON.stringify([unit, start, end]);
         if (range === (painted.get(axis) ?? 'full')) return;
         painted.set(axis, range);
-        observe('chart-range', () => ({ chart: name() ?? instance.id, axis, unit, start, end }));
+        observe('chart-range', { chart: name() ?? instance.id, axis, unit, start, end });
       });
     }
   };
@@ -781,11 +780,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     let catchingUp = false;
-    const reportRanges = rangeReporter(instance, () => latest.current.ariaLabel);
-    const paint = gatePaint(instance, () => latest.current.visible || catchingUp, () => {
-      completeLayout();
-      reportRanges();
-    });
+    // Decided once per engine: a page opts in before it loads.
+    const reportRanges = observing() ? rangeReporter(instance, () => latest.current.ariaLabel) : null;
+    const paint = gatePaint(instance, () => latest.current.visible || catchingUp, reportRanges ? () => { completeLayout(); reportRanges(); } : completeLayout);
     columnAxis.current = createHeatmapColumnAxis(node, stage);
     chart.current = { instance, paint };
     // One silent display element for the pointer, independent of the series, Brush and option redraws.

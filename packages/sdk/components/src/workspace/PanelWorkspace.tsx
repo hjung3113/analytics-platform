@@ -37,6 +37,8 @@ import { layoutForDisplay } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
+import { createEditObserver } from './editObserver';
+import { observing } from '../observation';
 import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
@@ -583,16 +585,21 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
+  // Decided once: a page opts in before it loads.
+  const [edits] = useState(() => (observing() ? createEditObserver() : null));
   const onView = useCallback((next: PaneView, reopened: boolean) => {
     setView(next);
     if (reopened) {
       setCompactEdit(null);
       setMaximized(null);
       setPeek(null);
-    }
-  }, []);
+    } else edits?.take();
+  }, [edits]);
   const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked }; });
+  useLayoutEffect(() => {
+    live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked };
+    edits?.commit({ state, scope: scopeKey, compact });
+  });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -621,7 +628,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }), [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
     const { arrangement, derived, compactCtx, narrow } = live.current;
+    edits?.send(commands);
     if (arrangement !== null) {
+      edits?.take();
       setCompactEdit(previous => ({
         arrangement,
         state: commands.reduce((state, command) => applyCommand(state, command, compactCtx),
@@ -630,7 +639,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     } else {
       handleRef.current?.dispatch(commands, () => (narrow ? null : readViewport()));
     }
-  }, [readViewport, handleRef]);
+  }, [readViewport, handleRef, edits]);
   const projectMove = (edit: MoveEdit) => projectFitDrop(view, { spec, viewport: null }, edit);
   const moveScope = useMemo(() => ({ dragScope, scopeKey, panelIdentity }), [dragScope, scopeKey, panelIdentity]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
@@ -643,8 +652,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     setMaximized(current => current === id ? null : current);
     setPeek(current => current?.panelId === id ? null : current);
     const command: Command = { type: 'delete', panelId: id };
+    edits?.send([command]);
     handleRef.current?.dispatch([command], () => (narrow ? null : readViewport()), 'ifTouched');
     if (arrangement !== null) {
+      edits?.take();
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: compactCtx.spec.panelIds.filter(panelId => panelId !== id) } };
       setCompactEdit(previous => ({
         arrangement,
@@ -652,7 +663,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       }));
     }
     callback();
-  }, [readViewport, handleRef]);
+  }, [readViewport, handleRef, edits]);
   const savedScroll = useRef<number | null>(null);
   const cancelRestore = useRef<(() => void) | null>(null);
   const rowAlignment = useRef<RowPlacement | null>(null);

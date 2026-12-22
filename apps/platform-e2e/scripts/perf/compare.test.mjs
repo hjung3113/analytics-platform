@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyze.mjs';
-import { compare, main } from './compare.mjs';
+import { compare, comparisonText, main } from './compare.mjs';
 import { finish } from './measure.mjs';
 import { OriginLedger } from './origin.mjs';
 
@@ -28,10 +28,10 @@ const recordsOf = (values = VALUES, ids = Object.keys(KINDS)) => ids.flatMap(id 
   Object.entries(values).flatMap(([site, list]) => list.map((value, i) => record(site, id, i + 1, value)))));
 
 /** The file `measure.mjs` itself writes for these records. */
-async function results(records, { cpu = 6, profile = false, net = '10mbit', builds = {} } = {}) {
+async function results(records, { cpu = 6, profile = false, net = '10mbit', builds = {}, ledger = new OriginLedger() } = {}) {
   let written;
   await finish({
-    ledger: new OriginLedger(), records, rounds: 3, repeat: 1, profileN: 0,
+    ledger, records, rounds: 3, repeat: 1, profileN: 0,
     options: { profile, out: '/out', timeout: 60_000, net, serverMs: 0, cpu },
     sites: Object.keys(VALUES).map(name => ({ name, target: `http://${name}.test`, build: builds[name] ?? 'mock' })),
     mkdirFn: async () => {},
@@ -101,6 +101,27 @@ test('refuses a profile run, an unfinished run and sites of different build kind
   assert.match(run({ ...await results(recordsOf()), error: 'killed' }).faults[0], /r1\.json: .*killed/);
   assert.match(run({ options: { profile: false }, records: recordsOf() }).faults[0], /r1\.json: states no run conditions/);
   assert.match(run(await results(recordsOf(), { builds: { trial: 'production' } })).faults[0], /r1\.json: .*different builds/);
+});
+
+test('refuses a run whose origin check did not pass, although every sample is ok', async () => {
+  const foreign = new OriginLedger();
+  foreign.record('trial', 'warm', 'http://elsewhere.test/x', 'http://trial.test');
+  assert.match(run(await results(recordsOf(), { ledger: foreign })).faults[0], /r1\.json: .*origin.*elsewhere/);
+  const gap = new OriginLedger();
+  gap.addGap({ site: 'main' });
+  assert.match(run(await results(recordsOf(), { ledger: gap })).faults[0], /r1\.json: .*origin check/);
+  const { origin: _origin, ...unstated } = await results(recordsOf());
+  assert.match(run(unstated).faults[0], /r1\.json: .*origin check/);
+});
+
+test('a verdict and the numbers beside it are the same values: no display rounding, no floating-point noise', async () => {
+  const half = await results(recordsOf({ main: [16, 16], copy: [16, 16], trial: [16, 15.9] }));
+  const [row] = run(half).sections[0].rows;
+  assert.deepEqual([row.trialDiff.median, row.spread, row.verdict], [-0.05, 0, 'outside']);
+  assert.match(comparisonText(run(half), SITES), /\| -0\.05 \(-0\.1 to 0\) .*\| outside ±0 \|/);
+  // 16.1 - 16 and 100.1 - 100 differ in the last bits only.
+  const noisy = run(await results(recordsOf({ main: [16, 100], copy: [16, 100.1], trial: [16.1, 100.1] }))).sections[0].rows[0];
+  assert.deepEqual([noisy.trialDiff.median, noisy.spread, noisy.verdict], [0.1, 0.1, 'inside']);
 });
 
 test('several files: each CPU speed apart, any other difference refused', async () => {

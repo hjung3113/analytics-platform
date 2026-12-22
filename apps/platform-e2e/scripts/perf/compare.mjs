@@ -5,15 +5,17 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { formatOriginReason } from './origin.mjs';
 import { primaryMetricOf } from './report.mjs';
 
 const ROLES = ['main', 'same', 'trial'];
-const round1 = value => Math.round(value * 10) / 10;
+// Drops the noise of floating-point subtraction only. Verdicts and the printed numbers use the same values, so they cannot disagree.
+const exact = value => Math.round(value * 1e6) / 1e6;
 const median = values => {
   const s = values.toSorted((a, b) => a - b);
   return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2;
 };
-const spreadOf = values => ({ median: round1(median(values)), min: round1(Math.min(...values)), max: round1(Math.max(...values)) });
+const spreadOf = values => ({ median: exact(median(values)), min: exact(Math.min(...values)), max: exact(Math.max(...values)) });
 
 const roundOf = record => `${record.repeat}.${record.round}`;
 const roundText = key => {
@@ -22,10 +24,11 @@ const roundText = key => {
 };
 
 /** Why a whole results file cannot be compared, or null. */
-function runFault({ options, conditions, error }, sites) {
+function runFault({ options, conditions, error, origin }, sites) {
   if (!conditions) return 'states no run conditions; use the results.json of a finished run';
   if (options?.profile) return 'was recorded with --profile, which changes what it measures';
   if (error) return `the run failed: ${error}`;
+  if (origin?.ok !== true) return `the run failed its origin check${origin?.foreign?.length ? `: ${formatOriginReason(origin.foreign)}` : ''}`;
   const missing = ROLES.filter(role => !Object.hasOwn(conditions.builds, sites[role]));
   if (missing.length) return `has no site ${missing.map(role => sites[role]).join(', ')}`;
   const builds = ROLES.map(role => conditions.builds[sites[role]]);
@@ -61,13 +64,13 @@ function compareAction(id, records, rounds, sites) {
   const minusMain = role => values[role].map((value, i) => value - values.main[i]);
   const same = minusMain('same');
   const trialDiff = spreadOf(minusMain('trial'));
-  const spread = round1(Math.max(...same.map(Math.abs)));
+  const spread = exact(Math.max(...same.map(Math.abs)));
   return {
     faults,
     row: {
       id,
       kind: records[0].kind,
-      medians: Object.fromEntries(ROLES.map(role => [role, round1(median(values[role]))])),
+      medians: Object.fromEntries(ROLES.map(role => [role, exact(median(values[role]))])),
       trialDiff,
       sameDiff: spreadOf(same),
       spread,

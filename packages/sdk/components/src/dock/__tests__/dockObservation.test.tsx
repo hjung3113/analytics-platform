@@ -121,31 +121,56 @@ describe('platform:workspace-edit', () => {
   const layout = column([50, 50], group(['a']), group(['b']));
   const presets = [{ id: 'base', label: { ko: 'Base', en: 'Base' }, layout }];
   const workspacePanels = ['a', 'b'].map(id => ({ id, title: { ko: id, en: id }, primary: id === 'a', render: () => <div>{id}</div> }));
+  const workspace = (storage: Storage, extra: string[] = []) => <I18nProvider>
+    <PanelWorkspace label={{ ko: 'W', en: 'W' }} persistKey="observe" persistence={{ key: 'observe', storage }} initialMode="stack"
+      panels={[...workspacePanels, ...extra.map(id => ({ id, title: { ko: id, en: id }, render: () => <div>{id}</div> }))]} presets={presets} initialPreset="base" />
+  </I18nProvider>;
   async function mountWorkspace() {
     const storage = memoryStorage();
     seedWorkspacePreference({ panelIds: ['a', 'b'], primaryId: 'a', initialPreset: 'base', presets },
       { mode: 'stack', rows: [300, 300] }, { key: 'observe', storage });
-    const view = render(<I18nProvider>
-      <PanelWorkspace label={{ ko: 'W', en: 'W' }} persistKey="observe" persistence={{ key: 'observe', storage }} initialMode="stack"
-        panels={workspacePanels} presets={presets} initialPreset="base" />
-    </I18nProvider>);
+    const view = render(workspace(storage));
     await screen.findAllByRole('tab');
-    return view.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')!;
+    return { addPanel: () => { view.rerender(workspace(storage, ['c'])); }, sash: view.container.querySelector<HTMLElement>('[data-dock-row-separator="0"]')! };
   }
 
   it('states an edit the workspace accepted, after the gesture that made it', async () => {
-    const sash = await mountWorkspace();
+    const { sash } = await mountWorkspace();
     seen.marks.length = 0;
     await drag(sash, [100, 300], [100, 360]);
-    expect(seen.marks.map(mark => mark.name)).toEqual(['platform:dock-gesture', 'platform:workspace-edit', 'platform:dock-layout']);
-    expect(seen.of('workspace-edit')).toEqual([{ command: 'engineEdit', kind: 'resizeRow' }]);
+    expect(seen.marks.map(mark => mark.name)).toEqual(['platform:dock-gesture', 'platform:dock-layout', 'platform:workspace-edit']);
+    expect(seen.of('workspace-edit')).toEqual([{ commands: ['engineEdit:resizeRow'] }]);
     expect(seen.of('dock-layout')).toMatchObject([{ first: false }]);
   });
 
-  it('states nothing for a command that leaves the workspace as it is', async () => {
-    await mountWorkspace();
+  it('states nothing for a command that leaves the workspace as it is, nor for the next change of the declaration', async () => {
+    const { addPanel } = await mountWorkspace();
     seen.marks.length = 0;
     await userEvent.click(screen.getByRole('tab', { name: 'a' }));
+    addPanel();
+    await screen.findByRole('tab', { name: 'c' });
+    expect(seen.of('workspace-edit')).toEqual([]);
+  });
+
+  it('states a reset that changed the arrangement and not the one that rebuilt it equal', async () => {
+    const { sash, addPanel } = await mountWorkspace();
+    await drag(sash, [100, 300], [100, 360]);
+    seen.marks.length = 0;
+    const reset = () => userEvent.click(screen.getByRole('button', { name: '기본 배치' }));
+    await reset();
+    expect(seen.of('workspace-edit')).toEqual([{ commands: ['reset'] }]);
+    await reset();
+    addPanel();
+    await screen.findByRole('tab', { name: 'c' });
+    expect(seen.of('workspace-edit')).toHaveLength(1);
+  });
+
+  it('decides at mount whether to watch: a page opts in before it loads', async () => {
+    seen.stop();
+    const { sash } = await mountWorkspace();
+    seen = collectMarks();
+    await drag(sash, [100, 300], [100, 360]);
+    expect(seen.of('dock-gesture')).toHaveLength(1);
     expect(seen.of('workspace-edit')).toEqual([]);
   });
 
