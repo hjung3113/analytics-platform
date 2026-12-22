@@ -27,7 +27,7 @@
 1. 키트를 빈 폴더에 풀고 설치 검사(`node sdk-bundle-check.mjs verify`) 뒤에 `pnpm install --frozen-lockfile`을 돌린다. 사내 npm 미러를 쓰는 환경은 [반입 묶음](../integration/approved-release-bundle.md#설치-검사)의 미러 대조를 먼저 돌린다.
 2. `dev`로 첫 화면이 뜨는 것을 확인한다.
 3. 견본 메뉴 패키지 menus/sample/을 복사해 세 상수를 바꾸고 `menus.ts`와 `mock/assembly.ts`에 등록한다(키트 README «둘째 메뉴»). 둘째 메뉴가 등록된 채 `build`와 렌더가 통과하면 시작이 끝난 것이다. 공개 CI가 이 순서를 스크립트로 따라 한다.
-4. 변경마다 `check`를 돌린다. `check-imports.mjs`, `tsc`, `vitest` 순서로 돌고 앞 단계가 실패하면 멈춘다. `check-imports.mjs`는 스크립트와 스타일 시트에서 `node_modules` 안의 경로, 폴더 밖의 경로, 패키지 `exports`가 내주지 않는 `@ap/*` 진입의 import를 거부하고, 풀리지 않는 그 밖의 import는 `tsc`와 빌드가 거부한다.
+4. 변경마다 `check`를 돌린다. `check-imports.mjs`, `tsc`, `vitest` 순서로 돌고 앞 단계가 실패하면 멈춘다. `check-imports.mjs`는 스크립트와 스타일 시트에서 `node_modules` 안의 경로, 폴더 밖의 경로, 패키지 `exports`가 내주지 않는 `@ap/*` 진입의 import를 거부하고, 풀리지 않는 그 밖의 import는 `tsc`나 빌드가 거부한다.
 
 ## 버전 교체와 되돌리기
 

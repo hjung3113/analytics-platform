@@ -3,6 +3,7 @@
 // `exports` does not offer. Everything it cannot place (an alias, a missing file or package) passes; tsc and the build answer for that.
 // Usage: node check-imports.mjs   (after install: the installed packages' `exports` are the list of entries)
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -36,21 +37,32 @@ function scriptImports(path, text) {
   return found;
 }
 
-// One CSS token: a comment or space, a string, an at-rule with its operand (`path`), an unquoted url(), an escape, or other text.
-const GAP = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)`;
-const QUOTED = String.raw`"(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*'`;
-const CSS_TOKEN = new RegExp(String.raw`(?<blank>\s+|\/\*[^]*?(?:\*\/|$))|@(?:import|reference|plugin|config)(?:${GAP}*(?<path>${QUOTED})|${GAP}+url\(\s*(?<url>${QUOTED}|[^"'()\s]+)\s*\))|${QUOTED}|url\(\s*[^"'()\s][^)]*\)|\\[^]|[^\\"'@/;{}u\s]+|[^]`, 'gi');
-
-/** The operand of every import at-rule. An at-rule starts a statement; the same text in a string, comment or value is no import. */
-function styleImports(text) {
-  const found = [];
-  let statement = true;
-  for (const { 0: token, index: pos, groups } of text.matchAll(CSS_TOKEN)) {
-    if (groups.blank) continue;
-    const operand = groups.path ?? groups.url;
-    if (operand && statement) found.push({ specifier: operand.replace(/^["']|["']$/g, ''), pos });
-    statement = /^[;{}]$/.test(token);
+/** PostCSS as the installed Vite brings it, so a style sheet is read the way the build reads it. */
+function loadPostcss(root) {
+  try {
+    const vite = createRequire(join(root, 'package.json')).resolve('vite/package.json');
+    return createRequire(realpathSync(vite))('postcss');
+  } catch (cause) {
+    throw new Error('check-imports cannot read style sheets: PostCSS was not found through the installed vite package. Install the dependencies; if this Vite no longer brings PostCSS, update check-imports.mjs.', { cause });
   }
+}
+
+// The operand at the start of an at-rule's params: a string, a url() of a string, or an unquoted url(). Vite does not unescape it either.
+const OPERAND = /^\s*(?:(?:url\(\s*)?(?:"((?:\\[^]|[^"\\])*)"|'((?:\\[^]|[^'\\])*)')|url\(((?:\\[^]|[^)\\])*)\))/i;
+
+/** The operand of every import at-rule. A sheet PostCSS cannot parse has none: the build reports it. */
+function styleImports(postcss, text) {
+  const found = [];
+  let sheet;
+  try { sheet = postcss.parse(text, { map: false }); } catch (error) {
+    if (error.name === 'CssSyntaxError') return found;
+    throw error;
+  }
+  sheet.walkAtRules(/^(?:import|reference|plugin|config)$/i, ({ params, source }) => {
+    const [, double, single, bare] = OPERAND.exec(params) ?? [];
+    const specifier = double ?? single ?? bare?.trim();
+    if (specifier) found.push({ specifier, line: source.start.line });
+  });
   return found;
 }
 
@@ -99,11 +111,12 @@ function refusal(root, file, specifier) {
 }
 
 export function importFailures(root) {
+  const postcss = loadPostcss(root);
   return sourceFiles(root, 'public').flatMap((file) => {
     const text = readFileSync(file, 'utf8');
-    return (file.endsWith('.css') ? styleImports(text) : scriptImports(file, text)).flatMap(({ specifier, pos }) => {
+    return (file.endsWith('.css') ? styleImports(postcss, text) : scriptImports(file, text)).flatMap(({ specifier, pos, line = text.slice(0, pos).split('\n').length }) => {
       const reason = refusal(root, file, specifier);
-      return reason ? [`${relative(root, file).split(sep).join('/')}:${text.slice(0, pos).split('\n').length}: "${specifier}" ${reason}`] : [];
+      return reason ? [`${relative(root, file).split(sep).join('/')}:${line}: "${specifier}" ${reason}`] : [];
     });
   });
 }

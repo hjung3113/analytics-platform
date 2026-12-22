@@ -1,6 +1,7 @@
 // The start kit's import boundary (`check-imports.mjs`, first step of the kit's `check`; #4467): network-free, over a hand-built install.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -27,12 +28,16 @@ const INSTALLED = {
   'node_modules/@ap/kernel/dist/styles.css': '',
   'node_modules/@ap/kernel/dist/table.css': '',
 };
+/** The kit's installed Vite: the style sheets are read with the PostCSS it brings. */
+const VITE = dirname(createRequire(join(repoRoot, 'apps/platform-web/package.json')).resolve('vite/package.json'));
+const linkVite = (root) => symlinkSync(VITE, join(root, 'node_modules/vite'), 'junction');
 function project(files, action) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ap-kit-imports-')));
   const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   try {
     for (const [path, text] of Object.entries(OUTSIDE)) write(path, text);
     for (const [path, text] of Object.entries({ ...INSTALLED, ...files })) write(`app/${path}`, text);
+    linkVite(join(root, 'app'));
     return action(join(root, 'app'), root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -133,9 +138,15 @@ const STYLE_ROWS = [
   ['the value of a custom property', '.a { --note: @import "../node_modules/x/a.css"; }'],
   ['a comment that ends before other text', '@import /* a */ b */ "../node_modules/x/a.css";'],
   ['another at-rule', '@import-note "../node_modules/x/a.css";'],
+  ['an at-rule in the braces of a custom property', '.a { --note: { @import "../node_modules/x/a.css"; }; }'],
+  ['a sheet that does not parse (the build answers)', '@import "../node_modules/x/a.css"; .a {'],
+  ['an unterminated url( sequence', `.a { b: ${'url('.repeat(64 * 1024)}`],
   ['a relative path into node_modules', '@import "../node_modules/@ap/kernel/dist/table.css";', DEEP],
   ['a bare path into node_modules', '@import "node_modules/@ap/kernel/dist/table.css";', DEEP],
   ['an unquoted url into node_modules', '@import url(../node_modules/@ap/kernel/dist/table.css) screen;', DEEP],
+  ['a comment inside url()', '@import url("../node_modules/@ap/kernel/dist/table.css" /* a */);', DEEP],
+  ['an escaped quote in the operand', '@import "../node_modules/x/a\\"b.css";', DEEP],
+  ['an escaped parenthesis in an unquoted url', '@import url(../node_modules/x/a\\)b.css);', DEEP],
   ['no space before the operand', '@import"../node_modules/@ap/kernel/dist/table.css";', DEEP],
   ['a comment before the operand', '/* a */ @import /* b */ "../node_modules/@ap/kernel/dist/table.css";', DEEP],
   ['an at-rule inside a block', '.a { color: red; @reference "../node_modules/@ap/kernel/dist/table.css"; }', DEEP],
@@ -152,6 +163,25 @@ for (const [name, file, source, reason] of [...SCRIPT_ROWS, ...STYLE_ROWS]) {
     if (reason) { assert.match(failures[0], reason); assert.ok(failures[0].startsWith(`${file}:2: `), failures[0]); }
   }));
 }
+
+test('every import of a style sheet is read, and the refusals come in source order with their lines', () => project({
+  'src/mixed.css': '/* @import "../node_modules/x/a.css"; */\n@import "@ap/kernel/styles.css";\n@import "../node_modules/@ap/kernel/dist/table.css";\n@import "@ap/kernel/dist/table.css";\n',
+}, (root) => {
+  const failures = importFailures(root);
+  assert.equal(failures.length, 2, failures.join('\n'));
+  assert.match(failures[0], /^src\/mixed\.css:3: .* reaches into node_modules/);
+  assert.match(failures[1], /^src\/mixed\.css:4: .* is not an entry of @ap\/kernel/);
+}));
+
+test('without the PostCSS of Vite the check fails and says so; style sheets are never skipped', () => project({
+  'src/a.css': '@import "../node_modules/x/a.css";\n',
+}, (root) => {
+  unlinkSync(join(root, 'node_modules/vite'));
+  assert.throws(() => importFailures(root), /PostCSS was not found through the installed vite package/);
+  mkdirSync(join(root, 'node_modules/vite'));
+  writeFileSync(join(root, 'node_modules/vite/package.json'), '{ "name": "vite" }');
+  assert.throws(() => importFailures(root), /PostCSS was not found through the installed vite package/);
+}));
 
 test('a bundle copied into public/ is served as it is, so its paths are not checked; src/public/ is source', () => project({
   'public/vendor.js': "require('../../elsewhere/x.js'); require('../node_modules/x/y.js');\n", 'src/public/a.ts': "import '../../node_modules/x/y.js';\n",
@@ -171,6 +201,7 @@ test('the kit fixture and the round-trip files the upgrade gate adds pass over t
       mkdirSync(join(root, 'node_modules/@ap', name), { recursive: true });
       cpSync(join(repoRoot, dir, 'package.json'), join(root, 'node_modules/@ap', name, 'package.json'));
     }
+    linkVite(root);
     assert.deepEqual(importFailures(root), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
