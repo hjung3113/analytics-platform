@@ -55,7 +55,7 @@ JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS
 
 - 플랫폼 주소에서 `content-encoding: br`가 나오면 Brotli로 압축한 파일이 사용자까지 갑니다. 없어도 화면은 정상이고 내려받는 양만 큽니다.
 - edge에서만 `br`가 나오면 ingress가 원인입니다. 요청의 `Accept-Encoding`에서 `br`를 빼거나 응답을 풀거나 다시 압축합니다. ingress 담당자에게 `Accept-Encoding`과 `Content-Encoding`을 그대로 넘겨 달라고 요청합니다.
-- 두 응답이 모두 200 JavaScript일 때만 서로 비교합니다. edge에서도 `br`가 없으면 저장소 루트에서 `node ops/platform-api/edge/brotli-image-check.mjs <image>`로 `edge`가 쓰는 이미지를 검사하고, 이 검사가 실패할 때만 웹 이미지를 바꾸고 `edge`를 새로 띄웁니다. 압축해도 작아지지 않는 파일에는 원래 Brotli 사본이 없습니다.
+- 두 응답이 모두 200 JavaScript일 때만 서로 비교합니다. edge에서도 `br`가 없으면 저장소 루트에서 `node ops/platform-api/edge/brotli-image-check.mjs <image>`로 `edge`가 쓰는 이미지를 검사하고, 검사가 알려 주는 이유를 읽습니다. 응답이나 사본이 틀렸다는 이유(파일 경로가 함께 나옵니다)거나 `/usr/share/nginx/brotli`가 없다는 이유면 이 기능 전이거나 잘못 만든 이미지이니, 웹 이미지를 바꾸고 `edge`를 새로 띄웁니다. Docker 실행이나 정리에 실패했다는 이유면 그것을 해결하고 다시 검사합니다. 검사가 통과하면 이미지는 정상이고, 고른 파일이 압축해도 작아지지 않아 Brotli 사본이 없는 것입니다.
 
 브라우저는 보통 HTTPS에서만 `br`를 요청합니다. HTTP로 접속하면 지금처럼 gzip을 받고 달라지는 것이 없습니다. 규칙은 [oidc-and-images.md](oidc-and-images.md#edge)의 Compression 항목에 있습니다.
 

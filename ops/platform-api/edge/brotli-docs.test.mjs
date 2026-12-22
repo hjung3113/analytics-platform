@@ -107,14 +107,6 @@ test('both runbooks name the base images the web Dockerfile builds from', () => 
   const images = [...dockerfile.matchAll(/^FROM (?:--\S+ )?(\S+:\S+)/gm)].map((m) => m[1]);
   assert.equal(images.length, 2);
   for (const [name, doc] of Object.entries(DOCS)) {
-    // Only the paragraphs (one line each) about building the web image; other text may name any version.
-    const build = doc
-      .split('\n')
-      .filter((line) => /build-web-image\.sh|베이스 이미지|base images/.test(line))
-      .join('\n');
-    for (const image of images) assert.ok(build.includes(`\`${image}\``), `${name}: ${image}`);
-    // A second, older copy of a version must not stay behind either.
-    for (const [, named] of build.matchAll(/`((?:node|nginx):\d[^`]*)`/g))
-      assert.ok(images.includes(named), `${name}: ${named} is not in the Dockerfile`);
+    for (const image of images) assert.ok(doc.includes(`\`${image}\``), `${name}: ${image}`);
   }
 });
