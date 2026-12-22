@@ -10,17 +10,18 @@
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
 //
 // The second suite (#4466) emits the core entry with `tsconfig.core.json` into a directory of its own (`startCoreBuild`),
-// boots that output on a clone emptied of seed, suite and product rows (`emptyScratchDb`), and pins the product files
-// the emitted files come from or import. The build runs beside the full one; nothing ships it.
+// boots that output on a clone emptied of seed, suite and product rows (`emptyScratchDb`), and judges three lists for
+// product files: the files Node loaded during that boot, the sources of all emitted files, and the workspace files the
+// emitted files name in an import. The build runs beside the full one; nothing ships it.
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { is } from 'drizzle-orm';
@@ -209,6 +210,8 @@ async function buildArtifact(): Promise<void> {
 interface CoreBuild {
   /** The compiler's output directory: `src/` as emitted, holding only what the core entry reaches. */
   outDir: string;
+  /** Where the booted core leaves the record of the files it loaded (`loadedFiles`). Absent until then. */
+  loadRecordDir: string;
   /** Settles when the compiler ends, with its error if it failed. It never rejects, so nothing has to await it early. */
   finished: Promise<Error | undefined>;
   remove: () => Promise<void>;
@@ -216,22 +219,26 @@ interface CoreBuild {
 
 /**
  * Starts the core build. The directory is new for every run, so it holds no stale file. It lies inside the package,
- * because Node looks for `node_modules` and the package's `"type": "module"` upwards from the emitted file. The output
- * goes in a `build` folder, which `.gitignore` and `.dockerignore` already leave out if a killed run cannot remove it.
+ * because Node looks for `node_modules` and the package's `"type": "module"` upwards from the emitted file. Its parent
+ * `build/` is generated output to Git, Docker, ESLint and the boundary check, so they skip it during a run and after a
+ * killed one. The parent stays: another run may be using it.
  */
 function startCoreBuild(): CoreBuild {
-  const ownedDir = mkdtempSync(join(PACKAGE_ROOT, '.core-boot-'));
-  const outDir = join(ownedDir, 'build');
+  const buildRoot = join(PACKAGE_ROOT, 'build');
+  mkdirSync(buildRoot, { recursive: true });
+  const runDir = mkdtempSync(join(buildRoot, 'core-boot-'));
+  const outDir = join(runDir, 'out');
   const finished = runPnpm(['exec', 'tsc', '-p', 'tsconfig.core.json', '--noEmit', 'false', '--outDir', outDir]).then(
     () => undefined,
     (err: Error) => err,
   );
   return {
     outDir,
+    loadRecordDir: join(runDir, 'loaded'),
     finished,
     remove: async () => {
       await finished;
-      rmSync(ownedDir, { recursive: true, force: true });
+      rmSync(runDir, { recursive: true, force: true });
     },
   };
 }
@@ -261,23 +268,69 @@ function sourceOf(outDir: string, emitted: string): string {
   return repoPath(source);
 }
 
+const isInstalled = (path: string): boolean => path.split(sep).includes('node_modules');
+
 /**
- * The workspace package files that emitted files import by package name, each resolved from the importing file through
- * the package's `exports`, as Node does at boot. Installed dependencies are left out. An `import()` of a computed name
- * is not seen.
+ * The files a booted child loaded, installed dependencies left out, from the coverage Node writes at exit
+ * (`NODE_V8_COVERAGE`). V8 lists every script it ran, after the loader resolved it, so an escape by relative path, an
+ * `exports` condition, a computed `import()` and the imports inside workspace packages are all in it. A JSON file is no
+ * script and is not. No record is an error.
  */
-function workspaceImports(emitted: readonly string[]): string[] {
-  const found = new Set<string>();
-  for (const file of emitted) {
-    for (const { fileName: specifier } of ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles) {
-      if (specifier.startsWith('.') || isBuiltin(specifier)) continue;
-      const name = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
-      const packageDir = realpathSync(join(PACKAGE_ROOT, 'node_modules', name));
-      if (packageDir.split(sep).includes('node_modules')) continue;
-      found.add(repoPath(createRequire(file).resolve(specifier)));
+function loadedFiles(recordDir: string): string[] {
+  const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
+  if (records.length === 0) throw new Error(`the booted core left no record of the files it loaded in ${recordDir}`);
+  const loaded = new Set<string>();
+  for (const record of records) {
+    const { result } = JSON.parse(readFileSync(join(recordDir, record), 'utf8')) as { result: { url: string }[] };
+    for (const { url } of result) {
+      if (!url.startsWith('file:')) continue;
+      const file = fileURLToPath(url);
+      if (!isInstalled(file)) loaded.add(file);
     }
   }
-  return [...found].sort();
+  return [...loaded].sort();
+}
+
+/** The sources of loaded files. Each must be a file of this run's core output or of another workspace package. */
+function loadedSources(outDir: string, loaded: readonly string[]): string[] {
+  const emitted = new Set(emittedModules(outDir));
+  const isOtherPackage = (file: string) => !file.startsWith(PACKAGE_ROOT) && !repoPath(file).startsWith('../');
+  const strays = loaded.filter((file) => !emitted.has(file) && !isOtherPackage(file));
+  if (strays.length > 0) {
+    throw new Error(`the booted core loaded files outside its own output and the workspace packages: ${strays.map(repoPath).join(', ')}`);
+  }
+  return loaded.map((file) => (emitted.has(file) ? sourceOf(outDir, file) : repoPath(file)));
+}
+
+/**
+ * The workspace package files that emitted files name in an import, also a lazy `import()` that boot does not reach,
+ * which the load record cannot show. A child with the boot's loader resolves each name from the importing file, under
+ * the conditions of an `import`. A relative name must stay inside the output. Computed names, and what a lazily imported
+ * package file imports itself, are not seen.
+ */
+async function workspaceImports(emitted: readonly string[]): Promise<string[]> {
+  const output = new Set(emitted);
+  const edges: [specifier: string, importer: string][] = [];
+  for (const file of emitted) {
+    for (const { fileName: specifier } of ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles) {
+      if (isBuiltin(specifier)) continue;
+      const importer = pathToFileURL(file).href;
+      if (/^(\.|\/|file:)/.test(specifier)) {
+        const target = fileURLToPath(new URL(specifier, importer));
+        if (!output.has(target)) throw new Error(`${file} imports ${specifier}, which is not in the core output`);
+        continue;
+      }
+      const name = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
+      if (!isInstalled(realpathSync(join(PACKAGE_ROOT, 'node_modules', name)))) edges.push([specifier, importer]);
+    }
+  }
+  const script = 'console.log(JSON.stringify(JSON.parse(process.argv[1]).map((edge) => import.meta.resolve(...edge))))';
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    ['--import', TSX_LOADER, '--experimental-import-meta-resolve', '--input-type=module', '-e', script, JSON.stringify(edges)],
+    { cwd: PACKAGE_ROOT, timeout: 30_000 },
+  );
+  return [...new Set((JSON.parse(stdout) as string[]).map((url) => repoPath(fileURLToPath(url))))].sort();
 }
 
 /** The modules that own the tables and views a schema file defines, from the reviewed table owner list. */
@@ -615,22 +668,26 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product files in the core build, by source or by import: none, and a new one fails (#4466). What a workspace package
-// imports itself is not read here: boundary rules 16 and 17 keep products out of the packages the core may import.
-// An empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
-// owns (`core.saved_views`) nor product behaviour inside mixed modules.
+// The product files in the core: none, and a new one fails (#4466). Covered: every script the boot loads, also inside
+// workspace packages; the source of every emitted file; every workspace file an emitted file names in an import, loaded
+// or not. Not covered: after boot, a computed import, or what a lazily imported package file imports itself; a JSON file;
+// a type-only import of a product package, which the output no longer has. A workspace package's file is judged by its
+// package and path, not by the sources compiled into it. An empty list does not prove the core free of product code: it
+// counts neither a product table in a schema file the core owns (`core.saved_views`) nor product behaviour inside mixed
+// modules.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
   let scratch: ScratchDbConfig | undefined;
   let outDir = '';
+  let loadRecordDir = '';
 
   beforeAll(async () => {
     const config = resolveScratchDbConfig();
     if (!coreBuild) throw new Error('the core build was not started');
     const buildError = await coreBuild.finished;
     if (buildError) throw buildError;
-    outDir = coreBuild.outDir;
+    ({ outDir, loadRecordDir } = coreBuild);
     await cloneScratchDb(config, () => {
       scratch = config;
     });
@@ -643,19 +700,28 @@ describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#44
     await dropScratchDb(config);
   });
 
-  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200 and exits 0 on SIGTERM', async () => {
+  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200, exits 0 on SIGTERM and loads only the recorded product files', async () => {
     if (!scratch) throw new Error('scratch database was not initialized');
     const migrationQueues = migrationQueueNames();
     expect(migrationQueues).not.toEqual([]);
     expect(await queueNames(scratch)).toEqual(migrationQueues);
-    const { exited } = await bootAndStop(scratch.scratchAppUrl, { JOBS_DISABLED: 'false' }, join(outDir, 'entrypoints/core.js'));
+    const { exited } = await bootAndStop(
+      scratch.scratchAppUrl,
+      { JOBS_DISABLED: 'false', NODE_V8_COVERAGE: loadRecordDir },
+      join(outDir, 'entrypoints/core.js'),
+    );
     expect(exited).toEqual({ code: 0, signal: null });
+    const loaded = loadedSources(outDir, loadedFiles(loadRecordDir));
+    // Shows that the record sees both kinds: an emitted file and a workspace package file.
+    expect(loaded).toContain('apps/platform-api/src/entrypoints/core.ts');
+    expect(loaded).toContain(`${SHARED_SOURCE}core/index.ts`);
+    expect(await productReach(loaded)).toEqual([...CORE_PRODUCT_REACH].sort());
   }, 65_000);
 
-  it('holds exactly the recorded product files', async () => {
+  it('holds and names in its imports exactly the recorded product files', async () => {
     const emitted = emittedModules(outDir);
     const sources = emitted.map((file) => sourceOf(outDir, file));
-    const imports = workspaceImports(emitted);
+    const imports = await workspaceImports(emitted);
     expect(sources).toContain('apps/platform-api/src/entrypoints/core.ts');
     // Shows that the import scan reads something: the core takes its shared definitions from this entry.
     expect(imports).toContain(`${SHARED_SOURCE}core/index.ts`);
