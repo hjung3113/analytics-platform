@@ -471,3 +471,27 @@ it('followHeldSets keeps a held set\'s receiving mode and leaves an omitted one 
   expect(converted).toEqual({ key: 'room', from: 'trend.room', mode: 'follow' });
   expect('use' in converted).toBe(false);
 });
+
+it('without a value it only hears the user open a view, the open one included, and leaves the stored panels to their owner (#4493)', async () => {
+  const heard = vi.fn();
+  function Watcher() { useSavedViewPanels({ onOpen: heard }); return null; }
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const store = await mount({ registrations: 0, children: <Watcher /> });
+  expect(heard).not.toHaveBeenCalled();
+  await act(async () => { await views.select('saved'); });
+  await act(async () => { await views.select('saved'); });
+  expect(heard).toHaveBeenCalledTimes(2);
+  expect(views.state.modified).toBe(false);
+  const update = vi.spyOn(store, 'update');
+  await act(async () => { await views.saveToSelected(); });
+  expect(update.mock.calls[0]![1]).not.toHaveProperty('panels');
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it('a default applied on entry is not an Open for a watcher (#4493)', async () => {
+  const heard = vi.fn();
+  function Watcher() { useSavedViewPanels({ onOpen: heard }); return null; }
+  await mount({ store: createFakeSavedViewStore([row()], { 'u1:home': 'saved' }), menus: makeRegistry(true), children: <Watcher /> });
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
+  expect(heard).not.toHaveBeenCalled();
+});

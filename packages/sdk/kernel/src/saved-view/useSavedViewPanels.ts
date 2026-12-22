@@ -24,12 +24,7 @@ export function useMainScreenPanelSlots(host: HostPlatform | null) {
   );
 }
 
-/**
- * Register the current panel configuration once per main screen.
- * On open, null selects the menu's declared panels. 'unreadable' reports that the saved panels could not be opened.
- * The second argument is the restored view ID. Immediate Scope-change release of held sets supplies no ID.
- */
-export function useSavedViewPanels(options: {
+type SavedViewPanelsOptions = {
   value: MenuViewPanels | null;
   /** Keep the same token for edits and replace it when the mounted configuration is reset or restored. */
   lifetime?: object;
@@ -38,7 +33,19 @@ export function useSavedViewPanels(options: {
   saveBlocked?: string | Text | undefined;
   /** A committed save binds the mounted panels to the saved menu view. Clearing or selecting a condition set releases the binding. */
   onViewIdChange?(viewId: string | null): void;
-}): void {
+};
+
+/**
+ * Register the current panel configuration once per main screen.
+ * On open, null selects the menu's declared panels. 'unreadable' reports that the saved panels could not be opened.
+ * The second argument is the restored view ID. Immediate Scope-change release of held sets supplies no ID.
+ *
+ * Without `value` the call registers no panels and only hears that the user opened a view, the same view with the same conditions included.
+ * It neither changes what a save writes nor counts as the screen's registration, so it can sit beside one.
+ */
+export function useSavedViewPanels(options: SavedViewPanelsOptions | { value?: undefined; onOpen(): void }): void {
+  const watching = options.value === undefined;
+  const slot: Partial<SavedViewPanelsOptions> & Pick<SavedViewPanelsOptions, 'onOpen'> = options;
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();
   const menu = host?.route?.menu;
@@ -46,8 +53,8 @@ export function useSavedViewPanels(options: {
   const mainScreenSlots = useMainScreenPanelSlots(host);
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
-  const committed = useRef(options);
-  useLayoutEffect(() => { committed.current = options; });
+  const committed = useRef(slot);
+  useLayoutEffect(() => { committed.current = slot; });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).
   const heldScope = useRef(scopeId);
@@ -59,18 +66,19 @@ export function useSavedViewPanels(options: {
     const next = followHeldSets(value);
     if (next.keys.length) committed.current.onOpen(next.panels);
   }, [scopeId, slots]);
-  const valueKey = useMemo(() => JSON.stringify(options.value), [options.value]);
-  const blockKey = options.saveBlocked === undefined ? undefined : saveBlockKey(options.saveBlocked);
+  const valueKey = useMemo(() => JSON.stringify(slot.value), [slot.value]);
+  const blockKey = slot.saveBlocked === undefined ? undefined : saveBlockKey(slot.saveBlocked);
   useLayoutEffect(() => { slots?.changed(); }, [slots, valueKey, blockKey]);
 
   useLayoutEffect(() => {
     if (!menu || !slots || !supports) return;
+    if (watching) return slots.watch(() => committed.current.onOpen(null));
     // A screen can declare support after this layout effect runs.
     let release: (() => void) | undefined;
     const sync = () => {
       const supported = resolveSavedViewSupport(menu, supports) !== undefined;
       if (supported && !release) release = slots.register<SavedViewPanelsOutcome>(PANELS_SLOT, PANELS_SLOT, {
-        get value() { return committed.current.value; },
+        get value() { return committed.current.value ?? null; },
         get lifetime() { return committed.current.lifetime; },
         get blocked() { return committed.current.saveBlocked; },
         apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
@@ -84,7 +92,7 @@ export function useSavedViewPanels(options: {
     sync();
     const unsubscribe = supports.subscribe(sync);
     return () => { unsubscribe(); release?.(); };
-  }, [menu, slots, supports]);
+  }, [menu, slots, supports, watching]);
 }
 
 /**

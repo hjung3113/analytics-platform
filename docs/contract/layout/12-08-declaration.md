@@ -39,6 +39,24 @@
 - **타입 검사 한계:** 타입 검사는 역할 맵의 겉보기 타입에서 계산하는 조기 피드백이다. 스프레드, 넓혀진 계산 키, 타입 좁히기(`Pick`·더 좁은 주석·명시적 타입 인자 등)로 타입에서 지워진 키는 컴파일을 통과할 수 있지만 `workspace()`의 런타임 검사가 명확한 메시지로 거부한다. 패널 구성이 달라지는 메뉴는 분기별로 고정 키가 드러나는 역할 객체를 직접 만들고, 더 큰 객체에서 일부 역할만 쓸 때는 해당 키만 실제로 복사해 넘긴다.
 - **호환성:** 저장 키, 프리셋 ID, 패널 ID, `data-workspace-primary` 표식, 저장 바이트 형식, 저장 뷰 v1 그래프 형식, 900px 기본 `compactBelow`와 읽기 시 무쓰기 규칙은 직접 `PanelWorkspaceProps`와 `useSavedViewPanels`를 쓸 때와 같다.
 
+#### 옵션과 설명 선언 (`DeclaredWorkspace`)
+
+`<DeclaredWorkspace {...declaredWorkspace({ ... })} />`는 `workspace()`와 같은 선언에 `options`와 `explain`을 더 받는다. 메뉴는 콜백·상태·저장 뷰 훅을 쓰지 않는다. 둘 다 선언하지 않으면 `workspace()`와 같은 화면이고 버튼이나 줄이 늘지 않는다. `recipe`는 받지 않는다(`explain`이 대신한다).
+
+```tsx
+const ORDERS = declaredWorkspace({
+  key: 'orders', label: text('주문', 'Orders'), primary: 'bars',
+  roles: { bars: { title: text('매장별 주문', 'Orders by store'), declarationId: 'storeBars', render: options => <StoreBars order={options.order} /> } },
+  layout: tabs('bars'), options: { items: [ORDER_OPTION] }, explain: true,
+});
+```
+
+- **`options: { items }`:** 작업 영역 도구 줄의 `보기` 메뉴로 그리고, 값은 모든 역할의 `render(options)`에 넘긴다. 값은 옵션의 page key에 둔다(기본값 = 키 없음). 매니페스트 `pageKeys`에 없는 키는 첫 렌더에서 예외다. 잘못된 값이면 작업 영역 대신 이름을 밝힌 경고와 `초기화`를 보여 본문이 조회를 보내지 않는다.
+- **`explain: true`:** Registry가 아는 패널(`declarationId`, 없으면 역할 id)의 동작 메뉴에 `이 패널 만든 방법`을 둔다. 한 번에 하나만 열리고 주소와 저장 뷰에 남지 않는다.
+- **설명이 닫히는 때:** 뷰 열기(같은 뷰·같은 조건 포함), 조회 조건·Scope·사용자·세션 변경, 그 패널이 닫힐 때다. 되돌아와도 다시 열리지 않는다. 드릴과 page key 변경에는 남는다. 패널 `숨기기`는 닫기가 아니다.
+- **`explain: { back }`:** `back(panel, close)`가 뒷면 그림만 바꾸고 상태는 작업 영역에 남는다.
+- **상태의 주인은 하나:** `options`와 `explain`에 `value`와 `onChange`를 함께 주면 메뉴가 상태를 가진다. 이때 작업 영역은 주소를 읽거나 쓰지 않고, page key 검사와 경고도 메뉴 몫이다. 반쪽만 주면 타입 오류이자 첫 렌더 예외이고, 떠 있는 동안 주인을 바꿔도 예외다.
+
 #### 선언 예
 
 가장 작은 역할은 `{ title, render }`이다. `title`과 `label`은 `{ ko, en }`이다. 트리 하나, 이름 있는 프리셋 하나, 모드마다 다른 프리셋을 차례로 보인다.
