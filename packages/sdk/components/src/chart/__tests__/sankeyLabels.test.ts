@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest';
+import { chartFontFamily, chartMarkFontSize } from '../chartMarks';
+import { measureChartText } from '../chartTextMeasure';
+import { layoutSankey } from '../sankeyLayout';
+import { buildSankey, readSankey } from '../sankeyModel';
+import { sankeyColors, sankeyColumns, sankeyOption } from '../sankeyOption';
+import type { SankeySpec } from '../sankeySpec';
+import { sankeyText } from '../sankeyText';
+
+const plain = (words: string) => words.replace(/\{\w+\|([^}]*)\}/g, '$1');
+const widthOf = (words: string) => measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
+type Drawing = { split?: (item: string, step?: number) => boolean; width?: number; maxSteps?: number; maxItems?: number };
+const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width = 0, maxSteps = 60, maxItems = 8 }: Drawing = {}) => {
+  const spec = { kind: 'sankey', ...given } as SankeySpec;
+  const graph = buildSankey(readSankey(spec), { maxSteps, maxItems, minShare: 0, isSplit: ({ item, step }) => split(item, step) });
+  const columns = sankeyColumns(graph, width);
+  const text = sankeyText(graph, spec, 'ko', '건');
+  const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text, colorOf: sankeyColors(spec),
+    ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
+  const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
+  const names = (option.graphic as { id: string; style: { text: string } }[]).filter(({ id }) => id.startsWith('name-')).map(({ style }) => plain(style.text));
+  return { graph, text, room: columns.label, names, at: (column: number) => data.filter(({ depth }) => depth === column).map(node => plain(node.label.formatter)), all: data.map(node => plain(node.label.formatter)) };
+};
+
+const labels = (label: string, lang: 'ko' | 'en') => {
+  const spec: SankeySpec = { kind: 'sankey', items: [{ id: 'hub', label: '허브' }, { id: 'out', label: '출하' }], parts: { label },
+    paths: ['1', '3', '12'].map(part => ({ steps: [{ item: 'hub', part }, 'out', 'hub', 'out', 'hub', 'out'], value: 1_234_567 })) };
+  const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ item, step }) => item === 'hub' && step === 1 });
+  const columns = sankeyColumns(graph, 0);
+  const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text: sankeyText(graph, spec, lang, 'wafers'), colorOf: sankeyColors(spec),
+    ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
+  const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
+  const drawn = data.filter(({ depth }) => depth === 0).map(node => node.label.formatter.replace(/\{\w+\|([^}]*)\}/g, '$1'));
+  for (const words of drawn) expect(measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 }), words).toBeLessThanOrEqual(columns.label);
+  return drawn;
+};
+
+describe('sankey labels in the narrowest column', () => {
+  it.each(['ko', 'en'] as const)('names every part of a split item in full before its numbers (%s)', lang => {
+    expect(labels('Slot', lang)).toEqual([expect.stringMatching(/^Slot 1(\s|$)/), expect.stringMatching(/^Slot 3(\s|$)/), expect.stringMatching(/^Slot 12(\s|$)/)]);
+  });
+  it('falls back to the id when what a part is called takes the room', () => {
+    expect(labels('Processing chamber', 'en').map(name => name.split(' ')[0])).toEqual(['1', '3', '12']);
+  });
+});
+
+describe('sankey labels: one bounded line', () => {
+  it('bounds a long list of visits in the last column and keeps the whole list in words', () => {
+    const steps = (repeats: number) => [...Array.from({ length: repeats }, () => 'a'), ...Array.from({ length: 31 - repeats }, () => 'x'), 'a'];
+    const { graph, text, room, at } = draw({ items: [{ id: 'a', label: 'A' }, { id: 'x', label: 'X' }], paths: Array.from({ length: 16 }, (_, i) => ({ steps: steps(i * 2), value: 1 })) });
+    const [label = ''] = at(31);
+    expect(widthOf(label), label).toBeLessThanOrEqual(room);
+    expect(label).toMatch(/^A · .*…$/);
+    const last = graph.nodes.find(node => node.column === 31)!;
+    expect(text.name(last)).toMatch(/29.*번째$/);
+    expect(text.describe(last.key).join(' ')).toContain(text.name(last));
+  });
+  it('draws one line whatever line breaks the host gives', () => {
+    const { all, names } = draw({ items: [{ id: 'a', label: '가람\n둘째 줄' }, { id: 'b', label: '나루\r\n끝' }], parts: { label: 'Slot\n번호' }, valueFormat: value => `${value}\n`,
+      paths: [{ steps: [{ item: 'a', part: '1\n2' }, 'b'], value: 3 }, { steps: [{ item: 'a', part: '3' }, 'b'], value: 3 }] }, { split: item => item === 'a', width: 900 });
+    expect([...all, ...names].join('|')).not.toMatch(/[\n\r]/);
+    expect(names).toEqual([expect.stringContaining('가람 둘째 줄')]);
+  });
+  it('draws no label where not one letter fits', () => {
+    const spec = { kind: 'sankey', items: [{ id: 'a', label: '가람' }], paths: [{ steps: ['a'], value: 1 }] } as SankeySpec;
+    const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
+    const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns: { ...sankeyColumns(graph, 0), label: 10 }, text: sankeyText(graph, spec, 'ko', '건'), colorOf: sankeyColors(spec),
+      ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
+    expect((option.series as [{ data: { label: { formatter: string } }[] }])[0].data.map(({ label }) => label.formatter)).toEqual(['']);
+  });
+});
+
+describe('sankey labels: what gives way', () => {
+  const long = '누리 정밀 후처리 보조 구간';
+  const two = (second: string) => draw({ items: [{ id: 'a', label: long }, { id: 'b', label: second }], paths: [{ steps: ['a', 'b'], value: 59 }] });
+  it('shortens the end of an item name to keep its value', () => {
+    expect(two('출하').at(0)).toEqual([expect.stringMatching(/^누리.*…  59건$/)]);
+  });
+  it('keeps the name and drops the value when the short form fits another item', () => {
+    const [label] = two('누리 정밀 검사 구간').at(0);
+    expect(label).toMatch(/^누리 정밀 후.*…$/);
+    expect(label).not.toContain('59건');
+  });
+  it('shows a share on every part of an item or on none', () => {
+    const split = (width: number) => draw({ items: [{ id: 'a', label: '가람' }, { id: 'b', label: '나루' }], parts: { label: 'Slot' },
+      paths: [['1', 86_000], ['2', 5], ['3', 46_000]].map(([id, value]) => ({ steps: [{ item: 'a', part: String(id) }, 'b'], value: Number(value) })) }, { split: item => item === 'a', width }).at(0).map(label => label.includes('%'));
+    expect(split(900)).toEqual([true, true, true]);
+    const seen = Array.from({ length: 40 }, (_, i) => split(250 + i * 10));
+    expect(seen.some(shares => shares.every(shown => !shown))).toBe(true);
+    for (const shares of seen) expect(new Set(shares).size).toBe(1);
+  });
+});
+
+describe('sankey labels: a short name names one thing', () => {
+  const line = 'Production processing line '.repeat(6);
+  const items = (names: string[]) => draw({ items: names.map((label, i) => ({ id: `i${i}`, label })), paths: names.map((_, i) => ({ steps: [`i${i}`], value: 10 })) });
+  const parts = (ids: string[], label = 'Chamber') => draw({ items: [{ id: 'a', label: 'A' }], parts: { label }, paths: ids.map(part => ({ steps: [{ item: 'a', part }], value: 10 })) }, { split: () => true });
+
+  it.each([['items', items], ['parts', parts]] as const)('keeps the start and the end of %s whose starts are the same', (_, drawn) => {
+    const { all, room } = drawn([`${line}North`, `${line}South`]);
+    expect(all).toEqual([expect.stringMatching(/^Prod.*….*orth$/), expect.stringMatching(/^Prod.*….*outh$/)]);
+    for (const label of all) expect(widthOf(label), label).toBeLessThanOrEqual(room);
+  });
+  it.each([['items', items], ['parts', parts]] as const)('draws no label on %s whose starts and ends are the same, and keeps the full name in words', (_, drawn) => {
+    const names = ['North', 'South'].map(side => `${line}${side} ${line}`);
+    const { all, graph, text } = drawn([...names, 'Zone']);
+    expect(all.slice(0, 2)).toEqual(['', '']);
+    expect(all[2]).toContain('Zone');
+    graph.nodes.slice(0, 2).forEach((node, i) => { expect(text.describe(node.key).join(' ')).toContain(names[i]?.trim()); });
+  });
+  it('does not shorten a list of visits into the name of another item', () => {
+    const { all } = draw({ items: [{ id: 'a', label: `${line}North` }, { id: 'b', label: `${line}South` }, { id: 'x', label: 'X' }],
+      paths: ['a', 'b'].flatMap(id => Array.from({ length: 10 }, (_, i) => ({ steps: [...Array.from({ length: 20 }, (_, at) => at < i * 2 ? id : 'x'), id], value: 1 }))) });
+    const starts = all.filter(label => label.startsWith('Prod'));
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts.filter(label => !/orth|outh/.test(label))).toEqual([]);
+  });
+  it('tells a shortened part from another item', () => {
+    const { all } = draw({ items: [{ id: 'hub', label: 'Hub' }, { id: 'east', label: 'Production East' }], parts: { label: 'Slot' }, valueFormat: () => '1'.repeat(30),
+      paths: [{ steps: [{ item: 'hub', part: 'Production North' }], value: 10 }, { steps: ['east'], value: 10 }] }, { split: item => item === 'hub' });
+    expect([...all].sort()).toEqual([expect.stringMatching(/^Prod.*….*ast$/), expect.stringMatching(/^Prod.*….*rth$/)]);
+  });
+  const recipes = (label: string, ids: string[]) => draw({ items: [{ id: 'oven', label: 'Oven' }, { id: 'soak', label: 'Temperature soak' }], parts: { label },
+    paths: [...ids.map(part => ({ steps: [{ item: 'oven', part }], value: 10 })), { steps: ['soak'], value: 10 }] }, { split: item => item === 'oven' }).all;
+  it('does not write a part id alone when it is the name of an item', () => {
+    expect(recipes('Recipe', ['Temperature soak']).sort()).toEqual([expect.stringMatching(/^Rec.*….*oak$/), expect.stringMatching(/^Te.*…/)]);
+  });
+  it('does not shorten a part to what every part is called', () => {
+    expect(recipes('Processing chamber', ['Temperature soak', 'Bake']).filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
+  });
+  it('does not shorten a part to what the parts grouped beside it are called too', () => {
+    const rest = ['cool', 'inspect', 'ship'];
+    const { all } = draw({ items: [{ id: 'oven', label: 'Oven' }, { id: 'soak', label: 'Temperature soak' }, ...rest.map(id => ({ id, label: id }))], parts: { label: 'Processing chamber' },
+      paths: [...Object.entries({ 'Temperature soak': 60, Bake: 30, Dry: 20 }).map(([part, value]) => ({ steps: [{ item: 'oven', part }, ...rest], value })), { steps: ['soak', ...rest], value: 40 }] }, { split: item => item === 'oven', width: 496, maxItems: 1 });
+    expect(all.filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
+  });
+  it('does not write a part id alone when it is the whole name of another part', () => {
+    const { all } = parts(['1', 'Chamber 1'], 'Chamber');
+    expect(new Set(all.map(label => label.split('  ')[0])).size).toBe(2);
+  });
+});
+
+describe('sankey labels: at every width a short form fits nothing else that is named', () => {
+  type Given = Omit<SankeySpec, 'kind'> & { parts: { label: string } };
+  const items = (names: Record<string, string>) => Object.entries(names).map(([id, label]) => ({ id, label }));
+  const at = (item: string, part: string) => ({ item, part });
+  const cases: [string, Given, string, number?][] = [
+    ['a part and the visit label of an item', { items: items({ care: 'Treatment pathway', clinic: 'Clinic A', check: 'Check-in' }), parts: { label: 'Pathway' },
+      paths: ['Clinic A 수술 뒤 2번째', 'Clinic A 수술 뒤 3번째'].map(part => ({ steps: [at('care', part), 'clinic', 'check', 'clinic'], value: 50 })) }, 'care'],
+    ['parts of one item at different steps', { items: items({ oven: 'Oven', soak: 'Temperature soak', load: 'Load', prep: 'Prep', cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [{ steps: [at('oven', 'Temperature soak'), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['load', 'prep', at('oven', 'Bake'), 'ship'], value: 30 }, { steps: ['soak', 'cool', 'inspect', 'ship'], value: 40 }] }, 'oven'],
+    ['a part and those grouped beside it', { items: items({ oven: 'Oven', soak: 'Temperature soak', cool: 'Cool', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [...['Temperature soak', 'Bake', 'Dry'].map((part, i) => ({ steps: [at('oven', part), 'cool', 'ship'], value: 60 - i * 20 })), { steps: ['soak', 'cool', 'ship'], value: 40 }] }, 'oven', 1],
+    ['a part and an item', { items: items({ hub: 'Hub', east: 'Production line East', end: 'End' }), parts: { label: 'Slot' },
+      paths: [{ steps: [at('hub', 'Production line North'), 'end'], value: 10 }, { steps: [at('hub', 'Production line South'), 'end'], value: 10 }, { steps: ['east', 'end'], value: 10 }] }, 'hub'],
+  ];
+  const [, ovens] = cases[1]!;
+  const twoOvens = (label: string, first: string, second: string): Given => ({ items: items({ oven: 'Oven', load: 'Load', prep: 'Prep', cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label },
+    paths: [{ steps: [at('oven', first), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['load', 'prep', at('oven', second), 'ship'], value: 30 }] });
+  it.each([...cases.map(([name, given, item, maxItems]) => [name, given, (id: string) => id === item, maxItems] as const),
+    ['parts of one item that is split at one step only', ovens, (id: string, step?: number) => id === 'oven' && step === 1, undefined] as const,
+    ['a part whose id is what another part is called', twoOvens('Recipe', 'Recipe 17', '17'), (id: string) => id === 'oven', undefined] as const,
+  ])('%s', (_, given, split, maxItems) => {
+    let shortened = 0;
+    for (let width = 250; width <= 1100; width += 6) {
+      const { graph, text, all } = draw(given, { split, width, maxItems });
+      const visited = graph.nodes.filter(node => !node.part && node.item !== undefined).flatMap(node => {
+        const [name, visits] = [text.item(node.item), text.visits(node)];
+        return [[name, name], [name, visits ? `${name} · ${visits}` : name]] as const;
+      });
+      const whole = new Map<string, string>();
+      graph.nodes.forEach((node, i) => {
+        const [words = ''] = (all[i] ?? '').split('  ');
+        if (node.part?.kind !== 'named' || !words) return;
+        expect(whole.get(words) ?? node.part.id, `${width}: ${words}`).toBe(node.part.id);
+        whole.set(words, node.part.id);
+      });
+      graph.nodes.forEach((node, i) => {
+        const [words = ''] = (all[i] ?? '').split('  ');
+        const [head, tail] = words.split('…');
+        if (node.part?.kind === 'named' && !words) shortened += 1; // Nothing tells it apart in this room, so nothing is drawn.
+        if (tail === undefined || head === undefined || node.part?.kind === 'other' || node.item === undefined) return;
+        shortened += 1;
+        const own = node.part?.kind === 'named' ? node.part.id : text.item(node.item);
+        const others = [...visited.filter(([name]) => node.part || name !== own).map(([, words]) => words),
+          ...all.filter((other, at) => at !== i && graph.nodes[at]?.part && !other.includes('…')).map(other => other.split('  ')[0] ?? ''),
+          ...(node.part ? graph.nodes.filter(other => other.part && other.ref === node.ref).flatMap(other => other.part?.kind === 'named' ? [other.part.id] : [...other.members.keys()]).filter(id => id !== own).map(id => `${given.parts.label} ${id}`) : [])];
+        // A part alone is called by its id where that is an item's name too: the host gave both the same words.
+        expect(others.filter(other => other !== own && other.startsWith(head) && other.endsWith(tail)), `${width}: ${words}`).toEqual([]);
+      });
+    }
+    expect(shortened).toBeGreaterThan(0);
+  });
+  it('keeps the end of a part whose id came with spaces after it', () => {
+    const padded = 'Temperature soak        ';
+    const { all } = draw({ items: items({ oven: 'Oven', soak: padded, cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [{ steps: [at('oven', padded), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['soak', 'cool', 'inspect', 'ship'], value: 40 }] }, { split: item => item === 'oven', width: 496 });
+    expect(all.filter(label => label.startsWith('Pro'))).toEqual([expect.stringMatching(/^Pro.*….*oak$/)]);
+  });
+  it('does not depend on the name of a step that is folded', () => {
+    const first = (third: string) => draw({ items: items({ a: 'Final inspection North', b: 'Packing', c: third }), paths: [{ steps: ['a', 'b', 'c'], value: 60 }] }, { width: 372, maxSteps: 2 }).at(0);
+    expect(first('Dispatch')).toEqual([expect.stringMatching(/^Final.*…  60건$/)]);
+    expect(first('Final inspection South')).toEqual(first('Dispatch'));
+  });
+});

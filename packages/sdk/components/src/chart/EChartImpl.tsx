@@ -23,6 +23,8 @@ import { onFirstHover, splitHover } from './hoverLayer';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
+/** Loads the Sankey series. Here, because the bundler keeps ECharts code this chunk already holds in place only for chunks loaded from it; from elsewhere it splits the engine for every chart. */
+export const loadSankeySeries = () => import('./sankeySeries');
 
 // The handoff is scoped to one setOption. Run after the model merge and before dataZoom calculates its windows.
 const pendingZoom = new WeakMap<HTMLElement, { zooms: ZoomState[]; restored: boolean }>();

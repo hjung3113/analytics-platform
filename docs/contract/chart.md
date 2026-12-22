@@ -20,6 +20,7 @@
 | §16 (4) | 차트 고르기 | [16-04-choosing-a-chart.md](chart/16-04-choosing-a-chart.md) |
 | §16 (5) | 종류별 상호작용 | [16-05-interaction-by-chart-type.md](chart/16-05-interaction-by-chart-type.md) |
 |  | 종류별 상호작용 — 히트맵 밀도 선택 옵션 | [16-05-chart-type-options.md](chart/16-05-chart-type-options.md) |
+|  | 종류별 상호작용 — 생키 옵션 | [16-05-sankey-options.md](chart/16-05-sankey-options.md) |
 | §16 (6) | 작은 다중 차트 `SmallMultiplesGrid` | [16-06-smallmultiplesgrid.md](chart/16-06-smallmultiplesgrid.md) |
 | §16 (7) | 범주 차트의 Top N과 기타 | [16-07-top-n-and-others.md](chart/16-07-top-n-and-others.md) |
 | §16 (8) | TopN·Lane 시간선 (Decided) | [16-08-topn-lane-timelines.md](chart/16-08-topn-lane-timelines.md) |

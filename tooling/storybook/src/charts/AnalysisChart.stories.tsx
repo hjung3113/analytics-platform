@@ -4,7 +4,7 @@ import { ALARM_CODES, CYCLE_STATS, CYCLE_VALUES, DAYS, DOWNTIME, EQUIPMENT, HEAT
 import { guidedPage } from '../guidance';
 import { platformDecorator } from '../platform';
 
-/** 종류별 차트(`spec.kind`): 히트맵·도넛·산점도·상자 그림·파레토·순위 막대·히스토그램. 선택은 차트 안 상태이고 표로 보기가 같은 데이터를 보인다(ADR-0058). */
+/** 종류별 차트(`spec.kind`): 히트맵·도넛·산점도·상자 그림·파레토·순위 막대·히스토그램·생키. 선택은 차트 안 상태이고 표로 보기가 같은 데이터를 보인다(ADR-0058). */
 const meta = {
   title: '데이터 시각화/AnalysisChart',
   component: AnalysisChart,
@@ -38,3 +38,17 @@ export const TopNBar: Story = { args: { chartId: 'sb-topn', title: '설비 알�
 } } };
 /** 설비 사이클타임 분포(값에서 구간 계산). */
 export const Histogram: Story = { args: { chartId: 'sb-hist', title: '사이클타임 분포', unit: '대', spec: { kind: 'histogram', values: CYCLE_VALUES, xUnit: '초', xLabel: '사이클타임', binning: { width: 10 } } } };
+const STATIONS = [{ id: 'hub', label: '허브' }, { id: 'a', label: '가람' }, { id: 'b', label: '나리' }, { id: 'c', label: '다온' }];
+/** 순서를 아는 경로. 2단계 가람이 처음부터 Slot별로 나뉘어 있고, 항목을 누르면 그곳을 지난 양만 강조된다. */
+export const Sankey: Story = { args: { chartId: 'sb-sankey', title: '방문 경로', unit: '매', spec: {
+  kind: 'sankey', items: STATIONS, parts: { label: 'Slot', split: [{ item: 'a', step: 2 }] }, paths: [
+    { steps: ['hub', { item: 'a', part: '1' }, 'hub', 'c'], value: 120 }, { steps: ['hub', { item: 'a', part: '2' }, 'hub', 'c'], value: 80 },
+    { steps: ['hub', 'a', 'hub', 'b'], value: 15 }, { steps: ['hub', 'b', 'hub', 'c'], value: 95 }, { steps: ['hub', 'b'], value: 20 },
+  ],
+} } };
+/** 순서를 잃은 합계. 되돌아오는 이동이 있어 출발·도착 두 열로 그리고 그 사실을 알린다. */
+export const SankeyTotals: Story = { args: { chartId: 'sb-sankey-totals', title: '항목 사이 이동', unit: '건', spec: {
+  kind: 'sankey', ribbonColor: 'source', items: STATIONS, totals: [
+    { from: 'hub', to: 'a', value: 120 }, { from: 'a', to: 'hub', value: 110 }, { from: 'hub', to: 'b', value: 90 }, { from: 'b', to: 'b', value: 25 }, { from: 'b', to: 'c', value: 60 },
+  ],
+} } };
