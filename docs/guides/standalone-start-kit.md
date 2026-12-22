@@ -27,7 +27,7 @@
 1. 키트를 빈 폴더에 풀고 설치 검사(`node sdk-bundle-check.mjs verify`) 뒤에 `pnpm install --frozen-lockfile`을 돌린다. 사내 npm 미러를 쓰는 환경은 [반입 묶음](../integration/approved-release-bundle.md#설치-검사)의 미러 대조를 먼저 돌린다.
 2. `dev`로 첫 화면이 뜨는 것을 확인한다.
 3. 견본 메뉴 패키지 menus/sample/을 복사해 세 상수를 바꾸고 `menus.ts`와 `mock/assembly.ts`에 등록한다(키트 README «둘째 메뉴»). 둘째 메뉴가 등록된 채 `build`와 렌더가 통과하면 시작이 끝난 것이다. 공개 CI가 이 순서를 스크립트로 따라 한다.
-4. 변경마다 `check`를 돌린다.
+4. 변경마다 `check`를 돌린다. `check-imports.mjs`, `tsc`, `vitest` 순서로 돌고 앞 단계가 실패하면 멈춘다. `check-imports.mjs`는 스크립트에서 `node_modules` 안의 경로, 폴더 밖의 경로, 패키지 `exports`가 내주지 않는 `@ap/*` 진입의 import를 거부하고, 풀리지 않는 그 밖의 import는 `tsc`나 빌드가 거부한다. 스타일 시트는 이 검사가 읽지 않는다. 플랫폼 패키지의 공개 `styles.css` 진입만 import하는 것이 규칙이고, 빌드는 자기가 읽는 시트에서 패키지가 선언하지 않은 진입을 거부하지만, `node_modules` 안을 가리키는 파일 경로는 아무것도 잡지 못한다.
 
 ## 버전 교체와 되돌리기
 
@@ -38,7 +38,7 @@
 | 몫 | 파일 | 교체 때 |
 | --- | --- | --- |
 | 조립 | `menus/`(견본 포함 메뉴 폴더 전체), `menus.ts`, `mock/assembly.ts`, 키트 `SHA256SUMS`에 없는 파일(직접 더한 파일) | 지금 폴더에서 그대로 옮긴다 |
-| 키트 | 키트 `SHA256SUMS`에 적힌 나머지 전부: `vendor/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `patches/`, `package.json`, `third-party.json`, `sbom.cdx.json`, `src/`, `real/`, `index.html`, `vite.config.ts`, `tsconfig*.json`, `sdk-bundle-check.mjs`, README | 목표 키트의 것을 통째로 쓴다 |
+| 키트 | 키트 `SHA256SUMS`에 적힌 나머지 전부: `vendor/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `patches/`, `package.json`, `third-party.json`, `sbom.cdx.json`, `src/`, `real/`, `index.html`, `vite.config.ts`, `tsconfig*.json`, `sdk-bundle-check.mjs`, `check-imports.mjs`, README | 목표 키트의 것을 통째로 쓴다 |
 
 키트 몫은 릴리스마다 바뀐다(설정, 진입 파일, 시험 파일이 더해지거나 바뀐다). lockfile은 레지스트리가 있어야 만들 수 있으므로 다시 만들지 않는다. 목표 키트에 실린 lockfile로 `--frozen-lockfile` 설치만 한다. 그래서 키트 몫 파일은 고치지 않는다. 고쳐야 하는 일은 조립 몫으로 옮기거나 [환류 절차](../integration/upstream-feedback-procedure.md)로 공개 저장소에 보낸다.
 
@@ -67,7 +67,7 @@
 
 - `adopt` 뒤의 폴더에서 `verify`는 조립 몫(`menus.ts` 등)이 키트 `SHA256SUMS`와 달라서 실패한다. `verify`는 1–2단계의 갓 푼 키트에서만 돌린다.
 - `adopt`가 없는 키트끼리 바꿀 때는 3단계를 손으로 한다. 새 폴더의 `menus.ts`·`mock/assembly.ts`와 지금 폴더에 없는 메뉴 폴더를 지우고, 지금 폴더의 조립 몫과 직접 더한 파일만 복사한다(같은 경로는 덮어쓴다). 키트 몫 파일은 복사하지 않는다.
-- 공개 CI(`tooling/sdk/sdk-upgrade-gate.mjs`)가 이 순서를 그대로 돈다. 직전 릴리스 키트에서 시작해 새 키트로 올리고, 다시 직전 키트로 되돌린다. 각 키트는 그 릴리스의 파일 이름·`SHA256SUMS`·`vendor/` 버전과 맞아야 쓴다. 세 번 모두 `--frozen-lockfile`로 설치하고, 처음 조립 몫 바이트가 세 단계에서 같아야 통과한다. 그 사이 새로 생긴 조립 몫 파일은 키트가 남긴 파일(키트 `SHA256SUMS`와 같은 바이트)만 허용한다.
+- 공개 CI(`tooling/sdk/sdk-upgrade-gate.mjs`)가 이 순서를 그대로 돈다. SDK 묶음이나 이 검사가 읽는 파일을 바꾼 PR, main push, 수동 실행에서 돈다. 직전 릴리스 키트에서 시작해 새 키트로 올리고, 다시 직전 키트로 되돌린다. 각 키트는 그 릴리스의 파일 이름·`SHA256SUMS`·`vendor/` 버전과 맞아야 쓴다. 세 번 모두 `--frozen-lockfile`로 설치하고, 처음 조립 몫 바이트가 세 단계에서 같아야 통과한다. 그 사이 새로 생긴 조립 몫 파일은 키트가 남긴 파일(키트 `SHA256SUMS`와 같은 바이트)만 허용한다.
 
 ## 확장 경로
 

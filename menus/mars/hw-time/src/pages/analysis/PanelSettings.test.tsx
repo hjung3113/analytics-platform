@@ -379,6 +379,78 @@ it('protects an unavailable source and saves the input held through panel settin
   ]) } } } });
 });
 
+// A stored view whose held values name a drawn chart. Nothing but the saved graph says so after reopening.
+const drawnSource: PanelInstance = { id: 'motions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
+  outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
+const holdFrom = (source: string): PanelInstance['inputs'] => [{ key: MOTION_EQUIPMENT_KEY, from: `${source}.${MOTION_EQUIPMENT_KEY}`, mode: 'hold',
+  value: { shape: 'set', values: ['PHOTO0105'] } }];
+const storedTable = (id: string, inputs: PanelInstance['inputs'] = []): PanelInstance => ({ id, source: { kind: 'declared', panel: 'table' }, inputs, outputs: [] });
+const withoutPins = page.filter(([key]) => key !== 'pins');
+const holders: [string, PanelInstance[]][] = [
+  ['a held raw table', [storedTable('table', holdFrom(drawnSource.id))]],
+  ['a held raw table past the two that open', [storedTable('table'), storedTable('table-2'), storedTable('table-3', holdFrom(drawnSource.id))]],
+  ['a stored chart with a held input', [{ id: 'chart-1', inputs: holdFrom(drawnSource.id), outputs: [],
+    source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipment', type: 'category' }, measures: [{ field: 'total' }] } } }]],
+];
+async function sourceMenu() {
+  fireEvent.keyDown(await screen.findByRole('tab', { name: 'PM1 · Motion별' }), { key: 'F10', shiftKey: true });
+  return within(await screen.findByRole('menu'));
+}
+/** Clicks «삭제» on the source chart. A blocked item leaves the menu open, and an open menu hides every tab from role queries, so close it. */
+async function tryToDeleteSource() {
+  fireEvent.click((await sourceMenu()).getByRole('menuitem', { name: '삭제' }));
+  if (screen.queryByRole('menu')) fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+}
+async function savedInstances(name: string) {
+  const saved = await act(() => views.saveAs({ name, kind: 'menu-view' }));
+  if (!saved.ok || saved.value.view.kind !== 'menu-view') throw new Error(`Failed to save ${name}`);
+  return saved.value.view.panels?.instances ?? [];
+}
+
+it.each(holders)('does not let the source chart of %s close in a reopened view', async (_name, held) => {
+  await mountPanelView([...held, drawnSource], { savedPage: withoutPins });
+  const menu = await sourceMenu();
+  for (const name of ['삭제', '숨기기']) {
+    expect(menu.getByRole('menuitem', { name, description: '이 차트에서 붙잡은 패널이 있습니다' }).getAttribute('aria-disabled')).toBe('true');
+  }
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  // Saving again stores the same graph, byte for byte.
+  expect(JSON.stringify(await savedInstances('Saved again'))).toBe(JSON.stringify([...held, drawnSource]));
+});
+
+// Holds whether the chart is kept or may close: what the user held is never lost by closing its source.
+it.each(holders)('keeps the values of %s after the user tries to delete the source chart of a reopened view', async (_name, held) => {
+  await mountPanelView([...held, drawnSource], { savedPage: withoutPins });
+  await tryToDeleteSource();
+  const holder = held.at(-1)!;
+  const kept = (await savedInstances('After deleting')).find(({ id }) => id === holder.id);
+  expect(kept?.inputs).toMatchObject([{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }]);
+  if (holder.id === 'table') {
+    expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
+  }
+});
+
+it.each(['따라가기로 바꾸기', '삭제'])('lets the source chart of a reopened view close after «%s» on the held table', async release => {
+  await mountPanelView([storedTable('table', holdFrom(drawnSource.id)), drawnSource], { savedPage: withoutPins });
+  fireEvent.keyDown(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' }), { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: release }));
+  await waitFor(() => expect(screen.queryByRole('tab', { name: '원본 표 · 붙잡음' })).toBeNull());
+  await tryToDeleteSource();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
+  expect((await savedInstances('Chart closed')).map(({ id }) => id)).not.toContain(drawnSource.id);
+});
+
+it('lets a drawn chart close in a reopened view whose table was held through «새 패널», and keeps the held values', async () => {
+  const hidden: PanelInstance = { ...drawnSource, id: 'held-source' };
+  const table = storedTable('table', holdFrom(hidden.id));
+  await mountPanelView([table, drawnSource, hidden], { savedPage: withoutPins });
+  await tryToDeleteSource();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
+  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음' }).getAttribute('aria-description')).toContain('붙잡음 · 설비 1대');
+  expect(await savedInstances('Chart closed')).toEqual([table, hidden]);
+});
+
 it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs after save and reopen when users %s', async action => {
   const collisions: PanelInstance[] = (action === 'edit connections' ? ['current', 'table'] : ['pareto']).map(id => ({
     id, source: { kind: 'declared', panel: 'donut' }, inputs: [], outputs: [],

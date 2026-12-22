@@ -292,8 +292,11 @@ export async function settledBox(locator: Locator) {
   return locator.boundingBox();
 }
 
-/** Drags a range over the part of the plot in `panel` the reader can see, and leaves the mouse button down. `axis` is the category or time axis: `y` for horizontal bars. */
-export async function holdRangeDrag(page: Page, panel: Locator, axis: 'x' | 'y' = 'x') {
+/**
+ * Drags a range over the part of the plot in `panel` the reader can see, and leaves the mouse button down. `axis` is the category or time axis: `y` for horizontal bars.
+ * `part` is the start and end of the drag along that axis, 0 to 1. Returns the scroll offsets right before the press, once plot and pointer are in place.
+ */
+export async function holdRangeDrag(page: Page, panel: Locator, axis: 'x' | 'y' = 'x', part: readonly [number, number] = [0.35, 0.65]) {
   const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
   if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
   const plot = panel.getByRole('img').first();
@@ -302,10 +305,12 @@ export async function holdRangeDrag(page: Page, panel: Locator, axis: 'x' | 'y' 
   const area = await plot.evaluate(element => new Promise<DOMRectReadOnly>(resolve => {
     new IntersectionObserver(([entry], observer) => { observer.disconnect(); resolve(entry!.intersectionRect); }).observe(element);
   }));
-  const to = (part: number) => [area.x + area.width * (axis === 'x' ? part : 0.5), area.y + area.height * (axis === 'y' ? part : 0.5)] as const;
-  await page.mouse.move(...to(0.35));
+  const to = (at: number) => [area.x + area.width * (axis === 'x' ? at : 0.5), area.y + area.height * (axis === 'y' ? at : 0.5)] as const;
+  await page.mouse.move(...to(part[0]));
+  const before = await scrollOffsets(panel.first());
   await page.mouse.down();
-  await page.mouse.move(...to(0.65), { steps: 8 });
+  await page.mouse.move(...to(part[1]), { steps: 8 });
+  return before;
 }
 
 /** The scroll offset of `element` and of everything around it. */

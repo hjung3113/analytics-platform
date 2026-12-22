@@ -24,6 +24,7 @@ const mount = (props: Partial<LaneTimelineProps> = {}) => {
   flush();
   return view;
 };
+const canvasPrototype = HTMLCanvasElement.prototype;
 const canvas = () => screen.getByRole('img', { name: 'Timeline' });
 const region = () => screen.getByRole('region', { name: 'Timeline' });
 const toggle = () => screen.getByRole('button', { name: '구간 선택' });
@@ -82,6 +83,39 @@ it('Escape during a brush drag leaves no band once the pointer lifts', () => {
   fireEvent.keyDown(region(), { key: '+' }); flush();
   expect(bandCalls()).toHaveLength(0);
   expect(onChange).not.toHaveBeenCalled();
+});
+// #4531: Escape turns range selection off, so a drag it left alive went on as a pan, and a press as a click.
+it('Escape during a brush drag drops it: moving on in a zoomed view does not pan', () => {
+  mount({ rangeBrush: {} });
+  fireEvent.click(screen.getByRole('button', { name: '확대' })); flush();
+  fireEvent.click(toggle());
+  fireEvent.pointerDown(canvas(), { clientX: 300, clientY: 12, pointerId: 1, button: 0 });
+  fireEvent.pointerMove(canvas(), { clientX: 350, clientY: 12, pointerId: 1 }); flush();
+  fireEvent.keyDown(region(), { key: 'Escape' }); flush();
+  context.fillText.mockClear();
+  fireEvent.pointerMove(canvas(), { clientX: 400, clientY: 12, pointerId: 1 }); flush();
+  expect(context.fillText, 'the axis is not drawn again').not.toHaveBeenCalled();
+  fireEvent.pointerUp(canvas(), { clientX: 400, clientY: 12, pointerId: 1 }); flush();
+  // The next drag pans, now that range selection is off.
+  drag(300, 350);
+  expect(context.fillText).toHaveBeenCalled();
+});
+it('Escape during a press on a segment drops it and its pointer capture: the release does not select the segment again', () => {
+  const onSelectedChange = vi.fn();
+  const held = new Set<number>();
+  Object.assign(canvasPrototype, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
+  try {
+    mount({ rangeBrush: {}, onSelectedChange });
+    fireEvent.click(toggle());
+    fireEvent.pointerDown(canvas(), { clientX: 150, clientY: 12, pointerId: 1, button: 0 });
+    expect(held).toEqual(new Set([1]));
+    fireEvent.keyDown(region(), { key: 'Escape' }); flush();
+    expect(held.size, 'capture is given back').toBe(0);
+    fireEvent.pointerUp(canvas(), { clientX: 150, clientY: 12, pointerId: 1 });
+    expect(onSelectedChange.mock.calls).toEqual([[null]]);
+  } finally {
+    for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) Reflect.deleteProperty(canvasPrototype, name);
+  }
 });
 it('a cancelled brush drag picks nothing and clears its band', () => {
   const onChange = vi.fn();

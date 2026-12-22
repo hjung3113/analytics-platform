@@ -121,14 +121,17 @@ test('nonzero execution failure aborts without a passing report', () => fixture(
   await assert.rejects(runSequence({ root: project(root), previous: 'a', formal: 'b', log: line => output.push(line), execute: async () => { throw new Error('exit 7'); } }), /exit 7/);
   assert.ok(!output.includes(FINAL_REPORT));
 }));
-test('CI isolates the upgrade cost and runs SDK upgrade gate after consumer and negatives', () => {
+test('CI isolates the upgrade cost in its own job, which packs its own tarballs and does not wait for Platform static', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const job = workflow.slice(workflow.indexOf('\n  sdk-upgrade-gate:'), workflow.indexOf('\n  sdk-upgrade-gate-selftest:'));
   assert.match(job, /name: SDK upgrade gate/);
-  assert.match(job, /needs: \[changes, platform-static\]/);
+  // The typecheck job only lends its runner slot (.github/ci-budget.json); its result is not a condition.
+  assert.match(job, /needs: \[changes, platform-typecheck\]/);
+  assert.doesNotMatch(job, /needs\.platform-(static|typecheck)\.result/);
+  assert.ok(job.indexOf('pnpm sdk:pack --out') > 0 && job.indexOf('pnpm sdk:pack --out') < job.indexOf('node tooling/sdk/sdk-upgrade-gate.mjs'));
   const consumer = workflow.indexOf('pnpm sdk:consumer-check');
   const negatives = workflow.indexOf('node tooling/sdk/sdk-consumer-negatives.mjs');
-  assert.ok(consumer > 0 && consumer < negatives && negatives < workflow.indexOf('\n  sdk-upgrade-gate:'));
+  assert.ok(consumer > 0 && consumer < negatives && negatives < workflow.indexOf('\n  sdk-upgrade-gate:'), 'both stay in Platform static');
   assert.match(job, /node tooling\/sdk\/sdk-upgrade-gate.mjs/);
   // The job builds the current kit with sdk-kit.mjs, which lists tracked files with git inside a container of another uid.
   assert.ok(job.indexOf('git config --global --add safe.directory "$GITHUB_WORKSPACE"') > 0 && job.indexOf('safe.directory') < job.indexOf('node tooling/sdk/sdk-upgrade-gate.mjs'));
@@ -152,17 +155,19 @@ test('assembly manifest scripts stay protected while nine release URLs change', 
   writeFileSync(join(kit, 'package.json'), JSON.stringify(manifest));
   assert.throws(() => assertAssembly(kit, expected), /assembly code changed/);
 }));
-test('required upgrade verdict rejects every failed, cancelled, missing or skipped gate for code changes outside a pull request', () => {
+test('required upgrade verdict rejects every failed, cancelled or missing gate; only a pull request may skip it', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const verdict = workflow.split('      - name: SDK upgrade verdict\n')[1].split('      - name: Shard verdict')[0];
   const script = verdict.split('        run: |\n')[1].trim();
-  // #1931: a pull request skips both gates on purpose until production; push and manual runs (release full=true) still require them.
+  // #4467: a pull request outside the classifier's `sdk` paths skips the gate, and never runs the self-test; push and manual runs require both.
   for (const GITHUB_EVENT_NAME of ['push', 'workflow_dispatch', 'pull_request']) {
     for (const CODE of ['true', '', 'false']) {
       for (const UPGRADE of ['success', 'failure', 'cancelled', 'skipped', '']) {
         for (const SELFTEST of ['success', 'failure', 'cancelled', 'skipped', '']) {
           const result = spawnSync('sh', ['-e', '-c', script], { cwd: new URL('../..', import.meta.url), env: { ...process.env, GITHUB_EVENT_NAME, CODE, UPGRADE, SELFTEST } });
-          const pass = CODE === 'false' || GITHUB_EVENT_NAME === 'pull_request' || (UPGRADE === 'success' && SELFTEST === 'success');
+          const pass = CODE === 'false' || (GITHUB_EVENT_NAME === 'pull_request'
+            ? UPGRADE === 'success' || UPGRADE === 'skipped'
+            : UPGRADE === 'success' && SELFTEST === 'success');
           assert.equal(result.status === 0, pass, JSON.stringify({ GITHUB_EVENT_NAME, CODE, UPGRADE, SELFTEST }));
         }
       }
@@ -191,7 +196,7 @@ function withStartKit(root, version, { sums = true, corrupt = false } = {}) {
  * A start-kit asset that passes the shipped bundle check: nine vendor tarballs, a lockfile resolving them, the real
  * sdk-bundle-check.mjs and SHA256SUMS over every file. Kit files carry the version so the test can tell kits apart.
  */
-function realKit(root, version, { withoutLockfile = false, extra = {}, vendorVersion = version } = {}) {
+function realKit(root, version, { withoutLockfile = false, extra = {}, vendorVersion = version, check = 'x' } = {}) {
   const release = join(root, `release-${version}`);
   const stage = join(root, `kit-stage-${version}`);
   const kit = join(stage, `ap-start-kit-${version}`);
@@ -205,7 +210,7 @@ function realKit(root, version, { withoutLockfile = false, extra = {}, vendorVer
     assert.equal(spawnSync('tar', ['-czf', join(kit, 'vendor', tarball(name)), '-C', dirname(pkg), 'package']).status, 0);
   }
   const files = {
-    'package.json': JSON.stringify({ name: 'ap-start-kit', version, scripts: { check: 'x', build: 'y' }, dependencies: Object.fromEntries(names.map(name => [`@ap/${name}`, `file:./vendor/${tarball(name)}`])) }),
+    'package.json': JSON.stringify({ name: 'ap-start-kit', version, scripts: { check, build: 'y' }, dependencies: Object.fromEntries(names.map(name => [`@ap/${name}`, `file:./vendor/${tarball(name)}`])) }),
     'pnpm-lock.yaml': ["lockfileVersion: '9.0'", '', 'packages:', '', ...names.flatMap(name => [`  '@ap/${name}@file:vendor/${tarball(name)}':`, `    resolution: {integrity: sha512-${hash(name)}, tarball: file:vendor/${tarball(name)}}`, '']), 'snapshots:', '', ...names.map(name => `  '@ap/${name}@file:vendor/${tarball(name)}': {}`), ''].join('\n'),
     'third-party.json': '[]\n',
     'menus.ts': `export const menus = ['sample ${version}'];\n`,
@@ -264,6 +269,17 @@ test('kit change procedure: older kit → newer kit → back, each from its own 
   assert.ok(existsSync(join(roots.formal, 'round-trip/main.tsx')), 'an added folder travels with the project');
   assert.match(read(roots.rollback, 'pnpm-lock.yaml'), /ap-kernel-0\.0\.0-a\.tgz/);
   assert.equal(read(roots.rollback, 'src/start.tsx'), 'start 0.0.0-a\n');
+}));
+test('a newer kit that adds a root file and a step to its check script round-trips: both stay with that kit (#4467)', () => fixture(async root => {
+  const previous = realKit(root, '0.0.0-a');
+  const formal = realKit(root, '0.0.0-b', { check: 'node check-imports.mjs && x', extra: { 'check-imports.mjs': 'boundary b\n' } });
+  const { run } = recorder();
+  const seen = {};
+  await kitSequence({ work: root, previous: previous.directory, formal: formal.directory, previousKit: previous.kit, formalKit: formal.kit, previousVersion: previous.version, formalVersion: formal.version, run, log: () => {}, afterInstall: async (phase, project) => {
+    seen[phase] = { hash: assemblyHash(project), check: JSON.parse(read(project, 'package.json')).scripts.check, file: existsSync(join(project, 'check-imports.mjs')) };
+  } });
+  assert.equal(new Set(Object.values(seen).map(({ hash }) => hash)).size, 1, 'the assembly is byte-identical in every phase');
+  assert.deepEqual(Object.values(seen).map(({ check, file }) => [check, file]), [['x', false], ['node check-imports.mjs && x', true], ['x', false]]);
 }));
 test('a new kit without its lockfile stops the upgrade before any install in that kit', () => fixture(async root => {
   const previous = realKit(root, '0.0.0-a');

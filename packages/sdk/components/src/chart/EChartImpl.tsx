@@ -787,12 +787,16 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     chart.current = { instance, paint };
     // One silent display element for the pointer, independent of the series, Brush and option redraws.
     let hover: InstanceType<typeof echarts.graphic.Rect> | undefined;
+    // The outlined cell lives and dies with the outline, so a cell counts as outlined only while it is.
+    let outlined: [string, string] | undefined;
     heatmapHoverByDom.set(node, point => {
       if (!point) {
         if (hover) instance.getZr().remove(hover);
         hover = undefined;
+        outlined = undefined;
         return;
       }
+      if (outlined?.[0] === point[0] && outlined[1] === point[1]) return;
       const grid = heatmapGridByDom.get(node);
       const size = grid && heatmapSizeByGrid.get(grid.spec);
       if (!size || size[0] <= 0 || size[1] <= 0 || !latest.current.visible) return;
@@ -816,6 +820,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         });
         instance.getZr().add(hover);
       }
+      outlined = point;
     });
     let resizeFrame: number | null = null;
     let dockSize: { width: number; height: number } | null = null;
