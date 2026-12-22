@@ -86,7 +86,7 @@ export function unsupportedOf(view: SavedView, support: SavedViewSupport, anchor
 }
 
 /** The applied state as compared with a saved copy: a condition set saves Context only, so the page is not part of its "modified" (06 §21.1). */
-export function comparableApplied(view: SavedView, applied: SavedState): SavedState {
+export function comparableApplied(view: Pick<SavedView, 'kind'>, applied: SavedState): SavedState {
   return view.kind === 'condition-set' ? { context: applied.context, page: [] } : applied;
 }
 

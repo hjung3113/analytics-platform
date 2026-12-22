@@ -115,19 +115,23 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     summary: reasons.length === 1 ? firstReason : m('savedViewBlockedMore', { reason: firstReason, count: reasons.length - 1 }),
     reasons: reasons.join('\n'),
   };
-  const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
+  // A save waits for the user (questions, the save dialog, the share step) in the handlers of an earlier render. Those keep only the save callbacks of the screen it was
+  // started from, which refuse once that screen is gone (#4592); everything else is read from the latest render.
+  const latest = useRef({ views, saveBlock, unapplied: views.state.unapplied });
+  useLayoutEffect(() => { latest.current = { views, saveBlock, unapplied: views.state.unapplied }; });
+  const saveFrom = useRef(views);
+  const blockedMessage = () => latest.current.saveBlock?.reasons ?? m('savedViewBlocked');
+  /** Another view replaced the one a save was started from. The save itself refuses; this keeps a question or a dialog about the other view from opening first. */
+  const openedOther = (from: SavedViews) => {
+    const id = latest.current.views.selected?.view.id;
+    return id !== undefined && id !== from.selected?.view.id;
+  };
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
   const report = (result: Result<unknown> & { code?: 'blocked' }, done: string): boolean => {
-    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage : fail(result.reason), { tone: 'warning' });
+    if (result.ok) toast(done); else toast(result.code === 'blocked' ? blockedMessage() : fail(result.reason), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
-  // A view the user picked before opening the save dialog can still open behind it: its content must not be stored under the name meant for the earlier screen (#4592).
-  // `opens` also tells the same view opened again, which the id does not. A selection that was only cleared leaves the user's screen as it was, so it can still be saved.
-  const opens = useRef(0);
-  const saveOrigin = useRef<{ id: string | null; opens: number }>({ id: null, opens: 0 });
-  const picked = (outcome: Awaited<ReturnType<SavedViews['select']>>) => { if (outcome.ok) opens.current += 1; pickFailed(outcome); };
-  const openedSinceDialog = () => opens.current !== saveOrigin.current.opens || (selectedId !== null && selectedId !== saveOrigin.current.id);
   const pickFailureText = (reason: PickFailure) => m(PICK_FAILURE_KEYS[reason]);
 
   // Focus goes back to the selector after a surface that has no trigger of its own; deferred so it lands after the dialog's own cleanup.
@@ -290,42 +294,44 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
   const [overwriteAsk, setOverwriteAsk] = useState<((ok: boolean) => void) | null>(null);
   // One question for everything an overwrite would lose: Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
-  const confirmOverwrite = (): Promise<boolean> => views.crossScopeSave || views.replacesUnreadablePanels()
+  const confirmOverwrite = (from: SavedViews): Promise<boolean> => !openedOther(from) && (latest.current.views.crossScopeSave || latest.current.views.replacesUnreadablePanels())
     ? new Promise(resolve => { setOverwriteAsk(() => resolve); }) : Promise.resolve(true);
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
   const panelText = (key: string) => { const label = selectionLabel(key); return label ? tx(label) : key; };
   const keyText = (keys: readonly string[], panelKeys: readonly string[] = []) => keys.map(key => panelKeys.includes(key) ? panelText(key) : Object.hasOwn(CONTEXT_LABELS, key) ? tx(CONTEXT_LABELS[key as keyof typeof CONTEXT_LABELS]) : key).join(', ');
   const saveCurrent = async (): Promise<boolean> => {
-    if (saveBlock) return false;
-    if (unapplied && !(await confirmDraft())) return false;
-    if (!(await confirmOverwrite())) return false;
+    if (latest.current.saveBlock) return false;
+    if (openedOther(views)) return report({ ok: false, reason: 'unavailable' }, '');
+    if (latest.current.unapplied && !(await confirmDraft())) return false;
+    if (!(await confirmOverwrite(views))) return false;
     return report(await views.saveToSelected(), m('savedViewUpdated'));
   };
   const openSave = () => {
-    if (saveBlock || !alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
+    if (latest.current.saveBlock || !alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
+    if (openedOther(views)) return Promise.resolve(report({ ok: false, reason: 'unavailable' }, ''));
     const attempt = Symbol();
-    saveOrigin.current = { id: selectedId, opens: opens.current };
+    saveFrom.current = views;
     return new Promise<boolean>(resolve => dispatchSaveShare({ type: 'open-save', attempt, resolve }));
   };
   const submit = async (attempt: SaveShareAttempt | null, input: Parameters<SaveViewDialogProps['onSubmit']>[0]): ReturnType<SaveViewDialogProps['onSubmit']> => {
     // An old dialog can finish without displaying a failure. Its close still carries the old attempt.
     const done = { ok: true, value: null } as const;
     if (attempt === null || !isCurrentAttempt(attempt)) return done;
-    if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
-    if (openedSinceDialog()) return { ok: false, reason: 'unavailable' };
+    if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage() };
+    const from = saveFrom.current;
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
-      const accepted = await confirmOverwrite();
+      const accepted = await confirmOverwrite(from);
       if (!isCurrentAttempt(attempt)) return done;
       if (!accepted) return { ok: false, reason: 'unavailable' };
-      result = await views.saveToSelected();
+      result = await from.saveToSelected();
     } else if (input.visibility === 'share') {
       dispatchSaveShare({ type: 'prepare-share', attempt, pending: { unit: input.unit, name: input.name, myMenu: input.myMenu } });
       return done;
-    } else result = await views.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
+    } else result = await from.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
-    if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage };
+    if (!result.ok && 'code' in result) return { ...result, detail: blockedMessage() };
     if (result.ok) {
       toast(input.mode === 'update' ? m('savedViewUpdated') : m('savedViewSavedAs', { name: input.name }));
       dispatchSaveShare({ type: 'saved', attempt });
@@ -350,8 +356,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     };
     try {
       if (!created) {
-        if (openedSinceDialog()) return refused('unavailable', { saved: false });
-        const saved = await views.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
+        const saved = await saveFrom.current.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
         if (!isCurrentAttempt(attempt)) return false;
         if (!saved.ok) return 'code' in saved ? false : refused(saved.reason, { saved: false });
         created = { id: saved.value.view.id, version: saved.value.view.version };
@@ -475,14 +480,14 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,
-        onSelect: id => { void views.select(id, { via: 'my-menus' }).then(picked); },
+        onSelect: id => { void views.select(id, { via: 'my-menus' }).then(pickFailed); },
       }}
       loading={views.status === 'loading'} error={views.status === 'unavailable'} onRetry={views.refresh}
       groups={groups.entries.map(entry => ({ id: entry.group.id, name: entry.group.name }))} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} userId={userId} ownerLabel={ownerName} staleIds={staleIds} panelCount={panelCount}
-      onSelect={id => { void views.select(id).then(picked); }}
+      onSelect={id => { void views.select(id).then(pickFailed); }}
       onSave={saveCurrent} onSaveAs={openSave} saveTriggerRef={saveTrigger}
       saveBlock={saveBlock}
-      onRevert={() => { void views.revertToSaved().then(picked); }}
+      onRevert={() => { void views.revertToSaved().then(pickFailed); }}
       onToggleMyMenu={store.listMyMenus ? async id => {
         const item = entriesOf(items).find(entry => entry.view.id === id);
         if (item?.view.kind !== 'menu-view' || !item.capabilities.canEdit) return;

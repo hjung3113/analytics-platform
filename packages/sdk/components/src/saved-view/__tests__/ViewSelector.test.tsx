@@ -174,6 +174,20 @@ describe('ViewSelector', () => {
     expect(onSave).toHaveBeenCalled();
   });
 
+  it('the switch question keeps the save it offered when another view opens behind it (#4592)', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn(); const first = vi.fn(() => false); const later = vi.fn(); const copy = vi.fn();
+    const { rerender } = render(<Harness state="modified" onSelect={onSelect} onSave={first} onSaveAs={copy} />);
+    await open(user);
+    await user.click(screen.getByRole('button', row('Gamma lead')));
+    rerender(<Harness currentId="b" state="clean" onSelect={onSelect} onSave={later} onSaveAs={copy} />);
+    await user.click(screen.getByRole('button', { name: '저장하고 이동' }));
+    expect(first).toHaveBeenCalledOnce();
+    expect(later).not.toHaveBeenCalled();
+    expect(copy).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('does not switch when the save before switching fails', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
