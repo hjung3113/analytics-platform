@@ -100,3 +100,27 @@ it.each([false, true])('reports a 401 before the bridge layout effect only for t
   expect(onSessionLost.mock.results.map(({ value }) => value)).toEqual(replace ? [] : ['synthetic-first']);
   expect(result.current.status).toBe(replace ? 'ready' : 'retired');
 });
+
+it.each([200, 401])('drops a %i that arrives after the next generation is ready: no handling, no cache write, no draft snapshot', async status => {
+  const { result, onSessionLost, replaceSession } = mountHost();
+  const read = vi.fn(() => ({ title: 'typed' }));
+  const unregister = core.registerSessionDraft('voc-compose', read);
+  let answer!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { answer = resolve; })));
+  const settled = vi.fn();
+  void core.fetchNavCounts().then(data => { featureQueryClient.setQueryData(['late'], data); settled(); }, settled);
+
+  act(() => replaceSession());
+  expect(result.current).toEqual({ status: 'ready', epoch: 2 });
+  await act(async () => {
+    answer(Response.json({ counts: {} }, { status }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  expect(settled).not.toHaveBeenCalled();
+  expect(featureQueryClient.getQueryData(['late'])).toBeUndefined();
+  expect(onSessionLost).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(result.current).toEqual({ status: 'ready', epoch: 2 });
+  unregister();
+});

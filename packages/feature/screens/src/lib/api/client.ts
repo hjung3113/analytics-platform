@@ -36,30 +36,46 @@ export interface ApiResponse<T> {
 
 // PUT is intentionally excluded: the locked API contract auto-mints Idempotency-Key
 // only for POST/PATCH/DELETE. Include PUT explicitly if a future endpoint opts in.
-let basePath = '';
-let onUnauthorized: (() => void) | undefined;
-const unboundSession = () => true;
-let isConfiguredSessionCurrent = unboundSession;
 
-/** Bind a save's completion effects to the session hosting its screen. */
-export function captureApiSession(): () => boolean {
-  return isConfiguredSessionCurrent;
-}
+/** One session's transport. Never changed after it is configured, so a request keeps the one it started under. */
+type Transport = Readonly<{
+  basePath: string;
+  onUnauthorized: (() => void) | undefined;
+  isSessionCurrent: () => boolean;
+  /** A newer session generation took over: nothing that arrives for this one reaches its caller. */
+  isSuperseded: () => boolean;
+}>;
 
-/** The bridge configures the transport for the mounted feature session. */
-export function configureApiClient(config: {
+function createTransport(config: {
   basePath: string;
   onUnauthorized?: () => void;
   isSessionCurrent?: () => boolean;
-}): void {
-  basePath = config.basePath;
-  onUnauthorized = config.onUnauthorized;
-  isConfiguredSessionCurrent = config.isSessionCurrent ?? unboundSession;
+  isSuperseded?: () => boolean;
+}): Transport {
+  return {
+    basePath: config.basePath,
+    onUnauthorized: config.onUnauthorized,
+    isSessionCurrent: config.isSessionCurrent ?? (() => true),
+    isSuperseded: config.isSuperseded ?? (() => false),
+  };
+}
+
+/** The mounted session's transport: what a new request, link or save binds to. */
+let mounted = createTransport({ basePath: '' });
+
+/** Bind a save's completion effects to the session hosting its screen. */
+export function captureApiSession(): () => boolean {
+  return mounted.isSessionCurrent;
+}
+
+/** The bridge configures the transport for the mounted feature session. */
+export function configureApiClient(config: Parameters<typeof createTransport>[0]): void {
+  mounted = createTransport(config);
 }
 
 /** An API path prefixed with the configured base path, for links the browser follows itself (e.g. downloads). */
 export function apiHref(path: string): string {
-  return basePath + path;
+  return mounted.basePath + path;
 }
 
 const MUTATION_METHODS = new Set(['POST', 'PATCH', 'DELETE']);
@@ -125,8 +141,19 @@ async function sendRequest(
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
-  const isRequestSessionCurrent = captureApiSession();
-  const res = await fetch(basePath + path, fetchInit);
+  const transport = mounted;
+  // A superseded generation's request never settles, so no success, error or rollback handler of its caller runs
+  // against the next generation's cache. A request its caller aborted still rejects.
+  const isLate = () => transport.isSuperseded() && !signal?.aborted;
+  const never = () => new Promise<never>(() => {});
+  let res: Response;
+  try {
+    res = await fetch(transport.basePath + path, fetchInit);
+  } catch (error) {
+    if (isLate()) return never();
+    throw error;
+  }
+  if (isLate()) return never();
 
   const etag = res.headers.get('etag') ?? undefined;
   const requestId = res.headers.get('x-request-id') ?? undefined;
@@ -152,11 +179,18 @@ async function sendRequest(
     throw new ApiParseError(res.status, endpointOf(upper, path), [], requestId);
   }
 
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (error) {
+    if (isLate()) return never();
+    throw error;
+  }
+  if (isLate()) return never();
 
   if (!res.ok) {
-    if (res.status === 401 && !signal?.aborted && isRequestSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
-      onUnauthorized?.();
+    if (res.status === 401 && !signal?.aborted && transport.isSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
+      transport.onUnauthorized?.();
     }
     // Error envelopes are decoded here. A non-JSON error body (a proxy's HTML
     // or plain-text page) falls back to the generic envelope below, so the
