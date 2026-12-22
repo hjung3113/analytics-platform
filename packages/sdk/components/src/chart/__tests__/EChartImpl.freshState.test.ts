@@ -317,14 +317,16 @@ describe('A series array with an empty slot (#3695)', () => {
   const slots = (chart: ECharts) => (chart as unknown as {
     getModel: () => { getSeries: () => { id: string; componentIndex: number }[] };
   }).getModel().getSeries().map(series => [series.id, series.componentIndex]);
-  const brushTargets = (chart: ECharts) => {
-    let targets: unknown;
+  /** The points a Brush from the middle of `a` to the middle of `b` selects, per series that has any. `c`'s bar in `b` starts right of it. */
+  const brushed = (chart: ECharts) => {
+    let points: unknown;
     chart.on('brushselected', event => {
-      targets = (event as { batch: { selected: { seriesId: string; seriesIndex: number }[] }[] }).batch[0]?.selected
-        .map(({ seriesId, seriesIndex }) => [seriesId, seriesIndex]);
+      points = (event as { batch: { selected: { seriesId: string; dataIndex: number[] }[] }[] }).batch[0]?.selected
+        .filter(({ dataIndex }) => dataIndex.length > 0).map(({ seriesId, dataIndex }) => [seriesId, dataIndex]);
     });
     chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [0, 1] }] });
-    return targets;
+    if (points === undefined) throw new Error('The Brush reported no selection.');
+    return points;
   };
   const cases = [
     { slot: 'null', series: [bar('a'), null, bar('c')] },
@@ -334,11 +336,14 @@ describe('A series array with an empty slot (#3695)', () => {
   ];
 
   // The engine fills empty series slots on a new chart too, so equal slots need no rebuild. An engine that kept them would fail here.
+  // Target 2 was `c` before the update; two series are left, so it now selects nothing.
   it.each(cases.flatMap(entry => [
-    { ...entry, zoom: 'dataZoom', markContinuity: false },
-    { ...entry, zoom: 'mark continuity', markContinuity: true },
-  ]))('puts every series and Brush target where a new chart does: $slot, $zoom', ({ series, markContinuity }) => {
-    const more = { brush: { seriesIndex: [1], xAxisIndex: 0, brushType: 'lineX' }, ...(markContinuity ? { dataZoom: [] } : {}) };
+    { target: 1, expected: [['c', [0]]] }, { target: 2, expected: [] },
+  ].flatMap(brush => [
+    { ...entry, ...brush, zoom: 'dataZoom', markContinuity: false },
+    { ...entry, ...brush, zoom: 'mark continuity', markContinuity: true },
+  ])))('puts every series and Brush target where a new chart does: $slot, target $target, $zoom', ({ series, target, expected, markContinuity }) => {
+    const more = { brush: { seriesIndex: [target], xAxisIndex: 0, brushType: 'lineX' }, ...(markContinuity ? { dataZoom: [] } : {}) };
     const first = baseOption({ ...more, series: [bar('a'), bar('b'), bar('c')] });
     const next = baseOption({ ...more, series: series as EChartsCoreOption['series'] });
     const updated = createChart();
@@ -346,9 +351,10 @@ describe('A series array with an empty slot (#3695)', () => {
     applyOption(updated, null, first, defaultCtx());
     applyOption(updated, { resolved: first, envKey: 'test' }, next, { ...defaultCtx(), markContinuity });
     applyOption(fresh, null, next, defaultCtx());
+    expect(brushed(fresh)).toEqual(expected);
+    expect(brushed(updated)).toEqual(expected);
     expect(slots(updated)).toEqual(slots(fresh));
     expect(slots(fresh)).toHaveLength(2);
-    expect(brushTargets(updated)).toEqual(brushTargets(fresh));
   });
 });
 
