@@ -165,7 +165,7 @@ export function getStorage(
       endpointOrigin = 'invalid';
     }
     // One structured line per process. Bucket + origin only — no creds, no
-    // raw endpoint. `opts.log` is undefined on non-product paths (server.ts
+    // raw endpoint. `opts.log` is undefined on non-product paths (core-server.ts
     // reuse, tests): log nothing, never console.
     opts?.log?.info('storage: materialized', {
       bucket: cfg.bucket,

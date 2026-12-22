@@ -6,7 +6,7 @@
 // logs share level + redaction.
 //
 // The level rule and header redaction here MUST stay identical to the inline
-// fallback in `buildServer` (src/server.ts), which keeps byte-for-byte
+// fallback in `createCoreFastifyApp` (src/composition/core-transport.ts), which keeps byte-for-byte
 // behavior for callers that don't pass a logger (route tests).
 
 import { pino } from 'pino';

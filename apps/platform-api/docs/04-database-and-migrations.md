@@ -970,7 +970,7 @@ retention job (usage is unlimited with a manual delete path, docs/05; client-err
 
 ## DB time budgets (#1266)
 
-The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/index.ts`) bounds how long
+The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/entrypoints/run-core-server.ts`) bounds how long
 a request can hold a connection or wait for one. Operator pools (`seed`, migrations, tests calling
 `createDb(url)` without options) keep the server defaults, so long migrations are never cut.
 
@@ -983,7 +983,7 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 30000 | Session `idle_in_transaction_session_timeout` (`25P03`) |
 | `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Time to receive the headers (`headersTimeout`) and then the body of a request (`lib/request-body-timeout.ts`); the data-file upload route has its own 225 s body budget (#3807) and Fastify `requestTimeout` is the larger of the two |
 
-- The session timeouts are pg client options on the pool, so the self-approval pool (`server.ts`, built from
+- The session timeouts are pg client options on the pool, so the self-approval pool (`composition/core-server.ts`, built from
   `dbHandle.pool.options`) inherits them; it overrides only `max` and the acquire timeout.
 - A timeout error reaches the client as HTTP 503 `service.unavailable` (new shared code, closed enum in
   `@ap/feature-shared`; the `service.` prefix maps to 503 in `lib/errors.ts`). Both error handlers map it

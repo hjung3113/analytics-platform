@@ -339,7 +339,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
           ['platform_notice', id],
         )
       ).rows as Array<{ event_type: string; detail: Record<string, unknown> }>;
-    // Its own actors: the global limiter gives an actor 100 requests a minute (server.ts), and these tests would
+    // Its own actors: the global limiter gives an actor 100 requests a minute (composition/core-transport.ts), and these tests would
     // spend the shared `admin`'s share, so every later test would answer 429.
     let owner: Person;
     let reader: Person;

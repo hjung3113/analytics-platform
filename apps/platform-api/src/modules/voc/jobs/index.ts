@@ -8,12 +8,23 @@ import type { Db } from '../../../db/client.js';
 import type { JobLog } from '../../../lib/job-log.js';
 import type { EmbeddingProvider } from '../embedding/port.js';
 import type { PublicUpdateReviewCandidatesService } from '../public-update-review-candidates/service.js';
-import { registerSimilarityPreviewCleanup } from '../similarity-preview/cleanup.js';
-import { registerVocClusterAutogenShadow } from './cluster-autogen-shadow.js';
-import { registerVocClusterSuggestions } from './cluster-suggestions.js';
-import { registerEmbedVoc } from './embed-voc.js';
-import { registerVocEmbeddingBackfill } from './embedding-backfill.js';
+import { VOC_SIMILARITY_PREVIEW_CLEANUP_QUEUE, registerSimilarityPreviewCleanup } from '../similarity-preview/cleanup.js';
+import { VOC_CLUSTER_AUTOGEN_SHADOW_QUEUE, registerVocClusterAutogenShadow } from './cluster-autogen-shadow.js';
+import { VOC_CLUSTER_SUGGESTIONS_QUEUE, registerVocClusterSuggestions } from './cluster-suggestions.js';
+import { VOC_EMBED_QUEUE, registerEmbedVoc } from './embed-voc.js';
+import { VOC_EMBEDDING_BACKFILL_QUEUE, registerVocEmbeddingBackfill } from './embedding-backfill.js';
+import { TASK_RELEASED_REVIEW_CANDIDATES_QUEUE } from './released-review-candidates-contract.js';
 import { registerReleasedReviewCandidates } from './released-review-candidates.js';
+
+/** Queues `registerVocJobs` attaches a worker to, in its order. */
+export const VOC_JOB_QUEUES = [
+  VOC_SIMILARITY_PREVIEW_CLEANUP_QUEUE,
+  VOC_EMBED_QUEUE,
+  VOC_EMBEDDING_BACKFILL_QUEUE,
+  VOC_CLUSTER_AUTOGEN_SHADOW_QUEUE,
+  VOC_CLUSTER_SUGGESTIONS_QUEUE,
+  TASK_RELEASED_REVIEW_CANDIDATES_QUEUE,
+] as const;
 
 export interface VocJobDeps {
   db: Db;

@@ -57,7 +57,7 @@ async function boot(over: Record<string, unknown>) {
     fetch: async () => new Response(JSON.stringify(grants)),
   });
   if (!setup) throw new Error('no setup');
-  // The same two options `index.ts` passes to `buildServer`, which hands them to the registry.
+  // The same two options `entrypoints/run-core-server.ts` passes to `buildServer`, which hands them to the registry.
   const registry = createMenuDispatchRegistry(setup.menuDispatch, {
     ...(setup.scopeResolver ? { scopeResolver: setup.scopeResolver } : {}),
     ...(setup.timeDomainAssertions ? { timeDomainAssertions: setup.timeDomainAssertions } : {}),

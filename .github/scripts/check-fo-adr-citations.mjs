@@ -86,7 +86,7 @@ const RUNTIME_STRINGS = {
     "'WORKSPACE_ID env var is required. Generate a UUID and reuse it across migrate/seed/app boots so every record binds to the same Workspace per ADR-0006.',",
     "'fixture team that platform_app cannot insert per ADR-0019).',",
   ],
-  'apps/platform-api/src/server.ts': [
+  'apps/platform-api/src/composition/core-server.ts': [
     "'WORKSPACE_ID env var is required to build the server (ADR-0006 single seeded workspace).',",
     "'AUTH_PROVIDER=mock is not permitted in production (ADR-0006). Set AUTH_PROVIDER=oidc.',",
   ],

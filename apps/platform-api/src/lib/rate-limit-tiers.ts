@@ -6,8 +6,8 @@ import type { FastifyRequest } from 'fastify';
 // decision routes (modules/permissions/routes.ts).
 //
 // The key generator is injected by the caller: it closes over
-// sessionService and the rate-limit actor cache, which stay in server.ts
-// (lib/ must not import modules/auth).
+// sessionService and the rate-limit actor cache, which stay in
+// composition/core-transport.ts (lib/ must not import modules/auth).
 export type AddressStatePutTier = {
   max: number;
   timeWindow: string;

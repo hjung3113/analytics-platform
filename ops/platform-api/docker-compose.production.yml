@@ -223,7 +223,7 @@ services:
       context: ../..
       dockerfile: apps/platform-api/Dockerfile
     restart: unless-stopped
-    # server.ts bounds shutdown at 40 s (#1269); leave headroom before SIGKILL.
+    # lib/shutdown.ts bounds shutdown at 40 s (#1269); leave headroom before SIGKILL.
     stop_grace_period: 45s
     environment:
       NODE_ENV: production

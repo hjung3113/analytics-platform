@@ -74,7 +74,7 @@ describe('assertPlatformIdentityReady', () => {
   });
 
   it('runs in entry runner after the role guard and before pg-boss starts', () => {
-    const source = readFileSync(new URL('../../entrypoints/run-server.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../entrypoints/run-core-server.ts', import.meta.url), 'utf8');
     const role = source.indexOf('assertRuntimeDbRole)(');
     const ready = source.indexOf('assertPlatformIdentityReady)(');
     const boss = source.indexOf('await initBoss(');
