@@ -187,7 +187,7 @@ export type ChartOptionInput = {
   totals?: ReadonlyMap<string, RowTotal>;
   /** The text of each drawn total under the render's own formatter, not from the lazy `valueFormat`. */
   totalText?: ReadonlyMap<string, string>;
-  /** The text of every total, drawn or not: the grid room is built from it, so the plot keeps its width while zooming. Omitted = `totalText`. */
+  /** The text of every total, drawn or not: the grid room is built from it, so it stays the same while zooming. Omitted = `totalText`. */
   totalRoomText?: ReadonlyMap<string, string>;
   /** Each segment value's text under the render's own formatter, for the same reason. */
   segmentText?: ReadonlyMap<number, string>;

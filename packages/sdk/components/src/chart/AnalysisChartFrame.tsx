@@ -766,7 +766,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     ? projectCategoryBars([...new Set(sourcePoints?.map(([x]) => x))], allSeries, categoryTopN, lang).displayed : allSeries,
   [categoryTopN, xType, sourcePoints, allSeries, lang]);
   const printsSums = wantsTotal && mayClientSum;
-  const precision = useMemo(() => {
+  const foundPrecision = useMemo(() => {
     if (decimals !== undefined) { const stored = storedPrecision(decimals); return { left: stored, right: stored }; }
     const on = (side: 'left' | 'right') => [...new Set([...allSeries, ...loadedRows])].filter(s => (rightActive && s.axis === 'right' ? 'right' : 'left') === side);
     return {
@@ -776,6 +776,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       right: seriesPrecision(on('right')),
     };
   }, [decimals, allSeries, loadedRows, rightActive, printsSums, markDeclaration, wantsTotal, serverTotals]);
+  // Equal digits keep the writers and what they wrote.
+  const precision = useSameValue(foundPrecision);
   // Shares with nothing hidden decide the digits of every hidden state too.
   const sharesAt = useMemo(() => {
     if (!percent) return undefined;
@@ -972,13 +974,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const totalTextKey = useMemo(() => showsTotals && plotTotals
     ? JSON.stringify([...plotTotals].flatMap(([x, t]) => drawnWindow?.has(x) === false ? [] : [[x, format(t.value)]])) : '', [showsTotals, plotTotals, drawnWindow, format]);
   const totalText = useMemo(() => (totalTextKey ? new Map<string, string>(JSON.parse(totalTextKey) as [string, string][]) : undefined), [totalTextKey]);
-  // The grid room for totals takes every row, so the plot keeps its width while zooming. Its texts are held by data, digits and menu function: a zoom step writes none.
+  // The grid room for totals takes every row, so it stays the same while zooming. Its texts are held by the values they are made of
+  // (totals, digits, menu function), so neither a zoom step nor a parent render with equal inputs writes one.
   const menuFormat = p.valueFormat;
+  const roomTotals = useSameValue(useMemo(() => showsTotals && plotTotals ? [...plotTotals].map(([x, t]) => [x, t.value] as const) : undefined, [showsTotals, plotTotals]));
   const totalRoomKey = useMemo(() => {
-    if (!showsTotals || !plotTotals) return '';
+    if (!roomTotals) return '';
     const write = menuFormat ? valueWriter(menuFormat, precision.left, lang) : own.left;
-    return JSON.stringify([...plotTotals].map(([x, t]) => [x, write(t.value)]));
-  }, [showsTotals, plotTotals, menuFormat, precision, lang, own]);
+    return JSON.stringify(roomTotals.map(([x, value]) => [x, write(value)]));
+  }, [roomTotals, menuFormat, precision, lang, own]);
   const totalRoomText = useMemo(() => (totalRoomKey ? new Map<string, string>(JSON.parse(totalRoomKey) as [string, string][]) : undefined), [totalRoomKey]);
   // Segment labels are painted text as well, so they follow the same rule.
   const showsSegments = valueLabels === 'segment' || valueLabels === 'both';

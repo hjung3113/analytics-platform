@@ -203,6 +203,25 @@ describe('a text is written only where it is seen (#4578)', () => {
     expect(plotRect().width).toBeGreaterThan(full.width);
   });
 
+  const readings = () => [bar('a', [12, 15, 611, 614]), bar('b', [23, 25, 721, 722])];
+  const serverTotals = () => new Map([['R0', 36], ['R1', 41], ['R2', 1333], ['R3', 1337]]);
+  it.each<[string, () => Partial<AnalysisChartFrameProps>, number[], number[]]>([
+    ['shown series', () => ({ visibleSeriesIds: ['a', 'b'] }), [35, 40], [1332, 1336]],
+    ['shown series and readings', () => ({ visibleSeriesIds: ['a', 'b'], series: readings() }), [35, 40], [1332, 1336]],
+    ['readings and declared totals', () => ({ reaggregation: undefined, series: readings(), serverTotals: serverTotals() }), [36, 41], [1333, 1337]],
+  ])('a zoomed stack given new but equal %s writes nothing for the rows outside the window', async (_, equal, seen, unseen) => {
+    const valueFormat = vi.fn(String);
+    const view = await mount(stacked({ ...equal(), valueFormat }));
+    // Every total was written once for the room.
+    for (const value of unseen) expect(valueFormat).toHaveBeenCalledWith(value);
+    zoom(0, 35);
+    valueFormat.mockClear();
+    view.update(stacked({ ...equal(), valueFormat }));
+    const written = valueFormat.mock.calls.map(([value]) => value);
+    for (const value of seen) expect(written, `${value}`).toContain(value);
+    expect(written.filter(value => [611, 614, 721, 722, ...unseen].includes(value))).toEqual([]);
+  });
+
   it('a selected point outside the window of a time axis writes no label', async () => {
     const days = [1, 2, 3, 4].map(day => `2026-07-0${day}T00:00:00`);
     const valueFormat = vi.fn(String);
