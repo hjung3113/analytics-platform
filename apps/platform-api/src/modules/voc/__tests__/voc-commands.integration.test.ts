@@ -24,6 +24,7 @@ import { referenceEntityLinkProviders } from '../../../composition/reference.js'
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -134,7 +135,7 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
   beforeAll(async () => {
     dbHandle = createDb(APP_URL);
     migrateHandle = createDb(MIGRATE_URL);
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const checkService = createCheckService({ db: dbHandle.db });
     const idempotencyService = createIdempotencyService();
     const vocReadService = createVocReadService({

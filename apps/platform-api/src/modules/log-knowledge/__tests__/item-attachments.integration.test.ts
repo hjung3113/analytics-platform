@@ -20,6 +20,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAttachmentsService } from '../../attachments/index.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -593,7 +594,7 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       const files = createAttachmentsService({
         db: runtime.db,
         storage,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         idempotencyService: createIdempotencyService(),
         vocReadService: {
           async getVocDetail() { throw new Error('Item preview consulted VOC'); },

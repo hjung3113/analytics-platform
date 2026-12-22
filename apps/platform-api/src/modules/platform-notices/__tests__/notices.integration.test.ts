@@ -16,7 +16,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { uid } from '../../../test-support/ids.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { createPlatformNoticeService } from '../service.js';
@@ -1147,7 +1147,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       const service = createPlatformNoticeService({
         db: dbHandle.db,
         checkService: {} as CheckService,
-        audit: createAuditService(),
+        audit: createAuditService(CORE_AUDIT_EVENTS),
         now: () => at,
       });
       const result = await service.homeNotices(

@@ -8,7 +8,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../../test-support/auth.js';
 import { insertScopePermissionRow, expireCapabilityGrant, denyCapability } from '../../../test-support/permissions-fixtures.js';
 import { createSessionService } from '../../auth/session-service.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { createNoopNotificationDispatcher, createNotificationNotifier } from '../../notifications/index.js';
 import { getResolvedWorkspaceSettings } from '../../workspace-settings/index.js';
@@ -80,7 +80,7 @@ describe.skipIf(!runIntegration)('site and room Permission flows', () => {
       await app.register(permissionsRoutes, {
         prefix: routePrefix, workspaceId: WORKSPACE,
         sessionService: createSessionService({ db: handle.db, workspaceId: WORKSPACE }), checkService,
-        ...createPermissionServices({ db: handle.db, checkService, scopeCatalog, auditService: createAuditService(),
+        ...createPermissionServices({ db: handle.db, checkService, scopeCatalog, auditService: createAuditService(CORE_AUDIT_EVENTS),
           idempotencyService: createIdempotencyService(), notify: createNotificationNotifier(createNoopNotificationDispatcher()),
           resolveWorkspaceSettings: getResolvedWorkspaceSettings,
           sourceSummaryProviders: createSourceSummaryProviderRegistry([]) }),

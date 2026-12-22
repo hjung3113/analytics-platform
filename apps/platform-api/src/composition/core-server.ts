@@ -8,6 +8,7 @@ import {
   type RouteMountPoint,
   type ServerContributions,
   assertServerContributions,
+  serverAuditEvents,
 } from './contributions.js';
 import { createCoreFastifyApp, installCoreRequestGates } from './core-transport.js';
 import { createSubjectReferenceResolver } from './notification-subjects.js';
@@ -47,7 +48,7 @@ import { createMockAuthProvider } from '../modules/auth/mock-auth-provider.js';
 import { createOidcAuthProvider } from '../modules/auth/oidc-auth-provider.js';
 import { authRoutes } from '../modules/auth/routes.js';
 import { createSessionService } from '../modules/auth/session-service.js';
-import { createAuditService } from '../modules/core/audit/index.js';
+import { CORE_AUDIT_EVENTS, auditActionsOf, createAuditService } from '../modules/core/audit/index.js';
 import { healthRoutes } from '../modules/core/health/routes.js';
 import { createIdempotencyService } from '../modules/core/idempotency/idempotency-service.js';
 import { type VocFollowUpReader, createEntityLinksService, entityLinksRoutes } from '../modules/entity-links/index.js';
@@ -212,7 +213,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   // mutation and sensitive tiers are registered as named groups on the
   // routes that need them. `/health`, `/health/live`, and `/health/ready`
   // are exempt via `allowList` — k8s probes must never see 429.
-  const auditService = createAuditService();
+  const auditService = createAuditService(CORE_AUDIT_EVENTS);
   const notificationDispatcher =
     opts.notificationDispatcher ??
     (boss ? createPgBossNotificationDispatcher(boss) : createNoopNotificationDispatcher());
@@ -394,7 +395,6 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   });
   const productDeps: ProductServiceDeps = {
     db: dbHandle.db,
-    auditService,
     checkService,
     idempotencyService,
     entityLinks: entityLinksService,
@@ -560,7 +560,6 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     ...(opts.menuContributions?.({
       db: dbHandle.db,
       pool: dbHandle.pool,
-      auditService,
       checkService,
       notify,
       ...(scopeResolver ? { scopeResolver } : {}),
@@ -588,6 +587,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     checkService,
     workspaceId,
     db: dbHandle.db,
+    auditActions: auditActionsOf(serverAuditEvents(opts)),
     entityReadProviders: createEntityReadProviderRegistry(
       (opts.entityReadProviders ?? []).map((provider) => provider.create(productDeps)),
     ),

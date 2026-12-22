@@ -19,6 +19,7 @@ import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import { cleanupSystemRecoveryFixtures } from '../../../test-support/recovery-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/index.js';
 import { recoveryIdentity } from '../../dashboard/identity.js';
 import {
@@ -270,7 +271,7 @@ describe.skipIf(!runIntegration)('PATCH /tasks/:id status transition (#138)', ()
     const handler = releasedReviewCandidatesHandler({
       publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
         db: dbHandle.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         notify: async () => {},
       }),
     });
@@ -330,7 +331,7 @@ describe.skipIf(!runIntegration)('PATCH /tasks/:id status transition (#138)', ()
     const handler = releasedReviewCandidatesHandler({
       publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
         db: dbHandle.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         notify: async () => {},
       }),
     });

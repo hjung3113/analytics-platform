@@ -20,7 +20,7 @@ import type {
 import type { AttachmentsService } from '../modules/attachments/service.js';
 import type { TaskAssigneesReader } from '../modules/auth/list-actors-routes.js';
 import type { SessionService } from '../modules/auth/session-service.js';
-import type { AuditService } from '../modules/core/audit/index.js';
+import { type AuditEventTable, CORE_AUDIT_EVENTS, joinAuditEvents } from '../modules/core/audit/index.js';
 import type { IdempotencyService } from '../modules/core/idempotency/idempotency-service.js';
 import type { EntityLinksService, FindingExecutionReconciler, VocFollowUpReader } from '../modules/entity-links/index.js';
 import type { EntityLinkProvider } from '../modules/entity-links/provider-types.js';
@@ -51,7 +51,6 @@ export type RequestTimeAttachments = Pick<
 /** What a product builds its own services from. Every seam that needs one gets the same core objects. */
 export interface ProductServiceDeps {
   db: Db;
-  auditService: AuditService;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   entityLinks: EntityLinksService;
@@ -100,7 +99,6 @@ export interface RoutePluginContribution {
 export interface MenuContributionDeps {
   db: Db;
   pool: pg.Pool;
-  auditService: AuditService;
   checkService: CheckService;
   notify: NotificationNotifier;
   scopeResolver?: ScopeResolver;
@@ -175,6 +173,8 @@ export interface ServerContributions {
   attachmentParents?: readonly AttachmentParentContribution[];
   /** References of the notification service; key = `subjectType`. */
   notificationSubjects?: readonly NotificationSubjectContribution[];
+  /** Audit events of the product modules, shown on the audit screen beside the core's own; key = event type. */
+  auditEvents?: readonly AuditEventTable[];
   /** Reads behind the platform port's `getEntity` and `entityAudit`; key = `type`. An absent type answers as unknown. */
   entityReadProviders?: readonly EntityReadProviderContribution[];
   /** Source summaries of the selected permission request; key = `sourceType`. An absent source has no summary. */
@@ -205,6 +205,11 @@ export const PRODUCT_PORTS = [
   'vocAttachmentReaders',
 ] as const satisfies readonly (keyof ServerContributions)[];
 
+/** The core's audit events and the contributed ones. An event type declared twice throws. */
+export function serverAuditEvents(input: Pick<ServerContributions, 'auditEvents'>): AuditEventTable {
+  return joinAuditEvents(CORE_AUDIT_EVENTS, ...(input.auditEvents ?? []));
+}
+
 /** Refuses a duplicate key or a partly given product. It builds nothing, so the runner calls it first. */
 export function assertServerContributions(input: ServerContributions): void {
   const missing = PRODUCT_PORTS.filter((port) => !input[port]);
@@ -212,6 +217,7 @@ export function assertServerContributions(input: ServerContributions): void {
     throw new Error(`product ports missing: ${missing.join(', ')}`);
   }
   assertUniqueKeys('route plugin', (input.routePlugins ?? []).map((plugin) => plugin.key));
+  serverAuditEvents(input);
   buildEntityLinkProviders({ providers: input.entityLinkProviders ?? [] });
   assertUniqueKeys('entity read provider', (input.entityReadProviders ?? []).map((provider) => provider.type));
   assertUniqueKeys('permission source summary', (input.permissionSourceSummaries ?? []).map((provider) => provider.sourceType));

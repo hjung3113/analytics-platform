@@ -1,4 +1,3 @@
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
   OPEN_PERMISSION_REQUEST_STATUSES,
   PERMISSION_REQUEST_STATUSES,
@@ -53,7 +52,7 @@ import type { Tx } from '../../db/tx.js';
 import { permissionRequests } from '../../db/schema/permission.js';
 import { HttpError, batchItemDetail } from '../../lib/errors.js';
 import { listWorkspaceAdminActorIds, lockWorkspaceActor } from '../auth/index.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
@@ -112,8 +111,8 @@ export interface RequestServiceDeps {
 
 export type RequestService = ReturnType<typeof createRequestService>;
 
-const PERMISSION_REQUESTED: AuditEventType = 'permission_requested';
-const PERMISSION_MORE_INFO_SUBMITTED: AuditEventType = 'permission_more_info_submitted';
+const PERMISSION_REQUESTED: CoreAuditEvent = 'permission_requested';
+const PERMISSION_MORE_INFO_SUBMITTED: CoreAuditEvent = 'permission_more_info_submitted';
 
 const ACTIVE_STATUSES = RECOVERY_PERMISSION_ACTIVE_STATUSES;
 export type PermissionRequestReviewStatus = PermissionRequestStatus | 'all';

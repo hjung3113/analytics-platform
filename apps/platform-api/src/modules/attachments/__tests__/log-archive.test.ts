@@ -7,7 +7,7 @@ import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 
 import { dbOnClient } from '../../../db/client.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import type { DataFileUploadSteps } from '../data-file-intake.js';
 import * as attachments from '../index.js';
@@ -329,7 +329,7 @@ describe('intakeLogArchive', () => {
       },
     } as unknown as Parameters<typeof dbOnClient>[0]);
     const service = attachments.createAttachmentsService({
-      db, auditService: createAuditService(), idempotencyService: createIdempotencyService(),
+      db, auditService: createAuditService(CORE_AUDIT_EVENTS), idempotencyService: createIdempotencyService(),
       storage: {
         async put({ key, bytes }) {
           for await (const _chunk of bytes) { /* Consume staged bytes. */ }

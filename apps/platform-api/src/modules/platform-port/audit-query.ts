@@ -2,7 +2,7 @@
 // the reference semantics of packages/host/mock-server/src/audit.ts: unknown keys, wrong types, bad
 // ranges and unparsable instants are all one malformed-query answer, never a coercion.
 
-import { PLATFORM_AUDIT_ACTIONS, type PlatformAuditAction } from './audit-actions.js';
+import { PLATFORM_AUDIT_ACTIONS, type PlatformAuditAction } from '../core/audit/index.js';
 
 /**
  * An opaque, case-sensitive subject-type token (ADR-0101): no trimming or normalization. Accepting a filter never

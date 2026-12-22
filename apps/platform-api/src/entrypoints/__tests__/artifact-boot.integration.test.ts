@@ -544,61 +544,10 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product files the core entry still reaches. This list only shrinks: a new file fails, and a file that is no longer
-// reached fails until it is deleted. The goal is an empty list (#4466).
-// All of them come through one entry, `@ap/feature-shared/audit-events` (`enums/audit-events.ts`), which joins the audit
-// detail schemas of every product. The audit service imports it at runtime and seven platform files import its types, so
-// each of the eight keeps the files in this list. They leave together once a product brings its own events.
+// The product files the core entry reaches: none, and a new one fails (#4466).
 // An empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
 // owns (`core.saved_views`) nor product behaviour inside mixed modules.
-const CORE_PRODUCT_REACH: readonly string[] = [
-  'audit/eqv.ts',
-  'audit/finding.ts',
-  'audit/improvement-items.ts',
-  'audit/log-datasets.ts',
-  'audit/log-explorer-investigation.ts',
-  'audit/log-explorer.ts',
-  'audit/log-knowledge-access.ts',
-  'audit/log-knowledge-catalog.ts',
-  'audit/log-knowledge-draft.ts',
-  'audit/log-knowledge-item.ts',
-  'audit/log-knowledge-spec.ts',
-  'audit/log-lifecycle.ts',
-  'audit/log-rules.ts',
-  'audit/milestone.ts',
-  'audit/survey.ts',
-  'audit/task-request.ts',
-  'audit/task.ts',
-  'audit/voc-cluster-suggestion.ts',
-  'audit/voc-cluster.ts',
-  'audit/voc.ts',
-  'enums/audit-events.ts',
-  'enums/eqv.ts',
-  'enums/findings.ts',
-  'enums/improvement-items.ts',
-  'enums/log-datasets.ts',
-  'enums/log-explorer.ts',
-  'enums/log-knowledge.ts',
-  'enums/log-lifecycle.ts',
-  'enums/surveys.ts',
-  'enums/tasks.ts',
-  'enums/voc.ts',
-  'findings/comments.ts',
-  'findings/index.ts',
-  'findings/status.ts',
-  'knowledge-item-activity.ts',
-  'project-materials.ts',
-  'row-reference.ts',
-  'surveys/dto.ts',
-  'surveys/results.ts',
-  'task-requests/index.ts',
-  'tasks/status.ts',
-  'validation-issue-limits.ts',
-  'vf-review.ts',
-  'voc-clusters/status.ts',
-  'vocs/create-request.ts',
-  'vocs/rich-content.ts',
-].map((file) => `${SHARED_SOURCE}${file}`);
+const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice 2a)', () => {
   let scratch: ScratchDbConfig | undefined;

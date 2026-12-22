@@ -5,8 +5,12 @@ import { validationIssueAttachmentEvents } from '../../../db/schema/log-lifecycl
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { LinkAttachmentsRejected, deleteParentFile, linkAttachments } from '../../attachments/index.js';
+import { createAuditService } from '../../core/audit/audit-service.js';
 import type { Viewer } from '../../log-knowledge/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from '../audit-events.js';
 import { missing } from './validation-issue-write.js';
+
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
 /**
  * Links the caller's unlinked uploads to the issue and writes one `attached` event per file, all on the caller's
@@ -65,7 +69,7 @@ export async function deleteIssueFile(
     actorId: viewer.actorId,
     workspaceId: viewer.workspaceId,
     reason: input.reason,
-  }, async (fileId) => {
+  }, { service: audit, event: 'lifecycle.validation_issue.file_deleted', summary: 'validation issue file deleted' }, async (fileId) => {
     const [event] = await tx.insert(validationIssueAttachmentEvents).values({
       workspaceId: viewer.workspaceId,
       issueId: input.issueId,

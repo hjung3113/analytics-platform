@@ -37,6 +37,7 @@ import {
 import { findWorkspaceActorIds, listWorkspaceAdminActorIds } from '../auth/index.js';
 import type { RoleLevel } from '../auth/session-service.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { VocAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -109,7 +110,7 @@ export function createConversationService(deps: {
   recoveryRecorder?: RecoveryRecorder;
   /** #392 — required by the `*Command` entry points, which own the transaction. */
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   checkService: CheckService;
   /** #392 — required: commands own the idempotency frame per Layer Rules. */
   idempotencyService: IdempotencyService;

@@ -13,6 +13,7 @@ import { viewerOf, type Viewer } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
 import { ISSUE_CREATE_TEXT } from './domain/validation-issue-input.js';
@@ -47,7 +48,7 @@ const PROJECT_HIDDEN = Symbol('project hidden');
 const fieldErrors = (issues: z.ZodIssue[]) => issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
 
 export function vfItemIssueActions(deps: LogLifecycleDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   const issues = createValidationIssueService(deps);
 
   return (Object.keys(schemas) as Name[]).map(name => {

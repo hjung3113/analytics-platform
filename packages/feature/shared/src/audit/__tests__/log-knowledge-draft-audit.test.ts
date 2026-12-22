@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS } from '../log-knowledge-draft.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 const DIGEST = 'a'.repeat(64);
@@ -24,7 +24,7 @@ describe('log knowledge draft review audit detail schemas (#1198 b)', () => {
     ['knowledge.draft.rejected', review],
     ['knowledge.draft.changes_requested', review],
   ] as const)('%s accepts its detail', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -33,7 +33,7 @@ describe('log knowledge draft review audit detail schemas (#1198 b)', () => {
     ['knowledge.draft.rejected', { ...review, rationale: 'x' }],
     ['knowledge.draft.changes_requested', { ...review, payloadDigest: 'abc' }],
   ] as const)('%s rejects %j', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });
 
@@ -46,7 +46,7 @@ describe('log knowledge draft audit detail schemas (#1198 a)', () => {
     ['knowledge.draft.submitted', { ...base, statusBefore: 'draft', statusAfter: 'submitted' }],
     ['knowledge.draft.withdrawn', { ...base, statusBefore: 'changes_requested', statusAfter: 'withdrawn' }],
   ] as const)('%s accepts its detail', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -59,6 +59,6 @@ describe('log knowledge draft audit detail schemas (#1198 a)', () => {
     ['a handoff note', { ...base, handoff: { originKind: 'log_explorer', originId: ID, refCount: 1, note: 'x' } }],
     ['a handoff with no refs', { ...base, handoff: { originKind: 'log_explorer', originId: ID, refCount: 0 } }],
   ] as const)('knowledge.draft.created rejects %s', (_label, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS['knowledge.draft.created'].safeParse(detail).success).toBe(false);
+    expect(LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_DETAIL_SCHEMAS['knowledge.draft.created'].safeParse(detail).success).toBe(false);
   });
 });

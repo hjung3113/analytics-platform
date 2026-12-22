@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AppConfig } from '../../config.js';
 import { type ProductAssembly, runCoreServer } from '../../entrypoints/run-core-server.js';
+import { CORE_AUDIT_EVENTS } from '../../modules/core/audit/index.js';
 import { createEmbeddingProvider } from '../../modules/voc/embedding/factory.js';
 import { shippedServerContributions } from '../../server.js';
 import { defined } from '../../test-support/defined.js';
@@ -45,6 +46,8 @@ describe('refused product contributions', () => {
     ['entity link end of the core', { server: { entityLinkProviders: [{ ...provider, entityType: 'survey_response' }] } }, "entity link provider 'survey_response'"],
     ['entity read provider', { server: { entityReadProviders: twice(shipped.entityReadProviders) } }, "entity read provider 'voc'"],
     ['permission source summary', { server: { permissionSourceSummaries: twice(shipped.permissionSourceSummaries) } }, "permission source summary 'task'"],
+    ['audit event of two products', { server: { auditEvents: twice(shipped.auditEvents) } }, "audit event 'knowledge.catalog.created'"],
+    ['audit event of the core', { server: { auditEvents: [CORE_AUDIT_EVENTS] } }, "audit event 'permission_group_created'"],
     ['attachment parent', { server: { attachmentParents: twice(shipped.attachmentParents) } }, "attachment parent kind 'validation_round'"],
   ])('refuses a repeated %s before a database, worker or server exists', async (_name, assembly, message) => {
     await expectRefusedBoot(assembly, `${message} registered twice`);

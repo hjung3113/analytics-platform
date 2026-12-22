@@ -1,6 +1,5 @@
 // Log knowledge model spec audit detail schemas (#1196 b1, ADR-0111). Non-sensitive and body-free: the model, the
 // revision number and counts / the content hash — never a module, event or field text.
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 

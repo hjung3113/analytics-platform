@@ -1,7 +1,6 @@
 // Permission Request audit detail schemas (Slice 1 #5).
 // Each schema describes the `detail` payload for one Permission Request
-// lifecycle event. Imported by audit-events.ts to register into
-// AUDIT_EVENT_DETAIL_SCHEMAS.
+// lifecycle event.
 
 import { z } from 'zod';
 import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, PERMISSION_GROUP_KINDS } from '../enums/permissions.js';

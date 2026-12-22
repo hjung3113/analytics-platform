@@ -1,7 +1,6 @@
 // Improvement item audit detail schemas (#1328 b, design docs/design/features/improvement-items.md §3). Non-sensitive
 // and body-free: the item number, status names, counts and the names of the fields a write changed — never the
 // problem, action, reason or effect text, which live in `improvement.item_event` (read through the item history).
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 import { IMPROVEMENT_ITEM_STATUSES } from '../enums/improvement-items.js';

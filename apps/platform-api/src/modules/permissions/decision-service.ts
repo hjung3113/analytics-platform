@@ -1,4 +1,3 @@
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
   type PermissionSelfApproval,
   type ApprovePermissionRequest,
@@ -31,7 +30,7 @@ import { permissionDenies, permissionRequests } from '../../db/schema/permission
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { lockWorkspaceActor } from '../auth/index.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
@@ -383,7 +382,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           .set({ status, revision: request.revision + 1, updatedAt })
           .where(eq(permissionRequests.id, request.id));
 
-        const eventType: AuditEventType =
+        const eventType: CoreAuditEvent =
           action === 'approve'
             ? 'permission_approved'
             : action === 'reject'

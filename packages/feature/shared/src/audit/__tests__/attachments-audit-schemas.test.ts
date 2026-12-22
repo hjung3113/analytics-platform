@@ -6,8 +6,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { attachmentReadDetailSchema, attachmentUploadedDetailSchema } from '../../core/audit/attachments.js';
-import { AUDIT_EVENT_TYPES, AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import {
+  ATTACHMENT_AUDIT_EVENT_DETAIL_SCHEMAS,
+  ATTACHMENT_AUDIT_EVENT_TYPES,
+  attachmentReadDetailSchema,
+  attachmentUploadedDetailSchema,
+} from '../../core/audit/attachments.js';
 
 const U = '01919b8c-0000-7000-8000-000000000001';
 const V = '01919b8c-0000-7000-8000-000000000002';
@@ -50,11 +54,11 @@ describe('attachmentUploadedDetailSchema', () => {
 
 describe('AUDIT_EVENT_TYPES — attachment_uploaded', () => {
   it('includes attachment_uploaded', () => {
-    expect(AUDIT_EVENT_TYPES).toContain('attachment_uploaded');
+    expect(ATTACHMENT_AUDIT_EVENT_TYPES).toContain('attachment_uploaded');
   });
 
   it('is registered with attachmentUploadedDetailSchema', () => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_uploaded).toBe(attachmentUploadedDetailSchema);
+    expect(ATTACHMENT_AUDIT_EVENT_DETAIL_SCHEMAS.attachment_uploaded).toBe(attachmentUploadedDetailSchema);
   });
 });
 
@@ -84,8 +88,8 @@ describe('attachmentReadDetailSchema', () => {
   });
 
   it('is registered as attachment_read', () => {
-    expect(AUDIT_EVENT_TYPES).toContain('attachment_read');
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS.attachment_read).toBe(attachmentReadDetailSchema);
+    expect(ATTACHMENT_AUDIT_EVENT_TYPES).toContain('attachment_read');
+    expect(ATTACHMENT_AUDIT_EVENT_DETAIL_SCHEMAS.attachment_read).toBe(attachmentReadDetailSchema);
   });
 });
 

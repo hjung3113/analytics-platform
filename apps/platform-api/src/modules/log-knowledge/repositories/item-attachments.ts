@@ -5,9 +5,13 @@
 import { itemAttachmentEvents } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
 import { LinkAttachmentsRejected, deleteParentFile, linkAttachments, listAttachmentsByParent } from '../../attachments/index.js';
+import { createAuditService } from '../../core/audit/audit-service.js';
 import { type FieldError, MenuActionInvalidError } from '../../menu-dispatch/types.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from '../audit-events.js';
 import type { EvidencePointer } from '../domain/item-input.js';
 import type { Viewer } from './access-visibility.js';
+
+const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
 /**
  * Links the caller's unlinked data-file uploads to the Item and writes one `attached` event per file, on the caller's
@@ -121,7 +125,7 @@ export async function deleteItemFile(tx: Tx, viewer: Viewer, input: { itemId: st
     actorId: viewer.actorId,
     workspaceId: viewer.workspaceId,
     reason: input.reason,
-  }, async (fileId) => {
+  }, { service: audit, event: 'knowledge.item.file_deleted', summary: 'Knowledge Item file deleted' }, async (fileId) => {
     const [event] = await tx.insert(itemAttachmentEvents).values({
       workspaceId: viewer.workspaceId,
       itemId: input.itemId,

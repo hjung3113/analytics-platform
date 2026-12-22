@@ -1,6 +1,6 @@
 // Survey audit detail schemas (Slice 8 #191).
 // Each schema describes the privacy-safe `detail` payload for one Survey
-// domain event. Imported by audit-events.ts to validate audit writes.
+// domain event.
 //
 // Privacy invariant: these payloads record IDs and structural metadata only.
 // They must never contain question prompt text, option labels, or respondent

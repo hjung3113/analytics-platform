@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { auditEventTypeSchema, AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { PLATFORM_SAVED_VIEW_AUDIT_EVENT_DETAIL_SCHEMAS } from '../../core/audit/platform-saved-view.js';
 
 const id = '11111111-1111-4111-8111-111111111111';
 
@@ -21,7 +21,7 @@ describe('platform saved-view audit detail schemas (ADR-0099)', () => {
       { imported: 1, already_imported: 0, rejected: 2, view_ids: [id] },
     ],
   ] as const)('%s accepts ids/counts only', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(PLATFORM_SAVED_VIEW_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -42,13 +42,12 @@ describe('platform saved-view audit detail schemas (ADR-0099)', () => {
       { imported: 1, already_imported: 0, rejected: 0, view_ids: [id], payload: {} },
     ],
   ] as const)('%s rejects payload, titles and non-ids', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(PLATFORM_SAVED_VIEW_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });
 
 it.each(['people', 'groups', 'official'])('deleted %s view audit accepts metadata only', (visibility) => {
-  const type = auditEventTypeSchema.parse('saved_view_deleted');
-  const schema = AUDIT_EVENT_DETAIL_SCHEMAS[type];
+  const schema = PLATFORM_SAVED_VIEW_AUDIT_EVENT_DETAIL_SCHEMAS.saved_view_deleted;
   const detail = { view_id: id, version: 3, visibility };
   expect(schema.safeParse(detail).success).toBe(true);
   expect(schema.safeParse({ ...detail, body: {} }).success).toBe(false);

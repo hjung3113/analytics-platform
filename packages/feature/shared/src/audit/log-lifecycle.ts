@@ -1,6 +1,5 @@
 // Log lifecycle audit detail schemas (#1444 c, design docs/design/features/log-lifecycle/README.md §4). Non-sensitive
 // and body-free: ids, stage names, counts, changed field names and the pinned VF decision-set digest.
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 

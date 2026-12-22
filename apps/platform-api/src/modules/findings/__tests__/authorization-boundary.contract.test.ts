@@ -36,6 +36,7 @@ import { type VocClustersService, createVocClustersService } from '../../voc-clu
 import { type FindingsService, createFindingsService } from '../service.js';
 import { insertFindingRow } from './_seed-helpers.js';
 import { defined } from '../../../test-support/defined.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -133,7 +134,7 @@ describe.skipIf(!runIntegration)('Finding authorization consumer contract (#169)
       dbHandle,
     });
     await app.ready();
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const idempotencyService = createIdempotencyService();
     const checkService = createCheckService({ db: dbHandle.db });
     const expiringCheckService = createCheckService({

@@ -1,13 +1,13 @@
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import { createAuditService } from '../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../core/audit/index.js';
 import type { AttachmentParentKind, AttachmentReadInput } from './parent-kinds.js';
 
 // The one writer of the `attachment_read` audit row (ATT-12), used by parent reader hooks and worker lease admission.
 // The body-free shape records IDs, the way of reading and any requested row window (ATT-04).
 
-const audit = createAuditService();
+const audit = createAuditService(CORE_AUDIT_EVENTS);
 
 /** Records a read in the caller's admission transaction, or commits it before returning. */
 export async function recordAttachmentRead(

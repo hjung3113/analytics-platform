@@ -1,18 +1,15 @@
-// Lock test for the audit event registry (#490 domain split).
-//
-// `audit-events.ts` is now a registry that spreads per-domain tuples and
-// detail maps. This test pins the public surface so the split (and any
-// future domain-module move) cannot reshuffle or drop events: the tuple
-// order must stay byte-for-byte the pre-split order (Zod's enum option list
-// is order-sensitive), the list must have no duplicates, and the detail
-// map must cover exactly the same keys in the same order.
-//
-// The expected list is copied verbatim from the pre-split AUDIT_EVENT_TYPES
-// literal (audit-events.ts lines 51–139 at e57326b).
+// The shipped server's audit events: every table a module declares is in the assembly, and no event is lost or renamed.
+// A dropped table would refuse nothing at boot; its rows would only be missing from the audit screen.
 
-import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, AUDIT_EVENT_TYPES } from '../../enums/audit-events.js';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+
+import { type AuditEventTable, type AuditService, CORE_AUDIT_EVENTS, createAuditService, defineAuditEvents } from '../../modules/core/audit/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS, type LogLifecycleAuditEvent } from '../../modules/log-lifecycle/audit-events.js';
+import { shippedAuditEvents } from '../../server.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../test-support/shipped-audit-events.js';
 
 const EXPECTED_AUDIT_EVENT_TYPES = [
   'permission_group_created',
@@ -261,10 +258,57 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'validation.catalog.rejected',
 ] as const;
 
-describe('audit event registry', () => {
-  it('locks event-type order, uniqueness, and detail-map key coverage', () => {
-    expect([...AUDIT_EVENT_TYPES]).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
-    expect(new Set(AUDIT_EVENT_TYPES).size).toBe(EXPECTED_AUDIT_EVENT_TYPES.length);
-    expect(Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS)).toEqual([...EXPECTED_AUDIT_EVENT_TYPES]);
+const modules = fileURLToPath(new URL('../../modules/', import.meta.url));
+
+/** Files under `src/modules` that declare a table, read from disk so a new module needs no edit here. */
+const declaringFiles = readdirSync(modules, { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.ts') && !file.includes('__tests__') && !file.endsWith('core/audit/event-table.ts'))
+  .filter((file) => readFileSync(modules + file, 'utf8').includes('defineAuditEvents('))
+  .sort();
+
+describe('shipped audit events', () => {
+  it('holds every table a module declares', async () => {
+    expect(declaringFiles.length).toBeGreaterThan(1);
+    for (const file of declaringFiles) {
+      const exported = Object.entries((await import(modules + file)) as Record<string, AuditEventTable>);
+      expect(exported.map(([name]) => name), file).toEqual([expect.stringMatching(/_AUDIT_EVENTS$/)]);
+      for (const [name, table] of exported) {
+        const contributed: readonly AuditEventTable[] = [CORE_AUDIT_EVENTS, ...shippedAuditEvents];
+        expect(contributed.includes(table), `${file} ${name} is not in the shipped assembly`).toBe(true);
+      }
+    }
+    expect(declaringFiles).toHaveLength(shippedAuditEvents.length + 1);
+  });
+
+  it('is exactly the recorded list of event types', () => {
+    expect(Object.keys(SHIPPED_AUDIT_EVENTS).sort()).toEqual([...EXPECTED_AUDIT_EVENT_TYPES].sort());
+  });
+});
+
+describe('audit event tables', () => {
+  it('refuses an event of another table before it writes', async () => {
+    const service = createAuditService(CORE_AUDIT_EVENTS);
+    const input = {
+      workspace_id: 'w', actor_id: 'a', subject_type: 'development_project', subject_id: 's', summary: 'x', detail: {},
+    };
+    // @ts-expect-error A Log event does not compile through the core service.
+    await expect(service.record({} as never, { ...input, event_type: 'lifecycle.project.created' })).rejects.toThrow(
+      "audit event 'lifecycle.project.created' is not in this service's table",
+    );
+    // An inherited property name is no event type.
+    await expect(service.record({} as never, { ...input, event_type: 'toString' as never })).rejects.toThrow('not in this service');
+  });
+
+  it('gives a service only to a consumer whose events it holds', () => {
+    expectTypeOf<AuditService<LogLifecycleAuditEvent>>().not.toExtend<AuditService>();
+    expectTypeOf<AuditService<LogLifecycleAuditEvent>>().toExtend<AuditService<'lifecycle.project.created'>>();
+  });
+
+  it('takes one action per detail schema', () => {
+    const detail = LOG_LIFECYCLE_AUDIT_EVENTS['lifecycle.project.created'].detail;
+    // @ts-expect-error `b` has no action.
+    defineAuditEvents({ a: detail, b: detail }, { a: 'create' });
+    // @ts-expect-error `c` has no detail schema.
+    defineAuditEvents({ a: detail }, { a: 'create', c: 'update' });
   });
 });

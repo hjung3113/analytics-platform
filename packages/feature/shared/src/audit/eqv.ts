@@ -1,6 +1,6 @@
 // Equipment visualization (`eqv`) audit detail schemas (#1645, ADR-0135). Ids, versions and Revision hashes only: never a Layout or
 // Template document, a name or any text of it. The subject id is the row uuid (`core.audit_log.subject_id` is a uuid): the draft's uuid
-// never changes across saves. Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
+// never changes across saves.
 
 import { ALIAS_RULE_LEVELS, SAMPLE_WINDOW_STATES, TYPE_DICTIONARY_LEVELS } from '../enums/eqv.js';
 import { z } from 'zod';

@@ -1,6 +1,6 @@
 // Log knowledge object-access audit detail schemas (#1504 S-a, ADR-0124). Ids and enum names only: the target kind and id, the
-// grantee actor id, the rule id, the effect and the mode — never a name, a title or any text of the object. Registered into
-// AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts. The subject types are not in the platform audit projection allow-list: a
+// grantee actor id, the rule id, the effect and the mode — never a name, a title or any text of the object.
+// The subject types are not in the platform audit projection allow-list: a
 // restricted object's id must not reach `console:access` Admins through it, so these events stay in `core.audit_log`.
 
 import { z } from 'zod';
@@ -48,4 +48,4 @@ export const LOG_KNOWLEDGE_ACCESS_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'knowledge.access.mode_changed': knowledgeAccessModeChangedDetailSchema,
   'knowledge.access.rule_added': knowledgeAccessRuleAddedDetailSchema,
   'knowledge.access.rule_revoked': knowledgeAccessRuleRevokedDetailSchema,
-} as const;
+} as const satisfies Record<(typeof LOG_KNOWLEDGE_ACCESS_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

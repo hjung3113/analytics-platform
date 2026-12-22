@@ -54,4 +54,4 @@ export const API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'api_token.revoke': apiTokenRevokeDetailSchema,
   'api_token.auth_failed': apiTokenAuthFailedDetailSchema,
   'api_token.session_required_denied': apiTokenSessionRequiredDeniedDetailSchema,
-} as const;
+} as const satisfies Record<(typeof API_TOKEN_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

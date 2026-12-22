@@ -12,6 +12,7 @@ import { rowReferenceIssueCode, rowReferenceList } from '../../lib/input/row-ref
 import { createAuditService } from '../core/audit/audit-service.js';
 import { markTypedHandler, MenuActionInvalidError, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
@@ -23,7 +24,7 @@ import { insertItemCommentReferences, itemCitationErrors } from './repositories/
 // absent stores none. A correction carries its own citations.
 const fields = z.object({ id: uuid, correctsCommentId: uuid.nullish(), bodyRichContent: z.unknown(), references: rowReferenceList.optional() });
 const invalid = (path: string, code: string) => new MenuActionInvalidError([{ path: [path], code }]);
-const audit = createAuditService();
+const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
 function parseComment(input: Record<string, unknown>) {
   const result = fields.safeParse(input);

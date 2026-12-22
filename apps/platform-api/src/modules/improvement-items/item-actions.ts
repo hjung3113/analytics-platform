@@ -28,6 +28,7 @@ import {
 import type { NotificationNotifier } from '../notifications/index.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { IMPROVEMENT_AUDIT_EVENTS } from './audit-events.js';
 import {
   ITEM_INPUT_KEYS,
   type ItemInput,
@@ -117,7 +118,7 @@ const jsonEqual = (a: unknown, b: unknown): boolean => {
 const VERSIONED_ITEM_KEY = 'itemId' satisfies keyof ItemInput<Exclude<ItemOp, 'itemCreate'>>;
 
 export function itemActions(deps: ItemActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(IMPROVEMENT_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

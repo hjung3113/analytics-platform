@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { diagnosticTotalError, parseDiagnosticBody } from './domain/diagnostic-payload.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
 import { diagnosticDocument, diagnosticTotals, insertDiagnostic } from './repositories/diagnostic-write.js';
@@ -11,7 +12,7 @@ import { ruleResults } from '../../db/schema/log-lifecycle.js';
 import { and, eq } from 'drizzle-orm';
 
 export function createDiagnosticService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   // The token is judged as the transaction's last statement: a revocation during any wait answers 401 and writes nothing (#3431).
   const workerWrite = createWorkerWrite(deps);
   return { async record(caller: TokenWorkerCaller, requestId: string, attemptNo: number, raw: unknown) {

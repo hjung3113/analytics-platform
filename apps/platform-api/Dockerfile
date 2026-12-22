@@ -57,7 +57,7 @@ RUN pnpm --filter @ap/platform-api deploy --prod --config.inject-workspace-packa
   && cp -a --remove-destination packages/sdk/contract-schemas/dist/. /deploy/node_modules/@ap/contract-schemas/dist/ \
   && cp -a --remove-destination packages/feature/shared/dist/. /deploy/node_modules/@ap/feature-shared/dist/ \
   && cp -a --remove-destination packages/eqv/core/dist/. /deploy/node_modules/@eqv/core/dist/ \
-  && node --input-type=module -e 'import { readFileSync, rmSync, writeFileSync } from "node:fs"; const path = "/deploy/node_modules/@ap/feature-shared/package.json"; const pkg = JSON.parse(readFileSync(path, "utf8")); rmSync(path); pkg.main = "./dist/index.js"; pkg.exports = { ".": "./dist/index.js", "./audit-events": "./dist/enums/audit-events.js", "./core": "./dist/core/index.js", "./enums": "./dist/enums/index.js" }; writeFileSync(path, JSON.stringify(pkg, null, 2));' \
+  && node --input-type=module -e 'import { readFileSync, rmSync, writeFileSync } from "node:fs"; const path = "/deploy/node_modules/@ap/feature-shared/package.json"; const pkg = JSON.parse(readFileSync(path, "utf8")); rmSync(path); pkg.main = "./dist/index.js"; pkg.exports = { ".": "./dist/index.js", "./core": "./dist/core/index.js", "./enums": "./dist/enums/index.js" }; writeFileSync(path, JSON.stringify(pkg, null, 2));' \
   && node --input-type=module -e 'import { readFileSync, rmSync, writeFileSync } from "node:fs"; const path = "/deploy/node_modules/@eqv/core/package.json"; const pkg = JSON.parse(readFileSync(path, "utf8")); rmSync(path); pkg.exports = { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } }; writeFileSync(path, JSON.stringify(pkg, null, 2));'
 
 FROM build AS migrate

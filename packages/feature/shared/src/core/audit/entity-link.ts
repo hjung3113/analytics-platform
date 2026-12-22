@@ -3,7 +3,6 @@
 // records the audited soft detach. The dotted event names are already
 // shipped and stored in `audit_log.event_type`; new event names follow the
 // policy-doc snake_case style, but these two must not be renamed.
-// Imported by audit-events.ts to register into AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
 

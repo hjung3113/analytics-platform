@@ -6,6 +6,7 @@
 
 import type { DraftAuthorAuth, DraftProposalType, DraftStatus } from '@ap/feature-shared/enums';
 
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { draftAccessVisible } from './repositories/draft-read.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import type { Tx } from '../../db/tx.js';
@@ -65,7 +66,7 @@ export interface CreateCoreInput {
 }
 
 export function draftCores(deps: { checkService: CheckService }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const record = (
     tx: Tx,

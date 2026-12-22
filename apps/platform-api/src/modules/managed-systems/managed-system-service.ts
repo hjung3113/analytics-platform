@@ -18,7 +18,6 @@
 // path lands in Slice 2 #11; until then the inner SELECT returns an empty
 // set and `cascaded_analytics_area_ids` is `[]`.
 
-import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
   RESPONSIBILITY_DEFAULT_ROLES,
   type VocCreateMode,
@@ -34,7 +33,7 @@ import { spaceLinks } from '../../db/schema/space-links.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { cascadeArchiveActiveChildren } from '../analytics-areas/analytics-area-service.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
@@ -54,9 +53,9 @@ import { isoInstantSql } from '../../lib/pg-timestamp.js';
 // FO ADR-0017 slug shape: lower-kebab, must start with a letter.
 export const MS_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
 
-const REGISTERED: AuditEventType = 'managed_system_registered';
-const UPDATED: AuditEventType = 'managed_system_updated';
-const ARCHIVED: AuditEventType = 'managed_system_archived';
+const REGISTERED: CoreAuditEvent = 'managed_system_registered';
+const UPDATED: CoreAuditEvent = 'managed_system_updated';
+const ARCHIVED: CoreAuditEvent = 'managed_system_archived';
 
 function systemManagedError(): HttpError {
   return new HttpError('conflict.system_managed', 'registry-owned system cannot be archived', {

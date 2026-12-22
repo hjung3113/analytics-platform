@@ -9,6 +9,7 @@ import type { RecoveryRecorder } from '../dashboard/recorder.js';
 
 import type { Db } from '../../db/client.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { VocAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -63,7 +64,7 @@ export interface VocEnvelope {
 export interface VocServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   checkService: CheckService;
   /**
    * #392 — required: the `*Command` entry points own the transaction +

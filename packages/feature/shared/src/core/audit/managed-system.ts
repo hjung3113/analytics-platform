@@ -2,8 +2,7 @@
 // section). `_registered` snapshots row state at creation; `_updated`
 // records a change diff (`changes: { field: { from, to } }`); `_archived`
 // records the id list of cascaded Analytics Areas (empty until Slice 2 #11
-// activates the AA write path). Imported by audit-events.ts to register
-// into AUDIT_EVENT_DETAIL_SCHEMAS.
+// activates the AA write path).
 
 import { z } from 'zod';
 

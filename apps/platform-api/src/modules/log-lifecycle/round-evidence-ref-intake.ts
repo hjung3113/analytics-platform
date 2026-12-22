@@ -16,6 +16,7 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import { type FieldError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import {
   type EvidenceRefOrigin,
   type EvidenceRefStatus,
@@ -59,7 +60,7 @@ export interface RoundEvidenceRefIntake {
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 export function roundEvidenceRefIntake(deps: RoundEvidenceRefIntakeDeps): RoundEvidenceRefIntake {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const canAttach = async (tx: Tx, actor: PlatformActor): Promise<boolean> =>
     applyAdminModuleBypass(

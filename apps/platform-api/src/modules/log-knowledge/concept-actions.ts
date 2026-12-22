@@ -15,6 +15,7 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import { type MenuActionDeclaration, MenuActionInvalidError, markTypedHandler } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import { toCodeKey } from './domain/code-key.js';
@@ -53,7 +54,7 @@ const refuse = (path: string[], code: string): never => {
 };
 
 export function conceptActions(deps: ConceptActionDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

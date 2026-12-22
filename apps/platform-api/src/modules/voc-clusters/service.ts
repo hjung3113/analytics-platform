@@ -18,6 +18,7 @@ import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { VocClusterAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import {
   actorFindingReadScope,
@@ -58,7 +59,7 @@ export interface VocClustersActor {
 export interface VocClustersServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocClusterAuditEvent | 'entity_link.created' | 'entity_link.detached'>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   postPublicUpdate?: ConversationService['postPublicUpdate'];

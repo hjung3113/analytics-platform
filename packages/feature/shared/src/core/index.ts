@@ -8,7 +8,16 @@ export { CAPABILITY_LABELS, CAPABILITY_LABELS_EN } from './enums/capability-labe
 export * from './enums/core.js';
 export * from './enums/permissions.js';
 export * from './enums/platform.js';
+export * from './audit/actor-role.js';
+export * from './audit/analytics-area.js';
+export * from './audit/api-token.js';
 export * from './audit/attachments.js';
+export * from './audit/entity-link.js';
+export * from './audit/managed-system.js';
+export * from './audit/permission.js';
+export * from './audit/platform-notice.js';
+export * from './audit/platform-saved-view.js';
+export * from './audit/platform-share-snapshot.js';
 export * from './audit/workspace-settings.js';
 export * from './auth/list-actors.js';
 export * from './coverage-thresholds.js';

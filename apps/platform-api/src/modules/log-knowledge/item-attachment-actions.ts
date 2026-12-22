@@ -15,6 +15,7 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import { ITEM_MENU_PERMISSION, type ItemActionDeps, authorizeItemPublish } from './item-actions.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
@@ -27,7 +28,7 @@ const fields = z.object({
   attachmentIds: attachmentIdList(uuid, KNOWLEDGE_ITEM_FILES_PER_ATTACH, REQUIRED),
 });
 const invalid = (path: string, code: string) => new MenuActionInvalidError([{ path: [path], code }]);
-const audit = createAuditService();
+const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
 function parse(input: Record<string, unknown>): { ok: true; value: z.infer<typeof fields> } | { ok: false; errors: FieldError[] } {
   const result = fields.safeParse(input);

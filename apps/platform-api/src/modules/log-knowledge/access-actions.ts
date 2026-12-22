@@ -19,6 +19,7 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import { findWorkspaceActor } from '../auth/index.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { LOG_KNOWLEDGE_ACCESS_MENU_ID } from './catalog-menu.js';
 import { ACCESS_INPUT_KEYS, type AccessOp, parseAccessInput, validateAccessInput } from './domain/access-input.js';
 import {
@@ -49,7 +50,7 @@ export const accessMenuAuthorize = (checkService: CheckService): MenuEndpointDec
   (await holdsMenuPermission(checkService, actor, ACCESS_PERMISSION, tx ? { tx } : {}));
 
 export function accessActions(deps: { checkService: CheckService }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = accessManageAuthorize(deps.checkService);
 

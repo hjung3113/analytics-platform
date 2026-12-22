@@ -4,10 +4,12 @@ import type { FastifyInstance } from 'fastify';
 
 import type { ServerContributions } from './composition/contributions.js';
 import { type CoreServerOptions, buildCoreServer } from './composition/core-server.js';
+import { equipmentVisualizationAuditEvents } from './composition/equipment-visualization.js';
 import {
   LOG_RECEIVED_LOG_UPLOAD_PERMISSION,
   type LogServerOptions,
   logAttachmentParents,
+  logAuditEvents,
   logEntityLinkProviders,
   logMenuDependencies,
   logNotificationSubjects,
@@ -16,6 +18,7 @@ import {
 import {
   type ReferenceServerOptions,
   reconcileFindingExecution,
+  referenceAuditEvents,
   referenceEntityLinkProviders,
   referenceEntityReadProviders,
   referenceNotificationSubjects,
@@ -30,6 +33,9 @@ import { builtInMenuContributions } from './menu-contributions.js';
 
 export interface BuildServerOptions extends CoreServerOptions, LogServerOptions, ReferenceServerOptions {}
 
+/** Every product module's audit events; `composition/__tests__/shipped-audit-events.test.ts` finds one left out. */
+export const shippedAuditEvents = [...logAuditEvents, ...equipmentVisualizationAuditEvents, ...referenceAuditEvents] as const;
+
 /** The server inputs the shipped assembly supplies, each for its own seam of the core builder. It leaves none out. */
 export function shippedServerContributions(opts: LogServerOptions & ReferenceServerOptions) {
   return {
@@ -40,6 +46,7 @@ export function shippedServerContributions(opts: LogServerOptions & ReferenceSer
     entityLinkProviders: [...logEntityLinkProviders, ...referenceEntityLinkProviders],
     attachmentParents: logAttachmentParents,
     notificationSubjects: [...logNotificationSubjects, ...referenceNotificationSubjects],
+    auditEvents: shippedAuditEvents,
     entityReadProviders: referenceEntityReadProviders,
     permissionSourceSummaries: referencePermissionSourceSummaries,
     recoveryRecorder: referenceRecoveryRecorder,

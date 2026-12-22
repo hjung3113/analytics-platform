@@ -9,6 +9,7 @@ import { buildServer } from '../../../server.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { recoveryIdentity } from '../../dashboard/identity.js';
@@ -333,7 +334,7 @@ describe.skipIf(!runIntegration)('Cluster membership recovery (#1145)', () => {
       const recorder = createOwnerRecoveryRecorder();
       const service = createVocClustersService({
         db: appDb.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         checkService: createCheckService({ db: appDb.db }),
         idempotencyService: createIdempotencyService(),
         recoveryRecorder: {

@@ -1,11 +1,12 @@
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
-import type { createAuditService } from '../core/audit/audit-service.js';
+import type { AuditService } from '../core/audit/audit-service.js';
 import type { SourceSampleSet } from '@ap/contract-schemas';
 import type { DraftEvidenceIntake, KnowledgeLookup } from '../log-knowledge/index.js';
 import type { LifecycleEvidenceRead, LifecycleRoundRead, RoundEvidenceRefIntake } from '../log-lifecycle/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import type { PlatformActor, TokenActiveCheck } from '../platform-port/permissions.js';
+import type { LogExplorerAuditEvent } from './audit-events.js';
 import type { SourceReadPort } from './ports/source-read.js';
 import type { UsageStore } from './usage-store.js';
 
@@ -23,7 +24,7 @@ export interface LogExplorerDeps {
   /** The Source adapter, injected by the assembly. Production injects a real one; the synthetic adapter is dev/test only (ADR-0119 §7). */
   sourceReadPort: SourceReadPort;
   lifecycleRead: LifecycleRead;
-  audit: ReturnType<typeof createAuditService>;
+  audit: AuditService<LogExplorerAuditEvent>;
 }
 
 /**
@@ -41,7 +42,7 @@ export const denyAllSourceOwners: SourceOwnerAccess = { allows: async () => fals
 export interface LogExplorerReadDeps {
   db: Db;
   checkService: CheckService;
-  audit: ReturnType<typeof createAuditService>;
+  audit: AuditService<LogExplorerAuditEvent>;
   clock: () => Date;
   /**
    * The Source adapter, or null while none is connected: every read then answers `source_absent` with reason `source_not_connected`.
