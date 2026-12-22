@@ -5,6 +5,12 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  OWNERS_REL,
+  collectOwnershipObservations,
+  decodeOwnersPolicy,
+  evaluateOwnership,
+} from './owners.mjs';
 import { GOVERNED_FILES, TRAILER_KEY, evaluatePolicyApproval } from './policy-approval.mjs';
 import {
   GateIntakeError,
@@ -18,9 +24,11 @@ const CHECKOUT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VALID_EVENTS = new Set(['pull_request', 'push', 'workflow_dispatch', 'release']);
 const RUNTIME_FILES = Object.freeze([
   '.nvmrc',
+  'ops/platform-api/paths.mjs',
   'tooling/architecture/check-gate.mjs',
   'tooling/architecture/snapshot.mjs',
   'tooling/architecture/policy-approval.mjs',
+  'tooling/architecture/owners.mjs',
 ]);
 
 function parseArgs(argv) {
@@ -129,6 +137,7 @@ function main() {
   // Phase 2: Post-provenance policy/intake failures still execute fixtures once (exit 2 > 1 > 0).
   let checkExit = 0;
   let approval = 'ok';
+  let ownerSummary = null;
   const diags = [];
   try {
     const present = GOVERNED_FILES.filter((rel) => snapshot.headEntries.has(rel));
@@ -140,6 +149,27 @@ function main() {
   } catch (err) {
     checkExit = 2;
     approval = 'intake-error';
+    const code = err instanceof GateIntakeError ? err.code : 'unexpected-error';
+    diags.push(`[${code}] ${err?.message ?? String(err)}`);
+  }
+
+  try {
+    const ownersBlob = snapshot.readHeadBlob(OWNERS_REL);
+    if (ownersBlob.exists) {
+      const ownersPolicy = decodeOwnersPolicy(ownersBlob.text, `${snapshot.headSha}:${OWNERS_REL}`);
+      const observations = collectOwnershipObservations(snapshot);
+      const ownership = evaluateOwnership({ policy: ownersPolicy, observations });
+      ownerSummary = ownership.summary;
+      if (ownership.findings.length > 0) {
+        checkExit = Math.max(checkExit, 1);
+        for (const f of ownership.findings) diags.push(`[${f.rule}] ${f.message}`);
+      }
+    } else if (checkExit === 0) {
+      checkExit = 2;
+      diags.push(`[missing-head-file] ${OWNERS_REL}: absent at ${snapshot.headSha}`);
+    }
+  } catch (err) {
+    checkExit = Math.max(checkExit, 2);
     const code = err instanceof GateIntakeError ? err.code : 'unexpected-error';
     diags.push(`[${code}] ${err?.message ?? String(err)}`);
   }
@@ -166,11 +196,14 @@ function main() {
   }
 
   const finalExit = Math.max(checkExit, fixtureExit);
+  const ownersNote = ownerSummary
+    ? ` owners=${ownerSummary.nonRootMembers} contexts=${ownerSummary.supportedContexts} serverModules=${ownerSummary.serverModules} devMockRoots=${ownerSummary.devMockRoots}`
+    : '';
   if (process.env.GITHUB_STEP_SUMMARY) {
     try {
       const lines = [
         '### Architecture gate (full)',
-        `- event: \`${opts.event}\` head: \`${snapshot.headSha}\` base: \`${snapshot.resolvedBase ?? 'none'}\` merge-base: \`${snapshot.mergeBase ?? 'none'}\` approval: \`${approval}\` exit: \`${finalExit}\``,
+        `- event: \`${opts.event}\` head: \`${snapshot.headSha}\` base: \`${snapshot.resolvedBase ?? 'none'}\` merge-base: \`${snapshot.mergeBase ?? 'none'}\` approval: \`${approval}\` exit: \`${finalExit}\`${ownersNote ? ` (${ownersNote.trim()})` : ''}`,
         ...diags.map((d) => `- ${d.replaceAll('\n', ' ')}`),
       ];
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`, 'utf8');
@@ -180,7 +213,7 @@ function main() {
   }
   if (finalExit === 0)
     process.stdout.write(
-      `[arch-gate] pass event=${opts.event} head=${snapshot.headSha} approval=${approval}\n`,
+      `[arch-gate] pass event=${opts.event} head=${snapshot.headSha} approval=${approval}${ownersNote}\n`,
     );
   process.exit(finalExit);
 }

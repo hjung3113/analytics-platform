@@ -158,7 +158,7 @@ jobs:
           trap cleanup EXIT
           check_regular_files() {
             local dir="$1" rel
-            for rel in .nvmrc tooling/architecture/check-gate.mjs tooling/architecture/snapshot.mjs tooling/architecture/policy-approval.mjs tooling/architecture/check-gate.test.mjs; do
+            for rel in .nvmrc ops/platform-api/paths.mjs tooling/architecture/check-gate.mjs tooling/architecture/snapshot.mjs tooling/architecture/policy-approval.mjs tooling/architecture/owners.mjs tooling/architecture/check-gate.test.mjs; do
               if [ -L "$dir/$rel" ] || [ ! -f "$dir/$rel" ]; then
                 echo "::error::Expected regular file in verified checkout: $rel"
                 exit 2
@@ -235,7 +235,7 @@ jobs:
           # #2029, #4306: cached test and typecheck tasks must hash the external files they consume.
           node .github/scripts/check-turbo-cross-reads.mjs
           node .github/scripts/check-turbo-cross-reads.mjs --self-test
-          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs
+          node --test .github/scripts/check-unified-ci.test.mjs .github/scripts/check-ci-scope.test.mjs .github/scripts/check-ci-lists.test.mjs .github/scripts/check-doc-links.test.mjs tooling/architecture/owners.test.mjs
           node --test apps/platform-e2e/contract-reporter.test.ts
           # launch.live.mjs needs the pinned browser: it runs in the E2E shard job (Playwright image), selected by e2e_perf. Node expands the quoted glob itself, so the live file is left out by its name.
           node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'
