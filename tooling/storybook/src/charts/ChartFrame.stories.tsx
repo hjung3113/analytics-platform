@@ -70,3 +70,16 @@ export const Stacked: HorizontalStory = {
 };
 /** 100% 누적 막대(`stackMode="percent"`): 행마다 보이는 값의 합이 분모다. */
 export const Percent: Story = { args: { ...alarmBars, chartId: 'sb-percent', stackMode: 'percent', reaggregation: 'sum' } };
+
+const LONG_SITES = ['증착 공정 1라인 야간 점검 대상 설비 묶음', '식각 공정 2라인 주간 점검 대상 설비 묶음', '세정 공정 3라인 야간 점검 대상 설비 묶음', '노광 공정 4라인 주간 점검 대상 설비 묶음'];
+/** 낮고 좁은 칸에서 이름이 긴 구간과 시리즈 12개를 고르는 상태. 글자는 요약 안에서 줄을 바꾸고, 통계만 스크롤하며, 끌어 고르면 조작 줄이 보이는 만큼 칸이 한 번 스크롤한다. */
+export const NarrowPane: Story = {
+  args: {
+    chartId: 'sb-narrow-pane', title: '설비 묶음별 알람', unit: '건', xType: 'category', size: 'fill', chrome: 'standard',
+    series: Array.from({ length: 12 }, (_, n) => ({
+      id: `s${n}`, name: `알람 종류 ${n + 1} 야간 점검에서 다시 확인한 이송 지연 건수`, color: 'chart-blue' as const, kind: 'bar' as const,
+      points: LONG_SITES.map((x, i) => [x, 3 + ((n + i) % 5)] as [string, number]),
+    })),
+  },
+  decorators: [Story => <div data-pane className="h-96 w-72 overflow-auto"><Story /></div>],
+};

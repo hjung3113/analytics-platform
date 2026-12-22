@@ -9,7 +9,7 @@ import { stubCompactTableGeometry } from '../../testing';
 import * as visibleArea from '../../visibleArea';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { Activity, useId, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
@@ -19,6 +19,7 @@ import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } fr
 import { Button, DetailPanelSlotProvider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SurfacePauseScope, useDetailPanelSlotHost } from '@ap/ui';
 import type { EChartProps } from '../EChart';
 import * as nextAnalysisBridge from '../NextAnalysisBridge';
+import { toMs } from '../analysisChartShared';
 import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
@@ -1907,5 +1908,274 @@ describe('directRange reconciles with shared markSelection ranges', () => {
     fireEvent.keyDown(startSlider3, { key: 'ArrowRight' });
     expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: false });
     expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+  });
+});
+
+describe('one reveal of the action row after a pointer drag (#4522)', () => {
+  const category = { series: [A], xType: 'category' as const };
+  const clear = () => screen.getByRole('button', { name: '지우기' });
+  async function watch(run: (reveal: Mock) => void | Promise<void>) {
+    const reveal = vi.spyOn(visibleArea, 'revealFocused');
+    try { await run(reveal as unknown as Mock); } finally { reveal.mockRestore(); }
+  }
+  async function mountFrame(props: Partial<AnalysisChartFrameProps>, search = '') {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${search}`);
+    const node = (next: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides({ ...category, ...next })} />
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(props));
+    await screen.findByRole('img');
+    return (next: Partial<AnalysisChartFrameProps>) => view.rerender(node(next));
+  }
+
+  it.each([
+    { owner: 'the chart', props: {} },
+    { owner: 'the URL', props: { analysisSelectionOutput: output } },
+  ])('reveals the actions of a range $owner owns, once per drag', async ({ props }) => {
+    await mountFrame(props);
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  const day = '2026-09-01';
+  const at = (hour: string) => `${day}T${hour}:00:00`;
+  const time = { series: [{ ...A, points: [[at('00'), 1], [at('01'), 2], [at('02'), 3]] as [string, number][] }], xType: 'time' as const };
+  const period = `&${new URLSearchParams({ from: at('00'), to: at('03') })}`;
+  const brushHours = (from: string, to: string) => brush([toMs(at(from)), toMs(at(to))]);
+
+  it('closes the open range editor in the commit that settles the drag, so the row is measured with its quick ranges', async () => {
+    await mountFrame({ ...time, nextAnalysis: false }, period);
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    await watch(reveal => {
+      let measured: string[] = [];
+      reveal.mockImplementation((row: HTMLElement) => { measured = within(row).getAllByRole('button').map(button => button.textContent ?? ''); });
+      brushHours('00', '01');
+      expect(measured).toEqual(expect.arrayContaining(['1시간', '전체', '지우기']));
+      expect(screen.queryByRole('group', { name: '시작과 끝으로 구간 선택' })).toBeNull();
+      expect(measured).toEqual(within(clear().parentElement!).getAllByRole('button').map(button => button.textContent));
+    });
+  });
+
+  it.each([false, true])('takes focus out of the editor it closes without a scroll (next analysis: %s)', async nextAnalysis => {
+    await mountFrame({ ...time, nextAnalysis, ...(nextAnalysis ? { analysisSelectionOutput: output } : {}) }, period);
+    const trigger = screen.getByRole('button', { name: '구간 선택' });
+    fireEvent.click(trigger);
+    act(() => screen.getByRole('combobox', { name: '구간 시작' }).focus());
+    const focus = vi.spyOn(trigger, 'focus');
+    brushHours('00', '01');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    // A plain focus() makes the browser scroll back to the trigger.
+    expect(focus.mock.calls.length).toBeGreaterThan(0);
+    for (const [options] of focus.mock.calls) expect(options).toEqual({ preventScroll: true });
+  });
+
+  it('shows the apply confirmation once when the action row opens it', async () => {
+    await mountFrame(time, period);
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      const confirm = screen.getByRole('group', { name: '구간 적용 확인' });
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(confirm, expect.anything());
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  const AB = { from: 'a', to: 'b' };
+  const BC = { from: 'b', to: 'c' };
+  /** A menu that keeps its own range whatever the chart proposes. */
+  const kept = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: () => {} } });
+
+  // Decided for #4522 (FIX5): the drag scrolls in its own handler or not at all. The test that let a range echoed one commit later scroll is gone
+  // with the request that waited for it.
+  it('does not scroll for a range the menu takes in a later commit', async () => {
+    const rerender = await mountFrame(kept(null));
+    await watch(reveal => {
+      brush([0, 1]);
+      rerender(kept(AB));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when Reset makes the menu restore the range it declined', async () => {
+    const menu = { answer: (_: typeof AB | null) => {} };
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      menu.answer = next => { if (next === null) setRange(BC); };
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range !== undefined) menu.answer(next.range); } }} />;
+    }
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when a new period brings the declined range back', async () => {
+    const frame = (range: typeof AB, to: string) => <I18nProvider><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time}
+      period={{ from: at('00'), to: at(to) }} markSelection={{ range, onChange: () => {} }} /></I18nProvider>;
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const view = render(frame(first, '03'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      view.rerender(frame(second, '04'));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when a chart hidden under Activity comes back with the declined range', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const node = (range: typeof AB, mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical" {...kept(range)} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(AB, 'visible'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      view.rerender(node(AB, 'hidden'));
+      view.rerender(node(BC, 'hidden'));
+      view.rerender(node(BC, 'visible'));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not show an open apply confirmation again when its chart comes back under Activity', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const node = (mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node('visible'));
+    await screen.findByRole('img');
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+      view.rerender(node('hidden'));
+      view.rerender(node('visible'));
+      expect(screen.getByRole('group', { name: '구간 적용 확인' })).toBeVisible();
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('shows only the apply confirmation when the menu takes the dragged range in the same commit', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    function Menu() {
+      const [range, setRange] = useState(first);
+      return <div onClickCapture={() => setRange(second)}>
+        <AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} markSelection={{ range, onChange: () => {} }} />
+      </div>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(screen.getByRole('group', { name: '구간 적용 확인' }), expect.anything());
+    });
+  });
+
+  it('does not scroll for a declined drag, nor when the menu restores that range later', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      rerender(kept(AB));
+      rerender(kept(AB));
+      rerender(kept(BC));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  // Decided for #4522 (FIX6): the reader dragged this range and it is selected, so its actions are shown whether or not the menu took the proposal.
+  it('reveals the actions when the dragged range is already the selection a menu keeps', async () => {
+    await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+    });
+  });
+
+  it('does not scroll for a drag with no area after a declined one', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      act(() => plot.onEvents?.brushEnd?.({ areas: [] }, { dispatchAction: () => {} } as never));
+      rerender(kept(BC));
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll for a drag that fails to snap after a declined one', async () => {
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const rerender = await mountFrame({ ...time, ...kept(first) }, period);
+    await watch(reveal => {
+      brushHours('01', '02');
+      brushHours('01', '01');
+      rerender({ ...time, ...kept(second) });
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll to the actions when the reader clears the range and the menu answers with the declined one', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range === null) setRange(BC); } }} />;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      const row = clear().parentElement;
+      fireEvent.click(clear());
+      expect(summary().textContent).toContain('b – c');
+      // Clear shows the brush button it focuses; the action row stays where it is.
+      expect(reveal.mock.calls.filter(([element]) => element === row)).toEqual([]);
+    });
+  });
+
+  it('leaves the scroll alone for a saved range, the range editor and a next-analysis row', async () => {
+    await watch(async reveal => {
+      await mountFrame({ analysisSelectionOutput: output }, '&range=a/b');
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({});
+      fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+      reveal.mockClear(); // opening the editor reveals its first field
+      fireEvent.click(within(screen.getByRole('group', { name: '시작과 끝으로 구간 선택' })).getByRole('button', { name: '선택' }));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({ analysisSelectionOutput: output, nextAnalysis: true });
+      brush([0, 1]);
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
   });
 });

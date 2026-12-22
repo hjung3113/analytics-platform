@@ -93,6 +93,7 @@ const STORYBOOK_INPUTS = [
   /^packages\/sdk\/ui\/src\/rich-content\/(?:RichEditor(?:Impl)?|toolbar\/AttachButton)\.tsx$/,
   /^packages\/sdk\/components\/src\/(?:RadioGroup|forms\/FormSurface|people\/(?:EntityPicker|PersonPicker)|activity\/RichCommentComposer|status-change\/StatusChangeControl)\.tsx$/,
   /^packages\/sdk\/components\/src\/visibleArea\.ts$/,
+  /^packages\/sdk\/components\/src\/(?:state\/StatCard|archetypes\/Panel|chart\/FrameSummary)\.tsx$/,
   /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
   /^tooling\/storybook\//,
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
@@ -637,6 +638,8 @@ function selfTest() {
       ['apps/platform-e2e/playwright.config.ts', false],
       ['.github/scripts/last-green-main-sha.mjs', false],
       ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+      ['packages/sdk/components/src/chart/FrameSummary.tsx', true],
+      ['packages/sdk/components/src/state/__tests__/StatCard.test.tsx', false],
       ['packages/sdk/components/src/drawer/DetailDrawer.tsx', true],
       ['packages/sdk/components/src/drawer/DetailRegions.tsx', true],
       [`${C}drawer/__fixtures__/other.design.ts`, false],
@@ -658,6 +661,9 @@ function selfTest() {
       'packages/sdk/ui/src/components/KeyboardShortcut.tsx',
       'packages/sdk/ui/src/decision-rules/DecisionRules.tsx',
       'packages/sdk/components/src/visibleArea.ts',
+      // #4522: narrow-pane geometry that only the Storybook suite measures.
+      'packages/sdk/components/src/state/StatCard.tsx',
+      'packages/sdk/components/src/archetypes/Panel.tsx',
     ]) {
       const producerCommit = commit(`Storybook producer only: ${path}`, [path]);
       check(`storybook: PR changes only ${path}`,
