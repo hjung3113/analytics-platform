@@ -33,15 +33,7 @@ export type VocSourceContext = (typeof SOURCE_CONTEXTS)[number];
 
 export const VOC_CLUSTER_STATUSES = ['draft', 'confirmed'] as const;
 export const VOC_CONVERSATION_KINDS = ['public_update', 'reporter_reply', 'internal_comment'] as const;
-export const ATTACHMENT_PARENT_KINDS = [
-  'voc',
-  'validation_round',
-  'validation_round_log',
-  'validation_issue',
-  'knowledge_item',
-  'development_project',
-] as const;
-export const ATTACHMENT_INTAKE_PROFILES = ['default', 'data-file', 'log-archive'] as const;
+export { ATTACHMENT_INTAKE_PROFILES, ATTACHMENT_PARENT_KINDS } from '../core/enums/attachments.js';
 
 export const VOC_RECOMMENDATION_STATES = ['dismissed', 'confirmed'] as const;
 export type VocRecommendationState = (typeof VOC_RECOMMENDATION_STATES)[number];

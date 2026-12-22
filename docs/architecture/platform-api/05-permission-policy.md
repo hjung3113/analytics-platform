@@ -21,7 +21,7 @@ Role meanings, the default-user boundary, and the capability matrix: docs/produc
 that compare `role_level` move together.
 
 Capability vocabulary is module-prefixed (`{module}.{action}`,
-`packages/feature/shared/src/enums/capabilities.ts`). Slice 5 (FO ADR-0024) adds
+`packages/feature/shared/src/core/enums/capabilities.ts`). Slice 5 (FO ADR-0024) adds
 `finding.read` (read a Finding / its entity links) and `finding.manage`
 (create/update a Finding). Both are Developer-requestable per Managed System and
 are NOT sensitive. Reading or creating a Finding is Admin (workspace) or
@@ -77,7 +77,7 @@ alone.
    workspace.admin, voc.triage, and voc.read. User satisfies only workspace.read.
    Developer satisfies none and needs Managed System grants.
 2. Module bypass, declared per capability in CAPABILITY_META.adminModuleBypass
-   (packages/feature/shared/src/enums/capabilities.ts):
+   (packages/feature/shared/src/core/enums/capabilities.ts):
    - always: finding.read, finding.manage, task_request.self_approve, knowledge.catalog.manage, knowledge.catalog.import, knowledge.item.publish, knowledge.spec.publish, improvement.manage, lifecycle.project.manage, lifecycle.round.manage, lifecycle.gate.decide, knowledge.draft.create, dataset.manage, dataset.suite.run, knowledge.access.manage, eqv.view, eqv.layout.edit, eqv.layout.publish, eqv.rules.edit, eqv.dictionary.global_edit, eqv.mapping.publish, eqv.window.import
    - unless_denied: survey.read, survey.manage, voc.create (an explicit deny still wins, FO ADR-0033 section C; ADR-0113 for voc.create)
    - none: every other capability, including survey.read_personal_responses, survey.export, explorer.source.read (no Admin bypass), dataset.baseline.approve and validation.catalog.report
@@ -156,7 +156,7 @@ workspace-wide bypass.
 
 Sensitive permission requests require a reason (`validation.sensitive_reason_required`).
 Sensitivity is per capability, `CAPABILITY_META.sensitive` in
-`packages/feature/shared/src/enums/capabilities.ts`:
+`packages/feature/shared/src/core/enums/capabilities.ts`:
 
 ```text
 workspace.admin
@@ -360,7 +360,7 @@ An Admin deciding their own Permission Request is a self-approval. The resolved
 workspace `permission_self_approval` setting defaults to `allowed`; in that
 mode the approve body must include strict
 `self_approval: { policy_citation: string, peer_reviewer_absence: string }`.
-The approve body schema lives in `packages/feature/shared/src/permissions/decisions.ts`, and the backend route imports it rather than declaring its own.
+The approve body schema lives in `packages/feature/shared/src/core/permissions/decisions.ts`, and the backend route imports it rather than declaring its own.
 The recorded `permission_approved` audit detail carries this envelope only for
 self-approval. The envelope is rejected for an approval decided by another
 Admin. If the workspace setting is `forbidden`, self-approval returns
@@ -376,7 +376,7 @@ returns permission.denied; allowed requires the same strict self_approval envelo
 and records self_grant: true plus the envelope. Another-Actor grant rejects that
 envelope. This is capability authority, not a Role Level promotion.
 
-The canonical event values (`AUDIT_EVENT_TYPES`), Zod enum (`auditEventTypeSchema`), and per-event detail schemas (`AUDIT_EVENT_DETAIL_SCHEMAS`) are aggregated in `packages/feature/shared/src/enums/audit-events.ts`. The event literals and detail schemas are owned per domain in `packages/feature/shared/src/audit/*.ts`.
+The canonical event values (`AUDIT_EVENT_TYPES`), Zod enum (`auditEventTypeSchema`), and per-event detail schemas (`AUDIT_EVENT_DETAIL_SCHEMAS`) are aggregated in `packages/feature/shared/src/enums/audit-events.ts`. The event literals and detail schemas are owned per domain in `packages/feature/shared/src/audit/*.ts` (products) and `packages/feature/shared/src/core/audit/*.ts` (platform).
 
 Audit events (the permission and task-request subset; the full vocabulary is in code):
 
@@ -642,7 +642,7 @@ A module judges its own menu permission in an action or endpoint with `holdsMenu
 
 **Every route declares its auth mode (#1972).** A root `onRoute` hook (`middleware/route-auth.ts`, installed beside the token gate) makes `buildServer()` throw for a route that has none of: an `onRequest`/`preParsing`/`preHandler` guard marked with `markAuthGuard` (`requireSession`, the platform transport's `createSessionGuard`, the per-plugin `authenticateFirst` hooks, the files pre-parse gate), `config.public` (the three health probes and the five login-flow routes `GET /auth/login`, `GET /auth/callback`, `GET`/`POST /auth/mock-login`, `POST /auth/logout`, each with its reason beside it), or `config.authInHandler` (a handler that must authenticate itself: `POST /api/v1/menu-query` and `POST /api/v1/log-explorer/export` attach their disconnect listener before the session lookup). A forgotten guard therefore fails at boot, not in production.
 
-**Session-only capabilities** (`CAPABILITY_META[..].sessionOnly`, `feature-shared/src/enums/capabilities.ts`): `workspace.admin` (permission grant / decision / revoke administration), `task_request.self_approve` (approval), `knowledge.item.publish`, `knowledge.spec.publish` (publication), `lifecycle.gate.decide` (Gate decision). Token issue/revoke are session-only endpoints, not capabilities. They cannot be listed as a scope at issue (`422 validation.failed`, `detail.fields[].code = session_only`; unknown names `unknown_capability`).
+**Session-only capabilities** (`CAPABILITY_META[..].sessionOnly`, `feature-shared/src/core/enums/capabilities.ts`): `workspace.admin` (permission grant / decision / revoke administration), `task_request.self_approve` (approval), `knowledge.item.publish`, `knowledge.spec.publish` (publication), `lifecycle.gate.decide` (Gate decision). Token issue/revoke are session-only endpoints, not capabilities. They cannot be listed as a scope at issue (`422 validation.failed`, `detail.fields[].code = session_only`; unknown names `unknown_capability`).
 
 **Audit verbs** (`core.audit_log`, subject type `api_token`): `api_token.issue`, `api_token.revoke`, `api_token.auth_failed` (prefix only when parseable, internal reason, never the value), `api_token.session_required_denied` (also written, with `capability` set, when a token call on a callable route hits a session-only capability; the check only notes it in the request's auth context and the token gate writes the row before the response is sent). **Fail closed:** a token request whose auth context is lost (callback-style libraries, event emitters) is refused with a logged `500 internal.unexpected` before dispatch authorizes, never run as a cookie session. Every audit row written during a token call carries `detail.api_token_id` (added by the audit writer from the request context). A failed authentication whose token is unknown is attributed to the workspace's `system` Actor. **Audit screen (#1690, ADR-0069 decision 6):** the `auditTrail` projection releases only `api_token.issue` and `api_token.revoke` rows (actor, time, target id) and the scopes through `AuditEvent.changes` (`scopes`: `[null, "a, b"]` on issue, `["a, b", null]` on revoke; a revoke row written before #1690 has no scopes and no `changes`); never the value, hash, `prefix` or `owner_actor_id`, and never `auth_failed` / `session_required_denied` rows. `entityAudit` does not answer for `api_token`.
 

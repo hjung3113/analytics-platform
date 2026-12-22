@@ -16,7 +16,7 @@ import {
   SURFACES,
   SURFACE_ALLOWLISTS,
   SURFACE_EXTENSION_CAPABILITIES,
-} from '../surface-allowlists.js';
+} from './_surfaces.js';
 
 // The sources the backend composes: the feature surfaces plus the SDK comment surface.
 const SHARED_SURFACES = [...FEATURE_SURFACES, 'comment'] as const;

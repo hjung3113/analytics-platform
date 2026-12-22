@@ -3,7 +3,7 @@ import { assertBodyAttachmentsLinked } from './attachment-content.js';
 import { selectVocAttachments } from '../repo-read.js';
 import { createHash, randomUUID } from 'node:crypto';
 
-import type { EditDescriptionRequest } from '@ap/feature-shared';
+import { type EditDescriptionRequest, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { stableStringify } from '../../../lib/json/stable-stringify.js';
@@ -93,7 +93,7 @@ export function createVocEditDescriptionCommands(deps: VocServiceDeps) {
     let sanitizedDoc: ReturnType<typeof sanitizeRichContentOrThrow> | null = null;
     if (input.description_rich_content !== undefined) {
       sanitizedDoc = sanitizeRichContentOrThrow({
-        surface: 'voc-description',
+        allowlist: SHARED_ALLOWLISTS['voc-description'],
         doc: input.description_rich_content,
         fieldPath: ['description_rich_content'],
       });

@@ -1,6 +1,6 @@
 // Notification subject references: one resolver per subject type. A type without a resolver answers `unavailable`.
 
-import type { NotificationSubjectReference } from '@ap/feature-shared';
+import type { NotificationSubjectReference } from '@ap/feature-shared/core';
 
 import type { NotificationActor } from '../modules/notifications/service.js';
 import type {

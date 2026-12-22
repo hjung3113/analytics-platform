@@ -9,13 +9,12 @@ import type {
   EntityLinkTargetSummary,
   EntityLinkVisibilityState,
   TaskReporterSummary,
-  VocDetailEnvelope,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 import {
   isNoManagedSystemEntityLinkPair,
   isRegisteredEntityLinkPair,
   registeredEntityLinkPairs,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import type { RecoveryRecorder, RecoverySubject } from '../../db/recovery-recorder.js';
 
@@ -27,7 +26,12 @@ import type { AuditService } from '../core/audit/audit-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { decodeEntityLinksInventoryCursor, encodeEntityLinksInventoryCursor } from './cursor.js';
 import { type LinkVisibilityDecision, evaluateLinkVisibility } from './evaluate-visibility.js';
-import type { FindingExecutionReconciler, VocFollowUpReader } from './ports.js';
+import type {
+  FindingExecutionReconciler,
+  VocFollowUp,
+  VocFollowUpReader,
+  VocFollowUpTrail,
+} from './ports.js';
 import type {
   EntityLinkProvider,
   EntityLinkProviderRegistry,
@@ -1031,7 +1035,7 @@ export function createEntityLinksService(deps: EntityLinksServiceDeps) {
     actor: EntityLinksActor;
     vocId: string;
     tx?: Tx;
-  }): Promise<VocDetailEnvelope['linked_execution']> {
+  }): Promise<VocFollowUp> {
     const { actor, vocId } = args;
     const db = args.tx ?? deps.db;
     const readDeps = readDependencies(args.tx);
@@ -1045,7 +1049,7 @@ export function createEntityLinksService(deps: EntityLinksServiceDeps) {
     const roots = await deps.vocFollowUp.readRootLinks(db, actor.workspace_id, vocId);
     const resolved = new Map<string, LinkEndpointRow | null>([[`voc:${vocId}`, focus]]);
     const readability = new Map<string, boolean>();
-    const trails: NonNullable<VocDetailEnvelope['linked_execution']['trails']> = [];
+    const trails: VocFollowUpTrail[] = [];
     for (const root of roots) {
       const links: EntityLinkDto[] = [];
       // Directed graph is acyclic by registered types. Expand only disclosed edges,

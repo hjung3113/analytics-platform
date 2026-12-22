@@ -10,7 +10,7 @@
 // it must carry a non-empty reason and the audit detail must mark it
 // `sensitive: true`. See F-014 in `.review/SLICE-1-REVIEW.md`.
 
-import { ROLE_LEVEL_VALUES, type RoleLevel } from './index.js';
+import { ROLE_LEVEL_VALUES, type RoleLevel } from './actors.js';
 
 export const CAPABILITIES = [
   'scope.read',

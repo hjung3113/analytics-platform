@@ -4,14 +4,13 @@
 // touched, so an attach never conflicts with an open revise or assess form. One transaction: link (Attachments barrel),
 // one `attached` event per file, one `knowledge.item.files_attached` audit row with ids only.
 
-import { KNOWLEDGE_ITEM_FILES_PER_ATTACH, type KnowledgeItemAttachFilesResult } from '@ap/feature-shared';
+import { fileDeleteReason, KNOWLEDGE_ITEM_FILES_PER_ATTACH, type KnowledgeItemAttachFilesResult } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { attachmentIdList } from '../../lib/input/attachment-ids.js';
 import { REQUIRED, uuid } from '../../lib/input/fields.js';
-import { fileDeleteReason } from '../../lib/input/file-delete-reason.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';

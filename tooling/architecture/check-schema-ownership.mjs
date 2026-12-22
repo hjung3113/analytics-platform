@@ -157,7 +157,9 @@ export function collectSchemaAccess({
             error(`${pathOf(file)}: duplicate view name (${name})`);
           views.add(name);
         }
-        for (const table of tables) relations.set(table, file);
+        // An index re-exports what another file declares, and may be read first.
+        const declared = target.declarations?.[0]?.getSourceFile().fileName;
+        for (const table of tables) relations.set(table, declared ?? file);
       }
     }
   }

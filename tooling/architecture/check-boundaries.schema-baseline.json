@@ -1,8 +1,7 @@
 {
-  "total": 14,
+  "total": 13,
   "pairs": [
     "apps/platform-api/src/modules/analytics-areas/analytics-area-service.ts -> import core.managed_systems",
-    "apps/platform-api/src/modules/entity-links/repo.ts -> import voc.vocs",
     "apps/platform-api/src/modules/log-explorer/usage-store.ts -> write core.rate_limits",
     "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.equipment_model",
     "apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts -> import knowledge.model_process",

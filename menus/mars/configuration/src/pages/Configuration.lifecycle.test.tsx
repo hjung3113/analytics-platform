@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, useState, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, parseQuery, spaceId, type AnalysisSelection, type ApiResponse, type GlobalContext } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useAnalysisSelectionChips, useAnalysisSelectionOutput, useMenuQuery, usePlatform, useQueryDraft, type LentPanelProps } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { createFakeSavedViewStore, memoryStorage, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
-import type { PageFilterField } from '@ap/components';
+import { preloadWorkspaceEngines, type PageFilterField } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
@@ -81,6 +81,8 @@ function DraftProbe() { draft = useQueryDraft(); platform = usePlatform(); retur
 function Toasts() { const toasts = useToastsForTest(); return <output>{JSON.stringify(toasts)}</output>; }
 let host: HTMLDivElement;
 let root: Root;
+// Load the lazy chart and dock chunks first, so their import time does not count against a wait inside a test (#4451).
+beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });

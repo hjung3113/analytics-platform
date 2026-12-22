@@ -1,11 +1,11 @@
+import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
-  type AuditEventType,
   COVERAGE_METRIC_IDS,
   type CoverageThresholdPair,
   type CoverageThresholds,
   type WorkspaceSettingsUpdatedDetail,
   resolveCoverageThresholds,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';

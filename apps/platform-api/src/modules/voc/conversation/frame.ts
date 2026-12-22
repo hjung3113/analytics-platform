@@ -1,4 +1,5 @@
 // Shared lock, permission, sanitization, and idempotency frames for VOC conversations.
+import { type FeatureSurface, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Db } from '../../../db/client.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
@@ -97,11 +98,11 @@ export function mapTriageDenyToHttpError(
 // ── Sanitize helper ───────────────────────────────────────────────────────────
 
 export function sanitizeOrThrow(
-  surface: 'public-update' | 'reporter-reply' | 'internal-comment',
+  surface: Exclude<FeatureSurface, 'voc-description'>,
   doc: unknown,
 ): unknown {
   return sanitizeRichContentOrThrow({
-    surface,
+    allowlist: SHARED_ALLOWLISTS[surface],
     doc,
     fieldPath: ['body_rich_content'],
   });

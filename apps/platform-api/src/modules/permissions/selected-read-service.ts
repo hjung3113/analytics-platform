@@ -10,7 +10,7 @@ import {
   isDeclaredCapabilityId,
   permissionRequestAdminDetailSchema,
   permissionRequestOwnerDetailSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import {

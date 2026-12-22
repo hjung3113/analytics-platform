@@ -4,7 +4,7 @@ import type {
   NotificationSubjectReference,
   NotificationEventType as SharedNotificationEventType,
   RoleLevel,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';

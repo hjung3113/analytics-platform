@@ -254,7 +254,7 @@ export interface LogMenuDependencies extends Pick<KnowledgeDeps, 'applyBudgetMs'
 export function logMenuDependencies(opts: LogServerOptions, deps: MenuContributionDeps) {
   const { logExplorer, logDatasets, logKnowledgeImport } = opts;
   // `importApply` runs inside the action engine's transaction, which holds a command-pool connection: its runner
-  // takes connections from a separate pool sized to the apply slots (like the core's self-approval pool), so same-key
+  // takes connections from a separate pool sized to the apply slots (like Reference's self-approval pool), so same-key
   // followers or a tiny DB_POOL_MAX cannot starve it. The apply route stays on the command pool (no outer connection).
   const importRunnerPool = createApplyRunnerPool(
     deps.pool.options,
