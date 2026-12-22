@@ -33,6 +33,40 @@ export function createDraftStore() {
 }
 export type DraftStore = ReturnType<typeof createDraftStore>;
 
+/**
+ * One draft store per live tab (ADR-0190), so unapplied conditions and history rows never cross tabs. `of` is the tab's own store, for a
+ * screen's writers; `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
+ */
+export function createTabDrafts(current: () => string) {
+  const stores = new Map<string, DraftStore>();
+  const drafts = new Set<() => void>();
+  const histories = new Set<() => void>();
+  const of = (tab: string): DraftStore => {
+    let store = stores.get(tab);
+    if (!store) {
+      store = createDraftStore();
+      stores.set(tab, store);
+      store.subscribe(() => { for (const listener of drafts) listener(); });
+      store.history.subscribe(() => { for (const listener of histories) listener(); });
+    }
+    return store;
+  };
+  const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
+  const view: DraftStore = {
+    get: () => of(current()).get(),
+    put: next => of(current()).put(next),
+    subscribe: listener => listen(drafts, listener),
+    history: {
+      active: () => of(current()).history.active(),
+      retain: () => of(current()).history.retain(),
+      get: () => of(current()).history.get(),
+      put: next => of(current()).history.put(next),
+      subscribe: listener => listen(histories, listener),
+    },
+  };
+  return { of, view };
+}
+
 export type DraftInputs = {
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;

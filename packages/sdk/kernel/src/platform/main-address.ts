@@ -12,6 +12,7 @@ import {
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
+import { readTabStamp, withTabStamp, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 
 export type ShareNotice = { value: NonNullable<HostPlatform['arrivalNotice']>; pathname: string; gen: string };
@@ -24,7 +25,8 @@ export type Arrival = ReadArrival & {
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol };
+/** `stamp`: the live tab the entry belongs to; absent until a host names this window's tab (ADR-0190). */
+export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
 const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not([data-state="closed"]), [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
@@ -73,6 +75,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
   const get = () => entry;
+  // The tab this window's document opened on. An entry without a stamp (pasted link, login return, an older build) belongs to it.
+  let home = initial.stamp?.tab;
+  // The signed-in person's live tab, and the ids this document held for the people before: their entries count as unstamped.
+  let named: string | undefined;
+  const earlier = new Set<string>();
+  const stampOf = (state: unknown) => {
+    const stamp = readTabStamp(state);
+    if (stamp && !earlier.has(stamp.tab)) return stamp;
+    return home === undefined ? undefined : { tab: home, side: [] };
+  };
 
   function report(name: string, defer?: 'until-layout') {
     const error = new Error(name);
@@ -103,6 +115,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
       env.guard.dropRequest();
+    } else if (plan.move.kind === 'stamp') {
+      // The history position moved, so a waiting question no longer replays the move it was asked about.
+      env.guard.dropRequest();
     } else if (plan.move.via !== undefined) {
       publishVia(plan.move.via, env);
     }
@@ -117,6 +132,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'write':
         env.settlePick(plan.move.pick, plan.move.keepsPick);
         break;
+      case 'stamp': break;
     }
     for (const listener of listeners) listener();
     if (scroll && plan.move.kind === 'write') scrollMain();
@@ -137,6 +153,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     switch (focus.kind) {
       case 'advance': navigation.advance(focus.url, focus.focus); break;
       case 'materialize': navigation.materialize(focus.url); break;
+      case 'activate': navigation.activate(focus.url); break;
       case 'redirect': navigation.redirect(focus.url); break;
     }
   }
@@ -151,7 +168,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (!isAppPath(raw)) return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: true };
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return { kind: 'refused', cancelFocus: false, report: false };
     const target = prepareWrite(entry, request, raw, env);
-    const change = { from: location.read() ?? '', to: target.url };
+    const change = { from: location.read() ?? '', to: target.url, ...(target.quiet === 'tab' && { tabChanged: true }) };
     if (isSameWrite(entry, request, target, change.from)) {
       return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: false };
     }
@@ -218,14 +235,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const raw = location.read() ?? '';
         const state = location.readState?.();
         const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
-        if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withHiddenState(state, arrived.hidden) });
+        const stamp = stampOf(state);
+        if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp) });
         const seg = idx === null ? null : readHistorySeg(location.readState?.());
         const record = idx === null ? undefined : memos.origin(seg, idx, { url: arrived.url, owner: env.originProofs });
-        accept(planPopArrival(entry, { idx, seg }, arrived, record, { ...env, generation: Symbol() }), env);
+        accept(planPopArrival(entry, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() }), env);
         return false;
       }
       case 'compensate': {
-        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus } = plan;
+        const { originIndex, destinationIndex, delta, change, raw, restoreHidden, focus, stamp } = plan;
         const authority = env.originProofs.isCurrentGeneration;
         traversal = trackTraversal(traversal, { compensating: originIndex });
         try { executeHistory(location, { kind: 'go', delta: -delta }); } catch {
@@ -240,7 +258,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
             traversal = trackTraversal(traversal, { replaying: undefined });
             report('NavGuardHistoryError');
             // The edit was discarded before replay. Push the destination with its hidden state and accept it as a traversal.
-            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, kind: 'failed-pop', authority } } });
+            dispatch({ kind: 'write', request: { next: raw, how: 'push', options: { restoreHidden, focus, stamp, kind: 'failed-pop', authority } } });
           }
         } });
         return false;
@@ -274,7 +292,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return { kind: 'arrive', idx };
       case 'fresh': {
         const url = location.read() ?? '';
-        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url) };
+        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp: stampOf(state) };
         return planPop(entry, browser, { blocked: guard.shouldBlock(popChange(entry, browser)), hasGo });
       }
     }
@@ -346,6 +364,20 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       for (const error of earlyRefusals.splice(0)) next(error);
     },
     publishVia,
+    /** Empty for the tab this document opened on, else the entry's tab id: what keys a screen instance. */
+    screenKey: () => (entry.stamp && entry.stamp.tab !== home ? entry.stamp.tab : ''),
+    /**
+     * Names this window's live tab for the signed-in person. The entry is filled in place: the address does not move. At the first
+     * naming the entry keeps the tab it says; a later person takes over the entry, and the side screens do not follow.
+     */
+    bindTab(live: string) {
+      const previous = named === live ? undefined : named;
+      if (previous !== undefined) earlier.add(previous);
+      earlier.delete(live);
+      named = live;
+      if (previous !== undefined || home === undefined) home = live;
+      if (previous !== undefined || !entry.stamp) entry.stamp = { tab: live, side: [] };
+    },
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo') traversal = { kind: 'idle' };
@@ -369,7 +401,8 @@ export function useMainAddress({ location, initialUrl, addressState, addressPoli
     const idx = readHistoryIdx(state);
     const seg = idx === null ? null : readHistorySeg(state);
     const generation = Symbol();
-    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg }, { addressState, addressPolicy });
+    const stamp = readTabStamp(state);
+    return createMainAddress({ arrival: { ...arrive(raw), generation, visitKey: generation }, idx, seg, stamp }, { addressState, addressPolicy });
   });
   const policyRead = useMemo(() => store.preparePolicyRead({ location, addressState, addressPolicy, arrive }),
     [store, location, addressState, addressPolicy, arrive]);

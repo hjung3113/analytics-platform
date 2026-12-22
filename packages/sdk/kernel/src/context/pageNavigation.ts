@@ -50,6 +50,15 @@ export function createPageNavigation(initialUrl: string, isBlocked: () => boolea
       // A kernel rewrite is not the user opening the panel. Keep the claim, but see the new key.
       seenFocus = focusKeyOf(next);
     },
+    /** Another live tab was brought forward (ADR-0190): a new screen, so no request carries over, and nobody claims focus for it. */
+    activate(next: string) {
+      generation += 1;
+      url = next;
+      pending = null;
+      keepers = null;
+      seenFocus = focusKeyOf(next);
+      claimsDetail = false;
+    },
     /** The alias entry was replaced by its canonical address (ADR-0093): same arrival, new path. Keeps a pending request. */
     redirect(next: string) {
       url = next;

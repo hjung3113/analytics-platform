@@ -17,6 +17,7 @@ import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
+import type { PaneScreen } from './PaneProviders';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
 export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
@@ -73,6 +74,16 @@ export type AppValue = { pub: AppState; internal: AppInternal };
 
 export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
+
+/** The main screen's live tab (ADR-0190), owned by the address owner. `useMainTab` is its public face. */
+export type MainTabs = {
+  subscribe: (listener: () => void) => () => void;
+  screenKey: () => string;
+  /** Names this window's tab for the signed-in person; until a host asks, no entry is stamped. */
+  bind: () => void;
+  activate: (tab: string, href: string, side?: readonly PaneScreen[]) => boolean;
+};
+export const MainTabContext = createContext<MainTabs | null>(null);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
