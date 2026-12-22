@@ -158,6 +158,7 @@ const makeFakeBrowser = () => {
       }
       if (src.includes('document.querySelector')) return 10;
       if (src.includes('__perfProbe.present')) return false;
+      if (src.includes('__perfProbe.emptyRegion')) return null;
       return true;
     },
   });
