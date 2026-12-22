@@ -7,7 +7,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildChartOption, resolveChartPalette, type ChartOptionInput } from '../buildChartOption';
-import { setOptionMode } from '../EChartImpl';
+import { setOptionMode } from '../optionMerge';
 import type { ChartSeries } from '../AnalysisChartFrame';
 
 echarts.use([LineChart, BarChart, ScatterChart, BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, LabelLayout, SVGRenderer]);
