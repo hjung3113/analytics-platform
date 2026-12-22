@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { groupId, spaceId, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type ActionResponse, type ApiResponse, type RoundWorkspace, type RowReference } from '@ap/contracts';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
@@ -11,6 +11,7 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { Cpu } from 'lucide-react';
 import { ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST, actionNamed, endpointNamed, type IssueActivityEntry, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
 import LifecyclePage from '../LifecyclePage';
+import { loadCommentEditor } from './comment-editor-support';
 
 const registry = createRegistry({
   permissions: [ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, FOLLOWUP_REQUEST],
@@ -40,6 +41,8 @@ const CSV = 'time,value\na,1\nb,2\nc,3\nd,4\ne,5\nf,6';
 const wait = { timeout: 8000 };
 vi.setConfig({ testTimeout: 20000 });
 
+// Load the lazy comment editor first, so its import time does not count against a wait inside a test (#4079).
+beforeAll(loadCommentEditor);
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
