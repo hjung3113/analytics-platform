@@ -361,6 +361,56 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
       await evidence(page, testInfo, `chart-catalog-${kind}-selection`);
     });
   }
+  test('생키 — 고른 항목을 지난 양만큼만 띠를 켠다 (#4525)', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto(`${catalog}&kind=sankey`);
+    const workspace = page.getByRole('region', { name: '차트 작업 영역', exact: true });
+    await workspace.getByRole('radio', { name: '재작업', exact: true }).click();
+    const plot = workspace.getByRole('group', { name: /방향키/ });
+    const canvas = plot.locator('canvas').first();
+    await expect(canvas).toBeVisible();
+    const reading = workspace.getByTestId('sankey-reading');
+    await plot.focus();
+    await expect(reading).toContainText('접수');
+    for (const step of ['2단계', '3단계', '4단계']) { await plot.press('ArrowRight'); await expect(reading).toContainText(step); }
+    // Of the four items at step 4, «수리» is the second.
+    for (let i = 0; i < 4; i += 1) await plot.press('ArrowUp');
+    await plot.press('ArrowDown');
+    await expect(reading).toContainText('수리 · 95건');
+    await plot.press('Enter');
+    await expect(workspace.getByRole('region', { name: '선택 요약' })).toContainText('수리 · 95건');
+
+    // «출하» at step 6 is 275 units; the 95 that were repaired arrive in the lit part of its ribbon.
+    const measure = () => canvas.evaluate(element => {
+      const target = element as HTMLCanvasElement;
+      const { width, height } = target;
+      const { data } = target.getContext('2d')!.getImageData(0, 0, width, height);
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'rgb(var(--chart-series-4))';
+      const color = getComputedStyle(probe).color.match(/\d+/g)!.map(Number);
+      probe.remove();
+      // The canvas is transparent, so a dimmed mark differs from a lit one in alpha only.
+      const alpha = (x: number, y: number) => data[(y * width + x) * 4 + 3]!;
+      const rows = Array.from({ length: height }, (_, y) => y);
+      const node = (x: number) => rows.filter(y => alpha(x, y) === 255 && color.every((value, i) => Math.abs(data[(y * width + x) * 4 + i]! - value) <= 2)).length;
+      const columns = Array.from({ length: width }, (_, x) => node(x));
+      const tall = Math.max(...columns);
+      const left = columns.findIndex(count => count >= tall - 2);
+      const lit = rows.filter(y => alpha(left - 4, y) > 90).length;
+      return { node: tall, lit, share: tall ? lit / tall : 0 };
+    });
+    await expect.poll(async () => Math.abs((await measure()).share - 95 / 275), { message: 'lit width over the width of «출하»' }).toBeLessThan(0.03);
+    expect((await measure()).node).toBeGreaterThan(40);
+    await evidence(page, testInfo, 'chart-catalog-sankey-share');
+
+    // One pointer move is enough: lighting the flow redraws the plot, and the tooltip stays open.
+    await plot.press('Escape');
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + 14, box.y + box.height / 2);
+    await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');
+    await nextFrames(page);
+    await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');
+  });
   test('차트 도구 줄은 좁은 카드에서도 추가 조작을 가리지 않는다 (#2737)', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await page.goto(`${catalog}&kind=bar`);

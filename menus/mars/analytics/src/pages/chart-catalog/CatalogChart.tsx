@@ -10,7 +10,7 @@ import { BreakdownBars } from './BreakdownBars';
 import { kindLabels } from './support';
 const COMPANION_VALUES = [8, 14, 11, 17];
 
-export function CatalogChart({ kind, data, height, response }: { kind: Exclude<CatalogKind, 'histogram' | 'sequence'>; data: CatalogData; height: number; response: ApiResponse<CatalogData> }) {
+export function CatalogChart({ kind, data, height, response }: { kind: Exclude<CatalogKind, 'histogram' | 'sankey' | 'sequence'>; data: CatalogData; height: number; response: ApiResponse<CatalogData> }) {
   const m = useMessages(ANALYTICS_MESSAGES);
   const { tx, lang } = useI18n();
   const { global } = usePlatform();

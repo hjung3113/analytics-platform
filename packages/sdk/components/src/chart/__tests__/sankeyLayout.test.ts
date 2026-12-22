@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { buildSankey, nodeRef, readSankey, type SankeyGraph } from '../sankeyModel';
+import { layoutSankey, SANKEY_LABEL } from '../sankeyLayout';
+import type { SankeyVisit } from '../sankeySpec';
+
+const items = Array.from({ length: 12 }, (_, i) => ({ id: `i${i}`, label: `I${i}` }));
+const graphOf = (paths: [number, ...SankeyVisit[]][], split: string[] = []) => buildSankey(
+  readSankey({ kind: 'sankey', items, paths: paths.map(([value, ...steps]) => ({ value, steps })) }),
+  { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ column, item }) => split.includes(nodeRef(column, item)) },
+);
+const parts = ([['1', 40], ['2', 30], ['3', 20], ['4', 5]] as const).map(([part, value]): [number, ...SankeyVisit[]] => [value, 'i0', { item: 'i1', part }, 'i3']);
+const label = (graph: SankeyGraph, layout: ReturnType<typeof layoutSankey>, key: string) => {
+  const node = graph.nodes.find(n => n.key === key)!;
+  const height = node.part ? SANKEY_LABEL.line : SANKEY_LABEL.line * 2;
+  const box = layout.nodes.get(key)!;
+  const middle = box.y + box.height / 2;
+  return [middle - height / 2, middle + height / 2] as const;
+};
+
+describe('sankey layout', () => {
+  it('draws every node at one scale, inside the height', () => {
+    const graph = graphOf([[600, 'i0', 'i1'], [300, 'i0', 'i2'], [100, 'i0', 'i3']]);
+    const layout = layoutSankey(graph, 400);
+    for (const node of graph.nodes) expect(layout.nodes.get(node.key)!.height).toBeCloseTo(node.value * layout.scale);
+    expect(layout.height).toBe(400);
+    for (const { y, height } of layout.nodes.values()) { expect(y).toBeGreaterThanOrEqual(0); expect(y + height).toBeLessThanOrEqual(400 + 1e-6); }
+  });
+  it.each([400, 200, 40])('never lets labels of a column overlap at height %s', height => {
+    const graph = graphOf([...parts, ...Array.from({ length: 8 }, (_, i): [number, string, string] => [1, 'i0', `i${i + 2}`])], [nodeRef(1, 'i1')]);
+    const layout = layoutSankey(graph, height);
+    for (const column of [0, 1]) {
+      const boxes = graph.nodes.filter(n => n.column === column).map(n => label(graph, layout, n.key));
+      expect(boxes[0]![0]).toBeGreaterThanOrEqual(-1e-6);
+      boxes.slice(1).forEach(([top], i) => { expect(top).toBeGreaterThanOrEqual(boxes[i]![1] - 1e-6); });
+      expect(boxes.at(-1)![1]).toBeLessThanOrEqual(layout.height + 1e-6);
+    }
+  });
+  it('grows past a height that cannot hold the labels', () => {
+    expect(layoutSankey(graphOf(Array.from({ length: 8 }, (_, i): [number, string] => [1, `i${i}`])), 100).height).toBeGreaterThan(8 * SANKEY_LABEL.line * 2);
+  });
+  it('leaves every other column where it was when a node splits', () => {
+    const more: [number, ...SankeyVisit[]][] = [...parts, [30, 'i0', 'i2', 'i3'], [25, 'i4', 'i2', 'i5']];
+    const before = graphOf(more); const after = graphOf(more, [nodeRef(1, 'i1')]);
+    const a = layoutSankey(before, 440); const b = layoutSankey(after, 440);
+    for (const node of before.nodes) if (node.column !== 1) expect(b.nodes.get(node.key)).toEqual(a.nodes.get(node.key));
+    const group = b.groups[0]!;
+    expect(group).toMatchObject({ key: nodeRef(1, 'i1') });
+    // The parts sit together: nothing else of the column is inside their box.
+    const other = b.nodes.get(nodeRef(1, 'i2'))!;
+    expect(other.y).toBeGreaterThan(group.y + group.height);
+  });
+  it.each([[[]], [['i2']]])('keeps nodes clear of ribbons that pass their column, in totals without an order (split %j)', split => {
+    const totals = ([['i0', 'i1', 320], ['i0', 'i2', 180], ['i1', 'i2', 60], ['i1', 'i3', 250], ['i2', 'i3', 235]] as const).map(([from, to, value]) => ({ from, to: { item: to, part: '1' }, value }));
+    const graph = buildSankey(readSankey({ kind: 'sankey', items, totals }), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ item }) => split.includes(item) });
+    const layout = layoutSankey(graph, 440);
+    const at = (item: string) => layout.nodes.get(graph.nodes.find(node => node.item === item)!.key)!;
+    const [first, second, third, last] = ['i0', 'i1', 'i2', 'i3'].map(at) as [ReturnType<typeof at>, ReturnType<typeof at>, ReturnType<typeof at>, ReturnType<typeof at>];
+    // i0 → i2 leaves below i1; i1 → i3 passes above i2.
+    expect(second.y + second.height).toBeLessThanOrEqual(first.y + 320 * layout.scale + 1e-6);
+    expect(third.y).toBeGreaterThanOrEqual(second.y + 250 * layout.scale);
+    expect(third.y).toBeGreaterThanOrEqual(last.y + 250 * layout.scale);
+    expect(third.y + third.height).toBeLessThanOrEqual(layout.height);
+  });
+  it('has no size without nodes', () => {
+    expect(layoutSankey(graphOf([]), 300)).toMatchObject({ height: 300, groups: [] });
+  });
+});

@@ -19,6 +19,7 @@ const CHOOSER: [chart: string, piece: string, use: Quote[], avoid: Quote[]][] = 
   ['산점도', 'AnalysisChart scatter', [[CHART, '산점도(scatter)는']], []],
   ['상자 그림', 'AnalysisChart boxPlot', [[CHART, 'boxPlot은 원자료 대신 호출자가 계산한 통계를 받으며']], []],
   ['히스토그램', 'AnalysisChart histogram', [[CHART, '히스토그램(histogram)은']], []],
+  ['생키', 'AnalysisChart sankey', [[CHART, '생키(sankey)는']], [[CHART, '항목 하나의 값만 비교하면 생키 대신']]],
   ['레인 시간선', 'LaneTimeline', [[TOPN, 'React 렌더 없이 수십만 구간을 다룰 수 있기']], [[TOPN, '기존 시간축 Frame을 대체하지 않는다']]],
   ['순서 트랙', 'OrderedIntervalTrack', [[TRACK, '위치는 소비자가 준 서수이고']], []],
 ];
