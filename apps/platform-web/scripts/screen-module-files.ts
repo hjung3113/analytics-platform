@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import type { Plugin, Rolldown } from 'vite';
+import { normalizePath, type Plugin, type Rolldown } from 'vite';
 
 const HINTS = fileURLToPath(new URL('./screen-assets.ts', import.meta.url));
 const LAZY_CHUNK = fileURLToPath(new URL('../../../packages/sdk/components/src/lazyChunk.tsx', import.meta.url));
@@ -14,15 +16,24 @@ function bindSource(id: string, code: string) {
   return { source, checker: program.getTypeChecker() };
 }
 
+/** 24 bits of the path from the app root: the same in every checkout and independent of the transform order. A shared number fails the build. */
+function screenNumber(root: string, id: string): number {
+  const path = posix.isAbsolute(id) ? posix.relative(root, id) : id;
+  return Number.parseInt(createHash('sha256').update(path).digest('hex').slice(0, 6), 16);
+}
+
 /** Shares the emitted JS/CSS graph with the fetch-only startup path. Normal imports and CSS injection still belong to Vite. */
 export function screenModuleFiles(lazyChunkModule = LAZY_CHUNK): Plugin {
-  const references: string[] = [];
+  const references = new Map<number, string>();
+  let root = '';
   const engineModule = realpathSync(lazyChunkModule);
   return {
     name: 'ap-screen-module-files',
     apply: 'build',
     enforce: 'pre',
-    buildStart() { references.length = 0; },
+    // Module ids are real paths, so the root must be one too.
+    configResolved(config) { root = normalizePath(realpathSync(config.root)); },
+    buildStart() { references.clear(); },
     async transform(code, id, { magicString }) {
       if (!magicString || (!code.includes('screenModule') && !code.includes('lazyChunk'))) return;
       const { source, checker } = bindSource(id, code);
@@ -70,7 +81,10 @@ export function screenModuleFiles(lazyChunkModule = LAZY_CHUNK): Plugin {
       for (const { specifier, insertAt, supplemental } of calls) {
         const resolved = await this.resolve(specifier, id);
         if (!resolved || resolved.external) continue;
-        const ref = references.push(resolved.id) - 1;
+        const ref = screenNumber(root, resolved.id);
+        const other = references.get(ref);
+        if (other !== undefined && other !== resolved.id) this.error(`the screens ${other} and ${resolved.id} have the same number ${ref}; rename one of the files`);
+        references.set(ref, resolved.id);
         magicString.appendLeft(insertAt, `, ${binding}(${ref}${supplemental ? ', true' : ''})`);
       }
       magicString.append(`
@@ -88,10 +102,10 @@ import { screenAssetHints as ${binding} } from ${JSON.stringify(HINTS)};`);
         if (!runtime) return;
         const roots = new Map(chunks.filter(chunk => chunk.isDynamicEntry).map(chunk => [chunk.facadeModuleId, chunk]));
         const indexes = new Map<string, number>();
-        const closures = references.map(id => {
+        const closures = [...references].sort(([a], [b]) => a - b).map(([ref, id]): [number, number[]] => {
           const root = roots.get(id);
           // Rolldown can inline the import into a static chunk, leaving no separate root.
-          if (!root) return [];
+          if (!root) return [ref, []];
           const files = new Set<string>();
           const visit = (file: string) => {
             const chunk = bundle[file];
@@ -101,17 +115,18 @@ import { screenAssetHints as ${binding} } from ${JSON.stringify(HINTS)};`);
             chunk.imports.forEach(visit);
           };
           visit(root.fileName);
-          return [...files].map(file => {
+          return [ref, [...files].map(file => {
             const existing = indexes.get(file);
             if (existing !== undefined) return existing;
             const index = indexes.size;
             indexes.set(file, index);
             return index;
-          });
+          })];
         });
         // Keep the closure order and use fixed-width base-36 indexes so paths and separators are not repeated.
         const width = Math.max(0, indexes.size - 1).toString(36).length;
-        const screens = closures.map(closure => closure.map(index => index.toString(36).padStart(width, '0')).join(''));
+        const screens = Object.fromEntries(closures.filter(([, files]) => files.length > 0)
+          .map(([ref, files]) => [ref, files.map(index => index.toString(36).padStart(width, '0')).join('')]));
         const lookup = JSON.stringify([runtime.fileName, [...indexes.keys()], screens]).replaceAll('<', '\\u003c');
         html.source = html.source.replace('</body>', () => `<script id="ap-screen-assets" type="application/json">${lookup}</script></body>`);
       },
