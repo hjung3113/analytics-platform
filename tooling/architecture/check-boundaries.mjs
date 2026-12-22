@@ -35,6 +35,14 @@
 //      unless a commit in <merge-base>..HEAD carries `Boundary-Baseline-Growth: #<issue> <reason>`.
 //  13. Non-test module source may import its own tables and explicit shared reads. Writes require ownership.
 //      Existing off-owner file/table/access triples are frozen in a separate, strictly shrink-only baseline.
+//  14. Non-test module source may import another module only if owners.json lets its role use the target's role, by
+//      value or by type. A surface entry does not excuse it.
+//  15. Non-test source in apps/platform-api/src has no new import cycle. A set of files that import each other by
+//      value is one `eager-cycle`; a set that closes only through `import type` is one `type-cycle`. Lazy `import()` is
+//      not an edge. A recorded cycle permits any smaller part of itself.
+//      Rules 14 and 15 freeze today's findings in check-boundaries.graph-baseline.json, shrink-only like rule 12's.
+//  16. Workspace members, manifests, package folders and server modules reconcile with owners.json, and each
+//      manifest declares only what its owner's role allows (owners.mjs). No baseline.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -53,6 +61,7 @@ import {
 } from '../../ops/platform-api/paths.mjs';
 import { checkBaselineGrowth, loadBaseline, writeBaseline } from './baseline.mjs';
 import { collectSchemaAccess } from './check-schema-ownership.mjs';
+import { checkOwners } from './owners.mjs';
 
 // Paths come from ops/platform-api/paths.mjs (the feature path map); the rules below name the same places by the
 // map's constants, and messages print repository-relative paths.
@@ -60,7 +69,8 @@ const CHECKOUT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ARCH_DIR = 'tooling/architecture';
 // A merge-base from before the move (#4464) keeps the baselines at their old path.
 const OLD_ARCH_DIR = `${FEATURE_OPS}/scripts`;
-const BACKEND_MODULES = `${FEATURE_BACKEND}/src/modules`;
+const BACKEND_SOURCE = `${FEATURE_BACKEND}/src`;
+const BACKEND_MODULES = `${BACKEND_SOURCE}/modules`;
 // An app reaches its sibling app as `../../<folder>/…` (both live under apps/), so the pattern names the sibling by its
 // folder in the path map.
 const siblingImport = (dir) => new RegExp(`from\\s+['"](?:\\.\\./)+${dir.replaceAll('/', '\\/')}/`);
@@ -207,11 +217,12 @@ function collectImportSpecifiers(file, content, resolutionCache) {
     );
   }
   const out = [];
-  const record = (literal, typeOnly = false) => {
+  const record = (literal, typeOnly = false, lazy = false) => {
     out.push({
       specifier: literal.text,
       line: source.getLineAndCharacterOfPosition(literal.getStart(source)).line + 1,
       typeOnly,
+      lazy,
       mode: resolutionCache && ts.getModeForUsageLocation(source, literal, BACKEND_RESOLUTION),
     });
   };
@@ -238,7 +249,7 @@ function collectImportSpecifiers(file, content, resolutionCache) {
       (ts.isStringLiteral(node.arguments[0]) ||
         ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
     ) {
-      record(node.arguments[0]);
+      record(node.arguments[0], false, node.expression.kind === ts.SyntaxKind.ImportKeyword);
     } else if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument) &&
@@ -597,35 +608,103 @@ function loadSurfaces(root, requireSurfaceList) {
   return { rel, surfaces, loadErrors };
 }
 
-// Off-surface pair keys keep the historic specifier spelling. Only surface approval and liveness use the resolved file.
-function collectCrossModuleImports(root, surfaces) {
+// Every file's strongly connected component (Tarjan) in the graph of the imports `include` keeps.
+function componentsOf(edges, include) {
+  const index = new Map();
+  const low = new Map();
+  const stack = [];
+  const components = new Map();
+  const visit = (node) => {
+    index.set(node, index.size);
+    low.set(node, index.get(node));
+    stack.push(node);
+    for (const [to, typeOnly] of edges.get(node)) {
+      if (!include(typeOnly)) continue;
+      if (!index.has(to)) {
+        visit(to);
+        low.set(node, Math.min(low.get(node), low.get(to)));
+      } else if (!components.has(to)) {
+        low.set(node, Math.min(low.get(node), index.get(to)));
+      }
+    }
+    if (low.get(node) !== index.get(node)) return;
+    const members = stack.splice(stack.indexOf(node));
+    for (const member of members) components.set(member, members);
+  };
+  for (const node of edges.keys()) if (!index.has(node)) visit(node);
+  return components;
+}
+
+// Rule 15: one key per cycle, naming its files. A cycle that already is a value cycle is not listed again as a type one.
+function cycleKeys(root, edges) {
+  const sourceRoot = join(root, BACKEND_SOURCE);
+  const cycles = (include) =>
+    [...new Set(componentsOf(edges, include).values())]
+      .filter((members) => members.length > 1)
+      .map((members) =>
+        members
+          .map((file) => relative(sourceRoot, file).split(sep).join('/'))
+          .sort()
+          .join(' '),
+      );
+  const eager = cycles((typeOnly) => !typeOnly);
+  const typed = cycles(() => true).filter((files) => !eager.includes(files));
+  return [
+    ...eager.map((files) => [`eager-cycle: ${files}`, {}]),
+    ...typed.map((files) => [`type-cycle: ${files}`, {}]),
+  ];
+}
+
+// A recorded key covers itself. A recorded cycle also covers a cycle among some of its files, and a recorded eager
+// cycle covers what is left of it through `import type`: all of these only remove imports.
+function covered(known, key) {
+  if (known.has(key)) return true;
+  const [group, files] = key.split(': ');
+  if (!group.endsWith('-cycle')) return false;
+  return [...known].some((recorded) => {
+    const [recordedGroup, recordedFiles] = recorded.split(': ');
+    if (recordedGroup !== group && recordedGroup !== 'eager-cycle') return false;
+    const members = new Set(recordedFiles.split(' '));
+    return files.split(' ').every((file) => members.has(file));
+  });
+}
+
+// One pass over the backend source. Rule 12 and rule 14 read the module files' cross-module imports; rule 15 reads
+// every resolved import between source files. Off-surface pair keys keep the historic specifier spelling: only surface
+// approval and liveness use the resolved file.
+function collectSourceImports(root, surfaces) {
   const pairs = new Map();
   const usedSurfaces = new Set();
+  const directions = new Map();
+  const edges = new Map();
   const modulesRoot = join(root, BACKEND_MODULES);
+  const sourceRoot = join(root, BACKEND_SOURCE);
   const resolutionCache = ts.createModuleResolutionCache(root, (path) => path, BACKEND_RESOLUTION);
   const runtimeCache = ts.createModuleResolutionCache(
     root,
     (path) => path,
     BACKEND_RUNTIME_RESOLUTION,
   );
-  try {
-    statSync(modulesRoot);
-  } catch {
-    return { pairs, usedSurfaces };
-  }
-  for (const file of walk(modulesRoot)) {
-    if (isTestPath(root, file)) continue;
+  // The gate's owner check requires the file and a role for every module; a tree without it has no directions.
+  const ownersPath = join(root, ARCH_DIR, 'owners.json');
+  const policy = existsSync(ownersPath)
+    ? JSON.parse(readFileSync(ownersPath, 'utf8')).serverModules
+    : null;
+  const sources = existsSync(sourceRoot)
+    ? walk(sourceRoot).filter((file) => !isTestPath(root, file))
+    : [];
+  const sourceSet = new Set(sources);
+  for (const file of sources) {
     const srcSegment = moduleSegment(root, file);
-    for (const { specifier, line, typeOnly, mode } of collectImportSpecifiers(
+    const targets = new Map();
+    edges.set(file, targets);
+    for (const { specifier, line, typeOnly, lazy, mode } of collectImportSpecifiers(
       file,
       readFileSync(file, 'utf8'),
       resolutionCache,
     )) {
       if (!specifier.startsWith('.')) continue;
       const target = resolve(dirname(file), specifier);
-      const targetSegment = moduleSegment(root, target);
-      if (!srcSegment || !targetSegment || srcSegment === targetSegment) continue;
-      const key = baselineTargetKey(modulesRoot, target);
       const { resolvedModule } = ts.resolveModuleName(
         specifier,
         file,
@@ -636,6 +715,20 @@ function collectCrossModuleImports(root, surfaces) {
         mode,
       );
       const resolvedFile = resolvedModule && resolve(resolvedModule.resolvedFileName);
+      // One value import of a target outweighs any number of type imports of it.
+      if (!lazy && sourceSet.has(resolvedFile))
+        targets.set(resolvedFile, (targets.get(resolvedFile) ?? true) && typeOnly);
+      const targetSegment = moduleSegment(root, target);
+      if (!srcSegment || !targetSegment || srcSegment === targetSegment) continue;
+      const importer = relative(root, file).split(sep).join('/');
+      if (policy) {
+        const from = policy.modules[srcSegment] ?? 'unassigned';
+        const to = policy.modules[targetSegment] ?? 'unassigned';
+        const direction = `direction: ${importer} -> ${targetSegment} (${from} -> ${to})`;
+        if (!policy.roles[from]?.allow.includes(to) && !directions.has(direction))
+          directions.set(direction, { from: importer, line });
+      }
+      const key = baselineTargetKey(modulesRoot, target);
       const resolvedKey = resolvedFile && baselineTargetKey(modulesRoot, resolvedFile);
       // A package.json main can redirect a directory import. Only direct targets and conventional index barrels qualify.
       const surface =
@@ -646,14 +739,77 @@ function collectCrossModuleImports(root, surfaces) {
         usedSurfaces.add(resolvedFile);
         continue;
       }
-      const pair = `${relative(root, file).split(sep).join('/')} -> ${key}`;
+      const pair = `${importer} -> ${key}`;
       if (!pairs.has(pair)) pairs.set(pair, line);
     }
   }
-  return { pairs, usedSurfaces };
+  const graph = new Map([...directions, ...cycleKeys(root, edges)]);
+  return { pairs, usedSurfaces, graph };
 }
 
-function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
+// One shrink-only baseline file: a finding no recorded key covers fails, and so does a key the tree no longer has.
+function checkBaseline(root, path, found, { shrink, describe, growth }) {
+  const { total, pairs: baseline } = loadBaseline(path);
+  const known = baseline ?? new Set();
+  let count = checkBaselineGrowth(root, path, baseline, { ...growth, covered });
+  if (baseline !== null && total !== baseline.size) {
+    count++;
+    console.error(
+      `[boundary] ${relative(root, path)}: total is ${total} but the baseline lists ${baseline.size} pairs; set total to the number of pairs`,
+    );
+  }
+  for (const [key, detail] of found) {
+    if (covered(known, key)) continue;
+    count++;
+    console.error(describe(key, detail, known));
+  }
+  const stale = [...known].filter((key) => !found.has(key));
+  if (shrink && stale.length > 0) {
+    writeBaseline(
+      path,
+      [...found.keys()].filter((key) => covered(known, key)),
+    );
+    console.log(`boundaries: removed ${stale.length} stale pair(s) from ${relative(root, path)}`);
+    return count;
+  }
+  for (const key of stale) {
+    count++;
+    console.error(
+      [
+        `[boundary] ${relative(root, path)}: baseline pair no longer exists (${key}); delete the line`,
+        '(run `pnpm --filter @ap/platform-api-ops check:boundaries -- --shrink-baseline`) so the baseline only shrinks',
+      ].join(' '),
+    );
+  }
+  return count;
+}
+
+const GROWTH_NOTE =
+  'The baseline may only shrink: a pair added relative to the merge-base fails unless a commit carries ' +
+  'a `Boundary-Baseline-Growth: #<issue> <reason>` trailer.';
+
+function describeOffSurface(pair, line) {
+  return [
+    `[boundary] ${pair.split(' -> ')[0]}:${line}: cross-module import is not an approved surface (${pair});`,
+    'import an entry listed in tooling/architecture/check-boundaries.surfaces.json',
+    '(docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).',
+    GROWTH_NOTE,
+  ].join(' ');
+}
+
+function describeGraph(key, { from, line }, known) {
+  const [group, files] = key.split(': ');
+  if (group === 'direction')
+    return `[boundary] ${from}:${line}: module direction is not allowed (${key}). ${GROWTH_NOTE}`;
+  const recorded = new Set([...known].flatMap((entry) => entry.split(': ')[1].split(' ')));
+  const joined = files.split(' ').filter((file) => !recorded.has(file));
+  const what =
+    group === 'eager-cycle' ? 'new eager import cycle' : 'new import cycle through import type';
+  const note = joined.length > 0 ? ` Files on no recorded cycle: ${joined.join(', ')}.` : '';
+  return `[boundary] ${FEATURE_BACKEND}/src: ${what} (${key}).${note} ${GROWTH_NOTE}`;
+}
+
+function checkSourceImports(root, flags, requireSurfaceList) {
   const init = flags.has('--init-baseline');
   const shrink = flags.has('--shrink-baseline');
   const {
@@ -661,7 +817,7 @@ function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
     surfaces,
     loadErrors,
   } = loadSurfaces(root, requireSurfaceList || init || shrink);
-  const { pairs: found, usedSurfaces } = collectCrossModuleImports(root, surfaces);
+  const { pairs: found, usedSurfaces, graph } = collectSourceImports(root, surfaces);
   let surfaceErrors = loadErrors;
   for (const [file, { target }] of surfaces) {
     if (!usedSurfaces.has(file)) {
@@ -673,66 +829,46 @@ function checkOffSurfaceBaseline(root, flags, requireSurfaceList) {
   }
 
   const path = join(root, ARCH_DIR, 'check-boundaries.baseline.json');
-  const { total, pairs: baseline } = loadBaseline(path);
+  const graphPath = join(root, ARCH_DIR, 'check-boundaries.graph-baseline.json');
   if (init) {
     if (surfaceErrors > 0) return surfaceErrors;
-    if (baseline !== null) {
+    const missing = [
+      [path, found],
+      [graphPath, graph],
+    ].filter(([file]) => !existsSync(file));
+    if (missing.length === 0) {
       console.error(
         '[boundary] --init-baseline only writes a baseline file that does not exist yet',
       );
       return 1;
     }
-    writeBaseline(path, found.keys());
-    console.log(`boundaries: wrote ${found.size} pairs to ${relative(root, path)}`);
+    for (const [file, keys] of missing) {
+      writeBaseline(file, keys.keys());
+      console.log(`boundaries: wrote ${keys.size} pairs to ${relative(root, file)}`);
+    }
     return 0;
   }
-  const known = baseline ?? new Set();
-  let count =
+  return (
     surfaceErrors +
-    checkBaselineGrowth(root, path, baseline, {
-      basePaths: [
-        `${ARCH_DIR}/check-boundaries.baseline.json`,
-        `${OLD_ARCH_DIR}/check-boundaries.baseline.json`,
-      ],
-    });
-  if (baseline !== null && total !== baseline.size) {
-    count++;
-    console.error(
-      `[boundary] ${relative(root, path)}: total is ${total} but the baseline lists ${baseline.size} pairs; set total to the number of pairs`,
-    );
-  }
-  for (const [pair, line] of found) {
-    if (known.has(pair)) continue;
-    count++;
-    console.error(
-      [
-        `[boundary] ${pair.split(' -> ')[0]}:${line}: cross-module import is not an approved surface (${pair});`,
-        'import an entry listed in tooling/architecture/check-boundaries.surfaces.json',
-        '(docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).',
-        'The baseline may only shrink: a pair added relative to the merge-base fails unless a commit carries',
-        'a `Boundary-Baseline-Growth: #<issue> <reason>` trailer.',
-      ].join(' '),
-    );
-  }
-  const stale = [...known].filter((pair) => !found.has(pair));
-  if (shrink && surfaceErrors === 0 && stale.length > 0) {
-    writeBaseline(
-      path,
-      [...known].filter((pair) => found.has(pair)),
-    );
-    console.log(`boundaries: removed ${stale.length} stale pair(s) from ${relative(root, path)}`);
-    return count;
-  }
-  for (const pair of stale) {
-    count++;
-    console.error(
-      [
-        `[boundary] ${relative(root, path)}: baseline pair no longer exists (${pair}); delete the line`,
-        '(run `pnpm --filter @ap/platform-api-ops check:boundaries -- --shrink-baseline`) so the baseline only shrinks',
-      ].join(' '),
-    );
-  }
-  return count;
+    checkBaseline(root, path, found, {
+      shrink: shrink && surfaceErrors === 0,
+      describe: describeOffSurface,
+      growth: {
+        basePaths: [
+          `${ARCH_DIR}/check-boundaries.baseline.json`,
+          `${OLD_ARCH_DIR}/check-boundaries.baseline.json`,
+        ],
+      },
+    }) +
+    checkBaseline(root, graphPath, graph, {
+      shrink,
+      describe: describeGraph,
+      growth: {
+        hint: 'Remove the import instead',
+        missingMessage: 'deleting it would re-freeze every direction and cycle pair',
+      },
+    })
+  );
 }
 
 // Rule 11, manifest half: own feature identities and @ap/ui are runtime dependencies; only the core server also permits contract-schemas (ADR-0097). Every manifest that can reach the
@@ -883,7 +1019,8 @@ function checkSchemaTables(root, requireLists) {
 function checkBoundaries(root, args, requireSurfaceList) {
   let violations = 0;
   for (const rule of RULES) violations += checkRule(root, rule);
-  violations += checkOffSurfaceBaseline(root, new Set(args), requireSurfaceList);
+  violations += checkOwners(root, requireSurfaceList);
+  violations += checkSourceImports(root, new Set(args), requireSurfaceList);
   violations += checkSchemaTables(root, requireSurfaceList);
   for (const dir of MANIFEST_DIRS) violations += checkManifest(root, dir);
 

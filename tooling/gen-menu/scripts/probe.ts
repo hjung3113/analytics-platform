@@ -9,6 +9,7 @@ import {
 } from '../src/generate.ts';
 import { PACKAGE_PREFIX } from '../src/prefix.ts';
 import { CODEOWNERS } from '../src/codeowners.ts';
+import { OWNERS_JSON } from '../src/owners-json.ts';
 import { mockActionImportLine, mockActionSpreadLine, mockImportLine, mockSampleEntryLine, mockSpreadLine, type MenuInputs, type PageType } from '../src/templates.ts';
 import {
   PROBE_FOLDER, PROBE_PLACEMENTS, PROBE_SPACE, PROBE_TEST_REL, assertCleanTree, gitPorcelain,
@@ -67,7 +68,7 @@ function restoreFile(path: string, snapshot: string): void {
   if (readFileSync(path, 'utf8') !== snapshot) writeFileSync(path, snapshot);
 }
 
-type Snapshots = { menus: string; main: string; style: string; appPkg: string; codeowners: string; lock: string };
+type Snapshots = { menus: string; main: string; style: string; appPkg: string; codeowners: string; owners?: string; lock: string };
 
 /** `root` and `spawn` are injectable for the temp-root test (#805); the CLI uses the workspace root and spawnSync. */
 export function buildRevertSteps(snapshots: Snapshots, root = ROOT, spawn: typeof spawnSync = spawnSync, placement: ProbePlacement = 'menus'): RevertSteps {
@@ -111,6 +112,7 @@ export function buildRevertSteps(snapshots: Snapshots, root = ROOT, spawn: typeo
         [stylePath, snapshots.style],
         [appPkgPath, snapshots.appPkg],
         [join(root, CODEOWNERS), snapshots.codeowners],
+        ...(snapshots.owners === undefined ? [] : [[join(root, OWNERS_JSON), snapshots.owners] as [string, string]]),
         [lockPath, snapshots.lock],
       ];
       for (const [path, snapshot] of touched) {
@@ -153,6 +155,7 @@ function main(placement: ProbePlacement): { fallback: boolean; failures: { step:
     style: readFileSync(STYLE, 'utf8'),
     appPkg: readFileSync(APP_PKG_PATH, 'utf8'),
     codeowners: readFileSync(join(ROOT, CODEOWNERS), 'utf8'),
+    owners: readFileSync(join(ROOT, OWNERS_JSON), 'utf8'),
     lock: readFileSync(join(ROOT, LOCKFILE), 'utf8'),
   };
   let gateError: unknown;

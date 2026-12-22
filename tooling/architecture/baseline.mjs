@@ -37,6 +37,8 @@ export function checkBaselineGrowth(
     missingMessage = 'deleting it would re-freeze every off-surface pair',
     baseEnv = 'FEATURE_LINT_BASE',
     extractPairs = (parsed) => parsed.pairs,
+    // Whether the merge-base's pairs already permit a head pair.
+    covered = (basePairs, pair) => basePairs.has(pair),
     error = (message) => console.error(message),
     log = (message) => console.log(message),
     git = (...args) =>
@@ -93,7 +95,7 @@ export function checkBaselineGrowth(
     return 1;
   }
   const basePairs = new Set(extractPairs(JSON.parse(baseText)));
-  const added = [...headPairs].filter((pair) => !basePairs.has(pair));
+  const added = [...headPairs].filter((pair) => !covered(basePairs, pair));
   if (added.length === 0) return 0;
   if (strict) {
     for (const pair of added) {

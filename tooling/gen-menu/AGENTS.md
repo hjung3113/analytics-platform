@@ -4,7 +4,7 @@ Generates and removes one menu group package and its app wiring (import, spread,
 
 ## Rules
 
-- Declare the sidebar group before running the generator, which manages its explicit CODEOWNERS row and keeps a pre-existing docs-only group folder.
+- Declare the sidebar group before running the generator, which manages the package's CODEOWNERS and [`owners.json`](../architecture/owners.json) rows and keeps a pre-existing docs-only group folder.
 - Never edit generator marker regions by hand.
 - Change the `--page-type` slots (`PAGE_SLOTS`) together with 06 §12.
 

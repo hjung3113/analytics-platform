@@ -4,36 +4,30 @@ Repository-wide architecture checks. First piece: the server boundary and schema
 
 ## Pieces
 
-- `check-boundaries.mjs` checks `apps/platform-api` and the feature packages: import boundaries, approved cross-module surfaces (rule 12) and table ownership (rule 13).
+- `check-boundaries.mjs` checks `apps/platform-api` and the feature packages: import boundaries, approved cross-module surfaces (rule 12), table ownership (rule 13), module direction (rule 14), new source import cycles (rule 15) and package ownership (rule 16).
 - `check-schema-ownership.mjs` is its rule 13 helper (Drizzle declarations identify tables, views and writes).
 - `baseline.mjs` holds the shrink-only baseline helpers and the merge-base growth gate.
 - `check-boundaries.surfaces.json`, `check-boundaries.schema-owners.json`: the reviewed surface and owner lists.
-- `check-boundaries.baseline.json`, `check-boundaries.schema-baseline.json`: shrink-only baselines.
-- `check-boundaries.test.mjs`: fixture tests of every rule, run by CI on each non-docs-only PR.
-- `snapshot.mjs`: strict NUL-delimited Git tree inventory, governed blob reader, duplicate-key-rejecting JSON parser, key-preserving trailer reader, strict `.nvmrc` parser, and verified-checkout guard.
-- `owners.json`: reviewed owner-to-role map, allowed dependency/dev/peer roles, controlled manifest fields and export subpaths, supported non-package contexts, dev/mock roots, external alias allowlist, and server module roles.
-- `owners.mjs`: pure owner/role evaluator and offline `pnpm -r list` collector (Node builtins only, no exception ledger).
-- `owners.test.mjs`: live-repo check, reconciliation and manifest-role faults, positive controls, and `check-gate.mjs` integration fixtures (registered in `ci.yml`).
-- `policy-approval.mjs`: canonical JSON decoders (null-prototype reason maps; omission-only defaults) and `Architecture-Policy-Growth` v2 approval bound to `eventBase` and `mergeBase`, governing rule 12, rule 13, and `owners.json`.
-- `check-gate.mjs`: single Node-builtin CLI invoked by `Platform static` on every non-docs-only PR (verified detached event-head checkout) and push/dispatch (checked-out SHA). Verifies provenance, checks policy approval and owner/manifest reconciliation, runs `check-gate.test.mjs`, and returns `0` pass / `1` policy or fixture failure / `2` invalid evidence.
-- `check-gate.test.mjs`: end-to-end fixtures for provenance, approval, trailer cardinality, post-provenance failure scheduling, and the extracted `ci.yml` step on bash 3.2.
+- `check-boundaries.baseline.json`, `check-boundaries.schema-baseline.json`, `check-boundaries.graph-baseline.json` (rules 14 and 15): shrink-only baselines.
+- `owners.json`: reviewed owner-to-role map, allowed dependency/dev/peer roles, controlled manifest fields and export subpaths, supported non-package contexts, external alias allowlist, and server module roles.
+- `owners.mjs`: rule 16, the manifests, workspace members and tracked paths of the checkout against `owners.json` (no exception ledger).
+- `check-gate.mjs`: run by `Platform static` on every non-docs-only run. Proves the checkout is the verified head (`snapshot.mjs`), prints what the policy files newly allow since the merge-base, and runs `--fixtures <file>` when given. Exit `0` pass, `1` fixture failure, `2` invalid provenance.
+- Self-tests: `check-boundaries.test.mjs` (every rule), `owners.test.mjs` (rule 16 and the live tree), `check-gate.test.mjs` (provenance, growth summary, the `ci.yml` step) and `gen-menu.test.mjs` (`gen:menu` output passes the live checks). CI runs them on a push or dispatch, and on a PR only when the `arch` output of `.github/scripts/classify-changes.mjs` says these checks may be affected.
 
 ## Running
 
-- `pnpm --filter @ap/platform-api-ops check:boundaries` runs the checker (also run by that package's `lint`).
-- `node tooling/architecture/check-boundaries.test.mjs` runs the fixtures; run it when you change a rule or a helper.
-- `node tooling/architecture/check-gate.mjs --event pull_request --base <sha> --head <sha> --print-digest` computes the v2 approval digest for a PR.
-- `node --test tooling/architecture/check-gate.test.mjs` runs the verified-head and approval fixtures (in CI, `check-gate.mjs` always runs them on every non-docs-only run).
+- `pnpm --filter @ap/platform-api-ops check:boundaries` runs rules 1–16 (also run by that package's `lint`).
+- `node tooling/architecture/check-boundaries.test.mjs` runs the rule fixtures; run it when you change a rule or a helper.
+- `node --test tooling/architecture/owners.test.mjs tooling/architecture/check-gate.test.mjs tooling/architecture/gen-menu.test.mjs` runs the other self-tests.
 - Changing a rule: [docs](../../apps/platform-api/docs/02-domain-module-boundaries.md) describes how to add a surface entry and a fixture case.
 
 ## Invariants
 
 - Baselines only shrink. A pair added since the merge-base fails unless a commit in the range carries `Boundary-Baseline-Growth: #<issue> <reason>`; the schema baseline never accepts the trailer.
-- `check-gate.mjs` runs the full check and fixtures on every non-docs-only PR, push, and dispatch in one Node process; no route selector, allowlist, or `GITHUB_OUTPUT` protocol mediates execution. `--local` is refused whenever `CI` is set in the environment (any value, including empty). `--root` binds to the running CLI checkout outside the test harness.
-- Provenance failures (HEAD mismatch, dirty tracked tree, shallow history, ambiguous merge-base, symlinked pin/script/fixture, `.nvmrc` mismatch against merge checkout or runtime) fail closed with exit `2` before running fixtures. Base tree acquisition (`git ls-tree` on the merge-base) runs inside the policy phase so a base read failure still runs verified-head fixtures once and exits with the highest severity (`2 > 1 > 0`). Fixture children do not inherit `NODE_TEST_CONTEXT` or `GITHUB_STEP_SUMMARY`.
-- Substantive changes to the governed rule-12/rule-13 policy files, `owners.json`, or rule-12 baseline growth require exactly one Git-parsed `Architecture-Policy-Growth: #<issue> v2 <64-hex-digest> <reason>` trailer bound to `eventBase`, `mergeBase`, canonical policy hashes, and positive delta. Empty or malformed keyed trailers count for cardinality and fail validation; formatting and pure shrink stay free; rule-13 schema baseline remains strictly shrink-only.
-- Policy JSON intake preserves BOMs (`ignoreBOM: true`), rejects duplicate raw keys (including escaped spellings) on both base and head, stores reason maps in null-prototype objects to preserve own keys, and defaults `writeExceptions` only when omitted (explicit `null` fails exit `2`).
-- Both the growth check and `policy-approval.mjs` read the merge-base's governed files at this folder and, only on proven absence from a successful `ls-tree`, fall back to `ops/platform-api/scripts/`. A read or decode failure of a present canonical file stays terminal. Drop that fallback once no open branch predates the move.
+- A module import follows the `serverModules` roles in `owners.json`; a surface entry does not excuse it. A recorded cycle also covers a smaller one inside it, so breaking a cycle is shrink, not growth.
+- The policy files are reviewed as JSON diffs. The gate's growth summary (a new role, a wider `allow`, a new surface entry or baseline row, an owner added or changed) is for the reviewer and never fails the job.
+- Provenance failures (HEAD mismatch, dirty tracked tree, shallow history, ambiguous merge-base, symlinked pin/script/policy/fixture, `.nvmrc` mismatch against merge checkout or runtime) fail closed with exit `2` before running fixtures. Fixture children do not inherit `NODE_TEST_CONTEXT` or `GITHUB_STEP_SUMMARY`. `--root` must be the running CLI's checkout.
+- The baseline growth check reads the merge-base's baseline at this folder and, only on proven absence from a successful `ls-tree`, at `ops/platform-api/scripts/`. A read or decode failure of a present file stays terminal. Drop that fallback once no open branch predates the move.
 - Conclude a baseline is absent at the merge-base only from a successful tree listing (`git ls-tree`); fail loudly with the ref and path on any lookup or read error so the fallback never masks an unreadable canonical blob.
 - Paths of the checked code come from `ops/platform-api/paths.mjs`; this folder adds no second copy of the path map.
 - Keep flags, defaults and exit codes of the checker unchanged; the feature gates call it by script name.
