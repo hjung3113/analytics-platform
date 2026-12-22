@@ -34,6 +34,8 @@ import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBan
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS, fittedValueAxisTicks, MIN_TICK_PITCH } from './valueAxisTicks';
 
+/** Above bars (2), lines and the status marks (3). */
+const SELECTION_LABEL_Z = 5;
 /** The plot's horizontal margin (grid left 52 + right 20). */
 export const PLOT_MARGIN = 72;
 /** Vertical clearance between rows of annotation labels, in px. */
@@ -607,10 +609,18 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : categoryRoom)) - gridRight;
   const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
+  // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).
+  // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
+  const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
+  const selectionLabel = { position: 'insideBottom', color: palette.selection, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [1, 4], borderRadius: 2 };
+  const selectionSpan = i.selection ? {
+    name: formatText(COMPONENTS_MESSAGES.chartSelection, lang),
+    from: { [selectionAxis]: xValue(i.selection.from) },
+    to: { [selectionAxis]: xValue(i.selection.to) },
+  } : null;
   const areas = [
-    // Notes keep the default top label; the selection labels its bottom so a note saved over it never collides (#320).
-    // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
-    ...(i.selection ? [[{ name: formatText(COMPONENTS_MESSAGES.chartSelection, lang), [horizontal ? 'yAxis' : 'xAxis']: xValue(i.selection.from), itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { position: 'insideBottom', color: palette.selection, textBorderWidth: 0, backgroundColor: palette.labelSurface, padding: [1, 4], borderRadius: 2 } }, { [horizontal ? 'yAxis' : 'xAxis']: xValue(i.selection.to) }]] : []),
+    // The band stays under the marks; its label is drawn by the raised layer below (#4522).
+    ...(selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: palette.selection, opacity: CHART_MARKS.rangeBandOpacity }, label: { ...selectionLabel, show: false } }, selectionSpan.to]] : []),
     ...i.annotations.map((a, n) => [{ name: a.text, [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).from : itemAt(categories, itemAt(i.noteSpans, n).from), itemStyle: { color: palette.annotation, opacity: 0.14 }, label: { color: palette.annotationLabel, fontSize: markFontSize, offset: [0, itemAt(i.noteLevels, n) * (markFontSize + NOTE_LABEL_GAP)], width: noteWidths[n], overflow: 'truncate', ellipsis: '…' } }, { [horizontal ? 'yAxis' : 'xAxis']: xType === 'time' ? itemAt(i.noteSpans, n).to : itemAt(categories, itemAt(i.noteSpans, n).to) }]),
   ];
   // A segment label is hidden (ECharts' label layout has no hide switch: a zero font size draws nothing) when ECharts' own resolved boxes say it does not fit (width and height).
@@ -983,6 +993,15 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         markLine: lanes ? laneMarkLine(lanes, theme, i.chartWidth - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : 52)) - gridRight)
           : references.markLine,
       },
+      // A markArea draws at z 1, under bars (z 2), and a label shares its area's z. This layer paints no fill and lifts only the text,
+      // so the bars keep their colour and reference areas stay behind them. A continuity chart keeps the layer so its series list is stable.
+      ...(selectionSpan || i.markContinuity ? [{
+        id: helperSeriesId('__selectionLabel', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
+        markArea: {
+          silent: true, z: SELECTION_LABEL_Z,
+          data: selectionSpan ? [[{ name: selectionSpan.name, ...selectionSpan.from, itemStyle: { color: 'transparent' }, label: selectionLabel }, selectionSpan.to]] : [],
+        },
+      }] : []),
     ],
   };
   const categoryMarkSeriesIndex = categoryMarkSeries ? option.series.indexOf(categoryMarkSeries) : -1;

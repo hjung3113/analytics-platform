@@ -328,7 +328,7 @@ function ContextLine(props: LineProps & {
           const editor = item.tone === 'query' ? live : pageEditor;
           const label = `${item.label} ${item.value}`;
           const className = cn(chip[item.tone], 'h-auto min-h-8 whitespace-normal [overflow-wrap:anywhere] py-1');
-          const text = <><span className="text-text-secondary">{item.label}</span><span className="min-w-0 font-medium text-text-primary">{item.value}</span></>;
+          const text = <><span className="shrink-0 whitespace-nowrap text-text-secondary">{item.label}</span><span className="min-w-0 font-medium text-text-primary">{item.value}</span></>;
           return <li key={chipKey(item)} ref={overflowItem}>
             {!previewGestures && liveEditor && (item.tone === 'query' || hasPageEditor)
               ? <button type="button" title={label} aria-label={label} aria-haspopup={item.tone === 'page' && editor.inline ? false : 'dialog'} aria-expanded={editor.shown} aria-controls={editor.id}

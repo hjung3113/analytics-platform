@@ -150,6 +150,24 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
   const unmounting = useRef(false);
   const detailsId = useId();
   const titleId = `${detailsId}-title`;
+  // The one-line panels strip is 40px high, which has no room for the padding its wrapped lines need (#4522).
+  // CSS cannot select a wrapped flex row: compare the first and last item after layout.
+  const [wrapped, setWrapped] = useState(false);
+  useLayoutEffect(() => {
+    const element = banner.current;
+    if (!compact || !element) return;
+    const measure = () => {
+      // Rects, not offsetTop: the first item is an SVG icon, which has none.
+      const first = element.firstElementChild?.getBoundingClientRect();
+      const last = element.lastElementChild?.getBoundingClientRect();
+      setWrapped(Boolean(first && last && last.top > first.bottom));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
   useLayoutEffect(() => {
     const element = banner.current;
     unmounting.current = false; // StrictMode re-runs the effect after a simulated cleanup
@@ -192,10 +210,10 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       ?? ((outcome === 'error' && errorGuidance(response.message).code === null) || outcome === 'timeout' ? summary : body);
     const border = danger ? 'border-text-danger/28 bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-strong bg-surface-card';
     return <section id={group.bannerId} ref={banner} data-outcome-banner data-outcome-compact role="group" aria-label={region}
-      className={cn('mb-3 flex items-center gap-2 rounded-md border px-3 text-xs text-text-secondary', panels ? ['h-10 whitespace-nowrap', border] : ['flex-wrap py-1.5', danger ? 'border-text-danger-label bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-control bg-surface-sunken'])}>
+      className={cn('mb-3 flex items-center gap-2 rounded-md border px-3 text-xs text-text-secondary', panels ? ['min-h-10 flex-wrap gap-y-1 whitespace-nowrap', wrapped ? 'py-1.5' : 'py-0.5', border] : ['flex-wrap py-1.5', danger ? 'border-text-danger-label bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-control bg-surface-sunken'])}>
       <Icon aria-hidden className={cn('size-4 shrink-0', danger ? 'text-text-danger-label' : warning ? 'text-text-warning-label' : 'text-text-secondary')} />
       <span className={cn('shrink-0 whitespace-nowrap font-semibold', danger ? 'text-text-danger-label' : warning ? 'text-text-warning-label' : 'text-text-secondary')}>{label} ·</span>
-      <p className="min-w-0 flex-1 truncate break-keep" title={inlineText}>{inlineText}</p>
+      <p className={cn('min-w-0 flex-1 truncate break-keep', panels && 'basis-32')} title={inlineText}>{inlineText}</p>
       {panelNames}
       {!panels && names.length > 0 && <span className="sr-only">{names.join(' · ')}</span>}
       <Popover>

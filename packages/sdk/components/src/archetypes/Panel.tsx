@@ -28,14 +28,16 @@ export function PanelFrame({ title, subtitle, actions, badge, trust, footer, chi
     !hasTrustSlot && !hasBadgeSlot && 'flex-wrap items-start pb-2 pt-3',
   );
   const titleGroup = <>
-    {hasBadgeSlot ? <div className="flex min-w-0 items-center gap-2">{heading}{badge}</div> : heading}
+    {/* A query panel's badge can carry a failure notice and its recovery button: it takes the next line when the title row is full. */}
+    {/* Without a subtitle the heading keeps the row's 36px when the notice wraps, so it stays level with the panel menu. */}
+    {hasBadgeSlot ? <div className={cn('flex min-w-0 items-center gap-2', hasTrustSlot && 'flex-wrap gap-y-1', hasTrustSlot && !subtitle && !inPanel && '[&>h2]:min-h-9 [&>h2]:content-center')}>{heading}{badge}</div> : heading}
     {subtitle && <p className={cn('text-xs text-text-muted', hasBadgeSlot && 'truncate', hasTrustSlot && 'w-0 min-w-full')}>{subtitle}</p>}
   </>;
   return <section {...section} aria-label={regionName} aria-labelledby={!regionName && title && id ? id : undefined} className={cn('rounded-lg border border-border-subtle bg-surface-card ap-query-loading-clear', inPanel ? 'elevation-flat' : 'elevation-panel', className)}>
     {(title || actions) && <header className={cn('flex justify-between gap-2 px-4', headerLayout)}>
       {/* Trust wraps as one item and can use the full header width under the first-row actions. */}
       {hasTrustSlot ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-        <div className={cn('flex min-w-0 grow basis-[max-content] flex-col justify-center', rowHeight)}>{titleGroup}</div>
+        <div className={cn('flex min-w-0 grow basis-[max-content] flex-col justify-center', subtitle ? 'min-h-16' : 'min-h-12 py-1.5')}>{titleGroup}</div>
         <div className="flex min-h-8 min-w-0 max-w-[100cqi] shrink-0 basis-[max-content] flex-wrap items-center gap-2 whitespace-nowrap empty:hidden">{trust}</div>
       </div> : <div className={hasBadgeSlot ? 'min-w-0 flex-1' : undefined}>{titleGroup}</div>}
       {actions && <div className={cn('flex items-center gap-2', hasTrustSlot && rowHeight, hasBadgeSlot ? 'shrink-0 whitespace-nowrap' : 'flex-wrap')}>{actions}</div>}

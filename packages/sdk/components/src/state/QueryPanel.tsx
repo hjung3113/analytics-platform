@@ -3,7 +3,7 @@ import { isValidElement, useCallback, useContext, useEffect, useId, useLayoutEff
 import { createPortal } from 'react-dom';
 import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope } from '@ap/ui';
 import { PanelFrame } from '../archetypes/Panel';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
@@ -116,7 +116,8 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, 
     }
     onRetry();
   }, recoveryOptions);
-  return <PanelBadge tone="neutral">
+  // Wraps inside itself where the label and the recovery button are wider than the panel.
+  return <StatusBadge tone="neutral" className="max-w-full min-w-0 flex-wrap whitespace-normal">
     {priorLabel}
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild><Button type="button" size={iconOnly ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
@@ -145,7 +146,7 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, 
       </PopoverContent>
     </Popover>
     {!priorLabel && inlineRecovery && action && <> · {action}</>}
-  </PanelBadge>;
+  </StatusBadge>;
 }
 
 function PanelMenuRecovery({ response, onRetry }: { response: ApiResponse<unknown>; onRetry: () => void }) {

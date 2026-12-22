@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expectSelectionFooterClear, expandPageHead, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -65,6 +65,54 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       })) };
     });
   }
+
+  // #4522: the refusal notice, its recovery button and the panel menu all fit a narrow pane.
+  test('좁은 칸의 조회 거절: 패널 제목·안내·다시 조회 버튼이 겹치거나 잘리지 않는다', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    const sheet = boardSheet('narrow', '좁은 칸', '1x2', [boardScreen(refused), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrow');
+    const pane = boardPane(page, 1);
+    for (const title of ['지표 요약', 'Job 처리량 추세']) {
+      const panel = pane.getByRole('region', { name: title, exact: true });
+      const retry = panel.locator('header').getByRole('button', { name: '이 2대 빼고 다시 조회' });
+      await expect(retry).toBeVisible();
+      const card = (await settledBox(panel))!;
+      const button = (await settledBox(retry))!;
+      const menu = (await settledBox(panel.getByRole('button', { name: `${title} 더보기` })))!;
+      expect(button.x).toBeGreaterThanOrEqual(card.x);
+      expect(button.x + button.width).toBeLessThanOrEqual(card.x + card.width);
+      const apart = button.x + button.width <= menu.x || menu.x + menu.width <= button.x
+        || button.y + button.height <= menu.y || menu.y + menu.height <= button.y;
+      expect(apart, `${title}: recovery button and panel menu do not overlap`).toBe(true);
+      expect(await panel.getByRole('heading', { name: title }).evaluate(h => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
+      const heading = (await settledBox(panel.getByRole('heading', { name: title })))!;
+      expect(Math.abs(heading.y + heading.height / 2 - (menu.y + menu.height / 2)), `${title}: level with the panel menu`).toBeLessThanOrEqual(1);
+    }
+    const banner = pane.locator('[data-outcome-banner]');
+    const strip = (await settledBox(banner))!;
+    const open = (await settledBox(banner.getByRole('button', { name: '조건 열기' })))!;
+    expect(open.x + open.width).toBeLessThanOrEqual(strip.x + strip.width);
+    expect(open.y + open.height).toBeLessThanOrEqual(strip.y + strip.height);
+    expect(await banner.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // Wrapped lines keep the other wrapped banner's 6px padding inside the 1px border.
+    const firstLine = (await settledBox(banner.getByText('집계 불가 ·', { exact: true })))!;
+    expect(firstLine.y - strip.y).toBeGreaterThanOrEqual(7);
+    expect(strip.y + strip.height - (open.y + open.height)).toBeGreaterThanOrEqual(7);
+    const reason = banner.getByText('영향 설비 2대', { exact: true });
+    expect(await reason.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await evidence(page, testInfo, 'board-narrow-refusal');
+  });
+
+  test('좁은 칸에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('selection', '좁은 칸 구간', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=selection');
+    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'board-narrow-selection');
+  });
 
   test('칸 크기 D: 화면 안 비교, 열 조절·같은 열 접기 저장, 최대화 복원과 포커스', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });

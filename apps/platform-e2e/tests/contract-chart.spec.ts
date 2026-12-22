@@ -1,7 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, periodPreset } from './contract-helpers';
-import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope } from './support';
+import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope, expectSelectionFooterClear } from './support';
 
 const cycleTrend = (page: Page) => page.getByRole('region', { name: '사이클타임 추세', exact: true });
 const cycleTrendHead = (page: Page) => page.locator('.dv-tabs-and-actions-container').filter({
@@ -87,6 +87,12 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
       const [card, inner] = await Promise.all([frame.boundingBox(), summary.boundingBox()]);
       return card !== null && inner !== null && inner.x + inner.width <= card.x + card.width;
     }).toBe(true);
+  });
+
+  test('생산성 개요에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
+    await page.goto(PRODUCTIVITY);
+    await expectSelectionFooterClear(page, page.getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'selection-footer');
   });
 
   test('키보드만으로 빠른 구간을 골라 분석 구간을 적용한다 (#307)', async ({ page }, testInfo) => {

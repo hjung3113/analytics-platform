@@ -67,7 +67,8 @@ export function FrameSummary({
   return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
     quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
-    compactChrome && note === null && !preview && 'max-h-16',
+    // A selection row is never behind a scroll: its actions can take their own lines (#4522). The note list below caps itself then.
+    compactChrome && note === null && !preview && !selection && 'max-h-16',
     'break-keep',
   )}>
     {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
@@ -77,14 +78,15 @@ export function FrameSummary({
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
       {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {fmtOf(selectedSeries)(selectedExtremes.max.value)} {unitOf(selectedSeries)}
     </p>}
-    {selection && <div data-reveal-x className="flex items-start gap-2 py-0.5">
-      {/* Range and per-series stats wrap inside this column (stats move to a second line) so the actions keep their place and the row never scrolls sideways. */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
+    {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
+      {/* Range and per-series stats wrap inside this column (stats move to a second line). Its basis is the longest unbreakable line, so the
+          actions take the next line before they would cover it (#4522), and the row never scrolls sideways. */}
+      <div className="flex min-w-0 flex-1 basis-[min-content] flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
         <span className="whitespace-nowrap font-semibold tabular">{t('selectedRange')}: {xType === 'time' ? `${fmt(selection.from)} – ${fmt(selection.to)}` : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
         {selectionCounts.map(c => <span key={c.s.id} className="whitespace-nowrap tabular text-text-secondary">{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${fmtOf(c.s)(c.avg)} · max ${fmtOf(c.s)(c.max)}`} {unitOf(c.s)}</span>)}
         {selectionCounts.length > 0 && selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
       </div>
-      {!nextAnalysis && <div className="ms-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+      {!nextAnalysis && <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap">
         {!rangeEditorOpen && quickRanges}{annotateRange}{applyRange}{extraSelectionActions}{clearSelection}
       </div>}
     </div>}
@@ -100,7 +102,7 @@ export function FrameSummary({
       <Button size="toolbar" variant="ghost" onClick={editor.refetch}>{t('retry')}</Button>
     </p>}
     {omittedAnnotations > 0 && <p className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
-    {annotations.length > 0 && <ul className="mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">
+    {annotations.length > 0 && <ul className={cn('mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', compactChrome && selection && note === null && !preview && 'max-h-16 overflow-y-auto')}>
       {annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
         {!priorResult && a.mine && (editor.pendingDelete === a.id
           ? <div role="group" aria-label={m('chartAnnotationDeleteConfirmGroup', { text: a.text })} className="ml-2 inline-flex items-center gap-1" onFocus={() => { editor.focusOnConfirm.current = true; }} onBlur={e => {

@@ -293,6 +293,37 @@ export async function settledBox(locator: Locator) {
   return locator.boundingBox();
 }
 
+/** #4522: drags a range on the chart in `panel`, then checks the footer's text and buttons never cover each other and none needs a scroll. */
+export async function expectSelectionFooterClear(page: Page, panel: Locator) {
+  const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
+  if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  const plot = panel.getByRole('img').first();
+  await plot.scrollIntoViewIfNeeded();
+  const area = (await settledBox(plot))!;
+  await page.mouse.move(area.x + area.width * 0.35, area.y + area.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.65, area.y + area.height * 0.5, { steps: 8 });
+  await page.mouse.up();
+  const summary = panel.getByRole('region', { name: '선택 요약' });
+  const range = summary.getByText(/^선택 구간: /);
+  await expect(range).toBeVisible();
+  await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
+  const texts = [range, summary.getByText(/: n=\d+/)];
+  const buttons = await summary.getByRole('button').all();
+  const card = (await settledBox(summary))!;
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    for (const button of buttons) {
+      const b = (await settledBox(button))!;
+      const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+      expect(apart, `${await text.innerText()} / ${await button.innerText()} do not overlap`).toBe(true);
+      expect(b.x).toBeGreaterThanOrEqual(card.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+    }
+  }
+  expect(await summary.evaluate(element => element.scrollHeight - element.clientHeight), 'the footer does not scroll').toBeLessThanOrEqual(0);
+}
+
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */
 export async function settleOn(read: () => Promise<unknown>, message?: string) {
   let last: string | undefined;
