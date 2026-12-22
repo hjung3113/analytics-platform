@@ -9,9 +9,9 @@
 // enabled and once with JOBS_DISABLED=true — then asserts the shared DB's
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
 //
-// The second suite (#4466 slice 2a) boots the core entry from source on a clone that holds only migration-written
-// rows, and pins the product modules its closure (`tsconfig.core.json`) still reaches. Nothing ships a core build
-// yet, so it lists the closure without emitting.
+// The second suite (#4466 slice 2a) boots the core entry from source on a clone emptied of seed, suite and product
+// rows (`emptyScratchDb`), and pins the product modules its closure (`tsconfig.core.json`) still reaches. Nothing
+// ships a core build yet, so it lists the closure without emitting.
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -436,8 +436,11 @@ async function withScratchAdmin<T>(config: ScratchDbConfig, run: (client: pg.Cli
 }
 
 /**
- * Takes a scratch clone back to the rows migrations write: the seed, other suites' rows, their queued jobs and
- * schedules, and the queues an earlier boot registered (pg-boss adds its own at every start) go.
+ * Removes from a scratch clone the seed, other suites' rows and every other row `truncateProductTables` clears (it
+ * keeps one reference table a migration fills), all queued jobs and schedules, and every queue no migration creates
+ * (pg-boss adds its own at every start). What pg-boss wrote at run time on the rows that remain stays: timestamps and
+ * cached counts in `pgboss.version` and `pgboss.queue`. So the core boot test proves that the core boots without seed
+ * or product rows, not that it boots on a freshly migrated database.
  */
 async function emptyScratchDb(config: ScratchDbConfig): Promise<void> {
   await withScratchAdmin(config, async (client) => {
@@ -546,7 +549,7 @@ describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice
     await dropScratchDb(config);
   });
 
-  it('boots on a database holding only migration rows, answers ready 200 and exits 0 on SIGTERM', async () => {
+  it('boots with seed, suite and product rows, jobs, schedules and non-migration queues removed, answers ready 200 and exits 0 on SIGTERM', async () => {
     if (!scratch) throw new Error('scratch database was not initialized');
     const migrationQueues = migrationQueueNames();
     expect(migrationQueues).not.toEqual([]);
