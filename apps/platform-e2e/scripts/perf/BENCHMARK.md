@@ -38,7 +38,11 @@ Owning guide: [AGENTS.md](../../AGENTS.md). Design §7. Every benchmark change m
 
 - The app states its own facts (`platform:dock-gesture`, `workspace-edit`, `chart-range`, `dock-layout`) as marks only on a page that asked before the app loaded; `installProbe` asks on both page kinds. Read them as the owner of the fact words them: `edited` is an edit handed out, and only `edits` says the workspace took it; `rangeDrawn` is a draw applied, not a presented frame.
 
-- `gesture`, `edits`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the window holds no such mark, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
+- `layouts` and `layoutCorrected` count the drawings of a dock that were shown: a main-thread compositor `Commit` followed before that dock's next drawing. That is not proof of a presented frame. A drawing replaced before any `Commit` was never shown, and its successor takes over its `first`.
+
+- The observation fields read `[t0, ap:stop]` through the same `clip` rule, because a gesture settles and a layout is corrected after W ends; every other metric keeps W.
+
+- `gesture`, `edits`, `rangeDrawn`, `layouts` and `layoutCorrected` are `null` when the recording holds no such mark from t0 to `ap:stop`, never 0 or `false`, because a build without the marks must not look clean. No decision rule reads them.
 
 - Compare builds with `compare.mjs` over one run of three sites: main, a second copy of the same main build, and the trial. A median difference `inside` the largest same-build difference shows no change; `outside` is a difference to explain, not a failure. Use five rounds or more: with fewer, two identical builds can fall outside by chance. It exits non-zero only when samples cannot be compared (missing or failed sample, `--profile`, different run conditions).
 

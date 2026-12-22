@@ -159,16 +159,15 @@ describe('platform:workspace-edit', () => {
 });
 
 describe('platform:dock-layout', () => {
-  const two = (active = 'a') => row([50, 50], group(['a', 'c'], active), group(['b']));
+  const two = (active = 'a', sizes = [50, 50]) => row(sizes, group(['a', 'c'], active), group(['b']));
 
-  it('states the first drawing, then a user edit, and nothing for the same drawing', async () => {
+  it('states the first drawing in CSS lengths, then a user edit, and nothing for the same drawing or a new surface size', async () => {
     const { controls } = mountDock({ layout: two() });
+    const groupBox = { left: expect.stringContaining('--dock-length') as string, top: '0px', width: expect.stringContaining('--dock-length') as string, height: '100%' };
     expect(seen.of('dock-layout')).toEqual([{
       dock: expect.any(String) as string, first: true,
-      groups: [
-        { panels: ['a', 'c'], active: 'a', box: { x: 0, y: 0, width: 446, height: 600 } },
-        { panels: ['b'], active: 'b', box: { x: 454, y: 0, width: 446, height: 600 } },
-      ],
+      groups: [{ panels: ['a', 'c'], active: 'a', box: groupBox }, { panels: ['b'], active: 'b', box: groupBox }],
+      splits: [{ box: { left: '0px', top: '0px', width: '100%', height: '100%' }, lengths: expect.any(Object) as object }],
     }]);
     controls.setTitleSuffix('!');
     controls.setLayout(two());
@@ -179,32 +178,51 @@ describe('platform:dock-layout', () => {
     expect(seen.of('dock-layout').slice(1)).toMatchObject([{ first: false, groups: [{ active: 'c' }, { active: 'b' }] }]);
   });
 
-  it('states what a maximized dock draws', () => {
+  it('states a drawing that differs only in the shares of a split', () => {
+    const { controls } = mountDock({ layout: two() });
+    controls.setLayout(two('a', [30, 70]));
+    const [before, after] = seen.of('dock-layout') as { groups: object; splits: object }[];
+    expect(after).toMatchObject({ first: false });
+    // The boxes only name the lengths; the split holds their values.
+    expect(after!.groups).toEqual(before!.groups);
+    expect(after!.splits).not.toEqual(before!.splits);
+  });
+
+  it('states what a maximized dock draws, and nothing for a change behind it', () => {
     const { controls } = mountDock({ layout: two() });
     controls.setMaximized('b');
-    expect(seen.of('dock-layout').slice(1)).toMatchObject([
-      { first: false, groups: [{ panels: ['b'], box: { x: 0, y: 0, width: 900, height: 600 } }] },
+    controls.setLayout(two('a', [30, 70]));
+    expect(seen.of('dock-layout').slice(1)).toEqual([{
+      dock: expect.any(String) as string, first: false, splits: [],
+      groups: [{ panels: ['b'], active: 'b', box: { left: '0px', top: '0px', width: '100%', height: '100%' } }],
+    }]);
+  });
+
+  it('states a new height of a maximized row dock and a new rectangle of a floating panel', async () => {
+    const dock = (maximizedHeight: number, x: number) => <I18nProvider>
+      <DockLayoutBase label="dock" panels={panels} onEdit={vi.fn()} separatorLabel={() => 'Divider'} minPanelSize={{ width: 20, height: 20 }}
+        layout={stackFixture(group(['a']))} maximizedPanelId="a" rows={{ heights: [300], minimums: [150], maximum: 700, maximizedHeight }}
+        floating={{ panels: [{ panelId: 'b', x, y: 10, width: 200, height: 100 }], onDismissPeek: vi.fn() }} />
+    </I18nProvider>;
+    const view = render(dock(500, 0));
+    await screen.findAllByRole('tab');
+    view.rerender(dock(600, 0));
+    view.rerender(dock(600, 40));
+    expect(seen.of('dock-layout')).toMatchObject([
+      { first: true, height: 500 },
+      { first: false, height: 600 },
+      { first: false, height: 600, groups: [{ panels: ['a'] }, { panels: ['b'], box: { left: expect.stringContaining('40px') as string } }] },
     ]);
   });
 
-  it('keeps every drawing committed before the observer reported a size, each at its own time', () => {
+  it('states each drawing at its own commit, before any size is known', () => {
     observer.restore();
     observer = installResizeObserver({ deferred: true });
     const { controls } = mountDock({ layout: two() });
-    controls.setLayout(row([30, 70], group(['a', 'c']), group(['b'])));
-    expect(seen.of('dock-layout')).toEqual([]);
-    const before = performance.now();
-    observer.deliver();
+    expect(seen.of('dock-layout')).toMatchObject([{ first: true }]);
+    controls.setLayout(two('a', [30, 70]));
     expect(seen.of('dock-layout')).toMatchObject([{ first: true }, { first: false }]);
-    for (const mark of seen.marks) expect(mark.startTime).toBeLessThanOrEqual(before);
-  });
-
-  it('counts only the drawing left when a surface without area gets one', () => {
-    observer.resize(0, 0);
-    const { controls } = mountDock({ layout: two() });
-    controls.setLayout(row([30, 70], group(['a', 'c']), group(['b'])));
-    expect(seen.of('dock-layout')).toEqual([]);
-    observer.resize(900, 600);
-    expect(seen.of('dock-layout')).toMatchObject([{ first: true, groups: [{ box: { width: 266 } }, {}] }]);
+    observer.deliver();
+    expect(seen.of('dock-layout')).toHaveLength(2);
   });
 });

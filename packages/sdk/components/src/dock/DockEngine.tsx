@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { observe, observing } from '../observation';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -13,7 +14,7 @@ import { topLevelRows } from './displayModel';
 import { panelOrder } from './percent';
 import type { DockDrop, DockEdit, DockLayoutProps, DockRows, DockFloating } from './dockTypes';
 import type { Layout } from './engine/tree';
-import { DOCK_GAP, dockGeometry, drawDock, measureDock, separatorKey, type DrawnNode, type DrawnSeparator } from './layoutGeometry';
+import { DOCK_GAP, dockGeometry, drawDock, drawnLayout, measureDock, separatorKey, type DrawnNode, type DrawnSeparator } from './layoutGeometry';
 import type { DockNode } from './schema';
 import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
@@ -21,7 +22,6 @@ import { useDockMove, type DockMovePress } from './useDockMove';
 import { RESIZE_END } from './panelGeometry';
 import type { SeparatorDescriptor } from './dockSashGesture';
 import { useDockSash } from './useDockSash';
-import { useObservedLayout } from './useObservedLayout';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
 
@@ -86,13 +86,25 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
-  const onMeasure = useObservedLayout(instanceId, size, geometry, groups);
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
   const movable = interactive && maximizedPanelId === null;
   const total = rows?.heights.reduce((sum, height) => sum + height, 0);
   const height = total === undefined ? undefined : maximizedPanelId && rows?.maximizedHeight !== undefined
     ? rows.maximizedHeight : total + Math.max(0, (rows?.heights.length ?? 0) - 1) * DOCK_GAP;
+
+  // States each committed drawing that differs from the last one, for a page that opted in (`observation.ts`).
+  // Limit: a dock that mounts hidden states its first drawing while it is hidden.
+  const stated = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!observing()) return;
+    const drawn = { height, ...drawnLayout(groups, roots) };
+    const text = JSON.stringify(drawn);
+    if (text === stated.current) return;
+    const first = stated.current === undefined;
+    stated.current = text;
+    observe('dock-layout', () => ({ dock: instanceId, first, ...drawn }));
+  }, [instanceId, height, groups, roots]);
 
   const editRef = useRef(onEdit);
   useLayoutEffect(() => { editRef.current = onEdit; }, [onEdit]);
@@ -194,7 +206,7 @@ export default function DockEngine(props: DockEngineProps) {
         if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
         setFocusedGroup(undefined);
       }}>
-      <MeasuredSeparators surface={surface} size={size} onMeasure={onMeasure} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
+      <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {panels.map(panel => {
         const owner = owners.get(panel.id);
@@ -214,10 +226,9 @@ export default function DockEngine(props: DockEngineProps) {
 
 /** The visual groups use CSS lengths. The observer supplies pixel values for
  * separator limits and gesture projection without re-rendering those groups. */
-function MeasuredSeparators({ surface, size, onMeasure, committedSources, props, onEdit, onSash, onRow, enabled, separators, geometry, render }: {
+function MeasuredSeparators({ surface, size, committedSources, props, onEdit, onSash, onRow, enabled, separators, geometry, render }: {
   surface: RefObject<HTMLElement | null>;
   size: RefObject<{ width: number; height: number } | null>;
-  onMeasure: () => void;
   committedSources: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
   props: DockEngineProps;
   onEdit: DockEngineProps['onEdit'];
@@ -246,7 +257,6 @@ function MeasuredSeparators({ surface, size, onMeasure, committedSources, props,
       const { width, height } = entry.contentRect;
       size.current = { width, height };
       publish();
-      onMeasure();
     });
     observer.observe(props.rows ? element : containerRef.current ?? element);
     root?.addEventListener(RESIZE_END, publish);
@@ -254,7 +264,7 @@ function MeasuredSeparators({ surface, size, onMeasure, committedSources, props,
       observer.disconnect();
       root?.removeEventListener(RESIZE_END, publish);
     };
-  }, [surface, size, onMeasure, enabled, containerRef, props.rows]);
+  }, [surface, size, enabled, containerRef, props.rows]);
   const splits = useMemo(() => dimensions && enabled ? measureDock(geometry, dimensions).splits : [], [dimensions, enabled, geometry]);
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}

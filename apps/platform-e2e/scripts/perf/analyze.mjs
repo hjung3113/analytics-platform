@@ -86,8 +86,34 @@ const kindOf = action => {
 
 const USER_INPUT = new Set(['pointerdown', 'keydown', 'wheel', 'input', 'touchstart']);
 
-/** What the app stated about itself inside W (`platform:` marks). `null` = not stated: the build may not have the mark at all. */
-function readObservations(events, win) {
+/**
+ * The drawings of each dock that were shown: a main-thread Commit followed them before the dock's next drawing. One that was not
+ * passes its `first` to its successor, and one that repeats what was already shown is not another drawing.
+ */
+function shownLayouts(layouts, commits) {
+  const shown = [];
+  const lastOf = new Map();
+  layouts.forEach((layout, index) => {
+    const { ts, dock, first, ...drawn } = layout;
+    const next = layouts.slice(index + 1).find(other => other.dock === dock);
+    if (next && !commits.some(commit => commit.ts >= ts && commit.ts <= next.ts)) {
+      next.first ||= first;
+      return;
+    }
+    const text = JSON.stringify(drawn);
+    if (lastOf.get(dock) === text) return;
+    lastOf.set(dock, text);
+    shown.push(layout);
+  });
+  return shown;
+}
+
+/**
+ * What the app stated about itself (`platform:` marks) from t0 to `ap:stop`, past the end of W: a gesture settles and a layout is corrected
+ * after the input's own window. `null` = not stated: the build may not have the mark at all.
+ */
+function readObservations(events, { stopTs, ...measured }) {
+  const win = { ...measured, end: stopTs };
   const inside = e => win.onMain(e) && clip(win, { kind: 'instant', ts: e.ts }) !== null;
   const byTime = (a, b) => a.ts - b.ts;
   // Chromium writes a mark's detail as JSON text.
@@ -96,7 +122,7 @@ function readObservations(events, win) {
     .map(e => ({ ts: e.ts, ...detailOf(e) }));
   const orNull = (list, value) => (list.length ? value(list) : null);
 
-  const layouts = stated('dock-layout');
+  const layouts = shownLayouts(stated('dock-layout'), win.commits);
   const inputs = events.filter(e => e.name === 'EventDispatch' && USER_INPUT.has(e.args?.data?.type) && inside(e));
   const corrected = first => {
     const next = layouts.find(layout => layout.dock === first.dock && layout.ts >= first.ts && !layout.first);

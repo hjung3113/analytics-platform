@@ -16,10 +16,6 @@ it('states the fact as a platform mark once the page opted in', () => {
   const seen = collectMarks();
   try {
     observe('sample', () => ({ a: 1 }));
-    observe('sample', () => ({ a: 2 }), 12);
-    expect(seen.marks).toEqual([
-      { name: 'platform:sample', detail: { a: 1 } },
-      { name: 'platform:sample', detail: { a: 2 }, startTime: 12 },
-    ]);
+    expect(seen.marks).toEqual([{ name: 'platform:sample', detail: { a: 1 } }]);
   } finally { seen.stop(); }
 });
