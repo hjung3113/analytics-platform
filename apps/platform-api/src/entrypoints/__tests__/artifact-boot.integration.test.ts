@@ -15,7 +15,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
@@ -32,6 +32,7 @@ const PACKAGE_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const DIST_ENTRY = fileURLToPath(new URL('../../../dist/index.js', import.meta.url));
 const CORE_ENTRY = fileURLToPath(new URL('../core.ts', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../../../..', import.meta.url));
+const MIGRATIONS_DIR = join(PACKAGE_ROOT, 'migrations');
 const OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/owners.json');
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -220,6 +221,7 @@ function productReach(files: readonly string[]): string[] {
   };
   const packageDirs = Object.keys(owners);
   const reached = new Set<string>();
+  const productDirs = new Set<string>();
   for (const file of files) {
     const module = /^apps\/platform-api\/src\/modules\/([^/]+)\//.exec(file)?.[1];
     if (module) {
@@ -230,10 +232,11 @@ function productReach(files: readonly string[]): string[] {
     }
     const dir = packageDirs.find((candidate) => file.startsWith(`${candidate}/`));
     if (!dir) throw new Error(`${file} is in no workspace package owners.json names`);
-    if (/^(feature|eqv)-/.test(owners[dir] ?? '')) {
-      const manifest = JSON.parse(readFileSync(join(REPO_ROOT, dir, 'package.json'), 'utf8')) as { name: string };
-      reached.add(manifest.name);
-    }
+    if (/^(feature|eqv)-/.test(owners[dir] ?? '')) productDirs.add(dir);
+  }
+  for (const dir of productDirs) {
+    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, dir, 'package.json'), 'utf8')) as { name: string };
+    reached.add(manifest.name);
   }
   return [...reached].sort();
 }
@@ -385,8 +388,11 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
   }
 }
 
-/** Clones the integration database into `config.scratchDb`. The source must have no open connection. */
-async function cloneScratchDb(config: ScratchDbConfig): Promise<void> {
+/**
+ * Clones the integration database into `config.scratchDb`. The source must have no open connection. `onCreated` runs
+ * as soon as the database exists, so the caller drops it even when closing the admin connection fails.
+ */
+async function cloneScratchDb(config: ScratchDbConfig, onCreated: () => void): Promise<void> {
   const admin = new pg.Client({ connectionString: config.adminUrl });
   await admin.connect();
   const startMs = performance.now();
@@ -394,6 +400,7 @@ async function cloneScratchDb(config: ScratchDbConfig): Promise<void> {
     await admin.query(
       `CREATE DATABASE ${quoteIdent(config.scratchDb)} WITH TEMPLATE ${quoteIdent(config.sourceDb)}`,
     );
+    onCreated();
   } finally {
     await admin.end();
   }
@@ -402,20 +409,49 @@ async function cloneScratchDb(config: ScratchDbConfig): Promise<void> {
 }
 
 /**
- * Takes a scratch clone back to the rows migrations write: the seed, other suites' rows and their queued jobs and
- * schedules go. `pgboss.queue` stays, because migrations write its rows.
+ * The queues the migration SQL creates: the first value of each row in every `INSERT INTO pgboss.queue (name, …) VALUES`.
+ * The insert inside pg-boss's own `create_queue` function names a parameter instead of a literal, so it adds none.
  */
-async function emptyScratchDb(config: ScratchDbConfig): Promise<void> {
+function migrationQueueNames(): string[] {
+  const names = new Set<string>();
+  for (const file of readdirSync(MIGRATIONS_DIR).filter((entry) => entry.endsWith('.sql'))) {
+    const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8').replace(/--.*$/gm, '');
+    for (const [, rows = ''] of sql.matchAll(/INSERT\s+INTO\s+pgboss\.queue\s*\(\s*name\b[^)]*\)\s*VALUES([^;]*)/gi)) {
+      for (const [, name = ''] of rows.matchAll(/\(\s*'([^']+)'/g)) names.add(name);
+    }
+  }
+  return [...names].sort();
+}
+
+async function withScratchAdmin<T>(config: ScratchDbConfig, run: (client: pg.Client) => Promise<T>): Promise<T> {
   const url = new URL(config.adminUrl);
   url.pathname = `/${encodeURIComponent(config.scratchDb)}`;
   const client = new pg.Client({ connectionString: url.toString() });
   await client.connect();
   try {
-    await truncateProductTables(client);
-    await client.query('TRUNCATE pgboss.job, pgboss.schedule');
+    return await run(client);
   } finally {
     await client.end();
   }
+}
+
+/**
+ * Takes a scratch clone back to the rows migrations write: the seed, other suites' rows, their queued jobs and
+ * schedules, and the queues an earlier boot registered (pg-boss adds its own at every start) go.
+ */
+async function emptyScratchDb(config: ScratchDbConfig): Promise<void> {
+  await withScratchAdmin(config, async (client) => {
+    await truncateProductTables(client);
+    await client.query('TRUNCATE pgboss.job, pgboss.schedule');
+    await client.query('DELETE FROM pgboss.queue WHERE name <> ALL($1::text[])', [migrationQueueNames()]);
+  });
+}
+
+async function queueNames(config: ScratchDbConfig): Promise<string[]> {
+  return withScratchAdmin(config, async (client) => {
+    const { rows } = await client.query<{ name: string }>('SELECT name FROM pgboss.queue');
+    return rows.map((row) => row.name).sort();
+  });
 }
 
 describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 slice 1)', () => {
@@ -426,8 +462,9 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
     const config = resolveScratchDbConfig();
     await buildArtifact();
     sharedBefore = await queryManagedSystemCounts(APP_URL);
-    await cloneScratchDb(config);
-    scratch = config;
+    await cloneScratchDb(config, () => {
+      scratch = config;
+    });
   }, BUILD_HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -466,6 +503,8 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
 
 // The product modules and packages the core entry still reaches. This list only shrinks: a new name fails, and a
 // name that is no longer reached fails until it is deleted. The goal is an empty list (#4466).
+// An empty list does not prove the core free of product code: it counts neither product files under `db/schema/` nor
+// product behaviour inside mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [
   '@ap/feature-shared',
   '@eqv/core',
@@ -495,8 +534,9 @@ describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice
   beforeAll(async () => {
     const config = resolveScratchDbConfig();
     closure = await listCoreClosure();
-    await cloneScratchDb(config);
-    scratch = config;
+    await cloneScratchDb(config, () => {
+      scratch = config;
+    });
     await emptyScratchDb(config);
   }, BUILD_HOOK_TIMEOUT_MS);
 
@@ -508,6 +548,9 @@ describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice
 
   it('boots on a database holding only migration rows, answers ready 200 and exits 0 on SIGTERM', async () => {
     if (!scratch) throw new Error('scratch database was not initialized');
+    const migrationQueues = migrationQueueNames();
+    expect(migrationQueues).not.toEqual([]);
+    expect(await queueNames(scratch)).toEqual(migrationQueues);
     const { exited } = await bootAndStop(scratch.scratchAppUrl, { JOBS_DISABLED: 'false' }, CORE_ENTRY);
     expect(exited).toEqual({ code: 0, signal: null });
   }, 65_000);
