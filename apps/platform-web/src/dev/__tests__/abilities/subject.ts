@@ -70,8 +70,8 @@ export type Names = {
   range: { at: string; panel: string; days: readonly [Days, Days] };
   /** The panel that holds an average whose denominator is a count. */
   ratio?: { panel: string };
-  /** A mark that can be split, the two bases, and the keys and path bar step each gives. */
-  drill: MarkName & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
+  /** A mark that can be split, what the selection bar says once it is picked («» when it names nothing there), the two bases, and the keys and path bar step each gives. */
+  drill: MarkName & { says: string } & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
   /** A table of rows with a sortable column, and the column that names a row. */
   table: { at: string; panel: string; column: string; id: string };
   /** A table whose rows stand for one thing, and one of them. */

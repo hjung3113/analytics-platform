@@ -5,6 +5,9 @@
  * for each ability in the user's terms, and the check asserts that line, no more. What a component does beyond it is for the component's own
  * tests: the rows below the first screen of a sorted table, a second download of the same file, the way back from the table of a chart.
  *
+ * A fault that stays green is a hole here when someone would plausibly make it in the SDK or a menu, it takes the claimed answer away, no other
+ * test goes red for it, and a check can catch it without failing a legitimate menu. Further charts, panels and columns are legitimate.
+ *
  * `prepare` reaches the place and proves it is loaded and working; a failure there is always red. It returns `offered`, the one question
  * whose «no» is a gap, and `result`. Expected values come from `Subject.truth`, never from the screen. What differs between menus is in
  * `Names`; what the data lacks is in `Subject.data`. Domain meaning (judgement against a limit, recipe text) stays in the menu.
@@ -112,8 +115,7 @@ async function makeChart({ screen, names, truth }: Run, kind: 'bar' | 'line') {
   return { id, title, chart };
 }
 const failureOf = (check: Promise<void>) => check.then(() => undefined, (error: unknown) => String(error));
-const reopened = new WeakMap<Subject, ReturnType<typeof reopenView>>();
-/** Saves a screen with a selection as a view, opens it from other conditions and notes what came back. Two abilities read the one note. */
+/** Saves a screen with a selection as a view, opens it from other conditions and notes what came back. */
 async function reopenView(run: Run) {
   const { screen, names: { view, mark, range }, truth } = run;
   const days = range.days[0];
@@ -139,11 +141,6 @@ async function reopenView(run: Run) {
   const { selected } = screen;
   const facts = truth.facts(view.at, selected ? state : {});
   return { saved, selected, conditions, charts: await failureOf(screen.shows({ tables: {}, charts: facts.charts })), all: await failureOf(screen.shows(facts)) };
-}
-function reopenedView(run: Run) {
-  const note = reopened.get(run.subject) ?? reopenView(run);
-  reopened.set(run.subject, note);
-  return note;
 }
 
 export const ABILITIES: readonly Ability[] = [
@@ -299,7 +296,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'range-average', needs: ['time', 'ratio-parts'],
     does: 'Reads an average over selected days.',
-    claims: 'Each average is the total of those days divided by their count, not the average of daily averages.',
+    claims: 'Each average is the total time of those days divided by how many runs, or finished units, it covers there, not the average of daily averages.',
     async prepare(run) {
       const { screen, names: { range, ratio }, truth } = run;
       const [first, second] = range.days;
@@ -330,14 +327,14 @@ export const ABILITIES: readonly Ability[] = [
       await openShown(run, drill.at);
       const before = screen.path;
       await screen.pointAt(drill);
-      const chosen = screen.selected;
+      expect(screen.selected).toBe(drill.says);
       return { offered: () => screen.find(BUTTONS, '나누기', screen.next) !== undefined, result: async () => {
         await screen.leadsTo(truth.facts(`${drill.at}&${drill.basis.keys}`), async () => { await screen.press('나누기', screen.next); await screen.choose(drill.basis.choice); });
         expect(screen.path).toEqual([...before, drill.basis.path]);
         expect([screen.hasNext, screen.selected]).toEqual([false, '']);
         // Back is one step, so the mark is still picked.
         await screen.leadsTo(truth.facts(drill.at, { mark: drill.value }), () => screen.back());
-        expect([screen.path, screen.selected]).toEqual([before, chosen]);
+        expect([screen.path, screen.selected]).toEqual([before, drill.says]);
       } };
     },
   },
@@ -405,7 +402,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'compare-peers', needs: ['row-identity'],
     does: 'Picks a mark and compares it with others of its kind.',
-    claims: 'One chart draws every run of the picked one and of the others, each under the name of its group, and the picked average as a named line.',
+    claims: 'One chart draws every run the server returned for the picked one and for the others, each under the name of its group, and the picked average as a named line.',
     async prepare(run) {
       const { screen, names, names: { mark }, truth } = run;
       await pick(run);
@@ -413,6 +410,7 @@ export const ABILITIES: readonly Ability[] = [
         const { title, tab } = named(names.compare, 'the comparison');
         await screen.press(/비교$/, screen.next);
         await screen.showsChart('the two groups', () => screen.get('section', title), named(truth.peers, 'the runs to compare')(mark.at, mark.value));
+        expect(screen.live(screen.get('section', title))).toHaveLength(1);
         expect(screen.get('[role="tab"]', tab, screen.get('section', title)).getAttribute('aria-selected')).toBe('true');
       } };
     },
@@ -674,15 +672,15 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'saved-view', needs: ['row-identity'],
     does: 'Saves the screen as a view and opens it from a screen with other conditions.',
-    claims: 'The period, the step and every chart are as they were saved.',
-    prepare: run => Promise.resolve({ offered: always, result: async () => { const { conditions, charts } = await reopenedView(run); expect({ conditions, charts }).toEqual({}); } }),
+    claims: 'The period and the step are as they were saved, and every chart is right for the conditions that came back.',
+    prepare: run => Promise.resolve({ offered: always, result: async () => { const { conditions, charts } = await reopenView(run); expect({ conditions, charts }).toEqual({}); } }),
   },
   {
     id: 'saved-view-selection', needs: ['row-identity'],
     does: 'Opens a view that was saved with a selection.',
     claims: 'The selection is named as it was, and every table and chart holds its data.',
     async prepare(run) {
-      const { saved, selected, conditions, all } = await reopenedView(run);
+      const { saved, selected, conditions, all } = await reopenView(run);
       // Without the selection the view is whole, so nothing else is missing.
       if (!selected) expect({ conditions, all }).toEqual({});
       return { offered: () => selected !== '', result: async () => { expect({ selected, conditions, all }).toEqual({ selected: saved.selected }); } };
@@ -705,7 +703,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'why-no-result', needs: [],
     does: 'Reads a panel that has no result.',
-    claims: 'That panel says that the result is 0 rows, or that the conditions are too wide, and what to do. It shows no data.',
+    claims: 'That panel says that the result is 0 rows, or that the conditions are too wide, and what to do. It shows no table and no chart.',
     async prepare(run) {
       const { screen, names: { main }, open } = run;
       await openShown(run, main.at);

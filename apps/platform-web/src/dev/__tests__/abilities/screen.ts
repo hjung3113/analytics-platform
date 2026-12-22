@@ -188,6 +188,8 @@ export class Screen {
   checkSheet(root: HTMLElement, { head, rows, paged }: Sheet) {
     const { headers, rows: cells } = this.table(root);
     const at = head.map(name => headers.indexOf(name));
+    const twice = head.filter(name => headers.indexOf(name) !== headers.lastIndexOf(name));
+    if (twice.length) throw new Error(`more than one column is named ${twice.join(', ')}`);
     if (at.includes(-1)) throw new Error(`the heads are ${headers.join(', ')}, not ${head.join(', ')}`);
     const got = plainRows(cells.map(row => at.map(index => row[index] ?? ''))).map(row => row.join(' | '));
     const wanted = plainRows(rows).slice(0, paged ? RENDERED : undefined).map(row => row.join(' | '));
