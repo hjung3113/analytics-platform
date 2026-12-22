@@ -49,10 +49,15 @@ export type ViewSelectorProps = {
   /** Panel conditions held by a view (`패널 조건 N`); the content stays opaque to this component. */
   panelCount?: (view: SavedView) => number;
   onSelect: (id: string) => void;
-  /** Save to the current view. Returning `false` (or a promise of it) keeps the pending switch from happening. The switch question calls the `onSave` or `onSaveAs` it opened with. */
+  /** Save to the current view. Returning `false` (or a promise of it) keeps the pending switch from happening. */
   onSave?: () => void | boolean | Promise<void | boolean>;
   /** Save the current conditions as a new view (a personal copy when the view cannot be edited). Resolve `false` when it was cancelled or failed, so a pending switch does not happen. */
   onSaveAs?: () => void | boolean | Promise<void | boolean>;
+  /**
+   * Called when the question before a switch opens, to start its save on the screen of that moment: the question then offers and calls the returned handlers.
+   * Without it, the answer calls the `onSave` or `onSaveAs` of the latest render.
+   */
+  onAskSwitch?: () => Pick<ViewSelectorProps, 'onSave' | 'onSaveAs'>;
   /** Keep save actions focusable while refusing activation and describing the reason. */
   saveBlock?: SaveBlock;
   /** Ref to the `저장` menu button, e.g. as the focus return target of the save surface. */
@@ -75,7 +80,7 @@ export type ViewSelectorProps = {
 };
 
 type Entry = Extract<SavedViewListItem, { denied?: false }>;
-type SaveOffer = { mode: 'current' | 'copy' | 'new'; run: NonNullable<ViewSelectorProps['onSave']> };
+type SwitchSave = Pick<ViewSelectorProps, 'onSave' | 'onSaveAs'> & { mode: 'current' | 'copy' | 'new' | null };
 const FILTER_KEYS = ['all', 'mine', 'official'] as const;
 
 const matches = (item: SavedViewListItem, query: string, filter: ViewFilter, userId: string): boolean => {
@@ -102,8 +107,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   // The rename works on the entry as it was opened, so a list reread or a lost row keeps the draft; `attempt` remounts the dialog per opening.
   const [renaming, setRenaming] = useState<{ entry: Entry; index: number; attempt: number } | null>(null);
   const renameAttempt = useRef(0);
-  // The question keeps the save it offered: another view can open behind it, and the answer must not become a save of that one (#4592).
-  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest']; save: SaveOffer | null } | null>(null);
+  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest']; save?: SwitchSave | undefined } | null>(null);
   const pendingFocus = useRef<(() => void) | undefined>(undefined);
   const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
   const localTrigger = useRef<HTMLButtonElement>(null);
@@ -155,7 +159,7 @@ export function ViewSelector(props: ViewSelectorProps) {
     if (discards) {
       pendingFocus.current = request?.focusOrigin;
       pendingDialogFocus.current = request?.focusOriginAfterDialog ?? request?.focusOrigin;
-      setPending({ id, request, save: offeredSave });
+      setPending({ id, request, save: props.onAskSwitch && { ...props.onAskSwitch(), mode: offeredSave } });
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
@@ -166,11 +170,12 @@ export function ViewSelector(props: ViewSelectorProps) {
   const settlePending = async (save: boolean) => {
     if (save && saveBlock) return;
     if (!pending) return;
-    const { id, request, save: offered } = pending;
+    const { id, request, save: started } = pending;
     const focus = request?.focusOrigin ?? focusTrigger;
     setPending(null);
     if (save) {
-      const result = await offered?.run();
+      const { onSave, onSaveAs } = started ?? props;
+      const result = await (pendingSave === 'current' ? onSave?.() : onSaveAs?.());
       if (result === false) { focus(); return; }
     }
     (request?.onSelect ?? props.onSelect)(id);
@@ -197,10 +202,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const canEdit = current?.capabilities.canEdit ?? false;
   const canCopy = current?.capabilities.canCopy ?? false;
   const showNew = !current || canCopy;
-  let offeredSave: SaveOffer | null = null;
-  if (current && canEdit && props.onSave) offeredSave = { mode: 'current', run: props.onSave };
-  else if (showNew && props.onSaveAs) offeredSave = { mode: current ? 'copy' : 'new', run: props.onSaveAs };
-  const pendingSave = (pending ? pending.save : offeredSave)?.mode;
+  const offeredSave: SwitchSave['mode'] = current && canEdit && props.onSave ? 'current' : showNew && props.onSaveAs ? (current ? 'copy' : 'new') : null;
+  const pendingSave = pending?.save ? pending.save.mode : offeredSave;
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
   const detail = detailId === null ? null : views.find((v): v is Entry => !v.denied && v.view.id === detailId) ?? null;

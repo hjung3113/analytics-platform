@@ -81,7 +81,8 @@ function createScreenSlots() {
       const current = () => fields.get(field)?.get(key)?.at(-1);
       const entry = current();
       const lifetime = entry?.lifetime;
-      return { value: entry?.value as T | undefined, isCurrent: () => current() === entry && entry?.lifetime === lifetime };
+      // `vacated`: the screen registered this field before and its page is not mounted now, so there is nothing to read yet.
+      return { value: entry?.value as T | undefined, vacated: entry === undefined && fields.has(field), isCurrent: () => current() === entry && entry?.lifetime === lifetime };
     },
     differs(field: string, saved: Record<string, unknown> | undefined): boolean {
       if (!saved) return false;

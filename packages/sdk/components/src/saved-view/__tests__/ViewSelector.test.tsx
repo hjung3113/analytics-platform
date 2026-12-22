@@ -174,18 +174,28 @@ describe('ViewSelector', () => {
     expect(onSave).toHaveBeenCalled();
   });
 
-  it('the switch question keeps the save it offered when another view opens behind it (#4592)', async () => {
+  it.each([['current', 'a', '저장하고 이동'], ['copy', 'b', null], ['new', null, null]] as const)('the switch question starts its save when it opens and keeps it when another view opens behind it (%s, #4592)', async (mode, currentId, label) => {
     const user = userEvent.setup();
-    const onSelect = vi.fn(); const first = vi.fn(() => false); const later = vi.fn(); const copy = vi.fn();
-    const { rerender } = render(<Harness state="modified" onSelect={onSelect} onSave={first} onSaveAs={copy} />);
+    const onSelect = vi.fn(); const latest = vi.fn();
+    const started = { onSave: vi.fn(), onSaveAs: vi.fn() };
+    const onAskSwitch = vi.fn(() => started);
+    const handlers = { onSelect, onSave: latest, onSaveAs: latest, onAskSwitch };
+    const { rerender } = render(<Harness currentId={currentId} state={mode === 'new' ? 'unsaved' : 'modified'} {...handlers} />);
     await open(user);
+    expect(onAskSwitch).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', row('Gamma lead')));
-    rerender(<Harness currentId="b" state="clean" onSelect={onSelect} onSave={later} onSaveAs={copy} />);
-    await user.click(screen.getByRole('button', { name: '저장하고 이동' }));
-    expect(first).toHaveBeenCalledOnce();
-    expect(later).not.toHaveBeenCalled();
-    expect(copy).not.toHaveBeenCalled();
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(onAskSwitch).toHaveBeenCalledOnce();
+    const save = within(screen.getByRole('dialog')).getAllByRole('button').find(button => button.textContent?.includes('이동') && button.textContent !== '버리고 이동')!;
+    if (label) expect(save).toHaveTextContent(label);
+    const offered = save.textContent;
+    rerender(<Harness currentId={mode === 'current' ? 'b' : 'a'} state="clean" {...handlers} />);
+    expect(save).toHaveTextContent(offered!);
+    await user.click(save);
+    expect(mode === 'current' ? started.onSave : started.onSaveAs).toHaveBeenCalledOnce();
+    expect(mode === 'current' ? started.onSaveAs : started.onSave).not.toHaveBeenCalled();
+    expect(latest).not.toHaveBeenCalled();
+    expect(onAskSwitch).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith('c'));
   });
 
   it('does not switch when the save before switching fails', async () => {
