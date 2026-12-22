@@ -51,8 +51,14 @@ test('C18: an executable outside any revision directory is rejected', () => {
  * `Emulation.setCPUThrottlingRate`, and one entry per step an action runs in the page. `faults` breaks one step.
  */
 function makeFakeBrowser(log, faults) {
+  // A `'hang'` fault never replies; as with real CDP, closing the context rejects what is still pending.
+  const pending = [];
   const step = async name => {
     log.push(name);
+    if (faults[name] === 'hang') {
+      faults.hungAt = performance.now();
+      await new Promise((_, reject) => pending.push(reject));
+    }
     if (faults[name]) throw new Error(`${name} failed`);
   };
   const page = {
@@ -61,7 +67,7 @@ function makeFakeBrowser(log, faults) {
     setDefaultTimeout() {},
     url: () => 'http://app.test/home',
     goto: () => step('goto'),
-    route: async () => {},
+    route: () => step('route'),
     unroute: async () => {},
     getByRole: () => ({ getByRole: () => ({ first: () => ({ waitFor: async () => {} }) }) }),
     locator: () => ({ innerText: async () => { await step('page-text'); return 'body'; } }),
@@ -93,7 +99,11 @@ function makeFakeBrowser(log, faults) {
         addInitScript: async () => {},
         newPage: async () => page,
         newCDPSession: async () => cdp,
-        close: async () => { log.push('close'); },
+        close: async () => {
+          log.push('close');
+          faults.closedAt = performance.now();
+          for (const reject of pending.splice(0)) reject(new Error('context closed'));
+        },
       };
     },
   };
@@ -113,7 +123,7 @@ async function withSite(run) {
   };
   try {
     await site.open();
-    await run({ act, faults, site });
+    await run({ act, faults, site, log });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -200,3 +210,57 @@ test('throttle: a fresh context closes without being parked', async () => {
     assert.equal(log.at(-1), 'close', `${log}`);
   });
 });
+
+/** The rate in force when the first `step` of the log ran. */
+const rateAt = (log, step) => ratesByStep(log)[log.filter(entry => !entry.startsWith('rate:')).indexOf(step)];
+
+test('throttle: an action setup runs at rate N on a new warm context and on a reused one', async () => {
+  await withSite(async ({ act, log }) => {
+    const setup = async () => { log.push('setup'); };
+    for (const result of [await act({ setup }), await act({ setup })]) {
+      assert.equal(rateAt(result.log, 'setup'), 6, `${result.log}`);
+    }
+  });
+});
+
+for (const [name, overrides, firstStep] of [
+  ['navigation', { nav: true, start: '/home' }, 'route'],
+  ['setup action', { setup: async () => {} }, 'goto'],
+]) {
+  test(`throttle: a fresh ${name} takes its first route or navigation at rate N`, async () => {
+    await withSite(async ({ act }) => {
+      const { log } = await act({ fresh: true, ...overrides });
+      assert.equal(log.find(entry => !entry.startsWith('rate:')), firstStep, `${log}`);
+      assert.equal(rateAt(log, firstStep), 6, `${log}`);
+    });
+  });
+}
+
+test('throttle: a failed screenshot read evicts the warm context without parking it and keeps the action error', async () => {
+  await withSite(async ({ act, faults, site }) => {
+    faults.screenshot = true;
+    const result = await act({ input: async () => { throw new Error('input broke'); } });
+    assert.match(result.error.message, /input broke/);
+    assert.equal(result.log.includes('rate:1'), false, `${result.log}`);
+    assert.equal(result.log.at(-1), 'close', `${result.log}`);
+    assert.equal(site.contexts.size, 0);
+  });
+});
+
+for (const [name, overrides, check] of [
+  ['a successful action', {}, result => assert.ok(result.recording && !result.error)],
+  ['a failed action', { input: async () => { throw new Error('input broke'); } }, result => assert.match(result.error.message, /input broke/)],
+]) {
+  // The test timeout fails a park without a bound, which would otherwise never return.
+  test(`throttle: a park that never replies after ${name} evicts the context and returns the captured result`, { timeout: 5_000 }, async () => {
+    await withSite(async ({ act, faults, site }) => {
+      faults['rate:1'] = 'hang';
+      const result = await act(overrides);
+      check(result);
+      assert.deepEqual(result.log.slice(-2), ['rate:1', 'close'], `${result.log}`);
+      assert.equal(site.contexts.size, 0);
+      // The bound follows the action timeout (150 ms here), not the full park bound.
+      assert.ok(faults.closedAt - faults.hungAt < 1_500, `closed ${faults.closedAt - faults.hungAt} ms after the park`);
+    });
+  });
+}
