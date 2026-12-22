@@ -47,7 +47,7 @@ ctx="$(mktemp -d)"
 trap 'rm -rf -- "${ctx:?}"' EXIT
 mkdir -p "$ctx/apps/platform-web" "$ctx/ops/platform-api/edge"
 cp -R "$dist" "$ctx/apps/platform-web/dist"
-cp ops/platform-api/edge/nginx.conf "$ctx/ops/platform-api/edge/nginx.conf"
+cp ops/platform-api/edge/nginx.conf ops/platform-api/edge/precompress-brotli.mjs "$ctx/ops/platform-api/edge/"
 DOCKER_BUILDKIT=1 docker build \
   -f "$repo_root/apps/platform-web/Dockerfile" \
   -t "platform-release-web:$tag" \

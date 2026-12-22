@@ -31,7 +31,7 @@ bash scripts/release/stack-status.sh .env.production
 | --- | --- | --- |
 | 1 | `cp .env.production.example .env.production`, `CHANGE_ME`를 모두 바꾸고 `chmod 0600 .env.production` | 설정 파일 |
 | 2 | `bash scripts/release/production-preflight.sh .env.production` | 비밀값·주소 모양 검사. 통과해야 다음으로 갑니다 |
-| 3 | `bash scripts/release/build-web-image.sh` | 웹 이미지(`edge`가 씀)를 만듭니다. 안 하면 `up`이 image not found로 멈춥니다 |
+| 3 | `bash scripts/release/build-web-image.sh` | 웹 이미지(`edge`가 씀)를 만듭니다. 안 하면 `up`이 image not found로 멈춥니다. 필요한 베이스 이미지는 표 아래에 있습니다 |
 | 4 | `$P run --rm set-role-passwords` | DB 로그인 비밀번호를 적용합니다 |
 | 5 | `$P run --rm cutover` | 새 볼륨을 한 번 전환합니다. 반복해도 안전합니다 |
 | 6 | `$P up -d` | 마이그레이션 → 버킷 준비 → backend → edge 순으로 뜹니다 |
@@ -39,6 +39,25 @@ bash scripts/release/stack-status.sh .env.production
 | 8 | `$P restart backend` | 플랫폼·업무 시스템 등록을 다시 합니다. bootstrap 전에 뜬 backend는 이 등록을 건너뜁니다 |
 | 9 | 앞으로 Admin이 될 사람이 플랫폼 주소로 한 번 로그인 | 계정이 `user`로 생깁니다 |
 | 10 | `$P run --rm set-actor-role --external-id <IdP sub> --role admin --reason "first admin"` | 최초 Admin을 부여합니다. 자세한 것은 [first-admin-bootstrap.md](first-admin-bootstrap.md) |
+
+3번 빌드에는 베이스 이미지 둘이 필요합니다. `nginx:1.27.5-alpine`과, Brotli 사본을 만드는 `node:26.7.0-bookworm-slim`(빌드하는 서버의 CPU용)입니다. 서버에 이미 있거나 레지스트리에서 받을 수 있어야 합니다. 레지스트리에 닿지 않는 서버에서는 빌드하지 않고 릴리스의 이미지 묶음을 불러옵니다([backup-restore-upgrade.md](backup-restore-upgrade.md#upgrade)의 «From the release assets»).
+
+### 배포 뒤 Brotli 확인
+
+새로 배포하거나 올린 뒤 한 번 실행합니다. 첫 줄의 두 주소를 사내 ingress 뒤의 플랫폼 주소와 edge 주소(`EDGE_BIND`:`EDGE_PORT`)로 바꾸고, 두 주소에 모두 닿는 서버에서 실행합니다. 첫 화면에서 파일 경로 하나를 찾아 두 주소에 똑같이 요청합니다.
+
+```sh
+HOST=https://platform.example.com EDGE=http://edge.example.com:8080
+JS=$(curl -fsS "$HOST/" | grep -o '/assets/[^"]*\.js' | head -n 1); if [ -n "$JS" ]; then for U in "$HOST" "$EDGE"; do echo "$U$JS"; curl -fsS -o /dev/null -D - -H 'Accept-Encoding: gzip, br' "$U$JS" | grep -iE '^(HTTP|content-(type|encoding))'; done; else echo "No asset path in the page at $HOST/: nothing was checked"; fi
+```
+
+상태가 200이고 `content-type`이 JavaScript인 응답만 봅니다. 다른 형식이나 다른 상태(예: ingress 로그인 화면)로는 압축 여부를 알 수 없습니다. `No asset path`가 나와도 마찬가지입니다.
+
+- 플랫폼 주소에서 `content-encoding: br`가 나오면 Brotli로 압축한 파일이 사용자까지 갑니다. 없어도 화면은 정상이고 내려받는 양만 큽니다.
+- edge에서만 `br`가 나오면 ingress가 원인입니다. 요청의 `Accept-Encoding`에서 `br`를 빼거나 응답을 풀거나 다시 압축합니다. ingress 담당자에게 `Accept-Encoding`과 `Content-Encoding`을 그대로 넘겨 달라고 요청합니다.
+- 두 응답이 모두 200 JavaScript일 때만 서로 비교합니다. edge에서도 `br`가 없으면 저장소 루트에서 `node ops/platform-api/edge/brotli-image-check.mjs <image>`로 `edge`가 쓰는 이미지를 검사하고, 검사가 알려 주는 이유를 읽습니다. 응답이나 사본이 틀렸다는 이유(파일 경로가 함께 나옵니다)거나 `/usr/share/nginx/brotli`가 없다는 이유면 이 기능 전이거나 잘못 만든 이미지이니, 웹 이미지를 바꾸고 `edge`를 새로 띄웁니다. Docker 실행이나 정리에 실패했다는 이유면 그것을 해결하고 다시 검사합니다. 검사가 통과하면 이미지는 정상이고, 고른 파일이 압축해도 작아지지 않아 Brotli 사본이 없는 것입니다.
+
+브라우저는 보통 HTTPS에서만 `br`를 요청합니다. HTTP로 접속하면 지금처럼 gzip을 받고 달라지는 것이 없습니다. 규칙은 [oidc-and-images.md](oidc-and-images.md#edge)의 Compression 항목에 있습니다.
 
 ### MinIO backend 키 분리·교체
 
@@ -158,7 +177,7 @@ Admin이 되어도 **Scope가 필요한 분석 메뉴는 열리지 않습니다.
 bash scripts/release/build-web-image.sh --dist /path/to/dist --tag <tag>   # platform-release-web:<tag>
 ```
 
-`--tag`를 생략하면 `:local`입니다(저장소 안 빌드와 같은 태그). `dist/index.html`이 없으면 빌드 전에 멈춥니다. 이어서 backend·migrate 이미지를 같은 `<tag>`로 준비하고 `BACKUP_ROOT=… bash scripts/release/upgrade.sh <tag>`를 실행하면 세 이미지가 함께 `:local`로 올라갑니다. 저장소 안 빌드 경로(인자 없음)는 바뀌지 않았습니다.
+베이스 이미지는 [운영](#운영-production) 3번과 같은 둘이 필요합니다. 릴리스의 이미지 묶음에는 이 `dist`가 없으므로, 레지스트리에 닿지 않는 서버라면 닿는 곳에서 이 명령으로 만든 뒤 `docker save`와 `docker load`로 옮깁니다. `--tag`를 생략하면 `:local`입니다(저장소 안 빌드와 같은 태그). `dist/index.html`이 없으면 빌드 전에 멈춥니다. 이어서 backend·migrate 이미지를 같은 `<tag>`로 준비하고 `BACKUP_ROOT=… bash scripts/release/upgrade.sh <tag>`를 실행하면 세 이미지가 함께 `:local`로 올라갑니다. 저장소 안 빌드 경로(인자 없음)는 바뀌지 않았습니다.
 
 ## 원문 창 Source 연결 (선택, #1817)
 

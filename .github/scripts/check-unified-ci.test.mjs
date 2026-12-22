@@ -137,6 +137,8 @@ test('mock-dist readers precede real production build; folded feature coverage s
   assert.ok(real < realLazy && realLazy < edge);
   assert.match(staticJob, /docker build -f apps\/platform-web\/Dockerfile -t platform-release-web:ci \./);
   assert.match(staticJob, /docker run --rm --memory 256m platform-release-web:ci nginx -t/);
+  // #4550: the same step asks the running image for its assets with and without `br`.
+  assert.match(staticJob, /nginx -t\n\s+node ops\/platform-api\/edge\/brotli-image-check\.mjs platform-release-web:ci\n/);
   for (const name of ['Real build keeps heavy engines out of the start-up closure', 'Edge image builds and nginx -t passes']) {
     const step = staticJob.slice(staticJob.indexOf(`- name: ${name}`)).split('\n      - ')[0];
     // #2182: production-assembly checks run on main push and manual runs only, never on a PR.
