@@ -127,6 +127,38 @@ async function onAdmin<T>({ adminUrl }: CloneAccess, run: (query: (text: string)
   }
 }
 
+/**
+ * Takes the template for one run, or refuses because another run has it. The setup calls it before it drops, resets or
+ * seeds anything and keeps it until its teardown, so every clone the startup cleanup finds belongs to a finished run.
+ * The lease is a session-level advisory lock: it ends with the connection, so a killed run leaves none behind. Advisory
+ * locks belong to one database, so it works between runs whose admin URLs name the same database.
+ */
+export async function leaseTemplate({ adminUrl, template }: CloneAccess): Promise<() => Promise<void>> {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: adminUrl });
+  // An `error` event without a listener would end the run. One lost connection can emit it more than once.
+  let warned = false;
+  client.on('error', () => {
+    if (!warned) console.warn(`[test-db-clone] lost the lease on ${template}: do not start another run on it before this one ends.`);
+    warned = true;
+  });
+  await client.connect();
+  let held = false;
+  try {
+    const { rows } = await client.query<{ held: boolean }>("select pg_try_advisory_lock(hashtextextended('test-db-clone:' || $1, 0)) as held", [template]);
+    held = rows[0]?.held === true;
+  } finally {
+    if (!held) await client.end();
+  }
+  if (!held) {
+    throw new TestDbRefusedError(
+      'target-in-use',
+      `Another test run is using the target database ${template}. This run changed nothing. Wait until the other run ends (a watch session holds it until it is closed), or use another target database.`,
+    );
+  }
+  return () => client.end();
+}
+
 const errorCode = (error: unknown): string | undefined => (error as { code?: string }).code;
 
 /** Replaces the slot's clone, if an earlier file made one, by a new copy of the template. */
@@ -142,9 +174,10 @@ export async function freshClone(access: CloneAccess, database: string): Promise
 }
 
 /**
- * Drops clones of this template. With a run id: that finished run's clones, connections included. Without: what killed
- * runs left behind, except a clone someone is connected to. Only names made by `cloneName` match (repeated for a clone of
- * a clone, which the isolation test makes), so another database whose name starts with the template's is never touched.
+ * Drops clones of this template. With a run id: that finished run's clones, connections included. Without, under the
+ * lease: what killed runs left behind, except a clone someone is connected to. Only names made by `cloneName` match
+ * (repeated for a clone of a clone, which the isolation test makes), so another database whose name starts with the
+ * template's is never touched.
  */
 export async function dropClones(access: CloneAccess, runId?: string): Promise<void> {
   const made = runId === undefined ? /^(_c[0-9a-f]{8}_\d+)+$/ : new RegExp(`^_c${runId}_\\d+$`);

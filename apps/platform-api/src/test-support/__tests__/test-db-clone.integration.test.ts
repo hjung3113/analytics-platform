@@ -10,9 +10,11 @@ import { fileURLToPath } from 'node:url';
 
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { TestProject } from 'vitest/node';
 
+import setup from '../global-setup.js';
 import { LOCKS_IN_THIS_DATABASE } from '../lock-scope.js';
-import { authorizeCloneAccess, type CloneAccess, cloneEnv, clonesTestDb, dropClones, freshClone } from '../test-db-clone.js';
+import { authorizeCloneAccess, type CloneAccess, CLONE_RUN_KEY, cloneEnv, cloneName, clonesTestDb, dropClones, freshClone } from '../test-db-clone.js';
 
 const backendRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const vitestCli = join(createRequire(import.meta.url).resolve('vitest/package.json'), '..', 'vitest.mjs');
@@ -110,6 +112,82 @@ export default { ...real, test: { ...real.test, dir: ${JSON.stringify(dir)}, pro
     ${insertSession(own)}`;
     await runNested({ a: file('a'), b: file('b') }, 1);
   }, 120_000);
+
+  /** The real global setup on this file's database, up to the moment its run would start the first test file. */
+  async function startRun(): Promise<{ clone: string; teardown: () => Promise<void> }> {
+    const provided = new Map<string, unknown>();
+    const teardown = await setup({ provide: (key: string, value: unknown) => provided.set(key, value) } as unknown as TestProject);
+    if (!teardown) throw new Error('the setup made no clone run');
+    return { clone: cloneName(access.template, String(provided.get(CLONE_RUN_KEY)), '1'), teardown };
+  }
+
+  const onTemplate = async (text: string): Promise<{ id: string }[]> => {
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL_MIGRATE });
+    await client.connect();
+    try {
+      return (await client.query<{ id: string }>(text)).rows;
+    } finally {
+      await client.end();
+    }
+  };
+
+  it('refuses a second run on the same target and leaves the first one its idle clone and its template', async () => {
+    const first = await startRun();
+    let second: Awaited<ReturnType<typeof startRun>> | undefined;
+    try {
+      await freshClone(access, first.clone);
+      await onTemplate(`insert into core.sessions (id, actor_id, workspace_id, expires_at, last_seen_at, created_at)
+        select 'first-run', id, workspace_id, now() + interval '1 hour', now(), now() from core.actors limit 1`);
+      const refusal = await startRun().then(
+        (run) => void (second = run),
+        (error: Error & { code?: string }) => error,
+      );
+      expect({ code: refusal?.code, clones: await databases(), rows: await onTemplate('select id from core.sessions') }).toEqual({
+        code: 'target-in-use',
+        clones: [first.clone.slice(access.template.length)],
+        rows: [{ id: 'first-run' }],
+      });
+      expect(refusal?.message).toContain(access.template);
+      expect(refusal?.message).not.toContain('://');
+    } finally {
+      await second?.teardown();
+      await first.teardown();
+    }
+    // The teardown gave the lease back.
+    await (await startRun()).teardown();
+    expect(await databases()).toEqual([]);
+  }, 60_000);
+
+  it('lets the next run start and clean up once the holder is gone without a teardown', async () => {
+    const killed = await startRun();
+    try {
+      await freshClone(access, killed.clone);
+      // Ends the holder's session as a kill would, and waits until the server has let its lock go.
+      const { rows } = await admin.query(
+        `select pg_terminate_backend(pid, 10000) as ended from pg_locks
+          where locktype = 'advisory' and granted and objsubid = 1
+            and ((classid::bigint << 32) | objid::bigint) = hashtextextended('test-db-clone:' || $1, 0)`,
+        [access.template],
+      );
+      expect(rows).toEqual([{ ended: true }]);
+      const next = await startRun();
+      try {
+        expect(await databases()).toEqual([]);
+      } finally {
+        await next.teardown();
+      }
+    } finally {
+      await killed.teardown();
+    }
+  }, 60_000);
+
+  it('gives the target back when the setup fails', async () => {
+    const provide = (): never => {
+      throw new Error('synthetic setup failure');
+    };
+    await expect(setup({ provide } as unknown as TestProject)).rejects.toThrow('synthetic setup failure');
+    await (await startRun()).teardown();
+  }, 60_000);
 
   it('does not count a waiter of another clone as a waiter here', async () => {
     const other = `${access.template}_c00000000_2`;
