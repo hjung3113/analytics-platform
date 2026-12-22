@@ -210,7 +210,7 @@ describe('HTTP saved-view store (#1105)', () => {
     expect(sent()).toHaveLength(0);
   });
 
-  it('drops a reply that arrives after the session actor changed', async () => {
+  it('drops a reply that arrives after another account ended the session (#4342)', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let boots = 0;
@@ -229,7 +229,7 @@ describe('HTTP saved-view store (#1105)', () => {
     const saved = r.store.save(menuDraft as never);
     await r.store.getDefaultId(key).catch(() => null);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(r.adapter.session().user.id).toBe('u2');
+    expect(r.adapter.session().user.id).toBe('u1');
     release();
     expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
   });
@@ -240,6 +240,7 @@ describe('HTTP saved-view store (#1105)', () => {
       const body = bootstrapBody('v2');
       return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
     }],
+    ['revision change', () => json(bootstrapBody('v2'))],
     ['CSRF rotation', () => json(bootstrapBody('v1', 't2'))],
   ] as const)('discards in-flight replies after %s', async (event, rebootstrap) => {
     let release = () => {};

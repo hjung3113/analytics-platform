@@ -1,5 +1,6 @@
+import { SESSION_ACTOR_HEADER } from '@ap/feature-screens/global-screens/core';
 import type { FeatureApi } from '../feature-api';
-import { unauthorizedReporter, type SessionIdentity } from './session';
+import { isSessionOver, sessionActorId, unauthorizedReporter, type SessionIdentity } from './session';
 import { isUuid } from './uuid';
 
 /**
@@ -40,10 +41,15 @@ export function parseSpaceLinks(data: unknown): SpaceLinks {
 }
 
 async function getJson(api: FeatureApi, path: string, signal?: AbortSignal, identity?: SessionIdentity): Promise<unknown> {
+  if (isSessionOver(api, identity)) {
+    signal?.throwIfAborted();
+    throw new FeatureReadError(401, 'unauthorized');
+  }
   const reportUnauthorized = unauthorizedReporter(api, identity);
+  const actorId = sessionActorId(identity);
   let response: Response;
   try {
-    response = await fetch(api.basePath + path, { method: 'GET', credentials: 'include', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) });
+    response = await fetch(api.basePath + path, { method: 'GET', credentials: 'include', headers: { Accept: 'application/json', ...(actorId === null ? {} : { [SESSION_ACTOR_HEADER]: actorId }) }, ...(signal ? { signal } : {}) });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new FeatureReadError(0, 'network failure');

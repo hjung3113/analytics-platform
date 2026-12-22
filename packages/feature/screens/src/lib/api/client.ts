@@ -1,3 +1,4 @@
+import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
 import {
   ApiError,
@@ -40,22 +41,30 @@ export interface ApiResponse<T> {
 /** One session's transport. Never changed after it is configured, so a request keeps the one it started under. */
 type Transport = Readonly<{
   basePath: string;
+  /** Actor id of this session, sent with every request: only the server can compare it with the cookie (#4342). */
+  actorId: string | null;
   onUnauthorized: (() => void) | undefined;
   isSessionCurrent: () => boolean;
+  /** Asked before each send. Once the session is over nothing is sent, and a call ends like one the server refused (#4342). */
+  isSessionOver: () => boolean;
   /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
   isSuperseded: () => boolean;
 }>;
 
 function createTransport(config: {
   basePath: string;
+  actorId?: string | null;
   onUnauthorized?: () => void;
   isSessionCurrent?: () => boolean;
+  isSessionOver?: () => boolean;
   isSuperseded?: () => boolean;
 }): Transport {
   return {
     basePath: config.basePath,
+    actorId: config.actorId ?? null,
     onUnauthorized: config.onUnauthorized,
     isSessionCurrent: config.isSessionCurrent ?? (() => true),
+    isSessionOver: config.isSessionOver ?? (() => false),
     isSuperseded: config.isSuperseded ?? (() => false),
   };
 }
@@ -115,7 +124,19 @@ async function sendRequest(
   opts: ApiClientOptions,
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
+  const transport = mounted;
+  if (transport.isSessionOver()) {
+    opts.signal?.throwIfAborted();
+    throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
+  }
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  if (transport.actorId !== null) {
+    // Header names ignore case: a caller's other spelling would be sent beside this one and joined to it.
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === SESSION_ACTOR_HEADER.toLowerCase()) delete headers[name];
+    }
+    headers[SESSION_ACTOR_HEADER] = transport.actorId;
+  }
 
   // Only JSON bodies set Content-Type; multipart leaves it to the browser
   // so it can append the boundary parameter.
@@ -141,7 +162,6 @@ async function sendRequest(
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
-  const transport = mounted;
   // A superseded generation's read never settles, so its result cannot reach the next generation's cache. A write
   // always settles: the server may have committed it, and the caller's compensation, refetch and rollback hang on the
   // result. Every POST here writes, so only the safe methods count as reads. A request its caller aborted still rejects.

@@ -254,6 +254,15 @@ export function mapUnknownError(
   return errorMapper(undefined, opts);
 }
 
+/**
+ * For a failure shown while the host session is still open. A 401 then says nothing about signing in: the host is
+ * checking the session itself (#4342), so the reader is asked to try again, not to sign in.
+ */
+export function mapHostedError(error: unknown, opts?: { lang?: 'ko' | 'en' }): MappedError {
+  if (error instanceof ApiError && error.status === 401) return errorMapper(undefined, opts);
+  return mapUnknownError(error, opts);
+}
+
 // 501 tombstone for a server-internal unimplemented endpoint; no user copy by design.
 export const RETIRED_OR_SERVER_ONLY_CODES: ReadonlySet<ErrorCode> = new Set([
   'not_implemented.todo',
