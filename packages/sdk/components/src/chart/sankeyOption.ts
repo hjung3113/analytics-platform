@@ -57,11 +57,11 @@ function start(text: string, width: number): string {
 }
 /** Whether what is kept of a name fits another name too. */
 const ambiguous = (name: string, others: readonly string[], head: string, tail = '') => others.some(other => other !== name && other.startsWith(head) && other.endsWith(tail));
-/** A name that fits: whole, else its start, else its start and end. Empty when each of those fits another of the names, or has no room. */
-function shorten(name: string, width: number, others: readonly string[]): string {
+/** A name that fits: whole, else its start, else its start and end. `end` keeps the end always, where that is what tells it apart. Empty when each of those fits another of the names, or has no room. */
+function shorten(name: string, width: number, others: readonly string[], end = false): string {
   if (widthOf(name) <= width) return name;
   const kept = start(name, width);
-  if (!kept || !ambiguous(name, others, kept)) return kept && `${kept}…`;
+  if (!kept || (!end && !ambiguous(name, others, kept))) return kept && `${kept}…`;
   const letters = [...name];
   for (let count = letters.length - 1; count > 1; count -= 1) {
     const head = letters.slice(0, Math.ceil(count / 2)).join('').trimEnd();
@@ -107,8 +107,8 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const fits = (words: string) => widthOf(words) <= columns.label;
   const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
   const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  /** The full name of every part the item has at any step, those grouped as the rest too. */
-  const fullParts = (node: SankeyNode) => graph.nodes.filter(other => other.item === node.item).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
+  /** The full name of every part beside this one, those grouped as the rest too. */
+  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
   const itemNames = new Set(graph.nodes.map(itemName));
   /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
   const partNames = new Map(graph.nodes.flatMap(node => {
@@ -119,19 +119,19 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   }));
   const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
   const visitsOf = (node: SankeyNode) => { const visits = oneLine(text.visits(node)); return visits && ` · ${visits}`; };
-  const places = [...graph.nodes.filter(node => !node.part), ...graph.wholes.values()].map(node => ({ name: itemName(node), visited: itemName(node) + visitsOf(node) }));
-  /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part of its item, as what they are all called is no name. */
+  const places = [...graph.nodes.filter(node => !node.part), ...[...graph.wholes].filter(([key]) => graph.nodes.some(node => node.part && node.ref === key)).map(([, whole]) => whole)].map(node => ({ name: itemName(node), visited: itemName(node) + visitsOf(node) }));
+  /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part beside it. */
   const otherNames = (node: SankeyNode) => [...new Set([
     ...places.filter(({ name }) => node.part || name !== itemName(node)).flatMap(({ name, visited }) => [name, visited]),
     ...partNames.values(), ...(node.part ? fullParts(node) : []),
   ])];
   // A share beside only some parts of an item would read as missing on the others.
   const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
-  /** A part keeps its name; the share gives way, then the value. */
+  /** A part keeps its name; the share gives way, then the value. What every part is called is no name, so a name with it keeps the end of the id. */
   const partWords = (node: SankeyNode): [string, string] => {
     const name = partName(node);
     const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, otherNames(node)), ''];
+    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, otherNames(node), node.part?.kind === 'named' && name !== oneLine(node.part.id)), ''];
   };
   /** An item keeps its value: the share gives way, then the end of the name while what is left names nothing else, then the value. The visit number stays longest, as it tells repeats apart. */
   const itemWords = (node: SankeyNode): [string, string] => {
