@@ -75,7 +75,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
 
 /**
  * The one gate for everything that reads feature: the page, the bell popover and the unread badges (ADR-0071 decision 5). `ready` only for
- * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` after any feature 401, for every
+ * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` once that session is over, for every
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {

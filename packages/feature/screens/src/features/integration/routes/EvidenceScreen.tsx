@@ -59,7 +59,7 @@ function matches(item: EvidenceInventoryItem, search: Search) {
   );
 }
 function denied(error: unknown) {
-  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+  return error instanceof ApiError && error.status === 403;
 }
 
 export type EvidenceScreenProps = {

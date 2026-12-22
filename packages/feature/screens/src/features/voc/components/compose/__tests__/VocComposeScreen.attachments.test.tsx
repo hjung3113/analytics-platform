@@ -246,22 +246,31 @@ describe('<VocComposeScreen> attachment cap at submit (C3)', () => {
 });
 
 describe('<VocComposeScreen> 401 on the writes (C1)', () => {
-  it('a submit 401 is left to the session-lost path: no notifyError, no onSubmitted', async () => {
-    installFetch(json({ code: 'auth.unauthenticated', message: 'x' }, 401));
+  // A 401 only asks the host to check the session (#4342): the failure stays silent once the session is over.
+  it.each([
+    { session: 'still current', current: true, errors: 1 },
+    { session: 'over', current: false, errors: 0 },
+  ])('a submit 401 while the session is $session calls notifyError $errors time(s), without onSubmitted', async ({ current, errors }) => {
+    let isCurrent = true;
+    onUnauthorized.mockImplementation(() => { isCurrent = current; });
+    configureApiClient({ basePath: '/api/features', onUnauthorized, isSessionCurrent: () => isCurrent });
+    installFetch(json({ code: 'auth.session_invalid', message: 'x' }, 401));
     const { seam, props } = mount();
     await fillAndSubmit();
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'VOC 제출' })).not.toBeDisabled(),
     );
-    expect(seam.notifyError).not.toHaveBeenCalled();
+    expect(seam.notifyError).toHaveBeenCalledTimes(errors);
     expect(props.onSubmitted).not.toHaveBeenCalled();
   });
 
   it.each([
-    [401, 0],
-    [413, 1],
-  ])('an editor upload failing with %s calls notifyError %s time(s)', (status, count) => {
+    [401, 'current', 1],
+    [401, 'over', 0],
+    [413, 'current', 1],
+  ])('an editor upload failing with %s while the session is %s calls notifyError %s time(s)', (status, session, count) => {
+    configureApiClient({ basePath: '/api/features', isSessionCurrent: () => session === 'current' });
     installFetch(json({}));
     const { seam } = mount();
     toolbarOpts.current?.onAttachError?.(

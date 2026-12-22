@@ -220,7 +220,7 @@ export function useRecoveryQueueCore(
   }, [search.selected]);
   const selected = search.selected;
   const first = current.data?.pages[0];
-  const denied = current.error instanceof ApiError && [401, 403].includes(current.error.status);
+  const denied = current.error instanceof ApiError && current.error.status === 403;
   const items = search.history
     ? history.data?.pages.flatMap((page) =>
         page.items.map((row) => ({

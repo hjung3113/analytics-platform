@@ -52,7 +52,6 @@ export type SessionStore = {
   generation(): number | null;
   subscribe(onChange: () => void): () => void;
   beginUpload(): () => void;
-  confirmSessionLoss(): void;
   /**
    * Starts a re-check (single-flight). `onChange` or `onSessionLost` is the observable result; a server answer or a
    * throwing listener never rejects it, only an internal bug does. A caller can add a reason to a pending check.
@@ -98,8 +97,8 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
   };
 
-  const confirmSessionLoss = () => {
-    if (generation === null) return;
+  /** Only a login answer to the store's own bootstrap read gets here (contract §6). */
+  const endSession = () => {
     generation = null;
     stopTimers();
     const reason = uploadsInFlight > 0 ? UPLOAD_INTERRUPTED.reason : pendingLossReason;
@@ -126,7 +125,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     const read = await readBootstrap(transport, timeoutMs);
     if (generation === null) return;
     if (read.kind === 'login') {
-      confirmSessionLoss();
+      endSession();
       return;
     }
     if (read.kind === 'failed' || read.kind === 'throttled') {
@@ -195,13 +194,14 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
       uploadsInFlight += 1;
       return () => { uploadsInFlight -= 1; };
     },
-    confirmSessionLoss,
     recheck,
     subscribe(onChange) {
       // A fresh wrapper per call so subscribing the same function twice keeps two independent entries.
       const entry = () => onChange();
       listeners.add(entry);
       startPolling();
+      // A check that failed while nothing listened scheduled no retry: the first listener takes it over.
+      if (generation !== null && failures > 0 && retryTimer === null && inflight === null) scheduleRetry(Math.max(0, blockedUntil - Date.now()));
       return () => {
         if (!listeners.delete(entry)) return;
         if (listeners.size === 0) stopTimers();

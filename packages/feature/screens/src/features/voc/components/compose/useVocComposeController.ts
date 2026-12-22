@@ -4,6 +4,7 @@ import {
   fetchManagedSystems,
   walkAnalyticsAreaPages,
 } from '../../../../lib/api/registry-reads';
+import { captureApiSession } from '../../../../lib/api/client';
 import type { ApiError, ApiErrorEnvelope } from '../../../../lib/api/types';
 import { VOC_CREATE_TARGETS_QUERY_KEY, VOC_CREATE_TARGETS_STALE_MS, fetchVocCreateTargets } from '../../../../lib/api/voc-create-targets';
 import { useAttachmentUploadQueue } from '../../../../lib/attachments/useAttachmentUploadQueue';
@@ -77,6 +78,7 @@ export function useVocComposeController({
   const host = useHostSeam();
   const { notifyError, notifySuccess } = host;
   const navigate = useOptionalHostNavigate();
+  const isSessionCurrent = captureApiSession();
 
   // The prefill is the form's initial value, taken once when the draft starts; a later change of `errorReport` never rewrites typed text.
   const [initialDoc] = React.useState<TipTapDoc>(() => (errorReport ? paragraphDoc(errorReport.body) : emptyTipTapDoc()));
@@ -145,8 +147,8 @@ export function useVocComposeController({
       onSubmitted({ vocId: data.id, displayId: data.display_id });
     },
     onError: (err: ApiError) => {
-      // A 401 already retired the bridge session (`onSessionLost`); the host shows the expiry state, not a toast.
-      if (err.status === 401) return;
+      // Once the session is over the host shows the expiry state, not a toast. A 401 alone does not end it (#4342).
+      if (err.status === 401 && !isSessionCurrent()) return;
       if (err.status === 403 && err.code === 'permission.denied') {
         // #1358: shown inline under the picker, not as a generic failure toast; the refreshed targets mark the system closed.
         const systemId = submittedMs.current;
@@ -331,7 +333,7 @@ export function useVocComposeController({
   }
 
   function handleAttachmentError(err: unknown): void {
-    if ((err as ApiError | null)?.status === 401) return;
+    if ((err as ApiError | null)?.status === 401 && !isSessionCurrent()) return;
     notifyError(mapUnknownError(err).message);
   }
 

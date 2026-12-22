@@ -9,6 +9,7 @@ import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
 import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
+import { captureApiSession } from '../../../lib/api/client';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { useMeBridge } from '../../../lib/api/me';
@@ -167,6 +168,7 @@ function useManagedSystemsQuery() {
 
 function NewRequestForm({ permissionGroup, groupLink, initialCapability, initialManagedSystemId, returnTo, labelledBy }: NewRequestFormProps & { labelledBy: string }): React.ReactElement {
   const { notifySuccess, lang = 'ko' } = useHostSeam();
+  const isSessionCurrent = captureApiSession();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
   const SELECTION_COPY = GROUPED_SELECTION_MESSAGES[lang];
@@ -285,8 +287,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       ]);
     },
     onError: (error, items) => {
-      // A 401 already retired the bridge session; the host shows the expiry state, not a toast.
-      if (error instanceof ApiError && error.status === 401) return;
+      // Once the session is over the host shows the expiry state, not an error. A 401 alone does not end it (#4342).
+      if (error instanceof ApiError && error.status === 401 && !isSessionCurrent()) return;
       const message = mapUnknownError(error, { lang }).message;
       const rejected = rejectedPermissionItem(error, items.map(item => item.requested_capability));
       if (rejected !== undefined) {
@@ -661,6 +663,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
 function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string; hidden: boolean }): React.ReactElement {
   const { notifyError, notifySuccess, lang = 'ko' } = useHostSeam();
+  const isSessionCurrent = captureApiSession();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const homeCopy = HOME_PERMISSION_TEXT[lang];
   const groupCopy = PERMISSION_GROUP_TEXT[lang];
@@ -712,8 +715,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
       setFocusTarget({ kind: 'row', id: row.id });
     },
     onError: async (error, row) => {
-      // A 401 already retired the bridge session; the host shows the expiry state, not a toast.
-      if (error instanceof ApiError && error.status === 401) {
+      // Once the session is over the host shows the expiry state, not an error. A 401 alone does not end it (#4342).
+      if (error instanceof ApiError && error.status === 401 && !isSessionCurrent()) {
         setConfirmingId(null);
         return;
       }

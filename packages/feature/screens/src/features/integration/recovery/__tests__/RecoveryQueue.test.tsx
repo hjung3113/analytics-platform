@@ -504,6 +504,12 @@ it.each([
   // The way back stays available under the card.
   expect(screen.getByRole('link', { name: '목록으로 돌아가기' })).toBeInTheDocument();
 });
+it('shows a retryable error, not a permission denial, when the list answers 401 (#4342)', async () => {
+  setup({ list: () => response({ code: 'auth.session_invalid' }, 401) });
+  await mount();
+  expect(await screen.findByRole('button', { name: '항목 다시 시도' })).toBeInTheDocument();
+  expect(screen.queryByText('이 목록을 볼 권한이 없습니다.')).toBeNull();
+});
 it('keeps the list controls on a general list failure and drops them once the read is denied (#2677)', async () => {
   let status = 500;
   setup({

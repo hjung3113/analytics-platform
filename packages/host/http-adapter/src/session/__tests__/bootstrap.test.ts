@@ -146,3 +146,65 @@ describe('the first session read, sent by someone else (#4550)', () => {
     expect(await result).toEqual({ kind: 'unavailable', correlationId: 'req-early' });
   });
 });
+
+describe('confirmSessionLoss asks the server first (#4342)', () => {
+  const reported = async (boot: () => Response) => {
+    let started = false;
+    const onSessionLost = vi.fn();
+    const { s, result } = run((call) => {
+      if (!call.path.endsWith('/bootstrap')) return new Response('', { status: 401 });
+      if (started) return boot();
+      started = true;
+      return json(bootstrapBody());
+    }, { onSessionLost });
+    const r = await result;
+    if (r.kind !== 'ready') throw new Error('not ready');
+    return { s, r, onSessionLost };
+  };
+
+  it('reports arriving together with an adapter 401 share one check and one loss', async () => {
+    const { s, r, onSessionLost } = await reported(() => new Response('', { status: 401 }));
+    r.confirmSessionLoss!();
+    r.confirmSessionLoss!();
+    expect(onSessionLost).not.toHaveBeenCalled();
+    await r.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
+    await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledExactlyOnceWith());
+    r.confirmSessionLoss!();
+    expect(s.count('/platform/bootstrap')).toBe(2);
+  });
+
+  it('another signed-in user runs the session change, not the loss', async () => {
+    const other = bootstrapBody('v2', 't2');
+    other.session.user.id = 'u2';
+    const { r, onSessionLost } = await reported(() => json(other));
+    const onChange = vi.fn();
+    const stop = r.adapter.subscribe(onChange);
+    r.confirmSessionLoss!();
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+    expect(r.adapter.session().user.id).toBe('u2');
+    expect(onSessionLost).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it.each([429, 503])('a check that failed with %s while nothing listened is made up once a listener arrives', async (status) => {
+    vi.useFakeTimers();
+    try {
+      let answer = status;
+      const { s, r, onSessionLost } = await reported(() => new Response('', { status: answer }));
+      r.confirmSessionLoss!();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(vi.getTimerCount()).toBe(0); // no listener: nothing is scheduled
+      answer = 401;
+      const stop = r.adapter.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(s.count('/platform/bootstrap')).toBe(2); // still inside the 5 s wait
+      expect(onSessionLost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSessionLost).toHaveBeenCalledOnce();
+      expect(s.count('/platform/bootstrap')).toBe(3);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

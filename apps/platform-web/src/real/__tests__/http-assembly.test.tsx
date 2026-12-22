@@ -9,6 +9,7 @@ import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
+import { apiClient } from '@/lib/api/client';
 import { fetchNavCounts } from '@/lib/api/nav';
 import { registerSessionDraft } from '@/lib/session-draft/registry';
 import { createRealAssembly, loginHref } from '../http-assembly';
@@ -595,6 +596,142 @@ describe('session-loss acknowledgement', () => {
       vi.unstubAllGlobals();
       container.remove();
       window.history.replaceState(null, '', originalPath);
+    }
+  });
+});
+
+describe('a feature 401 of an earlier sign-in (#4342)', () => {
+  type SignIn = 'live' | 'over' | 'unreachable';
+
+  /** The real assembly, session store and app host over one controlled server. Feature calls wait for `answer`. */
+  async function mountLiveApp() {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '/report');
+    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0 };
+    const waiting: ((response: Response) => void)[] = [];
+    const featureCalls: string[] = [];
+    const actionTokens: (string | null)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/features/')) {
+        featureCalls.push(`${init?.method} ${path}`);
+        return new Promise<Response>(resolve => { waiting.push(resolve); });
+      }
+      if (path.endsWith('/platform/bootstrap')) {
+        server.bootstraps += 1;
+        if (server.signIn !== 'live') return new Response(null, { status: server.signIn === 'over' ? 401 : 503 });
+        return Response.json({ session: testSession(['platform:view']), publishedMetrics: [], defaultRangeTo: null, sessionVersion: 'v1', csrfToken: server.csrfToken });
+      }
+      if (path.endsWith('/menu-action')) actionTokens.push(new Headers(init?.headers).get('X-CSRF-Token'));
+      return new Response(null, { status: server.signIn === 'live' ? 404 : 401 });
+    }));
+    const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => ({ pathname: '/report', search: '' }) });
+    let teardown: (() => void) | undefined;
+    let adapter!: PlatformAdapter;
+    function DraftScreen() {
+      return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
+    }
+    await act(() => startAppHost({
+      container,
+      createAssembly: async input => {
+        teardown = input.retireApp;
+        const outcome = await create(input);
+        if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+        adapter = outcome.adapter;
+        return outcome;
+      },
+      declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+      equipmentAxes: [],
+      queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+      onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
+      children: () => <DraftScreen />,
+    }));
+    const cacheKey = ['protected fixture'];
+    bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
+    const navigate = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
+    vi.stubGlobal('location', { ...window.location, replace: navigate });
+    const draft = within(container).getByRole('textbox', { name: 'Draft' });
+    await userEvent.type(draft, 'typed');
+    return {
+      server, featureCalls, actionTokens, navigate, adapter, container,
+      expectDraftKept() {
+        expect(within(container).getByRole('textbox', { name: 'Draft' })).toBe(draft);
+        expect(draft).toHaveValue('typed');
+      },
+      rejectWaiting: () => act(async () => {
+        for (const resolve of waiting.splice(0)) resolve(Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 }));
+      }),
+      cleanUp() {
+        vi.useRealTimers();
+        if (teardown) act(teardown);
+        bridge.setFeatureApi(null);
+        bridge.featureQueryClient.clear();
+        vi.unstubAllGlobals();
+        container.remove();
+        window.history.replaceState(null, '', originalUrl);
+      },
+    };
+  }
+
+  it.each([
+    { call: 'read', start: () => fetchNavCounts(), sent: 'GET /api/features/nav/counts', failure: { message: 'unauthenticated' } },
+    { call: 'save', start: () => apiClient('POST', '/vocs', { body: { title: 'synthetic' } }), sent: 'POST /api/features/vocs', failure: { status: 401 } },
+  ])('keeps the screen when a late $call is refused after the same user signed in again', async ({ start, sent, failure }) => {
+    const app = await mountLiveApp();
+    try {
+      const late = expect(start()).rejects.toMatchObject(failure);
+      app.server.csrfToken = 'token-2'; // the same user signed in again in another tab
+      await app.rejectWaiting();
+      await late;
+
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+      expect(app.server.bootstraps).toBe(2);
+      expect(app.featureCalls).toEqual([sent]); // never resent
+      await act(async () => { await app.adapter.menuAction!({ action: 'test.write', idempotencyKey: 'key', params: {}, context: {} } as never); });
+      expect(app.actionTokens).toEqual(['token-2']);
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  it('goes to login once, with the app already down, when the session is over and several calls are refused together', async () => {
+    const app = await mountLiveApp();
+    try {
+      const refused = Promise.allSettled([fetchNavCounts(), apiClient('POST', '/vocs', { body: {} })]);
+      app.server.signIn = 'over';
+      await act(async () => { await app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never).catch(() => undefined); await app.rejectWaiting(); });
+      expect((await refused).map(result => result.status)).toEqual(['rejected', 'rejected']);
+
+      expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      expect(app.navigate).toHaveReturnedWith({ mounted: false, cache: undefined });
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  it('waits for a later check to confirm the loss when the first one gets no answer', async () => {
+    const app = await mountLiveApp();
+    try {
+      const refused = Promise.allSettled([fetchNavCounts()]);
+      app.server.signIn = 'unreachable';
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      await app.rejectWaiting();
+      await refused;
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+
+      app.server.signIn = 'over';
+      await act(() => vi.advanceTimersByTimeAsync(4_999));
+      expect(app.navigate).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+    } finally {
+      app.cleanUp();
     }
   });
 });
