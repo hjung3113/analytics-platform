@@ -1,15 +1,16 @@
-// The integration suites share one Postgres, so a run with a database in the env must run one file at a time (#3315).
-// A worker cap in the caller's env (VITEST_MAX_WORKERS, e.g. from a shell profile) must not reopen file parallelism.
+// Suites that share one Postgres must run one file at a time (#3315): a worker cap in the caller's env
+// (VITEST_MAX_WORKERS, e.g. from a shell profile) must not reopen file parallelism. The cap counts only where every file
+// has its own clone (#4451), and never for the serial project.
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { resolveConfig } from 'vitest/node';
+import { createVitest, resolveConfig } from 'vitest/node';
 
 const configFile = fileURLToPath(new URL('../../../vitest.config.ts', import.meta.url));
-const touched = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID', 'VITEST_MAX_WORKERS'] as const;
+const touched = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID', 'CI_PG_ADMIN_URL', 'TEST_DB_RESET_TARGET', 'TEST_DB_NO_RESET', 'VITEST_MAX_WORKERS'] as const;
 const saved = Object.fromEntries(touched.map((name) => [name, process.env[name]]));
 
-function setEnv(values: Partial<Record<(typeof touched)[number], string>>): void {
+function setEnv(values: Partial<Record<(typeof touched)[number], string | undefined>>): void {
   for (const name of touched) {
     const value = values[name];
     if (value === undefined) delete process.env[name];
@@ -24,6 +25,25 @@ async function resolvedWorkers(): Promise<number> {
   return (config as unknown as { test: { maxWorkers: number } }).test.maxWorkers;
 }
 
+/** The worker count Vitest itself resolves per project. Creating the instance runs no global setup and no test. */
+async function projectWorkers(): Promise<Record<string, number>> {
+  const vitest = await createVitest('test', { config: configFile, watch: false });
+  try {
+    return Object.fromEntries(vitest.projects.map((project) => [project.name, project.config.maxWorkers]));
+  } finally {
+    await vitest.close();
+  }
+}
+
+const CLONES = {
+  DATABASE_URL: 'postgres://u:p@db.invalid:5439/x',
+  DATABASE_URL_MIGRATE: 'postgres://m:p@db.invalid:5439/x',
+  WORKSPACE_ID: 'syn',
+  CI_PG_ADMIN_URL: 'postgres://a:p@db.invalid:5439/postgres',
+  TEST_DB_RESET_TARGET: 'db.invalid:5439/x',
+  VITEST_MAX_WORKERS: '3',
+};
+
 describe('platform-api vitest config', () => {
   afterEach(() => setEnv(saved));
 
@@ -35,5 +55,24 @@ describe('platform-api vitest config', () => {
   it('keeps the caller worker cap when no database is in the env', async () => {
     setEnv({ VITEST_MAX_WORKERS: '2' });
     expect(await resolvedWorkers()).toBe(2);
+  });
+
+  it('gives the caller worker cap to the clone project, and one worker to the serial project', async () => {
+    setEnv(CLONES);
+    expect(await projectWorkers()).toEqual({ clone: 3, serial: 1 });
+  });
+
+  it('runs clones one at a time when the caller sets no cap', async () => {
+    setEnv({ ...CLONES, VITEST_MAX_WORKERS: undefined });
+    expect(await projectWorkers()).toEqual({ clone: 1, serial: 1 });
+  });
+
+  it.each([
+    ['without an admin URL', { CI_PG_ADMIN_URL: undefined }],
+    ['with TEST_DB_NO_RESET=1', { TEST_DB_NO_RESET: '1' }],
+    ['on the development port', { TEST_DB_RESET_TARGET: 'localhost:5434/platform' }],
+  ])('runs one file at a time on the target itself %s', async (_name, change) => {
+    setEnv({ ...CLONES, ...change });
+    expect(await projectWorkers()).toEqual({ '': 1 });
   });
 });

@@ -1,13 +1,32 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+
+import { clonesTestDb } from './src/test-support/test-db-clone.js';
 
 // Any one of the database variables can enable an integration suite (some gate on DATABASE_URL_MIGRATE alone), so any
-// one of them makes the run serial. Without them every integration suite skips and files can run in parallel (#1871).
+// one of them counts as a database run. Without them every integration suite skips and files run in parallel (#1871).
 const databaseEnv = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'].some((name) => Boolean(process.env[name]));
 
-// Vitest 5 applies VITEST_MAX_WORKERS after `fileParallelism: false` has set one worker, so a worker cap in the caller's env
-// (a shell profile sets it for every run) would reopen parallel files against the shared database (#3315). The serial run
-// takes no cap, so drop it here, where every entry point (the integration script, CI, a bare `vitest run`) passes.
+// With an admin URL every database file gets its own clone of the seeded database (#4451, `test-db-clone.ts`), so files may
+// run in parallel. Without one they share the target and run one at a time.
+const clones = databaseEnv && clonesTestDb(process.env);
+
+// Vitest 5 applies VITEST_MAX_WORKERS after the config, also over `fileParallelism: false` and over a project's own
+// `maxWorkers`, so a cap in the caller's env (a shell profile sets it for every run) would reopen parallel files on the
+// shared database (#3315) and widen the serial project. With a database it is read here and dropped, where every entry
+// point (the integration script, CI, a bare `vitest run`) passes; only the clone project takes it.
+const callerCap = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? '', 10);
 if (databaseEnv) delete process.env.VITEST_MAX_WORKERS;
+
+const include = ['src/**/*.test.ts'];
+// Run one at a time after the clone project. `artifact-boot` runs the package's own build, whose CPU load would slow every
+// file beside it. `mssql-debug` starts a Node process per test, about 4 s each even alone, and one passed the 5 s test
+// timeout beside three other files. `coverage` asserts that a query stays under 10 s; on a new clone, which has no planner
+// statistics, it takes 6 s alone and took 11 s beside three other files.
+const serialFiles = [
+  'src/entrypoints/__tests__/artifact-boot.integration.test.ts',
+  'src/modules/log-rules/__tests__/coverage.integration.test.ts',
+  'src/modules/menu-dispatch/connectors/sql/__tests__/mssql-debug.test.ts',
+];
 
 // Watch entry points (`pnpm test:watch`, the Vitest IDE extension and UI) rerun without calling a global setup
 // again once it is loaded, so every test file also passes `suite-gate.ts` before it executes on any run or rerun
@@ -16,17 +35,32 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['./src/test-support/suite-gate.ts'],
-    include: ['src/**/*.test.ts'],
     globals: false,
-    // Integration suites share a single Postgres (and the migration role's
-    // tables). Running test files in parallel causes one suite's
-    // `delete from core.sessions ...` cleanup to clobber another suite's
-    // active fixtures. With a database in the env, force a single-file-at-a-time
-    // pool so the cleanup story is local to each file.
-    fileParallelism: !databaseEnv,
     // Truncates + re-seeds when the integration env is exported, so failure
     // counts stop depending on how many times the suite ran before (#205).
-    // No-op without DATABASE_URL / DATABASE_URL_MIGRATE / WORKSPACE_ID.
+    // No-op without DATABASE_URL / DATABASE_URL_MIGRATE / WORKSPACE_ID. Runs once per run, also with projects.
     globalSetup: ['./src/test-support/global-setup.ts'],
+    ...(clones
+      ? {
+          // Projects inherit the options above. `include` is set per project only, because inherited arrays are joined.
+          projects: [
+            {
+              test: {
+                name: 'clone',
+                include,
+                exclude: [...configDefaults.exclude, ...serialFiles],
+                maxWorkers: callerCap > 0 ? callerCap : 1,
+              },
+            },
+            // Vitest requires a group of its own for a different worker count.
+            { test: { name: 'serial', include: serialFiles, maxWorkers: 1, sequence: { groupOrder: 1 } } },
+          ],
+        }
+      : {
+          include,
+          // Suites that share one Postgres delete each other's `core.sessions` rows when files run in parallel, so
+          // without clones a database means a single-file-at-a-time pool.
+          fileParallelism: !databaseEnv,
+        }),
   },
 });

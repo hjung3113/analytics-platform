@@ -1,4 +1,5 @@
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 // uploadAttachmentCommand integration tests — issue #393.
 //
 // The POST /attachments mutation frame (transaction + advisory lock +
@@ -458,7 +459,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
       let waiting = 0;
       while (Date.now() < deadline && waiting === 0) {
         const res = await migrateHandle.pool.query<{ n: number }>(
-          "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+          `select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`,
         );
         waiting = res.rows[0]?.n ?? 0;
         if (waiting === 0) await new Promise<void>((resolve) => setTimeout(resolve, 25));
