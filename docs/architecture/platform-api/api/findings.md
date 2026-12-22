@@ -75,8 +75,8 @@ Developer with `finding.manage` on the Finding Primary Managed System. The
 target Task must exist in the same workspace and Primary Managed System. The
 command decides from active canonical `(finding, task, requested_task)` links,
 not the convenience `linked_task_id`: an active link to a different Task returns
-`422 validation.failed` field code `already_linked`; an active link to the same
-Task is a `200` no-op. With no active Task link, a fresh Idempotency-Key creates
+`422 validation.failed` field code `already_linked`; when the only active link is to
+the same Task the answer is a `200` no-op. With no active Task link, a fresh Idempotency-Key creates
 the link and repairs even a stale non-null `linked_task_id`. Generic detach
 reconciles the convenience column through the Findings-owned seam in the same
 transaction, clearing it when no active requested_task link to a Task remains.

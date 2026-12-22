@@ -1,14 +1,21 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppHost } from '@ap/app-host';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
+import { PermissionRequestsScreen } from '@/features/home/permission-requests/PermissionRequestsScreen';
+import { useSurveyBuilderController } from '@/features/surveys/components/builder/hooks/useSurveyBuilderController';
+import type { Survey } from '@/features/surveys/types';
+import { useTriageCommand } from '@/features/voc/hooks/useTriageCommand';
+import { useVocCreateMutation } from '@/features/voc/hooks/useVocCreateMutation';
+import { apiClient } from '@/lib/api/client';
 import { fetchNavCounts } from '@/lib/api/nav';
 import { registerSessionDraft } from '@/lib/session-draft/registry';
 import { createRealAssembly, loginHref } from '../http-assembly';
@@ -596,5 +603,737 @@ describe('session-loss acknowledgement', () => {
       container.remove();
       window.history.replaceState(null, '', originalPath);
     }
+  });
+});
+
+describe('a feature 401 of an earlier sign-in (#4342)', () => {
+  type SignIn = 'live' | 'over' | 'unreachable';
+  const refusal = () => Response.json({ code: 'auth.session_invalid', message: 'Synthetic session expired' }, { status: 401 });
+
+  /**
+   * The real assembly, session store and app host over one controlled server. `server.userId` is whom the cookie names. Like the server's
+   * guard, a feature call that names another account is refused; a call `answerFeature` does not answer waits for the test.
+   */
+  async function mountLiveApp({ Screen, draftLabel = 'Draft', userId = 'synthetic-first', atEnd, answerFeature = () => undefined }: { Screen?: () => ReactNode; draftLabel?: string | RegExp; userId?: string; /** Runs in the call that reports the confirmed end, ahead of the host's own handling. */ atEnd?: () => void; answerFeature?: (path: string, method: string, userId: string) => Response | undefined } = {}) {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '/report');
+    const server = { signIn: 'live' as SignIn, csrfToken: 'token-1', bootstraps: 0, userId, checkHeld: false, onCheck: () => {} };
+    let releaseCheck = () => {};
+    const waiting: ((response: Response) => void)[] = [];
+    const featureCalls: string[] = [];
+    const featureActors = new Set<string | null>();
+    const actionTokens: (string | null)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/features/')) {
+        featureCalls.push(`${init?.method} ${path}`);
+        const actor = new Headers(init?.headers).get('X-AP-Session-Actor');
+        featureActors.add(actor);
+        if (actor !== null && actor !== server.userId) return refusal();
+        const answer = answerFeature(path.slice('/api/features'.length), init?.method ?? 'GET', server.userId);
+        if (answer) return answer;
+        return new Promise<Response>(resolve => { waiting.push(resolve); });
+      }
+      if (path.endsWith('/platform/bootstrap')) {
+        server.bootstraps += 1;
+        // The answer belongs to the cookie the request came with, however late it arrives.
+        const answer = server.signIn === 'live'
+          ? Response.json({ session: testSession(['platform:view'], { user: { id: server.userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${server.userId}`, csrfToken: server.csrfToken })
+          : new Response(null, { status: server.signIn === 'over' ? 401 : 503 });
+        server.onCheck();
+        if (server.checkHeld) await new Promise<void>(resolve => { releaseCheck = resolve; });
+        return answer;
+      }
+      if (path.endsWith('/menu-action')) actionTokens.push(new Headers(init?.headers).get('X-CSRF-Token'));
+      return new Response(null, { status: server.signIn === 'live' ? 404 : 401 });
+    }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const reload = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
+    const bootstrap = (options: HttpAdapterOptions) => bootstrapHttpAdapter({ ...options, onSessionLost: details => { atEnd?.(); options.onSessionLost?.(details); } });
+    const create = createRealAssembly({ ...empty, bootstrap, where: () => ({ pathname: '/report', search: '' }), reload });
+    let teardown: (() => void) | undefined;
+    let adapter!: PlatformAdapter;
+    let assembled!: { featureApi?: bridge.FeatureApi; spaceSystems?: (signal: AbortSignal, identity: readonly unknown[]) => Promise<unknown> };
+    const cacheKey = ['protected fixture'];
+    function DraftScreen() {
+      return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
+    }
+    await act(() => startAppHost({
+      container,
+      createAssembly: async input => {
+        teardown = input.retireApp;
+        const outcome = await create(input);
+        if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+        adapter = outcome.adapter;
+        assembled = outcome;
+        return outcome;
+      },
+      declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+      equipmentAxes: [],
+      queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+      onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
+      children: () => (Screen ? <Screen /> : <DraftScreen />),
+    }));
+    bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
+    const navigate = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: bridge.featureQueryClient.getQueryData(cacheKey) }));
+    vi.stubGlobal('location', { ...window.location, replace: navigate });
+    const draftBox = () => within(container).getByLabelText(draftLabel);
+    const draft = draftBox();
+    fireEvent.change(draft, { target: { value: 'typed' } });
+    return {
+      draft, draftBox, releaseCheck: () => act(async () => { releaseCheck(); }),
+      server, featureCalls, featureActors, actionTokens, navigate, reload, adapter, container,
+      expectDraftKept() {
+        expect(draftBox()).toBe(draft);
+        expect(draft).toHaveValue('typed');
+      },
+      rejectWaiting: () => act(async () => {
+        for (const resolve of waiting.splice(0)) resolve(refusal());
+      }),
+      answerWaiting: (body: unknown) => act(async () => {
+        for (const resolve of waiting.splice(0)) resolve(Response.json(body));
+      }),
+      /** Another tab signed in as another account; this page's own check then finds it. */
+      changeAccount: () => act(async () => {
+        server.userId = 'synthetic-second';
+        (assembled.featureApi!).onSessionLost();
+        await new Promise(resolve => { setTimeout(resolve, 0); });
+      }),
+      featureApi: assembled.featureApi!,
+      spaceSystems: assembled.spaceSystems!,
+      cleanUp() {
+        vi.useRealTimers();
+        if (teardown) act(teardown);
+        bridge.setFeatureApi(null);
+        bridge.featureQueryClient.clear();
+        vi.unstubAllGlobals();
+        container.remove();
+        window.history.replaceState(null, '', originalUrl);
+      },
+    };
+  }
+
+  it.each([
+    { call: 'read', start: () => fetchNavCounts(), sent: 'GET /api/features/nav/counts', failure: { message: 'unauthenticated' } },
+    { call: 'save', start: () => apiClient('POST', '/vocs', { body: { title: 'synthetic' } }), sent: 'POST /api/features/vocs', failure: { status: 401 } },
+  ])('keeps the screen when a late $call is refused after the same user signed in again', async ({ start, sent, failure }) => {
+    const app = await mountLiveApp();
+    try {
+      const late = expect(start()).rejects.toMatchObject(failure);
+      app.server.csrfToken = 'token-2'; // the same user signed in again in another tab
+      await app.rejectWaiting();
+      await late;
+
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+      expect(app.server.bootstraps).toBe(2);
+      expect(app.featureCalls).toEqual([sent]); // never resent
+      await act(async () => { await app.adapter.menuAction!({ action: 'test.write', idempotencyKey: 'key', params: {}, context: {} } as never); });
+      expect(app.actionTokens).toEqual(['token-2']);
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  it('goes to login once, with the app already down, when the session is over and several calls are refused together', async () => {
+    const app = await mountLiveApp();
+    try {
+      const refused = Promise.allSettled([fetchNavCounts(), apiClient('POST', '/vocs', { body: {} })]);
+      app.server.signIn = 'over';
+      app.server.checkHeld = true;
+      await app.rejectWaiting();
+      // The feature refusals alone opened one check, and it is still unanswered.
+      expect(app.server.bootstraps).toBe(2);
+      expect(app.navigate).not.toHaveBeenCalled();
+      expect((await refused).map(result => result.status === 'rejected' && result.reason)).toEqual([expect.objectContaining({ message: 'unauthenticated' }), expect.objectContaining({ status: 401 })]);
+      await act(async () => { await expect(app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never)).resolves.toMatchObject({ message: 'session_expired' }); });
+      expect(app.server.bootstraps).toBe(2);
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+
+      await app.releaseCheck();
+      expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      expect(app.navigate).toHaveReturnedWith({ mounted: false, cache: undefined });
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 20); }); });
+
+  describe('requests between the confirmed end and the teardown', () => {
+    it.each(['login needed', 'upload-interrupted'] as const)('sends no feature request queued before the app is down (%s)', async reason => {
+      const mountedAtSend: boolean[] = [];
+      let late: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      const app = await mountLiveApp({
+        atEnd: () => queueMicrotask(() => {
+          mountedAtSend.push(app.container.hasChildNodes());
+          late = Promise.allSettled([
+            apiClient('PATCH', '/surveys/synthetic', { body: {} }),
+            bridge.fetchSpaceLinks(app.featureApi, undefined, [app.adapter, 0, 'synthetic-first']),
+            bridge.fetchAllManagedSystems(app.featureApi),
+          ]);
+        }),
+      });
+      try {
+        if (reason === 'upload-interrupted') {
+          // An upload still in flight when the end is confirmed.
+          vi.stubGlobal('XMLHttpRequest', class { upload = {}; open() {} setRequestHeader() {} send() {} abort() {} });
+          void app.adapter.uploadFile!({ file: new Blob(['x']), name: 'a.txt', idempotencyKey: 'key' } as never);
+        }
+        app.server.signIn = 'over';
+        app.server.checkHeld = true;
+        await act(async () => { app.featureApi.onSessionLost(); });
+        expect(late).toBeUndefined();
+        await app.releaseCheck();
+
+        expect(mountedAtSend).toEqual([true]);
+        expect(app.container).toBeEmptyDOMElement();
+        expect(app.featureCalls).toEqual([]);
+        expect((await late!).map(result => result.status === 'rejected' && result.reason)).toEqual([
+          expect.objectContaining({ status: 401, code: 'auth.session_invalid' }), expect.objectContaining({ status: 401 }), expect.objectContaining({ status: 401 }),
+        ]);
+        if (reason === 'upload-interrupted') await act(async () => { screen.getByRole('button', { name: '로그인 계속' }).click(); });
+        expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it.each(['login needed', 'account-changed'] as const)('sends no space-links request during or after the end when no feature screen was mounted (%s)', async reason => {
+      const asked: Promise<unknown>[] = [];
+      const ask = () => { asked.push(app.spaceSystems(new AbortController().signal, [app.adapter, 0, 'synthetic-first']).catch((error: unknown) => error)); };
+      const TeardownProbe = () => {
+        useLayoutEffect(() => () => { if (ended) ask(); }, []);
+        return <input aria-label="Draft" />;
+      };
+      let ended = false;
+      const app = await mountLiveApp({ Screen: TeardownProbe, atEnd: () => { ended = true; ask(); queueMicrotask(ask); } });
+      try {
+        ask();
+        expect(app.featureCalls).toEqual(['GET /api/features/managed-systems/space-links']);
+        app.server.userId = 'synthetic-second';
+        if (reason === 'login needed') app.server.signIn = 'over';
+        await act(async () => { app.featureApi.onSessionLost(); });
+        await settle();
+        ask();
+
+        expect(app.container).toBeEmptyDOMElement();
+        expect(asked).toHaveLength(5); // before; at the end, in a microtask, in the unmount; afterwards
+        expect(app.featureCalls).toHaveLength(1);
+        expect(await Promise.all(asked.slice(1))).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ status: 401 })));
+        expect(reason === 'login needed' ? app.navigate : app.reload).toHaveBeenCalledOnce();
+      } finally {
+        app.cleanUp();
+      }
+    });
+  });
+
+  describe('permission request history after a refused withdrawal', () => {
+    const REQUEST_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const SYSTEM_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const AT = '2026-10-20T00:00:00.000Z';
+    const WITHDRAWN = { id: REQUEST_ID, status: 'cancelled', revision: 4, updated_at: AT };
+    const HistoryScreen = () => (
+      <bridge.FeatureBridge><PermissionRequestsScreen tabs={{ active: 'history', onChange: () => undefined }} /></bridge.FeatureBridge>
+    );
+
+    /** The withdrawal waits for the test. Every other call is answered for the account of the cookie it came with. */
+    async function mountHistory(onSave: () => Response | undefined = () => undefined) {
+      let status = 'pending';
+      const app = await mountLiveApp({
+        Screen: HistoryScreen,
+        draftLabel: /^사유/,
+        answerFeature: (path, method, userId) => {
+          if (method !== 'GET') {
+            const saved = onSave();
+            if (saved) status = 'cancelled';
+            return saved;
+          }
+          if (path.startsWith('/permission-requests/mine')) {
+            return Response.json({ requests: [{ id: REQUEST_ID, requested_capability: 'voc.read', requested_managed_system_id: SYSTEM_ID, reason: `Request of ${userId}`, requested_object_type: null, requested_object_id: null, source_object_type: null, source_object_id: null, source_action_id: null, revision: 3, requested_expiration: null, updated_at: AT, return_route_intent: null, status, created_at: AT }] });
+          }
+          if (path.startsWith('/managed-systems')) {
+            return Response.json({ items: [{ id: SYSTEM_ID, slug: 'system', name: `System of ${userId}`, description: null, archived_at: null, external_key: null, created_at: AT, updated_at: AT }], total: 1 });
+          }
+          return Response.json({ items: [] });
+        },
+      });
+      const view = within(app.container);
+      const withdraw = async () => {
+        fireEvent.click(await view.findByRole('button', { name: /^요청 철회/ }));
+        await act(async () => { fireEvent.click(view.getByRole('button', { name: '철회' })); });
+      };
+      await view.findByText('Request of synthetic-first');
+      await withdraw();
+      return { app, view, withdraw, saves: () => app.featureCalls.filter(call => call.startsWith('POST')).length };
+    }
+
+    // The check is answered for the first account; then the cookie belongs to another one before the list is read again.
+    it.each([
+      { arrival: 'after the check was answered', checkHeld: false },
+      { arrival: 'while the check is still open', checkHeld: true },
+    ])('shows nothing of another account when the refresh is refused $arrival, then opens the page again for that account', async ({ checkHeld }) => {
+      const { app, view, saves } = await mountHistory();
+      try {
+        app.server.checkHeld = checkHeld;
+        app.server.onCheck = () => { app.server.userId = 'synthetic-second'; };
+        const shown: string[] = [];
+        const observer = new MutationObserver(() => { shown.push(app.container.textContent ?? ''); });
+        observer.observe(app.container, { childList: true, characterData: true, subtree: true });
+        await app.rejectWaiting();
+        await settle();
+
+        if (checkHeld) {
+          // The refresh joined the open check, whose answer still names the first account; the next refusal asks again.
+          app.server.checkHeld = false;
+          await app.releaseCheck();
+          await settle();
+          expect(app.server.bootstraps).toBe(2);
+          app.expectDraftKept();
+          expect(app.container).not.toHaveTextContent('synthetic-second');
+          await act(async () => { fireEvent.click(view.getByRole('button', { name: '다시 확인' })); });
+        }
+        await waitFor(() => expect(app.reload).toHaveBeenCalledOnce());
+        await settle();
+        observer.disconnect();
+
+        expect(shown.filter(text => text.includes('synthetic-second'))).toEqual([]);
+        expect(app.reload).toHaveReturnedWith({ mounted: false, cache: undefined });
+        expect(app.reload).toHaveBeenCalledOnce();
+        expect(app.server.bootstraps).toBe(3);
+        expect(app.adapter.session().user.id).toBe('synthetic-first');
+        expect(app.draft).not.toBeInTheDocument();
+        expect([...app.featureActors]).toEqual(['synthetic-first']);
+        expect(saves()).toBe(1);
+        expect(app.navigate).not.toHaveBeenCalled();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('reads the list again and accepts a new save when the same person signed in again', async () => {
+      let attempts = 0;
+      // The first withdrawal waits for the test; the second one is accepted.
+      const { app, view, withdraw, saves } = await mountHistory(() => (++attempts === 1 ? undefined : Response.json(WITHDRAWN)));
+      try {
+        const reads = () => app.featureCalls.filter(call => call.startsWith('GET /api/features/permission-requests/mine')).length;
+        const before = reads();
+        app.server.csrfToken = 'token-2';
+        await app.rejectWaiting();
+        await settle();
+
+        expect(view.getByText('Request of synthetic-first')).toBeInTheDocument();
+        expect(reads()).toBe(before + 1);
+        expect(saves()).toBe(1);
+        await withdraw();
+        expect(saves()).toBe(2);
+        expect(await view.findByText('철회')).toBeInTheDocument();
+        expect(view.queryByRole('button', { name: /^요청 철회/ })).not.toBeInTheDocument();
+        app.expectDraftKept();
+        expect(app.navigate).not.toHaveBeenCalled();
+      } finally {
+        app.cleanUp();
+      }
+    });
+  });
+
+  it('refuses a VOC submitted after the cookie moved to another account, creates nothing and does not send it again', async () => {
+    const created: string[] = [];
+    const errors: unknown[] = [];
+    function SubmitScreen() {
+      const { mutate } = useVocCreateMutation({ idempotencyKey: 'synthetic-key', onError: error => { errors.push(error); } });
+      return <><input aria-label="Draft" /><button type="button" onClick={() => mutate({ title: 'synthetic' } as never)}>Submit</button></>;
+    }
+    const app = await mountLiveApp({
+      Screen: () => <bridge.FeatureBridge><SubmitScreen /></bridge.FeatureBridge>,
+      answerFeature: (path, method, userId) => {
+        if (method !== 'POST' || path !== '/vocs') return undefined;
+        created.push(userId);
+        return Response.json({ id: 'v', display_id: 'VOC-1' }, { status: 201 });
+      },
+    });
+    try {
+      const late = expect(fetchNavCounts()).rejects.toMatchObject({ message: 'unauthenticated' });
+      app.server.onCheck = () => { app.server.userId = 'synthetic-second'; };
+      await app.rejectWaiting();
+      await late;
+      expect(app.adapter.session().user.id).toBe('synthetic-first'); // the check was answered before the cookie changed
+      app.expectDraftKept();
+
+      await act(async () => { fireEvent.click(within(app.container).getByRole('button', { name: 'Submit' })); });
+      await waitFor(() => expect(app.reload).toHaveBeenCalledOnce());
+      await settle();
+
+      expect(created).toEqual([]);
+      expect(errors).toEqual([expect.objectContaining({ status: 401 })]);
+      expect(app.featureCalls.filter(call => call.startsWith('POST'))).toEqual(['POST /api/features/vocs']);
+      expect(app.container).toBeEmptyDOMElement();
+      expect(app.reload).toHaveBeenCalledOnce();
+      expect(app.navigate).not.toHaveBeenCalled();
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  it('waits for a later check to confirm the loss when the first one gets no answer', async () => {
+    const app = await mountLiveApp();
+    try {
+      const refused = Promise.allSettled([fetchNavCounts()]);
+      app.server.signIn = 'unreachable';
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      await app.rejectWaiting();
+      await refused;
+      expect(app.navigate).not.toHaveBeenCalled();
+      app.expectDraftKept();
+
+      app.server.signIn = 'over';
+      await act(() => vi.advanceTimersByTimeAsync(4_999));
+      expect(app.navigate).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(app.navigate).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+    } finally {
+      app.cleanUp();
+    }
+  });
+
+  describe('the account of the cookie changed under an open page', () => {
+    const SURVEY = {
+      id: '11111111-1111-4111-8111-111111111111', workspace_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', display_id: 'SRV-1', type: 'discovery', status: 'draft', title: 'Saved title', description: null,
+      primary_managed_system_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', analytics_area_id: null, operator_actor_id: null, responses_identity_protected: true, created_by: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      opened_at: null, closed_at: null, created_at: '2026-10-20T00:00:00.000Z', updated_at: '2026-10-20T00:00:00.000Z',
+      questions: [],
+    } as unknown as Survey;
+
+    function SurveyScreen() {
+      const builder = useSurveyBuilderController({ survey: SURVEY, canManage: true, onBack: () => undefined });
+      return (
+        <>
+          <input aria-label="Draft" value={builder.title} onChange={event => builder.onTitleChange(event.target.value)} />
+          <button type="button" onClick={() => builder.add('text')}>Add</button>
+          <button type="button" onClick={() => { if (builder.selected) builder.patch({ ...builder.selected, prompt: 'Synthetic question' }); }}>Prompt</button>
+          <button type="button" onClick={() => { void builder.save(); }}>Save</button>
+        </>
+      );
+    }
+
+    const VOC_ID = '22222222-2222-4222-8222-222222222222';
+    function TriageScreen() {
+      const command = useTriageCommand({ voc: { id: VOC_ID, triage_state: 'untriaged', severity: null, owner_user_id: null, owner_team_id: null, analytics_area_id: null, updated_at: 'rev-1' } as never });
+      return (
+        <>
+          <input aria-label="Draft" />
+          <button type="button" onClick={() => { command.commit({ kind: 'confirm', vocId: VOC_ID, ifMatch: 'rev-1', severity: 'low', ownerUserId: null, ownerTeamId: null, analyticsAreaId: null }); }}>Confirm</button>
+          <button type="button" onClick={() => command.undoLast()}>Undo</button>
+        </>
+      );
+    }
+
+    // Each sequence has its first save answered after the account changed; a second save follows from the same screen's code.
+    it.each([
+      { sequence: 'survey save', Screen: SurveyScreen, press: ['Add', 'Prompt', 'Save'], first: `PATCH /api/features/surveys/${SURVEY.id}`, answer: SURVEY },
+      { sequence: 'triage undo', Screen: TriageScreen, press: ['Confirm', 'Undo'], first: `PATCH /api/features/vocs/${VOC_ID}`, answer: { id: VOC_ID, triage_state: 'triaged', updated_at: 'rev-2' } },
+    ])('ends a $sequence at the request already sent and opens the page again once', async ({ Screen, press, first, answer }) => {
+      const app = await mountLiveApp({
+        Screen: () => <bridge.FeatureBridge><Screen /></bridge.FeatureBridge>,
+        answerFeature: (_path, method, userId) => (userId === 'synthetic-second' && method !== 'GET' ? Response.json({ id: 'created' }) : undefined),
+      });
+      try {
+        for (const name of press) await act(async () => { fireEvent.click(within(app.container).getByRole('button', { name })); });
+        expect(app.featureCalls).toEqual([first]);
+        await app.changeAccount();
+        await app.answerWaiting(answer);
+        await settle();
+
+        expect(app.featureCalls).toEqual([first]);
+        expect([...app.featureActors]).toEqual(['synthetic-first']);
+        expect(app.reload).toHaveBeenCalledOnce();
+        expect(app.reload).toHaveReturnedWith({ mounted: false, cache: undefined });
+        expect(app.navigate).not.toHaveBeenCalled();
+        expect(app.adapter.session().user.id).toBe('synthetic-first');
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('asks for the reload once however often the other account is answered', async () => {
+      const app = await mountLiveApp();
+      try {
+        const refused = Promise.allSettled([fetchNavCounts(), apiClient('POST', '/vocs', { body: {} })]);
+        app.server.userId = 'synthetic-second';
+        await app.rejectWaiting();
+        await refused;
+        await app.changeAccount();
+        await app.changeAccount();
+        expect(app.reload).toHaveBeenCalledOnce();
+        expect(app.server.bootstraps).toBe(2);
+        expect(app.navigate).not.toHaveBeenCalled();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('does not reload the new document, whose first session is that account, when it checks again', async () => {
+      const app = await mountLiveApp({ userId: 'synthetic-second' });
+      try {
+        await app.changeAccount();
+        await app.changeAccount();
+        expect(app.server.bootstraps).toBe(3);
+        expect(app.reload).not.toHaveBeenCalled();
+        expect(app.navigate).not.toHaveBeenCalled();
+        app.expectDraftKept();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('sends nothing of the old account through either transport once the other one was found', async () => {
+      const app = await mountLiveApp();
+      try {
+        const spaceLinks = () => bridge.fetchSpaceLinks(app.featureApi, undefined, [app.adapter, 0, 'synthetic-first']);
+        const late = () => Promise.allSettled([
+          apiClient('POST', '/vocs', { body: {} }), fetchNavCounts(), spaceLinks(), bridge.fetchAllManagedSystems(app.featureApi),
+          app.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never),
+        ]);
+        let atReload: ReturnType<typeof late> | undefined;
+        app.reload.mockImplementation(() => { atReload = late(); return { mounted: false, cache: undefined }; });
+        const sent = () => vi.mocked(fetch).mock.calls.map(([input]) => String(input)).filter(path => !path.endsWith('/platform/bootstrap'));
+        const before = sent().length;
+        await app.changeAccount();
+        for (const results of [await atReload!, await late()]) {
+          expect(results.map(result => (result.status === 'rejected' ? result.reason : result.value))).toEqual([
+            expect.objectContaining({ status: 401, code: 'auth.session_invalid' }), expect.objectContaining({ message: 'unauthenticated' }),
+            expect.objectContaining({ status: 401 }), expect.objectContaining({ status: 401 }), expect.objectContaining({ message: 'session_expired' }),
+          ]);
+        }
+        expect(sent()).toHaveLength(before);
+        expect(app.reload).toHaveBeenCalledOnce();
+      } finally {
+        app.cleanUp();
+      }
+    });
+
+    it('leaves the old account’s form drafts unread to the next one', async () => {
+      const read = vi.fn(() => ({ title: 'typed by the first account' }));
+      const DraftForm = () => {
+        useLayoutEffect(() => registerSessionDraft('voc-compose', read), []);
+        return bridge.useFeatureSession().status === 'ready' ? <input aria-label="Draft" /> : null;
+      };
+      vi.stubGlobal('sessionStorage', memoryStorage());
+      const storage = sessionStorage;
+      const drafts = () => Object.keys(storage).concat(Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? '')).filter(key => key.startsWith('draft:'));
+      const app = await mountLiveApp({ Screen: DraftForm });
+      try {
+        await app.changeAccount();
+        expect(read).toHaveBeenCalledOnce();
+        expect(storage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      } finally {
+        app.cleanUp();
+      }
+      vi.stubGlobal('sessionStorage', storage);
+      const next = await mountLiveApp({ userId: 'synthetic-second' });
+      try {
+        expect(drafts()).toEqual([]);
+        expect(next.draftBox()).toHaveValue('typed');
+      } finally {
+        next.cleanUp();
+      }
+    });
+  });
+});
+
+describe('another account signed in from another tab (#4342)', () => {
+  it('reloads each open tab once: one from its next refused request, one from its own poll', async () => {
+    vi.useFakeTimers();
+    let userId = 'synthetic-first';
+    const tab = async () => {
+      const reload = vi.fn();
+      const fetchTab = vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith('/platform/bootstrap')) return Response.json({ session: testSession(['platform:view'], { user: { id: userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${userId}`, csrfToken: `token-${userId}` });
+        if (path.endsWith('/session-state')) return Response.json({ sessionVersion: `v-${userId}` });
+        return new Response(null, { status: userId === 'synthetic-first' ? 404 : 401 });
+      });
+      const outcome = await createRealAssembly({ ...empty, bootstrap: options => bootstrapHttpAdapter({ ...options, fetch: fetchTab as typeof fetch }), where: () => where, reload })();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      const changed = vi.fn();
+      outcome.adapter.subscribe(changed);
+      return { adapter: outcome.adapter, reload, changed };
+    };
+    try {
+      const [first, second] = [await tab(), await tab()];
+      userId = 'synthetic-second';
+      await first.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.reload).toHaveBeenCalledOnce();
+      expect(second.reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(second.reload).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(900_000);
+      for (const { reload, changed, adapter: own } of [first, second]) {
+        expect(reload).toHaveBeenCalledOnce();
+        expect(changed).not.toHaveBeenCalled();
+        expect(own.session().user.id).toBe('synthetic-first');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the address after the account changed (#4342)', () => {
+  const menu = testMenu({ id: 'report', path: '/report', pageKeys: ['filter'] });
+  const space = testSpace({ homeMenuId: menu.id });
+  const registry = createRegistry({ menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] });
+
+  // `published`: an adapter that swaps the user in place, which the Kernel supports. The reload must leave the next account at the same place.
+  const Arrival = () => {
+    const { url } = useHostPlatform();
+    return <output>{url}</output>;
+  };
+  it.each(['published', 'reloaded'] as const)('keeps the short address and asks the server for it as the new account (%s)', async change => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const id = addressStateId(logical);
+    const ownKey = 'platform:address-state:v1:' + JSON.stringify([window.location.origin + '/', 'engineer']) + ':' + id;
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    let session = testSession(['platform:view'], { user: { id: 'engineer' } });
+    const listeners = new Set<() => void>();
+    const live = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+    const reload = vi.fn();
+    const { create, seen } = assemblyFor({ ...ready, adapter: live, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location, reload });
+    try {
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      window.history.replaceState(null, '', logical);
+      const mount = () => render(<I18nProvider><PlatformProvider registry={registry} adapter={outcome.adapter} addressMode={outcome.addressMode} addressStates={outcome.addressStates}><Arrival /></PlatformProvider></I18nProvider>);
+      const app = mount();
+      await waitFor(() => expect(put).toHaveBeenCalledOnce());
+      expect(window.location.search).toBe('?s=' + id);
+      expect(screen.getByRole('status')).toHaveTextContent(logical);
+      const history = window.history.length;
+
+      const next = testSession(['platform:view'], { user: { id: 'admin' } });
+      if (change === 'published') act(() => { session = next; for (const listener of listeners) listener(); });
+      else {
+        await act(async () => { seen[0]!.onSessionLost!({ reason: 'account-changed' }); });
+        expect(reload).toHaveBeenCalledOnce();
+        app.unmount();
+        session = next;
+        mount();
+      }
+
+      expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(localStorage.getItem(ownKey)).toBeNull();
+      expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();
+      expect(screen.getByRole('status')).toHaveTextContent(route + '?s=' + id);
+      expect(put).toHaveBeenCalledOnce();
+      expect(window.location.pathname + window.location.search).toBe(route + '?s=' + id);
+      expect(window.history.length).toBe(history);
+    } finally {
+      cleanup();
+      localStorage.removeItem(ownKey);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  // The first account's page ends as above; the document opened next starts at the same address, with the first account's history copy still there.
+  it.each([
+    { answer: 'published', message: null, open: (href: string) => Response.json({ ok: true, value: { href } }) },
+    { answer: 'unavailable', message: '이 공유 링크는 열 수 없습니다.', open: () => Response.json({ ok: false, reason: 'unavailable' }) },
+    { answer: 'refused', message: '공유 링크를 불러오지 못했습니다.', open: () => new Response(null, { status: 403 }) },
+  ])('opens the short address in a new document under the second account’s session ($answer)', async ({ message, open }) => {
+    const route = '/mars/report';
+    const logical = route + '?v=1&filter=PHOTO';
+    const id = addressStateId(logical);
+    let userId = 'synthetic-first';
+    const commands: { op: string; id: string; token: string | null }[] = [];
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith('/platform/bootstrap')) return Response.json({ session: testSession(['platform:view'], { user: { id: userId } }), publishedMetrics: [], defaultRangeTo: null, sessionVersion: `v-${userId}`, csrfToken: `token-${userId}` });
+      if (!path.endsWith('/address-states/commands')) return new Response(null, { status: 404 });
+      const command = JSON.parse(String(init?.body)) as { op: string; id: string };
+      commands.push({ op: command.op, id: command.id, token: new Headers(init?.headers).get('X-CSRF-Token') });
+      return command.op === 'open' ? open(logical) : Response.json({ ok: true, value: { id: command.id } });
+    }));
+    const reload = vi.fn();
+    const shown: string[] = [];
+    const Shown = () => {
+      const { url } = useHostPlatform();
+      useLayoutEffect(() => { shown.push(url); }, [url]);
+      return null;
+    };
+    const teardowns: (() => void)[] = [];
+    const containers: HTMLElement[] = [];
+    const openDocument = async () => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      containers.push(container);
+      const create = createRealAssembly({ ...empty, bootstrap: bootstrapHttpAdapter, where: () => window.location, reload });
+      let assembled!: Extract<Awaited<ReturnType<typeof create>>, { adapter: PlatformAdapter }>;
+      await act(() => startAppHost({
+        container,
+        createAssembly: async input => {
+          teardowns.push(input.retireApp!);
+          const outcome = await create(input);
+          if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+          assembled = outcome;
+          return outcome;
+        },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        equipmentAxes: [],
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        children: () => <Shown />,
+      }));
+      return { container, assembled };
+    };
+    try {
+      window.history.replaceState(null, '', logical);
+      const first = await openDocument();
+      await waitFor(() => expect(commands).toEqual([{ op: 'put', id, token: 'token-synthetic-first' }]));
+      expect(window.location.search).toBe('?s=' + id);
+      userId = 'synthetic-second';
+      await act(async () => { first.assembled.featureApi!.onSessionLost(); });
+      await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(first.container).toBeEmptyDOMElement();
+      expect(window.history.state).toMatchObject({ apAddr: { href: logical } });
+      commands.length = 0;
+      shown.length = 0;
+
+      const second = await openDocument();
+      await waitFor(() => expect(commands).toEqual([{ op: 'open', id, token: 'token-synthetic-second' }]));
+      expect(second.assembled.adapter.session().user.id).toBe('synthetic-second');
+      expect(shown[0]).toBe(route + '?s=' + id);
+      if (message === null) {
+        await waitFor(() => expect(shown.at(-1)).toBe(logical));
+      } else {
+        expect(await within(second.container).findByText(message)).toBeInTheDocument();
+        expect(shown.filter(url => url.includes('PHOTO'))).toEqual([]);
+        expect(second.container).not.toHaveTextContent('PHOTO');
+      }
+      expect(window.location.pathname + window.location.search).toBe(route + '?s=' + id);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      for (const teardown of teardowns) act(teardown);
+      for (const container of containers) container.remove();
+      vi.unstubAllGlobals();
+      localStorage.clear();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('retires the app and reloads in the call that reports the change, even when a step before it fails', async () => {
+    const order: string[] = [];
+    const { create, seen } = assemblyFor(ready, { ...empty, reload: () => { order.push('reload'); } });
+    await create({ retireApp: () => { order.push('retire'); throw new Error('Synthetic teardown failure'); } });
+    expect(() => seen[0]!.onSessionLost!({ reason: 'account-changed' })).toThrow('Synthetic teardown failure');
+    expect(order).toEqual(['retire', 'reload']);
+    seen[0]!.onSessionLost!({ reason: 'account-changed' });
+    expect(order).toEqual(['retire', 'reload']);
   });
 });

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuViewDraft, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, useSavedViewSupport, useUnsavedGuard } from '../../index';
-import { PaneScreenProvider, useLeaveRequest, useSavedViewTableState, useSavedViews, type LeaveRequest, type SavedViews } from '../../host';
+import { PaneScreenProvider, useLeaveRequest, useSavedViewTableState, useSavedViews, type LeaveRequest, type PaneScreen, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
 
 const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: [], pageKeys: ['filter'] };
@@ -139,4 +139,71 @@ it('captures and restores table column groups when support is declared only in t
   await act(async () => { await views.select(savedId); });
   expect(applied).toHaveBeenCalledWith(grouped);
   expect(views.state.modified).toBe(false);
+});
+
+describe('a board pane beside a main screen of the same menu and Scope (#4584)', () => {
+  const paneKey = (id: string) => `platform:saved-view:pane-selected:${JSON.stringify(['u1', 'home', id])}`;
+  const panes = new Map<string, { views: SavedViews; filter: string | null }>();
+  const paneTable = vi.fn(); const proposed = vi.fn();
+  function PaneBody({ id }: { id: string }) {
+    useSavedViewSupport(support);
+    panes.set(id, { views: useSavedViews(), filter: usePlatform().pageParam('filter') });
+    useSavedViewTableState('raw', { value: {}, basis: '[]', apply: paneTable });
+    return null;
+  }
+  function Pane({ id }: { id: string }) {
+    const [screen, setScreen] = useState<PaneScreen>({ menuId: 'home', params: {}, query: '' });
+    return <PaneScreenProvider paneId={id} screen={screen} onLeave={() => {}} onChange={(next, how) => { proposed(id, next.query, how); setScreen(next); }}><PaneBody id={id} /></PaneScreenProvider>;
+  }
+  function Screens() {
+    const [value, update] = useState(grouped); setValue = update;
+    useSavedViewSupport(support); views = useSavedViews();
+    return <><Table value={value} /><Pane id="p1" /><Pane id="p2" /></>;
+  }
+  const pane = (id: string) => panes.get(id)!;
+  async function mountPanes() {
+    panes.clear(); paneTable.mockClear(); proposed.mockClear();
+    const store = createFakeSavedViewStore([row('move', { page: [['filter', 'x']], tables: { raw: {} } }), row('stay', { tables: { raw: {} } })]);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Screens /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect([views, pane('p1').views, pane('p2').views].map(v => v.status)).toEqual(['ready', 'ready', 'ready']));
+    return store;
+  }
+
+  it.each([
+    { view: 'move', filter: 'x', proposals: [['p1', '?v=1&filter=x', 'push']] },
+    { view: 'stay', filter: null, proposals: [] },
+  ])('a pick ($view) moves and is remembered in that pane alone, and reaches no table', async ({ view, filter, proposals }) => {
+    await mountPanes();
+    await act(async () => { expect(await pane('p1').views.select(view)).toMatchObject({ ok: true }); });
+    expect(proposed.mock.calls).toEqual(proposals);
+    expect(pane('p1').filter).toBe(filter);
+    expect(pane('p1').views.selected?.view.id).toBe(view);
+    expect(pane('p1').views.state.modified).toBe(false);
+    expect(window.sessionStorage.getItem(paneKey('p1'))).toBe(view);
+    expect(pane('p2').filter).toBeNull();
+    expect(pane('p2').views.selected).toBeNull();
+    expect(window.sessionStorage.getItem(paneKey('p2'))).toBeNull();
+    expect(views.selected).toBeNull();
+    expect(window.location.search).toBe('');
+    // Tables of board panes take no part in saved views (ADR-0168), and the main screen's table is not the pane's to change.
+    expect(paneTable).not.toHaveBeenCalled();
+    expect(applied).not.toHaveBeenCalled();
+  });
+
+  it('a view saved in a pane carries no table state of the main screen', async () => {
+    await mountPanes();
+    await act(async () => {
+      const saved = await pane('p1').views.saveAs({ kind: 'menu-view', name: 'Pane' });
+      expect(saved.ok && saved.value.view.kind === 'menu-view' && saved.value.view.tables).toEqual({});
+    });
+  });
+
+  it('a pick on the main screen applies its table once and leaves both panes', async () => {
+    await mountPanes();
+    await act(async () => { await views.select('move'); });
+    expect(applied).toHaveBeenCalledExactlyOnceWith({});
+    expect(window.location.search).toBe('?v=1&filter=x');
+    expect(proposed).not.toHaveBeenCalled();
+    for (const id of ['p1', 'p2']) expect(pane(id).views.selected).toBeNull();
+  });
 });

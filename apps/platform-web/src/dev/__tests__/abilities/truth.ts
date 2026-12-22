@@ -1,0 +1,223 @@
+/** The expected values of the three subjects, worked out from raw rows. See `Truth` in `subject.ts`. */
+import { EQUIPMENT } from '@ap/mock-server';
+import { generateSyntheticDataset } from '@ap/server-conformance/datasets';
+import type { Drawn, Facts, Mark, Row, State, Truth } from './subject';
+
+const group = <T>(rows: readonly T[], key: (row: T) => string): [string, T[]][] =>
+  [...new Set(rows.map(key))].sort().map(name => [name, rows.filter(row => key(row) === name)]);
+const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+const mean = (values: readonly number[]) => sum(values) / values.length;
+/** Two decimals as a screen writes them. A file rounds the binary number instead, so 104.395 is 104.40 on the screen and 104.39 in the file. */
+const onScreen = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }).format;
+const inFile = (value: number) => value.toFixed(2);
+const dayOf = (at: string) => at.slice(0, 10);
+const within = (at: string, days: State['days']) => !days || (dayOf(at) >= days[0] && dayOf(at) <= days[1]);
+const readAddress = (at: string) => {
+  const keys = new URLSearchParams(at);
+  const from = keys.get('from') ?? '';
+  const to = keys.get('to') ?? '';
+  return { keys, from, to, inPeriod: (time: string) => time >= from && time < to };
+};
+
+// interval-steps: the current row of a run is its highest revision, and some elapsed times arrive in milliseconds.
+const { runs: revisions } = generateSyntheticDataset('interval-steps', 'abilities').tables;
+const RUNS = group(revisions, run => run.runId).map(([id, all]) => {
+  const run = all.reduce((latest, next) => next.revision > latest.revision ? next : latest);
+  return { id, subject: run.subjectKey, at: run.startAt.slice(0, 19), quantity: run.quantity, seconds: run.elapsed === null ? null : run.elapsedUnit === 'ms' ? run.elapsed / 1000 : run.elapsed };
+});
+type RunFact = typeof RUNS[number];
+function intervalRuns(at: string, { mark, days, without }: State) {
+  const { keys, inPeriod } = readAddress(at);
+  const subject = keys.get('subject');
+  return RUNS.filter(run => inPeriod(run.at) && within(run.at, days) && run.id !== without && (!subject || run.subject === subject) && (!mark || run.subject === mark));
+}
+const runCells = (run: RunFact): Row => [run.id, run.subject, run.at, run.quantity, run.seconds];
+const ratioRow = (name: string, runs: readonly RunFact[]): Row => {
+  const units = sum(runs.map(run => run.quantity));
+  return [name, units, Math.round(sum(runs.map(run => run.seconds ?? 0)) / units * 100) / 100];
+};
+const RUN_HEAD = ['실행', '대상', '시작', '수량', '걸린 시간'];
+/** What a sample's chart as a table says. */
+const asRows = ({ marks }: Drawn, value: string) => ({ head: ['구간', value], rows: marks.map(([, name, number]): Row => [name, number]) });
+const ended = (runs: readonly RunFact[]) => runs.filter(run => run.seconds !== null);
+export const intervalTruth: Truth = {
+  facts: (at, state = {}) => {
+    const { keys } = readAddress(at);
+    // The chart and the ratio table do not read the picked subject. The chart does not read the picked days either.
+    const drawn = intervalRuns(at, { without: state.without });
+    const line = (by: (run: RunFact) => string): Drawn => ({ type: 'line', marks: group(drawn, by).map(([name, runs]): Mark => ['수량 (ea)', name, sum(runs.map(run => run.quantity))]) });
+    const step = keys.get('subjectBasis') === 'day' ? (run: RunFact) => dayOf(run.at) : keys.has('subject') ? (run: RunFact) => run.id : (run: RunFact) => run.subject;
+    return {
+      tables: {
+        runs: { head: RUN_HEAD, rows: intervalRuns(at, state).map(runCells), paged: true },
+        'per-unit': { head: ['대상', '끝난 수량', '개당 시간'], rows: group(ended(intervalRuns(at, { ...state, mark: undefined })), run => run.subject).map(([name, runs]) => ratioRow(name, runs)), paged: true },
+      },
+      charts: { 'by-subject': line(step), 'by-day': line(run => dayOf(run.at)) },
+    };
+  },
+  chartRows: at => asRows(intervalTruth.facts(at).charts['by-subject'] as Drawn, '수량'),
+  sources: (at, mark) => intervalTruth.sheet(at, mark),
+  sheet: (at, mark) => ({ head: RUN_HEAD, rows: intervalRuns(at, { mark }).map(runCells), paged: true }),
+  file: at => intervalTruth.sheet(at),
+  averageOfAverages: (at, days) => group(ended(intervalRuns(at, { days })), run => run.subject).map(([name, runs]) => {
+    const daily = group(runs, run => dayOf(run.at)).map(([, day]) => Number(ratioRow(name, day)[2]));
+    return [name, sum(runs.map(run => run.quantity)), Math.round(mean(daily) * 100) / 100];
+  }),
+};
+
+// shared-resource: a link may name an event that does not exist, and an event may have no link.
+const { events, links } = generateSyntheticDataset('shared-resource', 'abilities').tables;
+const USES = events.map(event => ({ id: event.eventId, resource: event.resourceKey, at: event.startAt.slice(0, 19), objects: links.filter(link => link.eventId === event.eventId).map(link => link.objectKey) }));
+function resourceUses(at: string, { mark, days, without }: State) {
+  const { keys, inPeriod } = readAddress(at);
+  const resource = keys.get('resource');
+  return USES.filter(use => inPeriod(use.at) && within(use.at, days) && (!without || use.objects.some(object => object !== without))
+    && (!resource || use.resource === resource) && (!mark || use.resource === mark));
+}
+const useCells = (use: typeof USES[number]): Row => [use.id, use.resource, use.at, use.objects.length];
+const USE_HEAD = ['사용', '자원', '시작', '물건 수'];
+export const resourceTruth: Truth = {
+  facts: (at, state = {}) => {
+    const { keys } = readAddress(at);
+    const drawn = resourceUses(at, { without: state.without });
+    const counted = (by: (use: typeof USES[number]) => string) => group(drawn, by).map(([name, uses]): Mark => ['사용 건수 (ea)', name, uses.length]);
+    const days = counted(use => dayOf(use.at));
+    const parts = () => keys.has('resource') ? drawn.map((use): Mark => ['물건 수 (ea)', use.id, use.objects.length]) : counted(use => use.resource);
+    return {
+      tables: { events: { head: USE_HEAD, rows: resourceUses(at, state).map(useCells), paged: true } },
+      charts: { 'by-resource': { type: 'line', marks: keys.get('resourceBasis') === 'day' ? days : parts() }, 'by-day': { type: 'line', marks: days } },
+    };
+  },
+  chartRows: at => asRows(resourceTruth.facts(at).charts['by-resource'] as Drawn, '사용 건수'),
+  sources: (at, mark) => resourceTruth.sheet(at, mark),
+  sheet: (at, mark) => ({ head: USE_HEAD, rows: resourceUses(at, { mark }).map(useCells), paged: true }),
+  file: at => resourceTruth.sheet(at),
+};
+
+// HW Time: every average on its screens is a mean of single runs. The runs come from the published rule of the synthetic data, worked out
+// here again.
+const MEM = EQUIPMENT.filter(item => item.site === 'MEM');
+const ETCH = MEM.flatMap(({ equipmentId, room }, index) => room === 'ETCH' ? [{ id: equipmentId, n: index + 1 }] : []);
+const TYPES = {
+  PM: { modules: ['PM1', 'PM2', 'PM3', 'PM4'], motions: ['Chuck', 'Dechuck', 'Pump', 'Vent', 'Transfer'] },
+  TR: { modules: ['TR1', 'TR2'], motions: ['Pick', 'Place', 'Rotate', 'Extend'] },
+};
+/** The one LK value a screen below shows, for each of `ETCH` and the same in every period: reviewed numbers, worked out once from the rule of the judged runs. */
+const LK_SECONDS = [13.92751431, 15.02055497, 14.78562469, 15.27890838, 15.68763238, 15.44700946, 14.49504123, 16.88423676, 15.26135658, 15.72485831, 13.88556239, 14.40865742];
+type Type = keyof typeof TYPES;
+const { modules: MODULES, motions: MOTIONS } = TYPES.PM;
+/** Reviewed by hand: PM4 has no Vent, and these PM3 totals hold a part that was not measured. */
+const UNMEASURED = ['ETCH0125', 'ETCH0128', 'ETCH0136', 'ETCH0137', 'ETCH0142'];
+const motionsOf = (type: Type, module: string) => TYPES[type].motions.filter(motion => module !== 'PM4' || motion !== 'Vent');
+const RUNS_EACH = 24;
+type HwRun = { id: string; at: string; seconds: Readonly<Record<string, number>> };
+const known = new Map<string, readonly HwRun[]>();
+/** Every run of a Module, each with the seconds of all its Motions. */
+function hwRuns(at: string, module: string): readonly HwRun[] {
+  const { from, to } = readAddress(at);
+  const key = [from, to, module].join();
+  const runs = known.get(key) ?? observedRuns(from, to, module);
+  known.set(key, runs);
+  return runs;
+}
+function observedRuns(from: string, to: string, module: string): HwRun[] {
+  const type = module.startsWith('PM') ? 'PM' : 'TR';
+  const place = TYPES[type].modules.indexOf(module);
+  const [start, end] = [Date.parse(`${from}Z`), Date.parse(`${to}Z`)];
+  return ETCH.flatMap(({ id, n }) => Array.from({ length: RUNS_EACH }, (_, run) => ({
+    id, at: new Date(start + Math.floor((end - start) * (run + 0.5) / RUNS_EACH / 1000) * 1000).toISOString().slice(0, 19),
+    seconds: Object.fromEntries(motionsOf(type, module).map(motion => {
+      const m = TYPES[type].motions.indexOf(motion);
+      return [motion, 2 + place * 0.7 + m * 0.5 + n * 0.08 + ((n * 7 + place * 11 + m * 3 + run * 5) % 17) / 100];
+    })),
+  })));
+}
+const average = (runs: readonly HwRun[], motion: string) => mean(runs.map(run => run.seconds[motion] ?? NaN));
+const moduleSeconds = (runs: readonly HwRun[]) => sum(Object.keys(runs[0]?.seconds ?? {}).map(motion => average(runs, motion)));
+const place = (at: string) => {
+  const { keys } = readAddress(at);
+  return { type: keys.get('moduleType'), motion: keys.get('drillMotion') ?? '', module: keys.get('drillModule') ?? '', byDay: keys.get('motionBasis') === 'day' };
+};
+/** Equipment, run count, average and its distance from the average of the whole period, longest average first. */
+function equipmentRows(at: string, { mark, days }: State, secondsOf = average) {
+  const { module, motion } = place(at);
+  return group(hwRuns(at, module), run => run.id).filter(([id]) => !mark || id === mark).map(([id, runs]) => {
+    const picked = runs.filter(run => within(run.at, days));
+    return { id, count: picked.length, seconds: secondsOf(picked, motion), whole: average(runs, motion) };
+  }).sort((a, b) => b.seconds - a.seconds);
+}
+type EquipmentRow = ReturnType<typeof equipmentRows>[number];
+const equipmentCells = ({ id, count, seconds, whole }: EquipmentRow): Row => [id, count, onScreen(seconds), (seconds - whole).toFixed(3)];
+/** The main chart of an address: its panel and what it draws. */
+function mainChart(at: string, without?: string): [panel: string, chart: Drawn] {
+  const { type, motion, module, byDay } = place(at);
+  const own = (name: string, id: string) => hwRuns(at, name).filter(run => run.id === id);
+  // Without a type: each type as the average of its Modules.
+  if (!type) return ['current', { type: 'bar', marks: [...Object.entries(TYPES).flatMap(([name, { modules }]) => ETCH.map(({ id }): Mark => [`${name} (초)`, id, mean(modules.map(item => moduleSeconds(own(item, id))))])),
+    ...LK_SECONDS.map((seconds, index): Mark => ['LK (초)', ETCH[index]?.id ?? '', seconds])] }];
+  if (motion && module) return ['default-trend', { type: 'line', marks: group(hwRuns(at, module), run => run.id)
+    .flatMap(([id, runs]) => group(runs, run => dayOf(run.at)).map(([day, daily]): Mark => [`${id} (초)`, day.slice(5), average(daily, motion)])) }];
+  // A heat map of days: the engine draws its cells as a scatter.
+  if (motion && byDay) return ['current', { type: 'scatter', marks: group(MODULES.flatMap(name => hwRuns(at, name)), run => `${run.id} · ${dayOf(run.at)}`).map(([cell, runs]) => ['', cell, average(runs, motion)]) }];
+  return ['current', { type: 'bar', marks: (motion ? [motion] : MOTIONS).flatMap(name => ETCH.flatMap(({ id }) => MODULES.filter(item => item !== without).map((item): Mark =>
+    [motion ? `(${name})` : `${name} (초)`, `${id} · ${item}`, motionsOf('PM', item).includes(name) ? average(own(item, id), name) : null]))) }];
+}
+/** The totals of one equipment: each Module holds four parts with the same averages. */
+function totals(at: string, id: string) {
+  const parts = MODULES.map(module => module === 'PM3' && UNMEASURED.includes(id) ? null
+    : sum(['H1', 'H2', 'H3', 'H4'].flatMap(() => motionsOf('PM', module).map(motion => average(hwRuns(at, module).filter(run => run.id === id), motion)))));
+  return [...parts, parts.includes(null) ? null : sum(parts.map(part => part ?? 0))];
+}
+const TOTAL_HEAD = [...MODULES.map(module => `${module} (초)`), '합계 (초)'];
+const totalRows = (at: string, write: (value: number) => string, only?: string): Row[] => ETCH.filter(({ id }) => !only || id === only)
+  .map(({ id }) => [id, ...totals(at, id).map(value => value === null ? '미측정' : write(value))]);
+const UNJUDGED = 'Recipe 미구분 — 판정 불가';
+export const hwTruth: Truth = {
+  facts: (at, state = {}): Facts => {
+    const { module, motion } = place(at);
+    const rows = module ? equipmentRows(at, state) : [];
+    const [panel, chart] = mainChart(at, state.without);
+    if (!module) return { tables: {}, charts: { [panel]: chart } };
+    return {
+      tables: { 'motion-equipment': { head: ['설비', '건수', '평균 (초)', '전체 대비 (초)'], rows: rows.map(equipmentCells) } },
+      // The averages as bars are behind the step chart when a mark is picked there, and in front when days are.
+      charts: { [panel]: chart, ...(state.days && { 'motion-breakdown': { type: 'bar', marks: rows.map(({ id, seconds }): Mark => ['(평균)', id, seconds]) } }) },
+      counts: { 'motion-distribution': { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) } },
+    };
+  },
+  chartRows: at => ({ head: ['구간', place(at).motion, '합계'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
+  sources: (at, mark) => ({ head: ['EquipmentID', '하위 항목', `${place(at).motion} (초)`, '합계 (초)'], paged: true,
+    rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
+  sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, onScreen, mark), paged: true }),
+  file: at => ({ head: ['EquipmentID', ...TOTAL_HEAD.slice(0, -1), '판정', '합계 (초)'], rows: totalRows(at, inFile).map(row => [...row.slice(0, -1), UNJUDGED, row.at(-1) ?? null]) }),
+  averageOfAverages: (at, days) => equipmentRows(at, { days }, (runs, motion) => mean(group(runs, run => dayOf(run.at)).map(([, daily]) => average(daily, motion)))).map(equipmentCells),
+  peers: (at, mark) => {
+    const { module, motion } = place(at);
+    const runs = hwRuns(at, module);
+    const own = average(runs.filter(run => run.id === mark), motion);
+    return { type: 'scatter', lines: [[`선택값 ${onScreen(own)} 초`, 'y', own]], marks: [...runs.filter(run => run.id === mark), ...runs.filter(run => run.id !== mark)]
+      .map(run => [run.id === mark ? '선택 설비의 실행' : '다른 설비의 실행', run.id, Number((run.seconds[motion] ?? NaN).toFixed(6))]) };
+  },
+  detail: (at, id) => {
+    const parts = totals(at, id);
+    const whole = parts.pop() ?? NaN;
+    const days = group(hwRuns(at, 'PM1'), run => dayOf(run.at)).map(([day]) => day);
+    const seed = (ETCH.find(item => item.id === id)?.n ?? NaN) * 4;
+    // The published rule of the days: each of the four parts of the equipment varies on its own, and the last day is the total.
+    const onDay = (left: number) => left === 0 ? whole : sum([0, 1, 2, 3].map(part => whole / 4 * (1 + (((seed + part) * 37 + (7 - left) * 53) % 301 - 150) / 1000)));
+    return { lists: MODULES.map((module, index) => `${module}${onScreen(parts[index] ?? NaN)} 초`), charts: [
+      { type: 'bar', marks: MODULES.map((module, index) => [`(${module})`, id, parts[index] ?? null]) },
+      { type: 'line', marks: days.map((day, index) => [`${id} (초)`, day, onDay(days.length - 1 - index)]) },
+    ] };
+  },
+  made: (at, kind) => ({ type: kind, marks: group(hwRuns(at, place(at).module), run => run.id).flatMap(([id, runs]): Mark[] => kind === 'bar'
+    ? [['Module 평균 동작시간 (초)', id, moduleSeconds(runs)]]
+    : group(runs, run => dayOf(run.at)).map(([day, daily]) => [`${id} (초)`, day, moduleSeconds(daily)])) }),
+  ordered: at => {
+    const total = (id: string, module?: string) => sum((module ? [module] : MODULES).map(name => moduleSeconds(hwRuns(at, name).filter(run => run.id === id))));
+    const rank = new Map(ETCH.flatMap(({ id }) => MODULES.map(module => ({ id, module })))
+      .sort((a, b) => total(b.id) - total(a.id) || total(b.id, b.module) - total(a.id, a.module)).map(({ id, module }, index) => [`${id} · ${module}`, index]));
+    const [panel, { type, marks }] = mainChart(at);
+    return { [panel]: { type, marks: MOTIONS.flatMap(motion => marks.filter(([series]) => series === `${motion} (초)`).sort(([, a], [, b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))) } };
+  },
+};

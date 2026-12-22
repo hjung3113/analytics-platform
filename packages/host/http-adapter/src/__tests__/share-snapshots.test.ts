@@ -82,7 +82,8 @@ describe('HTTP share snapshot store', () => {
     ['actor and revision change', () => {
       const body = bootstrapBody('v2');
       return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
-    }, false],
+    }, true],
+    ['revision change', () => json(bootstrapBody('v2')), false],
     ['CSRF rotation', () => json(bootstrapBody('v1', 't2')), false],
   ] as const)('discards in-flight replies after %s', async (_event, rebootstrap, lost) => {
     let release = () => {};

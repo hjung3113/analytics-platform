@@ -46,6 +46,14 @@ describe('fetchSpaceLinks', () => {
     expect(result.platformManagedSystemId).toBe(PLATFORM);
     expect(fetchMock).toHaveBeenCalledWith('/api/features/managed-systems/space-links', expect.objectContaining({ method: 'GET', credentials: 'include' }));
   });
+  it('names the user of the session it runs under, and none when there is no user (#4342)', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => json(body()));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchSpaceLinks(api, undefined, [{}, 1, 'synthetic-first']);
+    await fetchSpaceLinks(api, undefined, [{}, 2, 'synthetic-second']);
+    await fetchSpaceLinks(api, undefined, [{}, 3, null]);
+    expect(fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-AP-Session-Actor'))).toEqual(['synthetic-first', 'synthetic-second', null]);
+  });
   it('a 401 asks the host to sign in again', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ code: 'auth.unauthenticated', message: 'x' }, 401)));
     await expect(fetchSpaceLinks(api)).rejects.toMatchObject({ status: 401 });

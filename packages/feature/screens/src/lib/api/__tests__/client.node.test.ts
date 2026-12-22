@@ -260,6 +260,48 @@ describe('configureApiClient', () => {
   });
 });
 
+describe('the account a request belongs to (#4342)', () => {
+  it('sends the actor id of the generation it starts under, and none while no generation names one', async () => {
+    const fetchMock = mockFetch({ jsonBody: {} });
+    global.fetch = fetchMock;
+    const actors = () => vi.mocked(fetchMock).mock.calls.map(([, init]) => new Headers(init?.headers).get('X-AP-Session-Actor'));
+
+    await apiClient('GET', '/notifications');
+    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first' });
+    await apiClient('GET', '/notifications');
+    await apiClient('POST', '/vocs', { body: {}, headers: { 'X-AP-Session-Actor': 'synthetic-caller' } });
+    await apiClient('POST', '/vocs', { body: {}, headers: { 'x-ap-session-actor': 'synthetic-caller', 'X-Ap-Session-Actor': 'synthetic-caller', 'X-Kept': 'yes' } });
+    expect(new Headers(vi.mocked(fetchMock).mock.lastCall?.[1]?.headers).get('X-Kept')).toBe('yes');
+    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-second' });
+    await apiClient('GET', '/notifications');
+
+    expect(actors()).toEqual([null, 'synthetic-first', 'synthetic-first', 'synthetic-first', 'synthetic-second']);
+  });
+
+  it('sends nothing once its session is over: the call ends like a refused one, without reporting a 401 again', async () => {
+    const fetchMock = mockFetch({ ok: false, status: 401, jsonBody: { code: 'auth.session_invalid', message: 'no session' } });
+    global.fetch = fetchMock;
+    const onUnauthorized = vi.fn();
+    let over = false;
+    configureApiClient({ basePath: '/api/features', actorId: 'synthetic-first', onUnauthorized, isSessionOver: () => over });
+    const calls = () => [
+      apiClient('GET', '/notifications'),
+      apiClient('POST', '/vocs', { body: {} }),
+      apiClient('POST', '/vocs/attachments', { body: new FormData() }),
+    ].map(call => call.catch((error: unknown) => (error instanceof ApiError ? [error.status, error.code] : error)));
+    const refused = await Promise.all(calls());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
+
+    over = true;
+    expect(await Promise.all(calls())).toEqual(refused);
+    const reason = new Error('Synthetic abort');
+    await expect(apiClient('GET', '/notifications', { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('a request keeps the transport it started under', () => {
   /** A request held at its response, so the test can move the session on before it arrives. */
   function held(signal?: AbortSignal, method = 'GET') {

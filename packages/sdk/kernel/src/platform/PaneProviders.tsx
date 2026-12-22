@@ -2,11 +2,11 @@ import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
 import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
-import { createPageNavigation, type PageFocus } from '../context/pageNavigation';
+import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
 import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
-import { AppContext, type CommitOptions, type ScreenSource } from './contexts';
+import { AppContext, type CommitOptions, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -14,6 +14,10 @@ import { useControlledEntry, type AddressEntry } from './visit';
 export type PaneScreen = { menuId: string; params: Record<string, string>; query: string };
 
 type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
+/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
+type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
+/** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
+type PaneWriteOptions = { [K in Exclude<keyof ScreenNavigationOptions, 'replace' | MainOnlyOption>]-?: ScreenNavigationOptions[K] | undefined };
 const PaneStoresContext = createContext<ReadonlyMap<string, PaneStores> | null>(null);
 
 /** Owns drafts and selection availability for each logical pane across body/editor mounts. */
@@ -116,7 +120,7 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
   // Refusals raised before the reporter is wired (a child's first layout effect runs before this provider's) wait here and are delivered once.
   const reportRef = useRef<((error: unknown) => string) | null>(null);
   const pendingRef = useRef<unknown[]>([]);
-  const go = useCallback((href: string, options?: { replace?: boolean; focus?: PageFocus }) => {
+  const go = useCallback<ScreenSource['go']>((href, options) => {
     const current = readAddress();
     if (!current) return false;
     // Path-only check, as on the main screen (#1875): a refused destination is reported, a same-address one is a quiet no-op.
@@ -127,7 +131,10 @@ export function PaneScreenProvider({ paneId, paneLabel, screen, onChange, onLeav
     const path = q === -1 ? href : href.slice(0, q);
     const renderedPath = current.accepted.split('?')[0];
     // Staying on this pane's own route is a write to the pane, whatever the menu's board support.
-    if (path === renderedPath && path === url.split('?')[0]) return commit(href, how, { focus: options?.focus });
+    if (path === renderedPath && path === url.split('?')[0]) {
+      const write: PaneWriteOptions = { focus: options?.focus, run: options?.run, onWritten: options?.onWritten };
+      return commit(href, how, write);
+    }
     const matched = hasDotSegment(path) ? null : matchRoute(path);
     if (matched && matched.menu.features.board === true && canOpen(matched.menu.id)) {
       // A retired menu's address adds its page preset here too, as the main screen's alias redirect does (#2330).
