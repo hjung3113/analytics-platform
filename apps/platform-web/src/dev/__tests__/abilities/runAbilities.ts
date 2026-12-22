@@ -1,17 +1,10 @@
 /** Runs the ability list on one subject and holds each answer against its baseline. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ABILITY_IDS, BASELINE_CASE } from '../../../../scripts/ability-run';
 import { ABILITIES, type Offer } from './abilities';
 import { Screen, type Canvas } from './screen';
 import type { Subject } from './subject';
 import { mount, setUp, tearDown } from './test-support';
-
-/** Every ability a subject has to run, kept apart from `ABILITIES` so that one removed or renamed there is red. `scripts/ability-run.ts` holds the skips. */
-const ABILITY_IDS = [
-  'ask-first', 'apply-conditions', 'include-exclude', 'bad-address-value', 'bad-address-notice', 'pick-narrows', 'pick-by-keyboard', 'range-narrows',
-  'range-average', 'split-and-return', 'split-by-other-basis', 'split-by-double-click', 'source-rows', 'compare-peers', 'hold-selection', 'row-detail',
-  'sort-table', 'export-csv', 'chart-as-table', 'add-panel', 'make-chart', 'stack-parts', 'panel-options', 'explain-panel', 'arrange-panels',
-  'share-link', 'saved-view', 'saved-view-selection', 'data-trust', 'why-no-result', 'no-permission',
-];
 
 /**
  * A baseline lists the abilities that do not work on a subject; every other one is offered and its result is right. `off`: the data lacks
@@ -25,7 +18,7 @@ export function runAbilities(subject: Subject, baseline: Readonly<Partial<Record
   describe(`abilities on ${subject.name}`, () => {
     beforeEach(setUp);
     afterEach(tearDown);
-    it('has a baseline of known abilities', () => {
+    it(BASELINE_CASE, () => {
       expect(ABILITIES.map(ability => ability.id).sort()).toEqual([...ABILITY_IDS].sort());
       expect(ABILITY_IDS).toEqual(expect.arrayContaining(Object.keys(baseline)));
       for (const held of Object.values(baseline)) if (typeof held === 'object') expect(baseline[held.missing]).toBe('missing');
