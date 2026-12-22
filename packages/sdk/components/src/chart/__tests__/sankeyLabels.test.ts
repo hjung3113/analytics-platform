@@ -139,3 +139,42 @@ describe('sankey labels: a short name names one thing', () => {
     expect(new Set(all.map(label => label.split('  ')[0])).size).toBe(2);
   });
 });
+
+describe('sankey labels: at every width a short form fits nothing else that is named', () => {
+  type Given = Omit<SankeySpec, 'kind'> & { parts: { label: string } };
+  const items = (names: Record<string, string>) => Object.entries(names).map(([id, label]) => ({ id, label }));
+  const at = (item: string, part: string) => ({ item, part });
+  const cases: [string, Given, string, number?][] = [
+    ['a part and the visit label of an item', { items: items({ care: 'Treatment pathway', clinic: 'Clinic A', check: 'Check-in' }), parts: { label: 'Pathway' },
+      paths: ['Clinic A 수술 뒤 2번째', 'Clinic A 수술 뒤 3번째'].map(part => ({ steps: [at('care', part), 'clinic', 'check', 'clinic'], value: 50 })) }, 'care'],
+    ['parts of one item at different steps', { items: items({ oven: 'Oven', soak: 'Temperature soak', load: 'Load', prep: 'Prep', cool: 'Cool', inspect: 'Inspect', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [{ steps: [at('oven', 'Temperature soak'), 'cool', 'inspect', 'ship'], value: 60 }, { steps: ['load', 'prep', at('oven', 'Bake'), 'ship'], value: 30 }, { steps: ['soak', 'cool', 'inspect', 'ship'], value: 40 }] }, 'oven'],
+    ['a part and those grouped beside it', { items: items({ oven: 'Oven', soak: 'Temperature soak', cool: 'Cool', ship: 'Ship' }), parts: { label: 'Processing chamber' },
+      paths: [...['Temperature soak', 'Bake', 'Dry'].map((part, i) => ({ steps: [at('oven', part), 'cool', 'ship'], value: 60 - i * 20 })), { steps: ['soak', 'cool', 'ship'], value: 40 }] }, 'oven', 1],
+    ['a part and an item', { items: items({ hub: 'Hub', east: 'Production line East', end: 'End' }), parts: { label: 'Slot' },
+      paths: [{ steps: [at('hub', 'Production line North'), 'end'], value: 10 }, { steps: [at('hub', 'Production line South'), 'end'], value: 10 }, { steps: ['east', 'end'], value: 10 }] }, 'hub'],
+  ];
+  it.each(cases)('%s', (_, given, splitItem, maxItems) => {
+    let shortened = 0;
+    for (let width = 250; width <= 1100; width += 6) {
+      const { graph, text, all } = draw(given, { split: item => item === splitItem, width, maxItems });
+      const visited = graph.nodes.filter(node => !node.part && node.item !== undefined).flatMap(node => {
+        const [name, visits] = [text.item(node.item), text.visits(node)];
+        return [[name, name], [name, visits ? `${name} · ${visits}` : name]] as const;
+      });
+      const partIds = new Set(given.paths?.flatMap(({ steps }) => steps.flatMap(step => typeof step === 'string' || !step.part ? [] : [step.part])));
+      graph.nodes.forEach((node, i) => {
+        const [words = ''] = (all[i] ?? '').split('  ');
+        const [head, tail] = words.split('…');
+        if (tail === undefined || head === undefined || node.part?.kind === 'other' || node.item === undefined) return;
+        shortened += 1;
+        const own = node.part?.kind === 'named' ? node.part.id : text.item(node.item);
+        const others = [...visited.filter(([name]) => node.part || name !== own).map(([, words]) => words),
+          ...(node.part ? [...partIds].filter(id => id !== own).map(id => `${given.parts.label} ${id}`) : [])];
+        // A part alone is called by its id where that is an item's name too: the host gave both the same words.
+        expect(others.filter(other => other !== own && other.startsWith(head) && other.endsWith(tail)), `${width}: ${words}`).toEqual([]);
+      });
+    }
+    expect(shortened).toBeGreaterThan(0);
+  });
+});

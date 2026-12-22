@@ -107,8 +107,8 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
   const fits = (words: string) => widthOf(words) <= columns.label;
   const fullPart = (node: SankeyNode, part: SankeyPart) => oneLine(text.part(part, node.members.size));
   const siblings = (node: SankeyNode) => graph.nodes.filter(other => other.part && other.ref === node.ref);
-  /** The full name of every part the item has, those grouped as the rest too. */
-  const fullParts = (node: SankeyNode) => siblings(node).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
+  /** The full name of every part the item has at any step, those grouped as the rest too. */
+  const fullParts = (node: SankeyNode) => graph.nodes.filter(other => other.item === node.item).flatMap(other => other.part ? [other.part, ...[...other.members.keys()].map((id): SankeyPart => ({ kind: 'named', id }))].map(part => fullPart(other, part)) : []);
   const itemNames = new Set(graph.nodes.map(itemName));
   /** The part's own id tells it apart, unless an item or another part is called that; what every part is called does not. */
   const partNames = new Map(graph.nodes.flatMap(node => {
@@ -118,33 +118,38 @@ export function sankeyOption({ graph, layout, columns, text, colorOf, ribbon, hi
     return [[node.key, itemNames.has(id) || fullParts(node).includes(id) ? name : id] as const];
   }));
   const partName = (node: SankeyNode) => partNames.get(node.key) ?? '';
-  /** Every name in the drawing: a short form may stand for one of them only. */
-  const drawnNames = [...new Set([...itemNames, ...partNames.values()])];
+  const visitsOf = (node: SankeyNode) => { const visits = oneLine(text.visits(node)); return visits && ` · ${visits}`; };
+  const places = [...graph.nodes.filter(node => !node.part), ...graph.wholes.values()].map(node => ({ name: itemName(node), visited: itemName(node) + visitsOf(node) }));
+  /** What a short form must not fit: every other name in the drawing, an item's with its visits too. A part also differs from every part of its item, as what they are all called is no name. */
+  const otherNames = (node: SankeyNode) => [...new Set([
+    ...places.filter(({ name }) => node.part || name !== itemName(node)).flatMap(({ name, visited }) => [name, visited]),
+    ...partNames.values(), ...(node.part ? fullParts(node) : []),
+  ])];
   // A share beside only some parts of an item would read as missing on the others.
   const tightItems = new Set(graph.nodes.filter(node => node.part && !fits(partName(node) + amountShare(node))).map(node => node.ref));
   /** A part keeps its name; the share gives way, then the value. */
   const partWords = (node: SankeyNode): [string, string] => {
     const name = partName(node);
     const tail = tightItems.has(node.ref) ? amount(node) : amountShare(node);
-    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, [...drawnNames, ...fullParts(node)]), ''];
+    return fits(name + tail) ? [name, tail] : [shorten(name, columns.label, otherNames(node)), ''];
   };
   /** An item keeps its value: the share gives way, then the end of the name while what is left names nothing else, then the value. The visit number stays longest, as it tells repeats apart. */
   const itemWords = (node: SankeyNode): [string, string] => {
     const name = itemName(node);
-    const visits = oneLine(text.visits(node));
-    const suffix = visits && ` · ${visits}`;
+    const suffix = visitsOf(node);
     const tail = [amountShare(node), amount(node)].find(words => fits(name + suffix + words));
     if (tail !== undefined) return [name + suffix, tail];
+    const others = otherNames(node);
     const kept = start(name, columns.label - widthOf(suffix + amount(node)));
-    if (kept && !ambiguous(name, drawnNames, kept)) return [`${kept}…${suffix}`, amount(node)];
+    if (kept && !ambiguous(name, others, kept)) return [`${kept}…${suffix}`, amount(node)];
     const room = columns.label - widthOf(suffix);
     if (widthOf(name) <= room || start(name, room)) {
-      const short = shorten(name, room, drawnNames);
+      const short = shorten(name, room, others);
       return [short && short + suffix, ''];
     }
     // The visits alone take the room: they are cut, or where the cut falls in the name, left out.
     const cut = start(name + suffix, columns.label);
-    return [cut.length > name.length ? `${cut}…` : shorten(name, columns.label, drawnNames), ''];
+    return [cut.length > name.length ? `${cut}…` : shorten(name, columns.label, others), ''];
   };
   /** One line, never wider than its room. */
   const label = (node: SankeyNode) => {
