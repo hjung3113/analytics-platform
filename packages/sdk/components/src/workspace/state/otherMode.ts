@@ -15,13 +15,13 @@ const without = (layout: Layout, ids: ReadonlySet<string>): Layout | null => rem
 
 /**
  * True while the current layout is still the arrangement this mode was entered with. Panels that have since left or arrived are not
- * compared, except that an arrival the user placed themselves counts as a rearrangement.
+ * compared, except that an arrival the user placed themselves since then counts as a rearrangement.
  */
-export function stillEntered(current: Layout, entered: Layout, marked: readonly string[] = []): boolean {
+export function stillEntered(current: Layout, { entered, placed = [] }: OtherMode): boolean {
   const now = new Set(layoutPanelOrder(current));
   const then = new Set(layoutPanelOrder(entered));
   const arrived = [...now].filter(id => !then.has(id));
-  if (arrived.some(id => marked.includes(id))) return false;
+  if (arrived.some(id => placed.includes(id))) return false;
   const left = without(current, new Set(arrived));
   const right = without(entered, new Set([...then].filter(id => !now.has(id))));
   if (!left || !right || left.mode !== right.mode) return false;
@@ -33,13 +33,25 @@ export function stillEntered(current: Layout, entered: Layout, marked: readonly 
   });
 }
 
-/** Drop a permanently deleted panel from both layouts; a layout left empty drops the record. */
+/**
+ * Note a hand placement of panels that were not there when this mode was entered. The workspace's own placement marks cannot say
+ * this: they also hold placements made before then.
+ */
+export function recordPlacement(kept: OtherMode, ids: readonly string[]): OtherMode {
+  const then = new Set(layoutPanelOrder(kept.entered));
+  const placed = [...new Set([...kept.placed ?? [], ...ids.filter(id => !then.has(id))])];
+  return placed.length === (kept.placed?.length ?? 0) ? kept : { ...kept, placed };
+}
+
+/** Drop a permanently deleted panel from the record; a layout left empty drops it whole. */
 export function withoutDeleted(kept: OtherMode, id: string): OtherMode | undefined {
   const ids = new Set([id]);
   const layout = without(kept.layout, ids);
   const entered = without(kept.entered, ids);
   if (!layout || !entered) return undefined;
-  return layout === kept.layout && entered === kept.entered ? kept : { preset: kept.preset, layout, entered };
+  const placed = kept.placed?.filter(other => other !== id);
+  if (layout === kept.layout && entered === kept.entered && placed?.length === kept.placed?.length) return kept;
+  return { preset: kept.preset, layout, entered, ...(placed?.length ? { placed } : {}) };
 }
 
 /** The commands through which a user changes a width, a front tab or a tab order. Everything else leaves the kept layout alone. */

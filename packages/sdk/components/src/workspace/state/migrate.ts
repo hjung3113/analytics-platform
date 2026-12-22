@@ -283,12 +283,14 @@ function readOtherMode(raw: Record<string, unknown>, layout: Layout): WorkspaceS
   try {
     if (!Object.hasOwn(raw, 'otherMode')) return undefined;
     const value = raw.otherMode;
-    if (!isRecord(value) || !isString(value.preset)) return undefined;
+    if (!isRecord(value) || !isString(value.preset) || (value.placed !== undefined && !arrayOf(value.placed, isString))) return undefined;
     const kept = readCanonicalLayout(value.layout);
     const entered = readCanonicalLayout(value.entered);
     if (!kept || !entered || kept.layout.mode === layout.mode || entered.layout.mode !== layout.mode
       || kept.ids.size !== entered.ids.size || [...kept.ids].some(id => !entered.ids.has(id))) return undefined;
-    return fields(value, { preset: value.preset, layout: kept.layout, entered: entered.layout });
+    return fields(value, {
+      preset: value.preset, layout: kept.layout, entered: entered.layout, ...(value.placed ? { placed: value.placed } : {}),
+    });
   } catch {
     // This optional record can be discarded independently of the saved layout.
     return undefined;

@@ -63,6 +63,17 @@ it('a tab order changed while stacked reaches the kept Fit group', () => {
     .toEqual({ type: 'group', panels: ['d', 'b', 'c', 'e'], active: 'd' });
 });
 
+it('a permanently deleted panel also leaves the list of hand-placed arrivals', () => {
+  const root = branch('column', [6, 4], [group('a'), group('b', 'c', 'd', 'e')]);
+  const { ctx, start } = world(root, 1000);
+  const placed = run(start, ctx, { type: 'hide', panelId: 'c' }, { type: 'mode', mode: 'stack' }, { type: 'show', panelId: 'c' },
+    { type: 'move', panelId: 'c', target: { panelId: 'a', position: 'center' } });
+  expect(placed.otherMode?.placed).toEqual(['c']);
+  const deleted = run(placed, ctx, { type: 'delete', panelId: 'c' });
+  expect(deleted.otherMode).toBeDefined();
+  expect(JSON.stringify(deleted.otherMode)).not.toContain('"c"');
+});
+
 describe('reading a stored kept layout', () => {
   const fit: Layout = { mode: 'fit', root: branch('row', [3, 7], [group('a'), group('b')]) };
   const stack: Layout = { mode: 'stack', rows: [{ node: group('a') }, { node: group('b'), px: 480 }] };
@@ -84,6 +95,7 @@ describe('reading a stored kept layout', () => {
     ['the current mode kept', { ...kept, layout: stack }],
     ['the other mode entered', { ...kept, entered: fit }],
     ['different panel sets', { ...kept, layout: { mode: 'fit', root: group('a') } }],
+    ['a placed list that is not all strings', { ...kept, placed: ['b', 1] }],
     ['a panel twice', { ...kept, layout: { mode: 'fit', root: branch('row', [1, 1], [group('a', 'b'), group('a')]) } }],
   ])('drops only the kept layout when it has %s', (_name, otherMode) => {
     expect(migrate({ ...record, otherMode })).toEqual(record);

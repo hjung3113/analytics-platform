@@ -2,7 +2,7 @@ import { activate, flattenOf, insert, insertDrop, removePanels, resizeBranchBoun
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
-import { recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
+import { recordPlacement, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { normalizeWorkspace, presetOf, presetRoot } from './read';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, type RowMove } from './rows';
 import { intentOf, layoutPanelOrder, singleGroup } from './stage';
@@ -123,7 +123,8 @@ function mark(state: WorkspaceState, ids: string[], recipient: string[]): Worksp
     if (recipient.length) next.set(id, recipient);
     else next.delete(id);
   }
-  return { ...state, memory: {
+  const otherMode = state.otherMode && recordPlacement(state.otherMode, ids);
+  return { ...state, ...(otherMode ? { otherMode } : {}), memory: {
     ...memory, marked: [...new Set([...(memory.marked ?? []), ...ids])],
     ...(next.size ? { receivers: Object.fromEntries(next) } : {}),
   } };
@@ -215,7 +216,7 @@ function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
  */
 function restoreOtherMode(state: WorkspaceState, ctx: Ctx): WorkspaceState | undefined {
   const kept = state.otherMode;
-  if (!kept || !stillEntered(state.layout, kept.entered, state.memory?.marked)) return undefined;
+  if (!kept || !stillEntered(state.layout, kept)) return undefined;
   const { spec } = ctx;
   const base = { ...state, preset: kept.preset };
   let next = kept.layout.mode === 'stack' ? projectDeparturesToStack(base, kept.layout) : { ...base, layout: kept.layout };

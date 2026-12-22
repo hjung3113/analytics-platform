@@ -186,6 +186,22 @@ describe('paired menu: the user\'s Fit and Stack sizes', () => {
     expect(share('summary', 'dist', '높이')).toBe(own);
   });
 
+  it('18. a panel moved in an earlier Fit visit and shown while stacked keeps the dragged Fit width', async () => {
+    mount(paired);
+    await screen.findByRole('tab', { name: 'trend' });
+    await choose('summary', 'dist 묶음으로 옮기기');
+    await hide('summary');
+    const trendWidth = () => screen.getByRole('separator', { name: /^trend · .+ 사이 너비$/ });
+    const before = Number(trendWidth().getAttribute('aria-valuenow'));
+    press(trendWidth(), 'ArrowRight');
+    const own = Number(trendWidth().getAttribute('aria-valuenow'));
+    expect(own).not.toBe(before);
+    await setMode('stack');
+    await show('summary');
+    await setMode('fit');
+    expect(trendWidth().getAttribute('aria-valuenow')).toBe(String(own));
+  });
+
   it.each(['기본 배치', '세로'])('6. %s while stacked brings back the declared Fit', async (name) => {
     mount(paired);
     await halveTrend();
@@ -259,6 +275,43 @@ describe('unpaired menu', () => {
     await choose('c', 'p 묶음으로 옮기기');
     await setMode('fit');
     expect(groups()[0]).toEqual(['p', 'c']);
+  });
+
+  it.each(['the same opening', 'a reload'])('8c. after %s a panel moved before and placed again while stacked converts', async (path) => {
+    const first = mount(unpaired);
+    await screen.findByRole('tab', { name: 'p' });
+    await choose('c', 'a 묶음으로 옮기기');
+    await hide('c');
+    await setMode('stack');
+    await show('c');
+    await choose('c', 'p 묶음으로 옮기기');
+    if (path === 'a reload') {
+      first.unmount();
+      mount(unpaired);
+      await screen.findByRole('tab', { name: 'p' });
+    }
+    await setMode('fit');
+    expect(groups()[0]).toEqual(['p', 'c']);
+  });
+
+  it('19. a panel moved in an earlier Fit visit and brought back by the menu while stacked keeps the Fit row share', async () => {
+    const mounted = mount(unpaired);
+    await screen.findByRole('tab', { name: 'p' });
+    await userEvent.click(tab('b'));
+    await choose('b', 'c 묶음으로 옮기기');
+    mounted.change({ ...unpaired, panels: unpaired.panels.filter(item => item.id !== 'b'), awayPanels: ['b'] });
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'b' })).toBeNull());
+    press(sash('p', 'c', '높이'), 'ArrowDown', 2);
+    const own = share('p', 'c', '높이');
+    expect(own).not.toBe(60);
+    await setMode('stack');
+    mounted.change(unpaired);
+    await screen.findByRole('tab', { name: 'b' });
+    const before = heights()[0]!;
+    press(rowSashes()[0]!, 'ArrowDown', 8);
+    expect(heights()[0]).toBeGreaterThan(before);
+    await setMode('fit');
+    expect(share('p', 'c', '높이')).toBe(own);
   });
 
   it('5b. a shared-row member hidden in Fit and shown while stacked returns to Fit beside its row, not as a tab', async () => {
@@ -399,4 +452,32 @@ describe('a tall Stack row', () => {
       expect(heights()[0]).toBe(from - 24);
       expect(row()).toBe(from - 24);
     });
+
+  it('11b. a pointer drag starts at the drawn height and stores the new one only on release', async () => {
+    // jsdom has no PointerEvent: without one the pointer coordinates of a fired event are lost.
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 1; });
+    vi.stubGlobal('innerHeight', 900);
+    observer.resize(1200, 900);
+    mount({ ...unpaired, initialMode: 'stack' });
+    await screen.findByRole('tab', { name: 'p' });
+    await waitFor(() => expect(rowSashes()).toHaveLength(2));
+    press(rowSashes()[0]!, 'End');
+    expect(heights()[0]).toBe(900);
+    await setMode('fit');
+    vi.stubGlobal('innerHeight', 500);
+    fireEvent(window, new Event('resize'));
+    await setMode('stack');
+    await waitFor(() => expect(heights()[0]).toBe(500));
+    const row = () => { const { layout } = stored(); return layout.mode === 'stack' ? layout.rows[0]!.px : undefined; };
+    const separator = rowSashes()[0]!;
+    Object.defineProperty(separator, 'setPointerCapture', { configurable: true, value: vi.fn() });
+    const at = (clientY: number) => ({ clientY, button: 0, pointerId: 1 });
+    fireEvent.pointerDown(separator, at(500));
+    fireEvent.pointerMove(separator, at(460));
+    await waitFor(() => expect(separator.getAttribute('aria-valuenow')).toBe('460'));
+    expect(row()).toBe(900);
+    fireEvent.pointerUp(separator, at(460));
+    await waitFor(() => expect(row()).toBe(460));
+    expect(heights()[0]).toBe(460);
+  });
 });
