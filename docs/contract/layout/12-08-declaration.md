@@ -35,7 +35,7 @@
   - `{ publisher, local, original, copy, source, time, originalTitle, address, owner, focusReturn, onLocalClose? }`와 `{ localItem, addPeriod, useFacts, isReady, isDenied? }`를 받아 `{ originalItem, facts, comparison, revealRequest, addition, openLocal, closeLocal, followSelection, closeOriginal, closeComparison, follow }`를 돌려준다. 원본/비교 사본 슬롯 상태, 저장 뷰 v1 그래프 직렬화·복원(`useSavedViewPanels`), `revealRequest`, `analysisPanelAddition`, 닫기 뒤 포커스 복귀와 `followSelection` 억제, `openLocal`·`closeLocal`·`followSelection`·`closeOriginal`·`closeComparison`·`follow` 동작을 SDK가 소유하고, 도메인 쿼리(`useFacts`)·준비 판정(`isReady`)·종결 거부 판정(`isDenied?`)·주소 코덱(`address.decode`/`encode`)·문구·본문 렌더링은 메뉴에 남는다.
   - `owner`가 바뀌면 슬롯 상태를 `{ original: 'page', comparison: null }`로 즉시 초기화하고, `owner`·슬롯 상태·직렬화된 v1 그래프 투영·명시적 `onOpen` 전달이 커밋될 때만 단일 상태 레코드 안의 `lifetime` 토큰을 단조롭게 갱신해 지연된 Save 응답이 주소 파생 그래프 변동이나 Open 경계를 넘어 묶이지 않게 한다. 이미 유효하게 열려 있는 원본(`page` 또는 `open`)에 대한 동일 항목 재열기는 기존 슬롯 정책과 Save 수명을 유지하며, 수동 대상 변경이 승인되거나 대상·로컬 항목이 어긋나거나 `isDenied`가 종결 거부를 보고하면 대기 중인 이전 항목의 연결 reveal을 폐기하고 유효 연결 대상(`originalItem`)이 일치할 때만 승격한다(동일 대상이 대기 중일 때는 유지). 외부 주소 도착으로 소유 로컬/재정의 원시 키가 바뀌면(같은 바이트로 돌아오는 왕복 포함) Save 수명은 유지한 채 단조 `actionSeq`만 올려 보유된 이전 `followSelection` 콜백을 거부한다. 주소가 바뀌는 `openLocal`·`closeLocal`·`closeOriginal`·`closeComparison`은 `setPage`의 `canWrite`로 가드 확인 뒤·history 쓰기 직전에 현재 살아 있는 동일 계획인지 확인하고(오래된 확인은 주소에 쓰지 않음), `onWritten` 확인 뒤에만 슬롯 은퇴·배치 제거(`purge`)·`onLocalClose`·포커스 복귀를 수행한다. `closeLocal`·`closeComparison`도 `closeOriginal(purge?)`처럼 선택적 `purge` 연속 콜백을 받으며, 패널 메뉴 삭제를 지연시키려면 역할의 `onRemoveRequest`를 사용한다. 그래프 전용·동일 원본 키 전이는 동기적으로 처리한다.
   - v1 그래프는 페이지 파생 상태(`comparison === null && original === 'page'`)와 `unreadable` 사본에서 `null`을 방출하고, 그 외에는 `[publisher, ...(originalOpen ? [original] : []), ...(comparison ? [copy] : [])]` 형태와 `hold` 시 `publisher.outputs`·`copy.inputs` 연결을 그대로 유지한다.
-- **검사:** 런타임은 선언된 고정 역할과 프리셋에 대한 모든 참조를 검사한다. `primary`가 선언된 고정 역할에 없거나, 각 프리셋 트리와 `compact.layout`이 모르는 역할을 적거나 역할·`'*'`를 두 번 적거나 고정 역할을 빠뜨리면 예외로 거부한다. 프리셋 트리에서 `placement` 없는 조건부 역할이나 `'*'`의 탭 묶음에 고정 역할이 없을 때, `{ before }`가 선언하지 않은 역할을 가리킬 때도 거부한다. 이 검사는 `enabled`와 무관해 잘못된 선언은 첫 렌더에서 실패한다. `added`의 id는 데이터에서 오므로 중복은 예외가 아니라 `PanelWorkspace`의 개발 진단이 알린다. `named`에서는 `defaults.fit`·`defaults.stack`이 방출된 프리셋 ID에 없는 경우(빈 프리셋 맵 포함)도 예외로 거부한다. 타입은 빈 `roles`, 선택 키·키 집합이 다른 유니온·숫자 리터럴 키·인덱스 시그니처(템플릿 리터럴 포함)가 있는 `roles`, 조건부 역할의 `primary` 사용, 알 수 없는 `primary`·역할·`named.defaults`, 빈 `tabs`, 자식 2개 미만 분기 같은 흔한 실수를 컴파일 시점에 더 일찍 막고, ID 형식·크기·가중치는 `PanelWorkspace`가 원래 예외로 검사하지 않으므로 선언 계층에서 중복 검사하지 않는다.
+- **검사:** 런타임은 선언된 고정 역할과 프리셋에 대한 모든 참조를 검사한다. `primary`가 선언되지 않았거나 조건부 역할이거나, 각 프리셋 트리와 `compact.layout`이 모르는 역할을 적거나 역할·`'*'`를 두 번 적거나 고정 역할을 빠뜨리면 예외로 거부한다. 프리셋 트리에서 `placement` 없는 조건부 역할이나 `'*'`의 탭 묶음에 고정 역할이 없을 때, `{ before }`가 선언하지 않은 역할을 가리킬 때도 거부한다. 이 검사는 `enabled`와 무관해 잘못된 선언은 첫 렌더에서 실패한다. `added`의 id는 데이터에서 오므로 중복은 예외가 아니라 `PanelWorkspace`의 개발 진단이 알린다. `named`에서는 `defaults.fit`·`defaults.stack`이 방출된 프리셋 ID에 없는 경우(빈 프리셋 맵 포함)도 예외로 거부한다. 타입은 빈 `roles`, 선택 키·키 집합이 다른 유니온·숫자 리터럴 키·인덱스 시그니처(템플릿 리터럴 포함)가 있는 `roles`, 조건부 역할의 `primary` 사용, 알 수 없는 `primary`·역할·`named.defaults`, 빈 `tabs`, 자식 2개 미만 분기 같은 흔한 실수를 컴파일 시점에 더 일찍 막고, ID 형식·크기·가중치는 `PanelWorkspace`가 원래 예외로 검사하지 않으므로 선언 계층에서 중복 검사하지 않는다.
 - **타입 검사 한계:** 타입 검사는 역할 맵의 겉보기 타입에서 계산하는 조기 피드백이다. 스프레드, 넓혀진 계산 키, 타입 좁히기(`Pick`·더 좁은 주석·명시적 타입 인자 등)로 타입에서 지워진 키는 컴파일을 통과할 수 있지만 `workspace()`의 런타임 검사가 명확한 메시지로 거부한다. 패널 구성이 달라지는 메뉴는 분기별로 고정 키가 드러나는 역할 객체를 직접 만들고, 더 큰 객체에서 일부 역할만 쓸 때는 해당 키만 실제로 복사해 넘긴다.
 - **호환성:** 저장 키, 프리셋 ID, 패널 ID, `data-workspace-primary` 표식, 저장 바이트 형식, 저장 뷰 v1 그래프 형식, 900px 기본 `compactBelow`와 읽기 시 무쓰기 규칙은 직접 `PanelWorkspaceProps`와 `useSavedViewPanels`를 쓸 때와 같다.
 
@@ -47,16 +47,17 @@
 import { column, conditional, named, PanelWorkspace, preset, split, tabs, workspace, type WorkspaceAddedRole } from '@ap/components';
 
 const text = (ko: string, en: string) => ({ ko, en });
+const Body = ({ name }: { name: string }) => <p>{name}</p>;
 const roles = {
-  overview: { title: text('개요', 'Overview'), render: () => <Overview /> },
-  detail: { title: text('상세', 'Detail'), render: () => <Detail /> },
+  overview: { title: text('개요', 'Overview'), render: () => <Body name="overview" /> },
+  detail: { title: text('상세', 'Detail'), render: () => <Body name="detail" /> },
 };
 
 // 트리 하나: compare는 detail 옆 탭으로 열리고, 열려 있는 동안 켜져도 같은 자리에 온다.
 function DemoTree({ comparing }: { comparing: boolean }) {
   return <PanelWorkspace {...workspace({
     key: 'demo-tree', label: text('데모', 'Demo'), primary: 'overview',
-    roles: { ...roles, compare: conditional({ title: text('비교', 'Compare'), render: () => <Compare /> }, comparing) },
+    roles: { ...roles, compare: conditional({ title: text('비교', 'Compare'), render: () => <Body name="compare" /> }, comparing) },
     layout: split([60, tabs('overview')], [40, tabs('detail', 'compare')]),
   })} />;
 }
@@ -65,7 +66,7 @@ function DemoTree({ comparing }: { comparing: boolean }) {
 function DemoPreset({ extras, trend }: { extras: WorkspaceAddedRole[]; trend: boolean }) {
   return <PanelWorkspace {...workspace({
     key: 'demo-preset', label: text('데모', 'Demo'), primary: 'overview', mode: 'fit', added: extras,
-    roles: { ...roles, trend: conditional({ title: text('추세', 'Trend'), render: () => <Trend />, placement: { below: 40 } }, trend) },
+    roles: { ...roles, trend: conditional({ title: text('추세', 'Trend'), render: () => <Body name="trend" />, placement: { below: 40 } }, trend) },
     layout: preset('base', text('기본 배치', 'Default'),
       column([60, split([60, tabs('overview')], [40, tabs('detail', '*')])], [40, tabs('trend')])),
   })} />;

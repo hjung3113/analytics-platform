@@ -1,4 +1,5 @@
 import type { Text } from '@ap/contracts';
+import { layoutOfPanels } from '../state/arrangement';
 import type { PanelWorkspaceLayout, PanelWorkspacePanel, PanelWorkspacePreset, PanelWorkspaceProps, WorkspacePanelSplit } from '../PanelWorkspace';
 import type {
   WorkspaceAddedRole,
@@ -89,27 +90,13 @@ function checkArrivals(tree: WorkspaceTree, scope: TreeScope, context: string): 
   }
 }
 
-/**
- * The layout of the open panels. A closed role leaves its group, an empty group goes with its weight, and a branch left with one child
- * becomes that child at the branch's own weight. Weights are relative, so the remaining siblings share the freed space in proportion.
- */
+/** The layout of the open panels: the whole tree with `'*'` written out, less the closed roles. */
 function openLayout(tree: WorkspaceTree, named: ReadonlySet<string>, { openIds, added }: TreeScope): PanelWorkspaceLayout | undefined {
-  const visit = (node: WorkspaceTree): PanelWorkspaceLayout | undefined => {
-    if (node.kind === 'tabs') {
-      const panels = node.roles.flatMap(roleId => {
-        if (roleId !== ADDED) return openIds.has(roleId) ? [roleId] : [];
-        return added.filter(({ id, placement }) => !named.has(id) && !(typeof placement === 'object' && 'row' in placement)).map(({ id }) => id);
-      });
-      return panels.length ? { type: 'group', panels: [...new Set(panels)] } : undefined;
-    }
-    const open = node.children.flatMap(([weight, child]) => {
-      const layout = visit(child);
-      return layout ? [{ weight, layout }] : [];
-    });
-    if (open.length < 2) return open[0]?.layout;
-    return { type: 'branch', dir: node.dir, sizes: open.map(({ weight }) => weight), children: open.map(({ layout }) => layout) };
-  };
-  return visit(tree);
+  const starred = added.filter(({ id, placement }) => !named.has(id) && !(typeof placement === 'object' && 'row' in placement)).map(({ id }) => id);
+  const declared = (node: WorkspaceTree): PanelWorkspaceLayout => node.kind === 'tabs'
+    ? { type: 'group', panels: [...new Set(node.roles.flatMap(roleId => roleId === ADDED ? starred : [roleId]))] }
+    : { type: 'branch', dir: node.dir, sizes: node.children.map(([weight]) => weight), children: node.children.map(([, child]) => declared(child)) };
+  return layoutOfPanels(declared(tree), openIds);
 }
 
 /**
@@ -143,7 +130,9 @@ export function workspace<const R extends Record<string, WorkspaceRoleEntry>>(va
   const roleEntries = Object.entries(value.roles) as [string, WorkspaceRoleEntry][];
   const requiredRoleIds = roleEntries.filter(([, role]) => !isConditionalRole(role)).map(([id]) => id);
   if (!requiredRoleIds.includes(value.primary)) {
-    throw new Error(`[workspace] primary names unknown role "${value.primary}"`);
+    throw new Error(Object.hasOwn(value.roles, value.primary)
+      ? `[workspace] primary must be a fixed role; "${value.primary}" is conditional`
+      : `[workspace] primary names unknown role "${value.primary}"`);
   }
   const openRoles = roleEntries.filter(([, role]) => !isConditionalRole(role) || role.enabled);
   const scope: TreeScope = {

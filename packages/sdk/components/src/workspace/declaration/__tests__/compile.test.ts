@@ -526,7 +526,7 @@ describe('workspace', () => {
       // @ts-expect-error conditional role is excluded from primary at compile time; verify runtime guard too
       primary: 'optOn',
       layout: tabs('main'),
-    })).toThrow(/primary names unknown role "optOn"/);
+    })).toThrow(/primary must be a fixed role; "optOn" is conditional/);
 
     expect(() => workspace({
       key: 'cond-primary-off',
@@ -535,7 +535,7 @@ describe('workspace', () => {
       // @ts-expect-error conditional role is excluded from primary at compile time; verify runtime guard too
       primary: 'optOff',
       layout: tabs('main'),
-    })).toThrow(/primary names unknown role "optOff"/);
+    })).toThrow(/primary must be a fixed role; "optOff" is conditional/);
 
     const inTrees = workspace({
       key: 'cond-layout',
