@@ -462,12 +462,28 @@ describe('copySlots over a saved view whose panels cannot be read (#4493)', () =
       expect(bound.slots).toEqual(PAGE_PANELS);
       expect(bound.graph).toBeNull();
     }
-    // A copy that can be read, and panels already changed, stay as they are.
-    const followed = transitionCopyMachine(unread, { kind: 'follow' }, inputFor());
-    const bound = transitionCopyMachine(followed, { kind: 'viewBound', viewId: 'B' }, inputFor());
-    expect(bound.slots).toBe(followed.slots);
-    expect(bound.lifetime).toBe(followed.lifetime);
-    const closed = transitionCopyMachine(unread, close, inputFor());
-    expect(transitionCopyMachine(closed, { kind: 'viewBound', viewId: 'B' }, inputFor()).graph).toEqual(GRAPH_LITERALS.po);
+  });
+
+  it.each([['its own view', 'A'], ['another view', 'B'], ['no view', null]] as const)('continues changed panels as a fresh open of them once %s is bound', (_name, viewId) => {
+    const act = (state: ReturnType<typeof opened>, ...events: Parameters<typeof transitionCopyMachine<string>>[1][]) =>
+      events.reduce((current, event) => transitionCopyMachine(current, event, inputFor()), state);
+    const hold = { kind: 'hold', time: HELD, originalReady: true, hasPeriod: true, itemId: 'A' } as const;
+    const unread = reconcileCopyMachine(opened(), inputFor());
+    for (const changed of [act(unread, { kind: 'follow' }), act(unread, close), act(unread, close, hold)]) {
+      const bound = act(changed, { kind: 'viewBound', viewId });
+      const { slots, replaced, viewId: boundId, ...rest } = bound;
+      const { slots: _slots, replaced: was, viewId: _viewId, ...before } = changed;
+      expect([was, replaced, boundId]).toEqual([true, false, viewId]);
+      // The save changed nothing on screen: the graph, lifetime, address, reveal, focus and counters are the same.
+      expect(rest).toEqual(before);
+      expect(rest.graph).toBe(before.graph);
+      expect(rest.lifetime).toBe(before.lifetime);
+      expect(reconcileCopyMachine(bound, inputFor())).toBe(bound);
+
+      const fresh = act(unread, { kind: 'savedOpen', outcome: changed.graph, viewId: viewId ?? undefined });
+      expect(slots).toEqual(fresh.slots);
+      expect(act(bound, close).graph).toEqual(act(fresh, close).graph);
+      expect(act(bound, { kind: 'closeOriginal', originalOpen: true }).graph).toEqual(act(fresh, { kind: 'closeOriginal', originalOpen: true }).graph);
+    }
   });
 });

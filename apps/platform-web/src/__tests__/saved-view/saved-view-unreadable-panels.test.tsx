@@ -124,11 +124,11 @@ async function mount(menu: Menu) {
     if (labelled('조회 조건 펼치기')) press('조회 조건 펼치기');
     return waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('button')].find(node => node.getAttribute('aria-label')?.startsWith('저장된 뷰: ')), 'view button'));
   };
-  const open = async () => {
+  const open = async (name = NAME) => {
     fireEvent.click(await viewButton());
-    fireEvent.click(await waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('[data-view-row]')].find(node => node.textContent!.startsWith(NAME)), NAME)));
+    fireEvent.click(await waitFor(() => reachable([...document.querySelectorAll<HTMLElement>('[data-view-row]')].find(node => node.textContent!.startsWith(name)), name)));
     await settle();
-    expect((await viewButton()).getAttribute('aria-label')).toBe(`저장된 뷰: ${NAME}`);
+    expect((await viewButton()).getAttribute('aria-label')).toBe(`저장된 뷰: ${name}`);
   };
   await open();
   return {
@@ -256,6 +256,9 @@ it.each([
 ] as const)('Configuration: closing the unreadable comparison with %s is a change that a confirmed save keeps', async (_name, closes, originalOpen) => {
   const page = await mount(configuration);
   const panel = (id: string) => document.querySelector(`[data-dock-panel="${id}"]`);
+  // The picker ignores the row already selected, so the reopen at the end comes from this view.
+  await page.saveAs('Other');
+  await page.open();
   const before = page.stored();
   await usable(CLOSE_ORIGINAL);
   for (const label of closes) {
@@ -286,7 +289,46 @@ it.each([
   expect((page.stored().panels as { instances: { id: string }[] }).instances.map(({ id }) => id)).toEqual(originalOpen ? ['matrix', ORIGINAL] : ['matrix']);
   expect(await page.modified()).toBe(false);
 
+  await page.open('Other');
   await page.open();
   await expectScreen();
   expect(await page.modified()).toBe(false);
+});
+
+it.each([
+  ['as a new view', 'Second'],
+  ['over the unreadable one', NAME],
+] as const)('Configuration: after the followed comparison is saved %s, closing it stores what a freshly opened view would', async (_name, saved) => {
+  const page = await mount(configuration);
+  const closeAndSave = async (name: string) => {
+    await usable(CLOSE_COPY);
+    press(CLOSE_COPY);
+    await settle();
+    const { version } = page.stored(name);
+    await page.save();
+    await waitFor(() => expect(page.stored(name).version).toBe(version + 1));
+    expect(question()).toBeUndefined();
+    expect(await page.modified()).toBe(false);
+    return page.stored(name).panels;
+  };
+  const follow = async () => { await configuration.change(); await settle(); };
+
+  await follow();
+  await page.saveAs('Control');
+  await page.open();
+  await page.open('Control');
+  const fresh = await closeAndSave('Control');
+  expect(fresh).toBeNull();
+
+  await page.open();
+  await follow();
+  if (saved === NAME) {
+    await page.save();
+    await waitFor(() => expect(question()).toBeDefined());
+    press('패널 바꿔 저장');
+    await settle();
+  } else await page.saveAs(saved);
+  expect(JSON.stringify(page.stored(saved).panels)).toContain(COPY);
+  expect(await page.modified()).toBe(false);
+  expect(await closeAndSave(saved)).toEqual(fresh);
 });

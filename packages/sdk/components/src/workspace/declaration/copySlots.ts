@@ -53,7 +53,7 @@ export type CopyMachineState<T extends string = string> = {
   readonly slots: LinkedCopySlotState;
   /** The menu view the panels belong to, as the last open or save reported it. */
   readonly viewId: string | null;
-  /** The user replaced an unreadable copy: panels without a copy are then a graph of their own, never the untouched view's `null` (#4493). */
+  /** The user replaced an unreadable copy that is still the stored one: until a save, panels without a copy are a graph of their own, never the untouched view's `null` (#4493). */
   readonly replaced: boolean;
   readonly lifetime: object;
   readonly graph: MenuViewPanels | null;
@@ -596,6 +596,11 @@ export function transitionCopyMachine<T extends string>(
       };
     }
     case 'viewBound': {
+      // Changed panels have a graph, so a save that binds a view stored it: they go on as a fresh open of it. With no view bound
+      // there is no unreadable graph left to replace either.
+      if (base.replaced) {
+        return { ...base, viewId: event.viewId, replaced: false, slots: restoreLinkedCopyGraph(input.spec, base.graph) };
+      }
       if (event.viewId === base.viewId) return base;
       // Unreadable panels are those of the view they came from. Another view was stored with the declared ones.
       if (base.slots.comparison?.mode !== 'unreadable') return { ...base, viewId: event.viewId };
