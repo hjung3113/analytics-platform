@@ -12,7 +12,7 @@ const PUBLIC = ['@ap/contracts', '@ap/kernel', '@ap/components', '@ap/ui', 'luci
 const READS = ['useI18n', 'useMenuQuery', 'useMenuFetch', 'useDrill', 'usePageParams', 'useAnalysisSelectionInputs', 'usePageConditionOptionsLoader', 'useNarrowing'];
 /** What may be read from a hook that hands out commands as well. */
 const MEMBERS: Readonly<Record<string, readonly string[]>> = { useI18n: ['tx', 'lang'], useDrill: ['levels'], useAnalysisSelectionInputs: ['applied'], useMenuFetch: ['fetch'] };
-/** Hooks whose whole result goes into one attribute of an SDK element, and nowhere else. */
+/** Hooks whose whole result goes into one attribute of an element imported from the SDK, and nowhere else. */
 const HANDED: Readonly<Record<string, string>> = { useMenuQuery: 'query', usePageConditionOptionsLoader: 'pageConditionOptions' };
 /** Methods that change nothing. `fetch` is the read of `useMenuFetch`, asked for by the CSV export. */
 const METHODS = ['find', 'map', 'values', 'fetch'];
@@ -35,14 +35,16 @@ function isLabel(node: ts.Identifier) {
 const writes = (node: ts.Node) => ts.isDeleteExpression(node) || ts.isPostfixUnaryExpression(node) || (ts.isPrefixUnaryExpression(node) && STEPS.includes(node.operator))
   || (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
 
-/** Whether the result of `hook`, which stands at `node`, is used within its list. A name it is given goes to `hold`, to be asked the same. */
-function staysWithin(hook: string, node: ts.Node, hold: (name: string, scope: ts.Node) => void): boolean {
+/** Whether the result of `hook`, which stands at `node`, is used within its list. A name it is given goes to `hold`, to be asked the same, and an element that takes it whole goes to `give`. */
+function staysWithin(hook: string, node: ts.Node, hold: (name: string, scope: ts.Node) => void, give: (element: string) => void): boolean {
   const { parent } = node;
   const members = MEMBERS[hook];
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) { hold(parent.name.text, parent.parent.parent.parent); return true; }
   if (!members) {
     const spread = ts.isSpreadAssignment(parent) ? parent.parent.parent : parent;
-    return ts.isJsxExpression(spread) && ts.isJsxAttribute(spread.parent) && spread.parent.name.getText() === HANDED[hook];
+    if (!ts.isJsxExpression(spread) || !ts.isJsxAttribute(spread.parent)) return false;
+    give(spread.parent.parent.parent.tagName.getText());
+    return spread.parent.name.getText() === HANDED[hook];
   }
   if (ts.isPropertyAccessExpression(parent)) return parent.expression === node && members.includes(parent.name.text);
   return ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)
@@ -57,13 +59,15 @@ function refusals(path: string, read: Read, dataOnly = false, seen = new Set<str
   if (code === undefined) return [`${path} is missing`];
   const found = new Set<string>();
   const declared = new Set<string>();
+  /** Names imported from the SDK, names given to anything else, and the elements that take a whole query or loader. */
+  const [sdk, own, takers] = [new Set<string>(), new Set<string>(), new Set<string>()];
   const used = new Set<string>();
   /** The result of the SDK's `workspace()` is the one thing a menu spreads into an element. */
   const workspaces = new Set<string>();
   /** Names that hold the whole result of a hook in `MEMBERS` or `HANDED`, and the block each one is for. */
   const held: { hook: string; name: string; scope: ts.Node }[] = [];
   const names: ts.Identifier[] = [];
-  const checkUse = (hook: string, node: ts.Node) => { if (!staysWithin(hook, node, (name, scope) => held.push({ hook, name, scope }))) found.add(`${hook} beyond its reads`); };
+  const checkUse = (hook: string, node: ts.Node) => { if (!staysWithin(hook, node, (name, scope) => held.push({ hook, name, scope }), element => takers.add(element))) found.add(`${hook} beyond its reads`); };
   const load = (specifier: string) => {
     if (PUBLIC.includes(specifier)) return;
     if (!specifier.startsWith('.')) { found.add(`import of ${specifier}`); return; }
@@ -74,7 +78,7 @@ function refusals(path: string, read: Read, dataOnly = false, seen = new Set<str
     if (ts.isTypeNode(node) || ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) return;
     if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) { const from = textOf(node.moduleSpecifier); if (from) load(from); }
-    if (isDeclaration(node)) { const name = textOf(node.name); if (name) declared.add(name); }
+    if (isDeclaration(node)) { const name = textOf(node.name); if (name) { declared.add(name); (ts.isImportSpecifier(node) && textOf(node.parent.parent.parent.moduleSpecifier)?.startsWith('@ap/') ? sdk : own).add(name); } }
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer) && node.initializer.expression.getText() === 'workspace') workspaces.add(node.name.getText());
     if (dataOnly && (ts.isFunctionLike(node) || ts.isCallExpression(node))) found.add(`behaviour in ${path}`);
     if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.Const)) found.add('a mutable variable');
@@ -100,6 +104,7 @@ function refusals(path: string, read: Read, dataOnly = false, seen = new Set<str
   visit(ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
   // The list grows while a held name is given another one.
   for (const { hook, name, scope } of held) for (const node of names) if (node.text === name && node.pos >= scope.pos && node.end <= scope.end && !(isDeclaration(node.parent) && node.parent.name === node)) checkUse(hook, node);
+  for (const element of takers) if (!sdk.has(element) || own.has(element)) found.add(`a whole query or loader for <${element}>`);
   for (const name of used) {
     if (!declared.has(name) && !GLOBALS.includes(name)) found.add(`global ${name}`);
     if (/^use[A-Z]/.test(name) && !READS.includes(name)) found.add(`hook ${name}`);
@@ -143,6 +148,7 @@ describe('the check refuses', () => {
     ['a command through a second name', module, beyond('const drill = useDrill();\n  const same = drill;\n  const { goTo } = same;'), 'useDrill beyond its reads'],
     ['a whole object handed on', module, `const passOn = () => useDrill();\n${module}`, 'useDrill beyond its reads'],
     ['a command of a query', module, beyond('const again = useMenuQuery(intervalSteps.byDay, useNarrowing()).refetch;'), 'useMenuQuery beyond its reads'],
+    ['a query for a component of the menu', module, `const QueryBridge = ({ query }: { query: { refetch: () => string } }) => query.refetch();\n${beyond('const again = useMenuQuery(intervalSteps.byDay, useNarrowing());\n  const bridge = <QueryBridge query={again} />;')}`, 'a whole query or loader for <QueryBridge>'],
     ['a hook under another name', module, `const read = useDrill;\n${module}`, 'another name for useDrill'],
     ['a hook imported under another name', icon, `import { useDrill as read } from '@ap/kernel';\n${icon}`, 'another name for useDrill'],
   ])('%s', (_what, from, to, reason) => expect(changed(from, to)).toContain(reason));

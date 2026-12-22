@@ -1,6 +1,4 @@
 /** The three menus the ability suite runs on. A subject is declarations, mock data, names and expected values; it holds no test steps. */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { ListTree } from 'lucide-react';
 import { groupId, spaceId, type SpaceDef } from '@ap/contracts';
 import type { PlatformMenuEntry } from '@ap/kernel';
@@ -22,9 +20,6 @@ function testDeclarations(menu: PlatformMenuEntry, endpoints: readonly AnyMockEn
   };
 }
 
-/** Whether a menu's source declares that a double-click on a mark splits it. */
-const splitsOnDoubleClick = (source: string) => /pointActivation=\{.*\bon: 'dblclick'/.test(readFileSync(join(import.meta.dirname, source), 'utf8'));
-
 const HW = 'v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-22T09:00:00&moduleType=PM';
 const HW_MODULE = `${HW}&drillMotion=Pump&drillModule=PM1`;
 export const hwTime: Subject = {
@@ -37,12 +32,12 @@ export const hwTime: Subject = {
     // Applying a period closes its steps.
     period: { at: HW_MODULE, stays: HW.replace('&moduleType=PM', ''), days: ['2026-09-20', '2026-09-21'] },
     // Its module check is in the tree, not in the condition editor.
-    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', outcome: 'ok', panel: 'tree', resets: '모두 보이기' },
+    badValue: { at: `${HW}&module=NOPE`, clean: HW, value: 'NOPE', ends: 'no marks', panel: 'tree', resets: '모두 보이기' },
     check: { at: `${HW}&drillMotion=Pump`, value: 'PM2' },
     mark: { at: HW_MODULE, panel: 'current', tab: '현재 단계', series: 'Pump', kind: '설비', value: 'ETCH0123', index: 1, other: { value: 'ETCH0125', index: 2 } },
     range: { at: HW_MODULE, panel: 'default-trend', days: [{ at: [0, 0], dates: ['2026-09-19', '2026-09-19'], says: '날짜 09-19 – 09-19' }, { at: [1, 1], dates: ['2026-09-20', '2026-09-20'], says: '날짜 09-20 – 09-20' }] },
     ratio: { panel: 'motion-equipment' },
-    drill: { at: HW, panel: 'current', series: 'Pump', value: 'ETCH0122 · PM1', index: 0, direct: splitsOnDoubleClick('../../../../../../menus/mars/hw-time/src/pages/analysis/AnalysisWorkspace.tsx'),
+    drill: { at: HW, panel: 'current', series: 'Pump', value: 'ETCH0122 · PM1', index: 0,
       basis: { choice: 'Motion', keys: 'drillMotion=Pump', path: 'Motion: Pump' }, other: { choice: '일별', keys: 'drillMotion=Pump&motionBasis=day', path: 'Motion: Pump · 일별' } },
     table: { at: `${HW_MODULE}&pins=table`, panel: 'table', column: '합계 (초)', id: 'EquipmentID' },
     rows: { at: HW_MODULE, panel: 'motion-equipment', row: 'ETCH0132' },
@@ -70,12 +65,12 @@ export const intervalSteps: Subject = {
     unasked: { at: 'v=1&scopeId=MEM', asks: '선택한 기간이 아직 적용되지 않았습니다' },
     main: { at: SAMPLE, endpoint: 'intervalSteps.bySubject', panel: 'by-subject' },
     period: { at: SAMPLE, stays: SAMPLE, days: ['2030-01-02', '2030-01-03'] },
-    badValue: { at: `${SAMPLE}&run=NOPE`, clean: SAMPLE, value: 'NOPE', outcome: 'empty', opens: '페이지 조건', resets: '실행 지우기' },
+    badValue: { at: `${SAMPLE}&run=NOPE`, clean: SAMPLE, value: 'NOPE', ends: 'empty', opens: '페이지 조건', resets: '실행 지우기' },
     check: { at: SAMPLE, opens: '페이지 조건', value: 'R-000001' },
     mark: { at: SAMPLE, panel: 'by-subject', series: 'value', kind: '대상', value: 'S-0002', index: 1, other: { value: 'S-0003', index: 2 } },
     range: { at: SAMPLE, panel: 'by-day', days: SAMPLE_DAYS },
     ratio: { panel: 'per-unit' },
-    drill: { at: SAMPLE, panel: 'by-subject', series: 'value', value: 'S-0001', index: 0, direct: splitsOnDoubleClick('menus/intervalSteps.tsx'),
+    drill: { at: SAMPLE, panel: 'by-subject', series: 'value', value: 'S-0001', index: 0,
       basis: { choice: '대상', keys: 'subject=S-0001', path: '대상: S-0001' }, other: { choice: '날짜', keys: 'subject=S-0001&subjectBasis=day', path: '대상: S-0001 · 날짜' } },
     table: { at: SAMPLE, panel: 'runs', column: '수량', id: '실행' },
     rows: { at: SAMPLE, panel: 'runs', row: 'R-000002' },
@@ -93,11 +88,11 @@ export const sharedResource: Subject = {
     unasked: { at: 'v=1&scopeId=MEM', asks: '선택한 기간이 아직 적용되지 않았습니다' },
     main: { at: SAMPLE, endpoint: 'sharedResource.byResource', panel: 'by-resource' },
     period: { at: SAMPLE, stays: SAMPLE, days: ['2030-01-02', '2030-01-03'] },
-    badValue: { at: `${SAMPLE}&object=NOPE`, clean: SAMPLE, value: 'NOPE', outcome: 'empty', opens: '페이지 조건', resets: '물건 지우기' },
+    badValue: { at: `${SAMPLE}&object=NOPE`, clean: SAMPLE, value: 'NOPE', ends: 'empty', opens: '페이지 조건', resets: '물건 지우기' },
     check: { at: SAMPLE, opens: '페이지 조건', value: 'O-0001' },
     mark: { at: SAMPLE, panel: 'by-resource', series: 'value', kind: '자원', value: 'Q-02', index: 1, other: { value: 'Q-01', index: 0 } },
     range: { at: SAMPLE, panel: 'by-day', days: SAMPLE_DAYS },
-    drill: { at: SAMPLE, panel: 'by-resource', series: 'value', value: 'Q-01', index: 0, direct: splitsOnDoubleClick('menus/sharedResource.tsx'),
+    drill: { at: SAMPLE, panel: 'by-resource', series: 'value', value: 'Q-01', index: 0,
       basis: { choice: '자원', keys: 'resource=Q-01', path: '자원: Q-01' }, other: { choice: '날짜', keys: 'resource=Q-01&resourceBasis=day', path: '자원: Q-01 · 날짜' } },
     table: { at: SAMPLE, panel: 'events', column: '시작', id: '사용' },
     rows: { at: SAMPLE, panel: 'events', row: 'E-000002' },

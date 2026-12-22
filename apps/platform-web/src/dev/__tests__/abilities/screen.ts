@@ -1,10 +1,10 @@
 /** Reads and drives the mounted screen by what a user sees: names, text, tables, marks, layers and the address. */
 import { act, fireEvent } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
 import type { mockEchartsCanvas } from '@ap/components/testing/engines';
-import { settle, until } from './test-support';
-import type { Drawn, Facts, Mark, MarkName, Row, Sheet } from './subject';
+import { atStart, goBack, settle, until } from './test-support';
+import type { Counts, Drawn, Facts, Mark, MarkName, Row, Sheet } from './subject';
 
 export type Canvas = ReturnType<typeof mockEchartsCanvas>;
 
@@ -12,16 +12,20 @@ export const BUTTONS = 'button,[role="button"]';
 const ITEMS = '[role="menuitem"],[role="menuitemradio"],[role="option"]';
 export const LAYERS = '[role="dialog"],[role="menu"],[role="alertdialog"]';
 const TABLES = 'table,[role="table"],[role="grid"]';
-const GONE = '[inert],[hidden],[style*="display: none"]';
+const GONE = '[inert],[hidden],[style*="display: none"],[style*="visibility: hidden"],[class~="invisible"],[class~="hidden"]:not([class*=":"]),details:not([open]) > :not(summary)';
+/** The one rule for what is on the screen: neither the element nor anything around it is gone. Every read below goes through it. */
 const shown = (element: Element) => !element.closest(GONE);
+/** The elements of a kind a user sees. */
+export const all = (selector: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(selector)].filter(shown);
 const textWithout = (element: Element, silent: string) => {
   if (!element.querySelector(silent)) return (element.textContent ?? '').trim();
   const copy = element.cloneNode(true) as Element;
   for (const part of copy.querySelectorAll(silent)) part.remove();
   return (copy.textContent ?? '').trim();
 };
-/** What a user can read in an element. */
-export const read = (element: Element) => textWithout(element, `${GONE},[aria-hidden="true"],[class~="sr-only"]`);
+const SILENT = '[aria-hidden="true"],[class~="sr-only"]';
+/** What a user can read in an element: nothing when it is not on the screen itself. */
+export const read = (element: Element) => shown(element) && !element.matches(SILENT) ? textWithout(element, `${GONE},${SILENT}`) : '';
 const nameOf = (element: Element): string => {
   const by = element.getAttribute('aria-labelledby')?.split(' ').flatMap(id => document.getElementById(id) ?? []) ?? [];
   if (by.length) return by.map(item => (item.textContent ?? '').trim()).join(' ');
@@ -30,8 +34,8 @@ const nameOf = (element: Element): string => {
 };
 const matches = (name: string, wanted: string | RegExp) => typeof wanted === 'string' ? name === wanted : wanted.test(name);
 /** The one element of its kind a user sees. */
-function only(selector: string, root: ParentNode = document): HTMLElement | undefined {
-  const [first, second] = [...root.querySelectorAll<HTMLElement>(selector)].filter(shown);
+export function only(selector: string, root?: ParentNode): HTMLElement | undefined {
+  const [first, second] = all(selector, root);
   if (second) throw new Error(`more than one ${selector}`);
   return first;
 }
@@ -45,24 +49,33 @@ export const plainRows = (rows: readonly Row[]) => rows.map(row => row.map(plain
 /** The fixed table geometry of `setUp`: one row in view and eight kept beyond it. */
 const RENDERED = 9;
 const sameNumber = (a: number | null, b: number | null) => a === null || b === null ? a === b : Math.abs(a - b) < 1e-6;
-const sameChart = (a: Drawn, b: Drawn) => a.type === b.type && a.marks.length === b.marks.length
-  && a.marks.every(([series, at, value], index) => { const other = b.marks[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
+const sameMarks = (a: readonly Mark[], b: readonly Mark[]) => a.length === b.length
+  && a.every(([series, at, value], index) => { const other = b[index]; return other && series === other[0] && at === other[1] && sameNumber(value, other[2]); });
+const sameChart = (a: Drawn, b: Drawn) => a.type === b.type && sameMarks(a.marks, b.marks) && sameMarks(a.lines ?? [], b.lines ?? []);
 
 type Axis = { type?: string; data?: string[]; axisLabel?: { formatter?: unknown } };
-export type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: { id?: string; type?: string; stack?: string; data?: unknown[] }[] };
+type Line = { name?: string; xAxis?: number; yAxis?: number };
+type Series = { id?: string; name?: string; type?: string; stack?: string; data?: unknown[]; markLine?: { data?: Line[] } };
+/** One drawing of the engine, with the texts of the legend beside it. */
+type Drawing = { xAxis?: Axis; yAxis?: Axis; tooltip?: unknown; series?: Series[]; legend?: string[] };
 const numberOf = (item: unknown): unknown => item !== null && typeof item === 'object' && 'value' in item ? item.value : item;
-/** Every value of a chart and the kind of its series, without the helper series the chart adds for labels. */
-export function drawnBy({ xAxis, yAxis, series = [] }: Drawing): Drawn {
+/**
+ * Every value of a chart, the kind of its series and its reference lines, without the helper series the chart adds for labels. A series has
+ * the name its legend shows. One that no legend names has its own name in brackets.
+ */
+export function drawnBy({ xAxis, yAxis, series = [], legend = [] }: Drawing): Drawn {
   const [x, y, label] = [xAxis?.data, yAxis?.data, xAxis?.axisLabel?.formatter];
   const own = series.filter(item => !item.id?.startsWith('__'));
-  return { type: [...new Set(own.map(item => item.type))].join('+'), marks: own.flatMap(item => (item.data ?? []).map((point, index): Mark => {
+  const lines = series.flatMap(item => item.markLine?.data ?? []).map(({ name = '', xAxis: across, yAxis: up }): Mark => [name, across === undefined ? 'y' : 'x', across ?? up ?? null]);
+  return { type: [...new Set(own.map(item => item.type))].join('+'), lines, marks: own.flatMap((item, place) => (item.data ?? []).map((point, index): Mark => {
+    const name = (legend.length === own.length ? legend[place] : undefined) ?? (item.name ? `(${item.name})` : '');
     const value = numberOf(point);
-    if (Array.isArray(value) && x && y) return ['', `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
+    if (Array.isArray(value) && x && y) return [name, `${y[Number(value[1])]} · ${x[Number(value[0])]}`, Number(value[2])];
     // A time axis has no list of labels: each point holds its own time.
-    if (Array.isArray(value) && xAxis?.type === 'time') return [item.id ?? '', new Date(Number(value[0])).toISOString().slice(0, 10), Number(value[1])];
+    if (Array.isArray(value) && xAxis?.type === 'time') return [name, new Date(Number(value[0])).toISOString().slice(0, 10), Number(value[1])];
     // Points spread around a category: the axis names the nearest one.
-    if (Array.isArray(value)) return ['', typeof label === 'function' ? String(label(Math.round(Number(value[0])))) : '', Number(value[1])];
-    return [item.id ?? '', (x ?? y)?.[index] ?? '', typeof value === 'number' ? value : null];
+    if (Array.isArray(value)) return [name, typeof label === 'function' ? String(label(Math.round(Number(value[0])))) : '', Number(value[1])];
+    return [name, (x ?? y)?.[index] ?? '', typeof value === 'number' ? value : null];
   })) };
 }
 
@@ -79,7 +92,7 @@ export class Screen {
   get page() { return read(this.main); }
   /** The steps on the path bar after the whole. */
   get path() {
-    const [whole, ...steps] = [...document.querySelectorAll('nav[aria-label="드릴 경로"] button')].filter(shown).map(read);
+    const [whole, ...steps] = all('nav[aria-label="드릴 경로"] button').map(read);
     if (whole !== undefined && whole !== '전체') throw new Error(`the path starts with ${whole}`);
     return steps;
   }
@@ -89,10 +102,10 @@ export class Screen {
   get next(): HTMLElement { const group = this.actions; if (!group) throw new Error('no next-analysis group'); return group; }
   get hasNext() { return this.actions !== undefined; }
   /** The tab titles of each panel group, both in their order on the page. */
-  get groups() { return [...document.querySelectorAll('[data-dock-group]')].filter(shown).map(group => [...group.querySelectorAll('[role="tab"]')].filter(tab => !tab.closest('[data-dock-panel]')).map(nameOf)); }
-  get panels() { return [...document.querySelectorAll<HTMLElement>('[data-dock-panel]')].map(item => item.dataset.dockPanel ?? ''); }
+  get groups() { return all('[data-dock-group]').map(group => all('[role="tab"]', group).filter(tab => !tab.closest('[data-dock-panel]')).map(nameOf)); }
+  get panels() { return all('[data-dock-panel]').map(item => item.dataset.dockPanel ?? ''); }
   find(selector: string, wanted: string | RegExp, root: ParentNode = document): HTMLElement | undefined {
-    return [...root.querySelectorAll<HTMLElement>(selector)].find(element => shown(element) && !(element as HTMLButtonElement).disabled && matches(nameOf(element), wanted));
+    return all(selector, root).find(element => !(element as HTMLButtonElement).disabled && matches(nameOf(element), wanted));
   }
   get(selector: string, wanted: string | RegExp, root: ParentNode = document): HTMLElement {
     const found = this.find(selector, wanted, root);
@@ -100,8 +113,8 @@ export class Screen {
     return found;
   }
   panel(id: string): HTMLElement {
-    const panel = document.querySelector<HTMLElement>(`[data-dock-panel="${id}"]`);
-    if (!panel || !shown(panel)) throw new Error(`panel ${id} is not open`);
+    const panel = only(`[data-dock-panel="${id}"]`);
+    if (!panel) throw new Error(`panel ${id} is not open`);
     return panel;
   }
   /** The layer of that name, or the one that holds the focus. */
@@ -112,27 +125,53 @@ export class Screen {
   }
   /** The texts in `root` that match, each from the smallest element that holds it, outside `beyond`. */
   saying(wanted: RegExp, root: HTMLElement, beyond: string): string[] {
-    const holds = [...root.querySelectorAll('*')].filter(element => wanted.test(element.textContent ?? '') && shown(element) && !element.closest(`${beyond},[aria-hidden="true"]`));
-    return holds.filter(element => !holds.some(other => other !== element && element.contains(other))).map(read);
+    const own = (element: Element) => textWithout(element, `${GONE},${SILENT},${beyond}`);
+    const holds = all('*', root).filter(element => wanted.test(element.textContent ?? '') && !element.closest(`${beyond},${SILENT}`) && wanted.test(own(element)));
+    return holds.filter(element => !holds.some(other => other !== element && element.contains(other))).map(own);
   }
-  hasTable(root: ParentNode) { return [...root.querySelectorAll(TABLES)].some(shown); }
+  /** Why the panel has no result: all its own notice says, or its note about a shared notice and all that one says. */
+  outcome(panelId: string): string[] {
+    const panel = this.panel(panelId);
+    if (this.live(panel).length || this.hasTable(panel)) throw new Error('the panel still shows a result');
+    const note = only('[data-widget-state]', panel);
+    const notice = only(note ? `[id="${note.getAttribute('aria-describedby') ?? ''}"]` : '[role="status"]', note ? document : panel);
+    if (!notice) throw new Error('no notice says why');
+    return [...note ? this.saying(/./, note, BUTTONS).slice(-1) : [], ...this.saying(/./, notice, BUTTONS)].filter(text => !text.startsWith('추적 번호'));
+  }
+  hasTable(root: ParentNode) { return all(TABLES, root).length > 0; }
   /** The one table in `root`. */
   table(root: ParentNode): { headers: string[]; rows: string[][] } {
     const element = only(TABLES, root);
     if (!element) throw new Error('no table');
-    const [head = [], ...rows] = [...element.querySelectorAll('tr,[role="row"]')].map(row => [...row.children].map(read));
+    const [head = [], ...rows] = all('tr,[role="row"]', element).map(row => [...row.children].map(read));
     // The column of row checks has no head and no text.
     const from = head[0] === '' ? 1 : 0;
     return { headers: head.slice(from), rows: rows.map(row => row.slice(from)) };
   }
-  /** What each chart in `root` shows now: its last full drawing. The engine is told which element a chart lives in for its tooltip. */
-  live(root: Element = document.body): Drawing[] {
+  /** What each chart in `root` shows now, by the element it lives in: its last full drawing. The engine is told that element for its tooltip. */
+  private charts(root: Element): Map<Element, Drawing> {
     const charts = new Map<Element, Drawing>();
     for (const option of this.canvas.options as Drawing[]) {
       const host = ([option.tooltip].flat()[0] as { appendTo?: () => Element | null } | undefined)?.appendTo?.();
       if (host?.isConnected && root.contains(host) && shown(host)) charts.set(host, option);
     }
-    return [...charts.values()];
+    return charts;
+  }
+  live(root: Element = document.body): Drawing[] {
+    return [...this.charts(root)].map(([host, option]) => {
+      const legend = only('[role="group"][aria-label="범례"]', host.closest('section') ?? root);
+      return { ...option, legend: legend ? all('label,li', legend).map(read) : [] };
+    });
+  }
+  /** Whether a chart of the panel was given something to do on a double-click. Read from the props it received, however the menu wrote them. */
+  splitsOnDoubleClick(panelId: string) {
+    type Fiber = { memoizedProps: { chartId?: string; pointActivation?: unknown; onPointClick?: unknown } | null; return: Fiber | null };
+    return [...this.charts(this.panel(panelId)).keys()].some(host => {
+      let fiber = Object.entries(host).find(([key]) => key.startsWith('__reactFiber$'))?.[1] as Fiber | null | undefined;
+      while (fiber && !fiber.memoizedProps?.chartId) fiber = fiber.return;
+      if (!fiber) throw new Error(`no chart declaration in ${panelId}`);
+      return Boolean(fiber.memoizedProps?.pointActivation ?? fiber.memoizedProps?.onPointClick);
+    });
   }
   /** What a live chart of the panel does on `event`. */
   chart(panelId: string, event = 'click') {
@@ -160,13 +199,15 @@ export class Screen {
   checkChart(root: HTMLElement, wanted: Drawn) {
     const drawn = this.live(root).map(drawnBy);
     if (!drawn.some(chart => sameChart(chart, wanted))) {
-      const say = ({ type, marks }: Drawn) => `${type} ${JSON.stringify(marks.slice(0, 6))} (${marks.length} marks)`;
+      const say = ({ type, marks, lines = [] }: Drawn) => `${type} ${JSON.stringify(marks.slice(0, 6))} (${marks.length} marks) ${JSON.stringify(lines)}`;
       throw new Error(`no live chart is ${say(wanted)}. Live: ${drawn.map(say).join('; ').slice(0, 1500)}`);
     }
   }
   /** Each bar of a histogram counts the values between its edges, and together they count all. A value on an edge may count on either side. */
-  private checkCounts(root: HTMLElement, values: readonly number[]) {
-    const bars = this.live(root).flatMap(({ series }) => series ?? []).find(({ id }) => id === 'histogram-bins')?.data?.map(item => numberOf(item) as [number, number, number]) ?? [];
+  private checkCounts(root: HTMLElement, { name, values }: Counts) {
+    const drawing = this.live(root).find(({ series }) => series?.[0]?.id === 'histogram-bins');
+    expect(drawing?.legend).toEqual([name]);
+    const bars = drawing?.series?.[0]?.data?.map(item => numberOf(item) as [number, number, number]) ?? [];
     const between = (low: number, high: number, slack: number) => values.filter(value => value > low - slack && value < high + slack).length;
     if (bars.reduce((total, [, , count]) => total + count, 0) !== values.length || bars.some(([low, high, count]) => count < between(low, high, -1e-9) || count > between(low, high, 1e-9))) {
       throw new Error(`the histogram counts ${JSON.stringify(bars)}, not the ${values.length} runs`);
@@ -185,8 +226,6 @@ export class Screen {
     await until('the result', () => this.check(facts));
     this.last = facts;
   }
-  /** The settled screen does not show `facts`. No waiting: opening an address already waited for every read. */
-  lacks(facts: Facts) { expect(() => this.check(facts)).toThrow(); }
   /** The one proof most abilities need: the screen shows other facts first, and `to` only after `act`. */
   async leadsTo(to: Facts, act: () => Promise<void>) {
     if (!this.last) throw new Error('prove the screen before the action first');
@@ -223,13 +262,8 @@ export class Screen {
     throw new Error(`Tab does not reach ${nameOf(target())}`);
   }
   async back() {
-    await act(async () => {
-      let moved = false;
-      const note = () => { moved = true; };
-      window.addEventListener('popstate', note);
-      window.history.back();
-      try { await vi.waitFor(() => { if (!moved) throw new Error('Back did not move'); }, { timeout: 2_000, interval: 5 }); } finally { window.removeEventListener('popstate', note); }
-    });
+    await act(goBack);
+    if (atStart()) throw new Error('Back left the menu');
     await settle();
   }
 

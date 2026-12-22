@@ -6,16 +6,18 @@ import type { AnyMockEndpoint } from '@ap/mock-server';
 export type DataNeed = 'time' | 'two-bases' | 'row-identity' | 'checkable-values' | 'additive-measure' | 'ratio-parts';
 
 export type Row = readonly (string | number | null)[];
-/** One drawn value: the series it belongs to, its place on the axis and its number. */
+/** One drawn value: the series it belongs to as the legend names it, its place on the axis and its number. */
 export type Mark = readonly [series: string, at: string, value: number | null];
 /** What the user has done on an address. The address itself carries the period and the drill. */
 export type State = { mark?: string; days?: readonly [from: string, to: string]; without?: string };
 /** Rows under the heads that name their cells. `paged`: the table says how many rows it holds and renders the first ones only. */
 export type Sheet = { head: readonly string[]; rows: readonly Row[]; paged?: boolean };
-/** What a chart draws: the kind of its series, and every mark in order. */
-export type Drawn = { type: string; marks: readonly Mark[] };
+/** What a chart draws: the kind of its series, every mark in order, and its reference lines as label, axis and value. */
+export type Drawn = { type: string; marks: readonly Mark[]; lines?: readonly Mark[] };
+/** What a histogram has to count, and what its legend calls it. */
+export type Counts = { name: string; values: readonly number[] };
 /** What the screen must show, by panel id: tables, charts, and the values a histogram has to count. */
-export type Facts = { tables: Readonly<Record<string, Sheet>>; charts: Readonly<Record<string, Drawn>>; counts?: Readonly<Record<string, readonly number[]>> };
+export type Facts = { tables: Readonly<Record<string, Sheet>>; charts: Readonly<Record<string, Drawn>>; counts?: Readonly<Record<string, Counts>> };
 
 /**
  * What the screen must show, worked out from the raw rows of the synthetic data. Nothing here reads the client, and the test menus'
@@ -33,10 +35,10 @@ export type Truth = {
   file: (at: string) => Sheet;
   /** What `ratio` would read for these days if daily averages were averaged. */
   averageOfAverages?: (at: string, days: readonly [from: string, to: string]) => readonly Row[];
-  /** Every run beside its owner: the picked mark's own first, then the others'. */
+  /** Every run beside its owner, the picked mark's own first, and the average of the picked one as a line. */
   peers?: (at: string, mark: string) => Drawn;
-  /** What the detail of one row lists, and its chart. */
-  detail?: (at: string, row: string) => { lists: readonly string[]; chart: Drawn };
+  /** What the detail of one row lists, and its charts: the parts and the days. */
+  detail?: (at: string, row: string) => { lists: readonly string[]; charts: readonly Drawn[] };
   /** The chart `names.make` describes. */
   made?: (at: string, kind: 'bar' | 'line') => Drawn;
   /** The main chart in the order of `names.order`. */
@@ -56,10 +58,10 @@ export type Names = {
   /** An address, what stays of it when a period is applied, and the first and last day of another period that has data. */
   period: { at: string; stays: string; days: readonly [from: string, to: string] };
   /**
-   * Address holding one value the data does not have, the same address without it, the outcome of the main read there, the panel or
-   * the condition editor that names the value, and what resets that category.
+   * Address holding one value the data does not have, the same address without it, whether the main read ends without a result there or
+   * with a chart that has no marks, the panel or the condition editor that names the value, and what resets that category.
    */
-  badValue: { at: string; clean: string; value: string; outcome: string; panel?: string; opens?: string; resets: string };
+  badValue: { at: string; clean: string; value: string; ends: 'empty' | 'no marks'; panel?: string; opens?: string; resets: string };
   /** One checkable value. `opens` is the button that shows the checks. */
   check: { at: string; opens?: string; value: string };
   /** A mark whose selection narrows other panels, what the selection bar calls its kind, and a second mark of the same chart. */
@@ -68,8 +70,8 @@ export type Names = {
   range: { at: string; panel: string; days: readonly [Days, Days] };
   /** The panel that holds an average whose denominator is a count. */
   ratio?: { panel: string };
-  /** A mark that can be split, whether the menu declares a double-click for it, the two bases, and the keys and path bar step each gives. */
-  drill: MarkName & { direct: boolean } & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
+  /** A mark that can be split, the two bases, and the keys and path bar step each gives. */
+  drill: MarkName & Record<'basis' | 'other', { choice: string; keys: string; path: string }>;
   /** A table of rows with a sortable column, and the column that names a row. */
   table: { at: string; panel: string; column: string; id: string };
   /** A table whose rows stand for one thing, and one of them. */

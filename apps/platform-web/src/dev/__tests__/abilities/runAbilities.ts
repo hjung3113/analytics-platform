@@ -6,23 +6,23 @@ import type { Subject } from './subject';
 import { mount, setUp, tearDown } from './test-support';
 
 /**
- * `works`: offered, and the result is right. `off`: the data lacks something, and the control says so. `missing`: the place works and
- * does not offer it; `{ missing }` names the ability that is the only way there. Everything else is red on every baseline.
+ * A baseline lists the abilities that do not work on a subject; every other one is offered and its result is right. `off`: the data lacks
+ * something, and the control says so. `missing`: the place works and does not offer it; `{ missing }` names the ability that is the only
+ * way there. Everything else is red.
  */
-export type Baseline = 'works' | 'off' | 'missing' | { missing: string };
+export type Baseline = 'off' | 'missing' | { missing: string };
 const answer = (offer: Offer): Baseline | 'offered' => offer === true ? 'offered' : offer === false ? 'missing' : { missing: offer.blockedBy };
 
-export function runAbilities(subject: Subject, baseline: Readonly<Record<string, Baseline>>, canvas: Canvas) {
+export function runAbilities(subject: Subject, baseline: Readonly<Partial<Record<string, Baseline>>>, canvas: Canvas) {
   describe(`abilities on ${subject.name}`, () => {
     beforeEach(setUp);
     afterEach(tearDown);
-    it('has a baseline for every ability', () => {
-      expect(Object.keys(baseline).sort()).toEqual(ABILITIES.map(ability => ability.id).sort());
+    it('has a baseline of known abilities', () => {
+      expect(ABILITIES.map(ability => ability.id)).toEqual(expect.arrayContaining(Object.keys(baseline)));
       for (const held of Object.values(baseline)) if (typeof held === 'object') expect(baseline[held.missing]).toBe('missing');
     });
     it.each(ABILITIES.map(ability => [ability.id, ability] as const))('%s', async (id, ability) => {
-      const expected = baseline[id];
-      if (!expected) throw new Error(`no baseline for ${id}`);
+      const expected = baseline[id] ?? 'works';
       const lacks = ability.needs.filter(need => !subject.data.includes(need));
       const wanted = lacks.length ? 'off' : 'works';
       const screen = new Screen(canvas);
@@ -31,7 +31,7 @@ export function runAbilities(subject: Subject, baseline: Readonly<Record<string,
         open: async (search, options) => { screen.reopen(); await mount(subject, search, options); },
       });
       const offer = answer(await phases.offered());
-      if (expected !== 'works' && expected !== 'off') return expect(offer, `«${id}» on ${subject.name}. If it is offered now, its baseline becomes '${wanted}'`).toEqual(expected);
+      if (expected !== 'works' && expected !== 'off') return expect(offer, `«${id}» on ${subject.name}. If it is offered now, it is '${wanted}'`).toEqual(expected);
       expect(expected, `the data ${lacks.length ? `lacks ${lacks.join(', ')}` : 'has everything'}`).toBe(wanted);
       expect(offer).toBe('offered');
       const finish = lacks.length ? phases.off : phases.result;

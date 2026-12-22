@@ -1,18 +1,21 @@
 /**
  * What a user of an analysis menu can do, as data (#4493). `runAbilities.ts` runs the list on any subject.
  *
- * Each ability has three phases. `prepare` reaches the place and proves it is loaded and working; a failure there is always red.
- * It returns `offered`, the one question whose «no» is a gap, and `result`, which passes only on the marks, rows or file the user came
- * for. Expected values come from `Subject.truth`, never from the screen. What differs between menus is in `Names`; what the data lacks
- * is in `Subject.data`. Domain meaning (judgement against a limit, recipe text) is left out: it stays in the menu.
+ * The question is one: does a menu that only declares data and context give the user this ability, with the right data? `claims` answers it
+ * for each ability in the user's terms, and the check asserts that line, no more. What a component does beyond it is for the component's own
+ * tests: the rows below the first screen of a sorted table, a second download of the same file, the way back from the table of a chart.
  *
- * jsdom has no layout, so three things stay unproven here: real pointer gestures (a mark is pressed through the event the chart engine
- * reports), layout, and whether something shown is also visible.
+ * `prepare` reaches the place and proves it is loaded and working; a failure there is always red. It returns `offered`, the one question
+ * whose «no» is a gap, and `result`. Expected values come from `Subject.truth`, never from the screen. What differs between menus is in
+ * `Names`; what the data lacks is in `Subject.data`. Domain meaning (judgement against a limit, recipe text) stays in the menu.
+ *
+ * jsdom has no layout, so real pointer gestures (a mark is pressed through the event the chart engine reports), layout and what a style
+ * sheet hides stay unproven here.
  */
 import { expect } from 'vitest';
-import { download, hasRead, outcomeOf, readsSoFar, replace, settle, until, type MountOptions } from './test-support';
+import { download, hasRead, readsSoFar, replace, settle, until, type MountOptions } from './test-support';
 import type { DataNeed, Subject } from './subject';
-import { BUTTONS, drawnBy, LAYERS, plainRows, read, type Screen } from './screen';
+import { all, BUTTONS, drawnBy, LAYERS, only, plainRows, read, type Screen } from './screen';
 
 export type Run = {
   subject: Subject;
@@ -34,8 +37,8 @@ export type Ability = {
   id: string;
   /** What the user does. */
   does: string;
-  /** What the user then sees. */
-  sees: string;
+  /** What the user then has: which data, how much of it, about what, and how the screen names it. */
+  claims: string;
   needs: readonly DataNeed[];
   prepare: (run: Run) => Promise<Phases>;
 };
@@ -61,21 +64,27 @@ async function pick(run: Run) {
   await screen.leadsTo(truth.facts(mark.at, { mark: mark.value }), () => screen.pointAt(mark));
   expect(screen.selected).toBe(picked(mark, mark));
 }
-/** Opens the address with the unusable value and proves that the page has answered it. */
-async function openBadValue({ screen, names: { badValue, main }, truth, open }: Run) {
+/** What a panel says when its read ended without a result: in its own notice, or in one it shares with others and points to. */
+const [NONE, TOO_WIDE] = ['조회는 성공했고 결과가 0건입니다.', '한 번에 가져오기에는 범위가 큽니다. 조회 조건을 좁혀 다시 시도하세요.'];
+const WHY = {
+  empty: [['조건에 맞는 결과가 없습니다', NONE], ['위 안내 참고(0건)', '0건 ·', NONE]],
+  too_large: [['조회 범위가 너무 큽니다', TOO_WIDE], ['위 안내 참고(조회 과대)', '조회 과대 ·', TOO_WIDE]],
+};
+const saysWhy = (screen: Screen, panel: string, end: keyof typeof WHY) => until(`why ${panel} is empty`, () => expect(WHY[end]).toContainEqual(screen.outcome(panel)));
+/** Opens the address with the unusable value and proves how its main panel has settled on it. */
+async function openBadValue({ screen, names: { badValue, main }, open }: Run) {
   await open(badValue.at);
-  await until('the answer for the unusable value', () => expect(outcomeOf(main.endpoint)).toBe(badValue.outcome));
-  screen.panel(main.panel);
-  screen.lacks(truth.facts(badValue.clean));
+  if (badValue.ends === 'empty') await saysWhy(screen, main.panel, 'empty');
+  else await screen.showsChart('the chart without marks', () => screen.panel(main.panel), { type: '', marks: [] });
   return `이 화면에서 쓸 수 없는 값: ${badValue.value}`;
 }
 const PERIOD = /([?&]?)from=[^&]*&to=[^&]*/;
 const midnight = (day: string, plus = 0) => `${new Date(Date.parse(`${day}T00:00:00Z`) + plus * 86_400_000).toISOString().slice(0, 10)}T00:00:00`;
-const ADD_PANEL = '[data-panel-add]';
+const addPanel = () => only('[data-panel-add]');
 /** The picker that makes a chart from the declared measures and breakdowns, on the page or behind «add a panel». */
 async function findChartMaker(screen: Screen): Promise<Offer> {
   if (screen.find(BUTTONS, '종류로 만들기')) return true;
-  const add = document.querySelector<HTMLElement>(ADD_PANEL);
+  const add = addPanel();
   if (!add) return { blockedBy: 'add-panel' };
   await screen.click(add);
   return screen.find(BUTTONS, '종류로 만들기') !== undefined;
@@ -141,7 +150,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'ask-first', needs: [],
     does: 'Opens the menu without the condition it requires.',
-    sees: 'Which condition is missing. Nothing is read or drawn.',
+    claims: 'The page names the condition that is missing, and nothing is read or drawn.',
     async prepare(run) {
       const { screen, names, open } = run;
       await openShown(run, names.main.at);
@@ -157,7 +166,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'apply-conditions', needs: ['time'],
     does: 'Changes the period, then applies it.',
-    sees: 'The result keeps the old period until «적용», then shows the new one.',
+    claims: 'Every table and chart keeps the old period until «적용», then holds the data of the new one, which the address names too.',
     async prepare(run) {
       const { screen, names: { main, period: { at, stays, days: [first, last] } }, truth } = run;
       await openShown(run, at);
@@ -180,7 +189,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'include-exclude', needs: ['checkable-values'],
     does: 'Unchecks one value, then checks it again.',
-    sees: 'Its marks and rows go away and the others stay, then it comes back.',
+    claims: 'Every table and chart loses exactly the data of that value, then has it again.',
     async prepare(run) {
       const { screen, names: { check }, truth } = run;
       await openShown(run, check.at);
@@ -198,7 +207,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'bad-address-value', needs: ['checkable-values'],
     does: 'Opens a link that holds a value the data does not have, and resets the condition that holds it.',
-    sees: 'Which value cannot be used, then the results of the whole category.',
+    claims: 'The condition names the value that cannot be used, then every table and chart holds the whole category.',
     async prepare(run) {
       const { screen, names: { badValue }, truth } = run;
       const says = await openBadValue(run);
@@ -219,7 +228,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'bad-address-notice', needs: ['checkable-values'],
     does: 'Opens a link that holds a value the data does not have, and does nothing else.',
-    sees: 'On the page itself, which value cannot be used.',
+    claims: 'The page itself names the value that cannot be used.',
     async prepare(run) {
       const { screen, names: { badValue } } = run;
       const says = await openBadValue(run);
@@ -231,7 +240,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'pick-narrows', needs: ['row-identity'],
     does: 'Clicks a mark, clears the selection, then clicks another mark.',
-    sees: 'The other panels hold that mark only, and the selection is named.',
+    claims: 'The other panels hold the data of that mark only, and the selection bar names it.',
     async prepare(run) {
       const { screen, names: { mark }, truth } = run;
       await openShown(run, mark.at);
@@ -251,7 +260,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'pick-by-keyboard', needs: ['row-identity'],
     does: 'Picks a mark without a pointer.',
-    sees: 'The same selection as a click.',
+    claims: 'The other panels hold the data of that mark only, and the selection bar names it, as after a click.',
     async prepare(run) {
       const { screen, names: { mark }, truth } = run;
       await openShown(run, mark.at);
@@ -275,7 +284,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'range-narrows', needs: ['time'],
     does: 'Selects days on a time chart, then other days.',
-    sees: 'The other panels count those days only, and the range is named.',
+    claims: 'The other panels hold the data of those days only, and the selection bar names them.',
     async prepare(run) {
       const { screen, names: { range }, truth } = run;
       await openShown(run, range.at);
@@ -290,7 +299,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'range-average', needs: ['time', 'ratio-parts'],
     does: 'Reads an average over selected days.',
-    sees: 'The total of the parts divided by the total count, not the average of daily averages.',
+    claims: 'Each average is the total of those days divided by their count, not the average of daily averages.',
     async prepare(run) {
       const { screen, names: { range, ratio }, truth } = run;
       const [first, second] = range.days;
@@ -315,7 +324,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'split-and-return', needs: [],
     does: 'Picks a mark, chooses «나누기», then goes back.',
-    sees: 'The parts of that mark with the old selection gone, then the step before as it was.',
+    claims: 'The chart draws every part of that mark and the path bar names the step. Back brings the whole and the selection again.',
     async prepare(run) {
       const { screen, names: { drill }, truth } = run;
       await openShown(run, drill.at);
@@ -335,7 +344,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'split-by-other-basis', needs: ['two-bases'],
     does: 'Picks a mark and splits it by another basis.',
-    sees: 'The parts of the mark by that basis, named on the path bar.',
+    claims: 'The chart draws every part of that mark by the other basis, and the path bar names both.',
     async prepare(run) {
       const { screen, names: { drill }, truth } = run;
       await openShown(run, drill.at);
@@ -352,7 +361,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'split-by-double-click', needs: [],
     does: 'Double-clicks a mark.',
-    sees: 'The parts of that mark, without a menu in between.',
+    claims: 'The chart draws every part of that mark and the path bar names the step, without a menu in between.',
     async prepare(run) {
       const { screen, names: { drill }, truth } = run;
       await openShown(run, drill.at);
@@ -363,9 +372,9 @@ export const ABILITIES: readonly Ability[] = [
       expect(screen.offersChoice(drill.basis.choice)).toBe(true);
       await openShown(run, drill.at);
       return {
-        // The menu's own declaration answers this, so a declared gesture that does nothing is red and not a gap.
+        // What the chart was given answers this, so a declared gesture that does nothing is red and not a gap.
         offered: async () => {
-          if (drill.direct) return true;
+          if (screen.splitsOnDoubleClick(drill.panel)) return true;
           if (screen.chart(drill.panel, 'dblclick')) await screen.pointAt(drill, drill, 'dblclick');
           await screen.shows(truth.facts(drill.at));
           expect([screen.path, screen.hasNext]).toEqual([before, false]);
@@ -381,7 +390,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'source-rows', needs: ['row-identity'],
     does: 'Picks a mark and asks for its source rows.',
-    sees: 'A table of exactly the rows behind that mark.',
+    claims: 'A drawer named after that mark says how many rows are behind it and lists them from the first.',
     async prepare(run) {
       const { screen, names: { mark }, truth } = run;
       await pick(run);
@@ -389,13 +398,14 @@ export const ABILITIES: readonly Ability[] = [
         expect(screen.find('[role="dialog"]', /원본 행/)).toBeUndefined();
         await screen.press('원본 행', screen.next);
         await screen.showsSheet('the source rows', () => screen.layer(/원본 행/), truth.sources(mark.at, mark.value));
+        expect(all('header', screen.layer(/원본 행/)).map(read)).toEqual([`원본 행${mark.value}`]);
       } };
     },
   },
   {
     id: 'compare-peers', needs: ['row-identity'],
     does: 'Picks a mark and compares it with others of its kind.',
-    sees: 'The runs of the picked one beside the runs of the others.',
+    claims: 'One chart draws every run of the picked one and of the others, each under the name of its group, and the picked average as a named line.',
     async prepare(run) {
       const { screen, names, names: { mark }, truth } = run;
       await pick(run);
@@ -410,7 +420,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'hold-selection', needs: ['row-identity'],
     does: 'Opens a table held on the current selection, then clears it and picks another mark.',
-    sees: 'The held table keeps the first selection while the others move on.',
+    claims: 'The held table is named as held and keeps the rows of the first mark while the other panels follow the second.',
     async prepare(run) {
       const { screen, names, names: { mark }, truth } = run;
       await pick(run);
@@ -439,23 +449,23 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'row-detail', needs: ['row-identity'],
     does: 'Opens one row of a table, then the address it gives.',
-    sees: 'The detail of that row, both times.',
+    claims: 'A drawer named after that row lists its parts, and draws the parts and its value of every day. The address opens the same.',
     async prepare(run) {
       const { screen, names: { rows }, truth, open } = run;
       await openShown(run, rows.at);
       const row = await until(`row ${rows.row}`, () => {
-        const found = [...screen.panel(rows.panel).querySelectorAll<HTMLElement>('tr,[role="row"]')].find(item => item.textContent?.includes(rows.row));
+        const found = all('tr,[role="row"]', screen.panel(rows.panel)).find(item => read(item).includes(rows.row));
         if (!found) throw new Error('not in the table');
         return found;
       });
       // Any control of the row itself, other than its check.
-      const opener = row.querySelector<HTMLElement>('button:not([role="checkbox"]),a');
-      return { offered: () => opener !== null, result: async () => {
-        const { lists, chart } = named(truth.detail, 'the detail of a row')(rows.at, rows.row);
+      const [opener] = all('button:not([role="checkbox"]),a', row);
+      return { offered: () => opener !== undefined, result: async () => {
+        const { lists, charts } = named(truth.detail, 'the detail of a row')(rows.at, rows.row);
         const drawer = () => screen.layer(rows.row);
         const says = async () => {
-          await until('the detail', () => expect([...drawer().querySelectorAll('ul[aria-label="구성 범례"] li')].map(read)).toEqual(lists));
-          await screen.showsChart('the chart of the row', drawer, chart);
+          await until('the detail', () => expect(all('ul[aria-label="구성 범례"] li', drawer()).map(read)).toEqual(lists));
+          for (const chart of charts) await screen.showsChart('the charts of the row', drawer, chart);
         };
         expect(screen.find('[role="dialog"]', rows.row)).toBeUndefined();
         if (opener) await screen.click(opener);
@@ -468,7 +478,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'sort-table', needs: [],
     does: 'Clicks a column head twice.',
-    sees: 'Every row in order of that column, then in the opposite order.',
+    claims: 'The table says its direction and shows the first rows of all its data in that order, then of the opposite one.',
     async prepare(run) {
       const { screen, names: { table }, truth } = run;
       await openShown(run, table.at);
@@ -499,7 +509,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'export-csv', needs: [],
     does: 'Exports a table as CSV.',
-    sees: 'A file with every row of the table, the ones not rendered too.',
+    claims: 'A file named after the menu holds every row and column of the table, the ones not on the screen too.',
     async prepare(run) {
       const { screen, names: { table }, truth, subject } = run;
       await openShown(run, table.at);
@@ -517,7 +527,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'chart-as-table', needs: [],
     does: 'Switches a chart to its table.',
-    sees: 'Every drawn value as a row.',
+    claims: 'The panel shows every drawn value as a row under its name.',
     async prepare(run) {
       const { screen, names: { mark }, truth } = run;
       await openShown(run, mark.at);
@@ -533,15 +543,15 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'add-panel', needs: [],
     does: 'Adds one of the menu\'s other panels.',
-    sees: 'That panel with its rows, beside the ones already open.',
+    claims: 'That panel opens under its title with its rows, beside the ones already open.',
     async prepare(run) {
       const { screen, names, truth } = run;
       await openShown(run, names.mark.at);
       const before = screen.panels;
-      return { offered: () => document.querySelector(ADD_PANEL) !== null, result: async () => {
+      return { offered: () => addPanel() !== undefined, result: async () => {
         const { title, panel } = named(names.add, 'a panel to add');
         expect(before).not.toContain(panel);
-        await screen.click(await until('the add button', () => { const add = document.querySelector<HTMLElement>(ADD_PANEL); if (!add) throw new Error('gone'); return add; }));
+        await screen.click(await until('the add button', () => { const add = addPanel(); if (!add) throw new Error('gone'); return add; }));
         await screen.choose(title);
         await screen.showsSheet('the added panel', () => screen.panel(panel), truth.sheet(names.mark.at));
         expect(screen.panels.sort()).toEqual([...before, panel].sort());
@@ -552,7 +562,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'make-chart', needs: ['row-identity'],
     does: 'Makes a chart by choosing a kind, a measure and a breakdown.',
-    sees: 'A new panel drawing that measure by that breakdown.',
+    claims: 'One new panel, named after both choices, draws that measure for every value of that breakdown.',
     async prepare(run) {
       const { screen, names } = run;
       await openShown(run, names.mark.at);
@@ -562,7 +572,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'stack-parts', needs: ['additive-measure', 'time'],
     does: 'Stacks the parts of a measure.',
-    sees: 'Bars or areas that add up to the total.',
+    claims: 'The parts add up to the total. A measure that cannot be added says so and stays unstacked.',
     async prepare(run) {
       const { screen, names } = run;
       await openShown(run, names.mark.at);
@@ -578,7 +588,7 @@ export const ABILITIES: readonly Ability[] = [
           expect(stack().getAttribute('aria-checked')).toBe('false');
           expect(read(screen.layer())).toContain('더할 수 없는 지표라 쌓을 수 없습니다');
           const drawn = screen.live(screen.panel(id));
-          expect(drawn.map(drawnBy)).toEqual([chart]);
+          expect(drawn.map(drawnBy)).toEqual([{ lines: [], ...chart }]);
           expect(drawn.flatMap(({ series = [] }) => series.flatMap(item => item.stack ?? []))).toEqual([]);
         },
       };
@@ -587,7 +597,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'panel-options', needs: [],
     does: 'Chooses how the panels show their marks: the order.',
-    sees: 'The same marks in the chosen order.',
+    claims: 'Each chart draws the same marks in the chosen order.',
     async prepare(run) {
       const { screen, names, truth } = run;
       await openShown(run, names.order?.at ?? names.main.at);
@@ -601,7 +611,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'explain-panel', needs: [],
     does: 'Asks how a panel was made.',
-    sees: 'By name, every source and the conditions that panel is declared to read.',
+    claims: 'The panel names every source and the conditions it is declared to read.',
     async prepare(run) {
       const { screen, names: { explain }, subject } = run;
       await openShown(run, explain.at);
@@ -619,7 +629,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'arrange-panels', needs: [],
     does: 'Moves a panel into another group, then asks for the default layout.',
-    sees: 'That panel in that group and every other one in place, then the first arrangement.',
+    claims: 'That panel is in the named group and every other one in place, then all are where they were, with their data.',
     async prepare(run) {
       const { screen, names: { arrange }, truth } = run;
       await openShown(run, arrange.at);
@@ -641,7 +651,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'share-link', needs: ['row-identity'],
     does: 'Copies the link to a screen with a selection and opens it in a new tab.',
-    sees: 'The same selection and the same rows.',
+    claims: 'The link is the address of the screen. It opens the same data and the same named selection.',
     async prepare(run) {
       const { screen, names: { mark }, truth, open } = run;
       await pick(run);
@@ -658,21 +668,19 @@ export const ABILITIES: readonly Ability[] = [
         await open(link.search.slice(1));
         await screen.shows(truth.facts(mark.at, { mark: mark.value }));
         expect(screen.selected).toBe(picked(mark, mark));
-        await screen.openChart(mark);
-        await screen.leadsTo(truth.facts(mark.at), () => screen.press('지우기', screen.next));
       } };
     },
   },
   {
     id: 'saved-view', needs: ['row-identity'],
     does: 'Saves the screen as a view and opens it from a screen with other conditions.',
-    sees: 'The period, the step and the chart as they were.',
+    claims: 'The period, the step and every chart are as they were saved.',
     prepare: run => Promise.resolve({ offered: always, result: async () => { const { conditions, charts } = await reopenedView(run); expect({ conditions, charts }).toEqual({}); } }),
   },
   {
     id: 'saved-view-selection', needs: ['row-identity'],
     does: 'Opens a view that was saved with a selection.',
-    sees: 'The selection as it was, too.',
+    claims: 'The selection is named as it was, and every table and chart holds its data.',
     async prepare(run) {
       const { saved, selected, conditions, all } = await reopenedView(run);
       // Without the selection the view is whole, so nothing else is missing.
@@ -683,33 +691,29 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'data-trust', needs: [],
     does: 'Asks how far the data can be trusted.',
-    sees: 'When it was updated, how much is covered and where it came from.',
+    claims: 'When it was updated, up to when it reaches, how much is covered, its state and its source, each by name.',
     async prepare(run) {
       const { screen, names: { trust } } = run;
       await openShown(run, trust.at);
       if (trust.opens) await screen.press(trust.opens);
       return { offered: () => screen.find(BUTTONS, /^데이터 신뢰/) !== undefined, result: async () => {
         await screen.press(/^데이터 신뢰/);
-        await until('the trust detail', () => expect([...screen.layer().querySelectorAll('dt')].map(term => [read(term), read(term.nextElementSibling ?? term)])).toEqual(Object.entries(trust.says)));
+        await until('the trust detail', () => expect(all('dt', screen.layer()).map(term => [read(term), read(term.nextElementSibling ?? term)])).toEqual(Object.entries(trust.says)));
       } };
     },
   },
   {
     id: 'why-no-result', needs: [],
     does: 'Reads a panel that has no result.',
-    sees: 'In that panel, whether there was nothing to show or the conditions were too wide.',
+    claims: 'That panel says that the result is 0 rows, or that the conditions are too wide, and what to do. It shows no data.',
     async prepare(run) {
       const { screen, names: { main }, open } = run;
       await openShown(run, main.at);
       await screen.alive(main.panel);
-      const [none, tooWide] = [/0건/, /조회 과대|범위가 너무 큽니다/];
       return { offered: always, result: async () => {
-        for (const [outcome, says, not] of [['empty', none, tooWide], ['too_large', tooWide, none]] as const) {
-          await open(main.at, { endpointOutcomes: new Map([[main.endpoint, outcome]]) });
-          await until(`why ${main.panel} is empty`, () => expect(read(screen.panel(main.panel))).toMatch(says));
-          expect(outcomeOf(main.endpoint)).toBe(outcome);
-          expect(read(screen.panel(main.panel))).not.toMatch(not);
-          expect([screen.live(screen.panel(main.panel)), screen.hasTable(screen.panel(main.panel))]).toEqual([[], false]);
+        for (const end of ['empty', 'too_large'] as const) {
+          await open(main.at, { endpointOutcomes: new Map([[main.endpoint, end]]) });
+          await saysWhy(screen, main.panel, end);
         }
       } };
     },
@@ -717,7 +721,7 @@ export const ABILITIES: readonly Ability[] = [
   {
     id: 'no-permission', needs: [],
     does: 'Opens a link to a menu they may not use.',
-    sees: 'That permission is missing. No data is read or shown.',
+    claims: 'The page says that the permission is missing, and nothing of the menu is read or shown.',
     async prepare(run) {
       const { screen, names: { main }, open, subject } = run;
       await openShown(run, main.at);

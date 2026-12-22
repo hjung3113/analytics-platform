@@ -15,12 +15,10 @@ const cleanups: (() => void)[] = [];
 /** Takes down the mounted app only. Opening another address in the same test calls it first, as a new browser tab would. */
 let unmount: (() => void) | undefined;
 /** The endpoints the open address has read. */
-const reads: { id: string; from?: string | null; to?: string | null; outcome?: string }[] = [];
+const reads: { id: string; from?: string | null; to?: string | null }[] = [];
 export const readsSoFar = (): readonly string[] => reads.map(({ id }) => id);
 /** Whether the open address has asked `id` for exactly this period. */
 export const hasRead = (id: string, from: string, to: string) => reads.some(read => read.id === id && read.from === from && read.to === to);
-/** How the last read of `id` ended. */
-export const outcomeOf = (id: string) => reads.findLast(read => read.id === id)?.outcome;
 
 /** Puts `value` in place of a global the browser has and jsdom lacks or cannot do, until the test ends. */
 export function replace(target: object, key: string, value: unknown) {
@@ -29,7 +27,19 @@ export function replace(target: object, key: string, value: unknown) {
   cleanups.push(() => { if (own) Object.defineProperty(target, key, own); else Reflect.deleteProperty(target, key); });
 }
 
+/** Every test starts on this entry and has nothing before it, so Back never reaches what another address or test left behind. */
+const START = 'before the menu';
+export const atStart = () => window.history.state === START;
+export async function goBack() {
+  let moved = false;
+  const note = () => { moved = true; };
+  window.addEventListener('popstate', note);
+  window.history.back();
+  try { await vi.waitFor(() => { if (!moved) throw new Error('Back did not move'); }, { timeout: 2_000, interval: 5 }); } finally { window.removeEventListener('popstate', note); }
+}
+
 export function setUp() {
+  window.history.replaceState(START, '', '/');
   cleanups.push(stubCompactTableGeometry(1440));
   for (const name of ['localStorage', 'sessionStorage']) vi.stubGlobal(name, memoryStorage());
   // Read, set and put back while the stub is in place, so the role never reaches the real storage.
@@ -50,7 +60,6 @@ export async function tearDown() {
     try { await act(async () => { for (const cleanup of cleanups.splice(0).reverse()) try { cleanup(); } catch (error) { logged.push(`cleanup: ${String(error)}`); } }); } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
-      window.history.replaceState(null, '', '/');
     }
   }
   // The SDK reports a broken declaration on the console and goes on with less, so a passing check would hide it.
@@ -61,6 +70,7 @@ async function close() {
   const open = unmount;
   unmount = undefined;
   await act(async () => { open?.(); });
+  while (!atStart()) await goBack();
 }
 
 export async function mount(subject: Subject, search: string, { endpointOutcomes, withoutPermission }: MountOptions = {}) {
@@ -69,12 +79,9 @@ export async function mount(subject: Subject, search: string, { endpointOutcomes
   const registry = buildRegistry(subject.declarations);
   const mock = createMockAdapter({ endpoints: subject.endpoints, registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, latency: 0, endpointOutcomes });
   // Counted where the client sends them: the mock server refuses a request without its condition before any endpoint sees it.
-  const adapter: typeof mock = { ...mock, menuQuery: async (request, signal) => {
-    const read: typeof reads[number] = { id: request.endpoint, from: request.context.from, to: request.context.to };
-    reads.push(read);
-    const response = await mock.menuQuery(request, signal);
-    read.outcome = response.outcome;
-    return response;
+  const adapter: typeof mock = { ...mock, menuQuery: (request, signal) => {
+    reads.push({ id: request.endpoint, from: request.context.from, to: request.context.to });
+    return mock.menuQuery(request, signal);
   } };
   const session = adapter.session();
   const denied = { ...session, user: { ...session.user, permissions: session.user.permissions.filter(permission => permission !== registry.menuById(subject.menuId).permission) } };
@@ -83,7 +90,7 @@ export async function mount(subject: Subject, search: string, { endpointOutcomes
     locks: { request: async (_name, run) => run() },
     menuPermissionsOf: menuId => registry.has(menuId) ? menuPermissions(registry.menuById(menuId)) : undefined,
     spaceOf: menuId => registry.has(menuId) ? registry.spaceOf(registry.menuById(menuId))?.id : undefined, sessionPermissions: () => adapter.session().user.permissions });
-  window.history.replaceState(null, '', `${subject.path}?${search}`);
+  window.history.pushState(null, '', `${subject.path}?${search}`);
   const container = document.createElement('div');
   document.body.append(container);
   let retire: (() => void) | undefined;
