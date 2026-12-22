@@ -44,8 +44,12 @@
 //      value is one `eager-cycle`; a set that closes only through `import type` is one `type-cycle`. Lazy `import()` is
 //      not an edge. A recorded cycle permits any smaller part of itself.
 //      Rules 14 and 15 freeze today's findings in check-boundaries.graph-baseline.json, shrink-only like rule 12's.
+//      The feature shared package follows the same roles: an `allow` list names its entries (`@ap/feature-shared/core`), and
+//      `src/lib/**` and a `db/schema` file with a table of a server-platform module count as server-platform (#4466).
 //  16. Workspace members, manifests, package folders and server modules reconcile with owners.json, and each
 //      manifest declares only what its owner's role allows (owners.mjs). No baseline.
+//  17. Non-test source in packages/shared/src/core imports, by value or by type, no feature shared file outside that
+//      folder: not by a relative path and not by the package's own name (#4466). No baseline.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -135,6 +139,11 @@ const RULES = [
     msg: "Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas and feature-shared types of exactly @ap/contracts (`import type`, `export type … from`, `import('…').T`); other SDK packages remain test-only (ADR-0097)",
   })),
 ];
+
+const SHARED_CORE = `${FEATURE_SHARED}/src/core`;
+const SHARED_PACKAGE = '@ap/feature-shared';
+const isSharedEntry = (specifier) =>
+  specifier === SHARED_PACKAGE || specifier.startsWith(`${SHARED_PACKAGE}/`);
 
 // Lint-only exception to rule 11: these exact files (never nested lookalikes) may import exactly `@ap/eslint-config`.
 const LINT_CONFIG_PACKAGE = '@ap/eslint-config';
@@ -269,6 +278,18 @@ function collectImportSpecifiers(file, content, resolutionCache) {
   };
   visit(source);
   return out;
+}
+
+// Rule 14, shared package half: the entries of the feature shared package a role may not import, by value or by type.
+function refusedSharedEntries(imports, policy, role) {
+  return imports.filter(
+    ({ specifier }) => isSharedEntry(specifier) && !policy.roles[role]?.allow.includes(specifier),
+  );
+}
+
+function readServerModulePolicy(root) {
+  const path = join(root, ARCH_DIR, 'owners.json');
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).serverModules : null;
 }
 
 function isTestPath(root, file) {
@@ -695,10 +716,8 @@ function collectSourceImports(root, surfaces) {
     BACKEND_RUNTIME_RESOLUTION,
   );
   // The gate's owner check requires the file and a role for every module; a tree without it has no directions.
-  const ownersPath = join(root, ARCH_DIR, 'owners.json');
-  const policy = existsSync(ownersPath)
-    ? JSON.parse(readFileSync(ownersPath, 'utf8')).serverModules
-    : null;
+  const policy = readServerModulePolicy(root);
+  const libRoot = join(sourceRoot, 'lib');
   const sources = existsSync(sourceRoot)
     ? walk(sourceRoot).filter((file) => !isTestPath(root, file))
     : [];
@@ -707,11 +726,16 @@ function collectSourceImports(root, surfaces) {
     const srcSegment = moduleSegment(root, file);
     const targets = new Map();
     edges.set(file, targets);
-    for (const { specifier, line, typeOnly, lazy, mode } of collectImportSpecifiers(
-      file,
-      readFileSync(file, 'utf8'),
-      resolutionCache,
-    )) {
+    const importer = relative(root, file).split(sep).join('/');
+    const imports = collectImportSpecifiers(file, readFileSync(file, 'utf8'), resolutionCache);
+    if (policy && (srcSegment || isWithinPath(libRoot, file))) {
+      const role = srcSegment ? (policy.modules[srcSegment] ?? 'unassigned') : 'server-platform';
+      for (const { specifier, line } of refusedSharedEntries(imports, policy, role)) {
+        const direction = `direction: ${importer} -> ${specifier} (${role})`;
+        if (!directions.has(direction)) directions.set(direction, { from: importer, line });
+      }
+    }
+    for (const { specifier, line, typeOnly, lazy, mode } of imports) {
       if (!specifier.startsWith('.')) continue;
       const target = resolve(dirname(file), specifier);
       const { resolvedModule } = ts.resolveModuleName(
@@ -729,7 +753,6 @@ function collectSourceImports(root, surfaces) {
         targets.set(resolvedFile, (targets.get(resolvedFile) ?? true) && typeOnly);
       const targetSegment = moduleSegment(root, target);
       if (!srcSegment || !targetSegment || srcSegment === targetSegment) continue;
-      const importer = relative(root, file).split(sep).join('/');
       if (policy) {
         const from = policy.modules[srcSegment] ?? 'unassigned';
         const to = policy.modules[targetSegment] ?? 'unassigned';
@@ -987,6 +1010,21 @@ function checkSchemaTables(root, requireLists) {
     }
   }
 
+  // Rule 14, schema half: a file with a table of a server-platform module is the core server's, whoever owns the rest.
+  const policy = readServerModulePolicy(root);
+  const coreSchemaFiles = new Set(
+    [...relations]
+      .filter(([table]) => policy?.modules[ownerEntries.get(table)] === 'server-platform')
+      .map(([, file]) => file),
+  );
+  for (const file of coreSchemaFiles) {
+    const imports = collectImportSpecifiers(file, readFileSync(file, 'utf8'));
+    for (const { specifier, line } of refusedSharedEntries(imports, policy, 'server-platform'))
+      error(
+        `${pathOf(file)}:${line}: a schema file the core server owns must not import ${specifier}; use ${SHARED_PACKAGE}/core`,
+      );
+  }
+
   const { total, pairs } = loadBaseline(baselinePath);
   if (total !== pairs.size)
     error(`${pathOf(baselinePath)}: schema baseline total differs from its pairs`);
@@ -1025,10 +1063,32 @@ function checkSchemaTables(root, requireLists) {
   );
 }
 
+// Rule 17: the core definitions of the shared package have one direction.
+function checkSharedCore(root) {
+  const coreRoot = join(root, SHARED_CORE);
+  if (!existsSync(coreRoot)) return 0;
+  let violations = 0;
+  for (const file of walk(coreRoot)) {
+    if (isTestPath(root, file)) continue;
+    for (const { specifier, line } of collectImportSpecifiers(file, readFileSync(file, 'utf8'))) {
+      const leaves = specifier.startsWith('.')
+        ? !isWithinPath(coreRoot, resolve(dirname(file), specifier))
+        : isSharedEntry(specifier);
+      if (!leaves) continue;
+      violations++;
+      console.error(
+        `[boundary] ${relative(root, file)}:${line}: ${SHARED_CORE} must not import a definition outside it (${specifier}); move the core part in, or keep this file out`,
+      );
+    }
+  }
+  return violations;
+}
+
 function checkBoundaries(root, args, requireSurfaceList) {
   let violations = 0;
   for (const rule of RULES) violations += checkRule(root, rule);
   violations += checkOwners(root, requireSurfaceList);
+  violations += checkSharedCore(root);
   violations += checkSourceImports(root, new Set(args), requireSurfaceList);
   violations += checkSchemaTables(root, requireSurfaceList);
   for (const dir of MANIFEST_DIRS) violations += checkManifest(root, dir);

@@ -55,5 +55,5 @@ Public screen entry points are router-free. Physical platform URLs and menu perm
 
 | Package | Role | Entry point | Key seams |
 | --- | --- | --- | --- |
-| `shared` | Shared domain DTOs, schemas, and API contract types. | `packages/feature/shared/src/index.ts` | Imports neither app; it defines types and validation schemas, not permissions or domain mutations. |
+| `shared` | Shared domain DTOs, schemas, and API contract types. | `packages/feature/shared/src/index.ts`; the core server uses `packages/feature/shared/src/core/index.ts` | Imports neither app; it defines types and validation schemas, not permissions or domain mutations. |
 | `ui` | Shared design-system components and UI primitives. | `packages/feature/screens/src/ui/index.ts` | Owns presentation components, not API calls or domain mutations. |

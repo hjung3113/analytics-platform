@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 
 import { sql } from 'drizzle-orm';
 import { savedViewDraftSchema } from '@ap/contract-schemas';
-import type { RoleLevel } from '@ap/feature-shared/enums';
+import type { RoleLevel } from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';

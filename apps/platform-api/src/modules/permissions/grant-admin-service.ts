@@ -5,8 +5,8 @@ import type { ScopeCatalog } from './scope-catalog.js';
 import { grantScope, grantScopeFields, inScopeCatalog } from './site-scope-policy.js';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
+import type { AuditEventType } from '@ap/feature-shared/audit-events';
 import {
-  type AuditEventType,
   type DirectPermissionGrant,
   type DirectPermissionGrantBatch,
   type PermissionGrantBatchResult,
@@ -20,7 +20,7 @@ import {
   directPermissionGrantSchema,
   isDeclaredCapabilityId,
   permissionGrantOptionsSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import {

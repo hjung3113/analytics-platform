@@ -6,6 +6,14 @@
 - Pure utilities with no app, database, or UI dependency.
 - Managed System, Analytics Area, Role Level, status, source context, severity, permission, attachment, rich-content, and relation-type vocabulary when shared by backend and frontend contracts.
 
+## Core definitions
+
+- `src/core/` holds every definition the core server uses; its entry is `@ap/feature-shared/core`. The barrel and `./enums` re-export it, so product code and the web app need no second import.
+- A file under `src/core/` imports nothing outside that folder, by value or by type (boundary rule 17). A `server-platform` or `server-mixed` module, `apps/platform-api/src/lib/` and a schema file the core server owns import `/core`, never the barrel or `./enums` (rule 14).
+- Core is platform vocabulary, even when a closed list names a product: capabilities, entity-link types and pairs, notification types, attachment parent kinds and intake profiles, actor and role values, permission and registry wire shapes, error codes, usage names, coverage thresholds.
+- Not core: the wire shapes, statuses, rules and audit detail schemas of a VOC, VOC cluster, Finding, Survey, Task Request, Task, Milestone, Log or EQV record. Split a mixed file by definition: the core part moves, the old file re-exports it.
+- `@ap/feature-shared/audit-events` (`src/enums/audit-events.ts`) joins every product's audit details for the audit service. It is the one recorded way from the core server to product files.
+
 ## Forbidden Content
 
 - Imports from `apps/platform-api`, `packages/feature/screens`, or `src/ui`.

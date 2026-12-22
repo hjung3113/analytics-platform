@@ -10,7 +10,7 @@
 // `core.managed_systems` is unchanged and drops the scratch DB even on failure.
 //
 // The second suite (#4466 slice 2a) boots the core entry from source on a clone emptied of seed, suite and product
-// rows (`emptyScratchDb`), and pins the product modules its closure (`tsconfig.core.json`) still reaches. Nothing
+// rows (`emptyScratchDb`), and pins the product files its closure (`tsconfig.core.json`) still reaches. Nothing
 // ships a core build yet, so it lists the closure without emitting.
 
 import { execFile, spawn } from 'node:child_process';
@@ -23,6 +23,8 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { is } from 'drizzle-orm';
+import { getTableConfig, getViewConfig, PgTable, PgView } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -34,6 +36,11 @@ const CORE_ENTRY = fileURLToPath(new URL('../core.ts', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../../../..', import.meta.url));
 const MIGRATIONS_DIR = join(PACKAGE_ROOT, 'migrations');
 const OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/owners.json');
+const SCHEMA_OWNERS_JSON = join(REPO_ROOT, 'tooling/architecture/check-boundaries.schema-owners.json');
+const SHARED_SOURCE = 'packages/feature/shared/src/';
+const SCHEMA_SOURCE = 'apps/platform-api/src/db/schema/';
+// The one schema file that defines no table: SQL text helpers every schema file uses.
+const SCHEMA_HELPERS = `${SCHEMA_SOURCE}check-values.ts`;
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -213,30 +220,63 @@ async function listCoreClosure(): Promise<string[]> {
     .filter((file) => !file.split('/').includes('node_modules'));
 }
 
-/** Product modules (by `serverModules` role) and product workspace packages (by owner role) in a file closure. */
-function productReach(files: readonly string[]): string[] {
+/** The modules that own the tables and views a schema file defines, from the reviewed table owner list. */
+async function schemaFileOwners(file: string, tableOwners: ReadonlyMap<string, string>): Promise<string[]> {
+  const exported = Object.values((await import(join(REPO_ROOT, file))) as Record<string, unknown>);
+  const relations: { schema: string | undefined; name: string }[] = [
+    ...exported.filter((value) => is(value, PgTable)).map((table) => getTableConfig(table)),
+    ...exported.filter((value) => is(value, PgView)).map((view) => getViewConfig(view)),
+  ];
+  if (relations.length === 0) throw new Error(`${file} defines no table, so the owner list cannot say whose it is`);
+  return relations.map(({ schema, name }) => {
+    const owner = tableOwners.get(`${schema ?? 'public'}.${name}`);
+    if (!owner) throw new Error(`${file}: ${schema}.${name} has no owner in check-boundaries.schema-owners.json`);
+    return owner;
+  });
+}
+
+/**
+ * What a file closure holds of the products: a module by name (its `serverModules` role), a shared definition outside
+ * `src/core/` and a schema file by path, any other product package by name (its owner role). A schema file is a product's
+ * when no server-platform module owns a table in it, as in boundary rule 14.
+ */
+async function productReach(files: readonly string[]): Promise<string[]> {
   const { owners, serverModules } = JSON.parse(readFileSync(OWNERS_JSON, 'utf8')) as {
     owners: Record<string, string>;
     serverModules: { modules: Record<string, string> };
   };
+  const tableOwners = new Map(
+    (JSON.parse(readFileSync(SCHEMA_OWNERS_JSON, 'utf8')) as { owners: [string, string][] }).owners,
+  );
+  const roleOf = (module: string) => {
+    const role = serverModules.modules[module];
+    if (!role) throw new Error(`module ${module} has no serverModules role in owners.json`);
+    return role;
+  };
   const packageDirs = Object.keys(owners);
   const reached = new Set<string>();
-  const productDirs = new Set<string>();
   for (const file of files) {
     const module = /^apps\/platform-api\/src\/modules\/([^/]+)\//.exec(file)?.[1];
     if (module) {
-      const role = serverModules.modules[module];
-      if (!role) throw new Error(`module ${module} has no serverModules role in owners.json`);
+      const role = roleOf(module);
       if (role === 'server-reference' || role === 'server-log-eqv') reached.add(module);
+      continue;
+    }
+    if (file.startsWith(SCHEMA_SOURCE) && file !== SCHEMA_HELPERS) {
+      const roles = (await schemaFileOwners(file, tableOwners)).map(roleOf);
+      if (!roles.includes('server-platform')) reached.add(file);
+      continue;
+    }
+    if (file.startsWith(SHARED_SOURCE)) {
+      if (!file.startsWith(`${SHARED_SOURCE}core/`)) reached.add(file);
       continue;
     }
     const dir = packageDirs.find((candidate) => file.startsWith(`${candidate}/`));
     if (!dir) throw new Error(`${file} is in no workspace package owners.json names`);
-    if (/^(feature|eqv)-/.test(owners[dir] ?? '')) productDirs.add(dir);
-  }
-  for (const dir of productDirs) {
-    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, dir, 'package.json'), 'utf8')) as { name: string };
-    reached.add(manifest.name);
+    if (/^(feature|eqv)-/.test(owners[dir] ?? '')) {
+      const manifest = JSON.parse(readFileSync(join(REPO_ROOT, dir, 'package.json'), 'utf8')) as { name: string };
+      reached.add(manifest.name);
+    }
   }
   return [...reached].sort();
 }
@@ -504,11 +544,60 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product modules and packages the core entry still reaches. This list only shrinks: a new name fails, and a
-// name that is no longer reached fails until it is deleted. The goal is an empty list (#4466).
-// An empty list does not prove the core free of product code: it counts neither product files under `db/schema/` nor
-// product behaviour inside mixed modules.
-const CORE_PRODUCT_REACH: readonly string[] = ['@ap/feature-shared'];
+// The product files the core entry still reaches. This list only shrinks: a new file fails, and a file that is no longer
+// reached fails until it is deleted. The goal is an empty list (#4466).
+// All of them come through one import: the audit service reads `enums/audit-events.ts`, which joins the audit detail
+// schemas of every product. They leave together once a product brings its own events.
+// An empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
+// owns (`core.saved_views`) nor product behaviour inside mixed modules.
+const CORE_PRODUCT_REACH: readonly string[] = [
+  'audit/eqv.ts',
+  'audit/finding.ts',
+  'audit/improvement-items.ts',
+  'audit/log-datasets.ts',
+  'audit/log-explorer-investigation.ts',
+  'audit/log-explorer.ts',
+  'audit/log-knowledge-access.ts',
+  'audit/log-knowledge-catalog.ts',
+  'audit/log-knowledge-draft.ts',
+  'audit/log-knowledge-item.ts',
+  'audit/log-knowledge-spec.ts',
+  'audit/log-lifecycle.ts',
+  'audit/log-rules.ts',
+  'audit/milestone.ts',
+  'audit/survey.ts',
+  'audit/task-request.ts',
+  'audit/task.ts',
+  'audit/voc-cluster-suggestion.ts',
+  'audit/voc-cluster.ts',
+  'audit/voc.ts',
+  'enums/audit-events.ts',
+  'enums/eqv.ts',
+  'enums/findings.ts',
+  'enums/improvement-items.ts',
+  'enums/log-datasets.ts',
+  'enums/log-explorer.ts',
+  'enums/log-knowledge.ts',
+  'enums/log-lifecycle.ts',
+  'enums/surveys.ts',
+  'enums/tasks.ts',
+  'enums/voc.ts',
+  'findings/comments.ts',
+  'findings/index.ts',
+  'findings/status.ts',
+  'knowledge-item-activity.ts',
+  'project-materials.ts',
+  'row-reference.ts',
+  'surveys/dto.ts',
+  'surveys/results.ts',
+  'task-requests/index.ts',
+  'tasks/status.ts',
+  'validation-issue-limits.ts',
+  'vf-review.ts',
+  'voc-clusters/status.ts',
+  'vocs/create-request.ts',
+  'vocs/rich-content.ts',
+].map((file) => `${SHARED_SOURCE}${file}`);
 
 describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice 2a)', () => {
   let scratch: ScratchDbConfig | undefined;
@@ -538,10 +627,10 @@ describe.skipIf(!runIntegration)('core entry boot and product reach (#4466 slice
     expect(exited).toEqual({ code: 0, signal: null });
   }, 65_000);
 
-  it('reaches exactly the recorded product modules and packages', () => {
+  it('reaches exactly the recorded product files', async () => {
     expect(closure).toContain('apps/platform-api/src/entrypoints/core.ts');
     // An entry closure holds no test code. The whole package's file list does, and it is not this entry's.
     expect(closure.filter((file) => /\/(__tests__|test-support)\//.test(file))).toEqual([]);
-    expect(productReach(closure)).toEqual([...CORE_PRODUCT_REACH].sort());
+    expect(await productReach(closure)).toEqual([...CORE_PRODUCT_REACH].sort());
   });
 });

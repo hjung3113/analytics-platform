@@ -10,13 +10,13 @@ import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
-import { createSurveyFindingLink, resolveVocEndpoint } from '../entity-links/index.js';
+import { createSurveyFindingLink } from '../entity-links/index.js';
 import {
   recordSurveyHighlightBinding,
   resolveFindingSurveyHighlights,
   resolveSurveyAttachmentSelection,
 } from '../surveys/evidence-access.js';
-import { canReadVocAsSource, selectVocForUpdate } from '../voc/index.js';
+import { canReadVocAsSource, resolveVocEndpoint, selectVocForUpdate } from '../voc/index.js';
 import { canAttachSurveyEvidence } from './domain/transitions.js';
 import { createEvidenceInventory } from './evidence-inventory.js';
 import { findFindingById } from './repo-read.js';

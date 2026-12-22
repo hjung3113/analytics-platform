@@ -9,7 +9,7 @@ import {
   isCapability,
   isDeclaredCapabilityId,
 } from '../enums/capabilities.js';
-import { ROLE_LEVEL_VALUES } from '../enums/index.js';
+import { ROLE_LEVEL_VALUES } from '../enums/actors.js';
 
 /**
  * A capability name on the wire: a platform capability or a name under the declared prefix (ADR-0157). Whether the server

@@ -425,6 +425,8 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
         attachments: requestTimeAttachments,
       });
       if (!later) continue;
+      const unknown = Object.keys(later).find((point) => !ROUTE_MOUNT_POINTS.some((known) => known === point));
+      if (unknown) throw new Error(`route plugin '${plugin.key}': mount point '${unknown}' does not exist`);
       for (const point of ROUTE_MOUNT_POINTS) {
         const register = later[point];
         if (!register) continue;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TASK_PRIORITIES } from '../enums/tasks.js';
-import { listLimitSchema, listPageSchema } from '../list-page.js';
+import { listLimitSchema, listPageSchema } from '../core/list-page.js';
 import { taskRequestStatusSchema } from '../task-requests/index.js';
 import { reporterFacingStatusEnumSchema } from '../vocs/list-item.js';
 

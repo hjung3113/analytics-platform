@@ -1,5 +1,4 @@
-import { richContentFieldCode } from '@ap/contract-schemas/rich-content';
-import type { TipTapDoc } from '@ap/feature-shared';
+import { richContentFieldCode, type RichContentDocument } from '@ap/contract-schemas/rich-content';
 
 import { HttpError } from '../errors.js';
 import { sanitizeTipTap } from './sanitize.js';
@@ -8,7 +7,7 @@ export function sanitizeRichContentOrThrow(args: {
   surface: Parameters<typeof sanitizeTipTap>[0]['surface'];
   doc: unknown;
   fieldPath: ReadonlyArray<string | number>;
-}): TipTapDoc {
+}): RichContentDocument {
   const result = sanitizeTipTap({
     surface: args.surface,
     doc: args.doc,

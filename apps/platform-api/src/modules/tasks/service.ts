@@ -57,7 +57,6 @@ import {
   type EntityLinkRow,
   createEntityLink,
   selectActiveLinksForEndpoint,
-  selectEligibleVocLinksForReleasedTask,
 } from '../entity-links/commands.js';
 import { assertLinkManagedSystemCompatibility } from '../entity-links/service.js';
 import { checkFindingManage, findingRoleRequired, hasElevatedFindingRole } from '../findings/authorization.js';
@@ -75,6 +74,7 @@ import {
   type TaskReleasedReviewCandidatesPayload,
   type VocReferenceReader,
   canReadVocAsSource,
+  selectEligibleVocLinksForReleasedTask,
   selectVocForUpdate,
   enqueueReleasedTaskReviewCandidates,
 } from '../voc/index.js';

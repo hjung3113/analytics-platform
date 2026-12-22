@@ -1,4 +1,4 @@
-import type { VocCreateMode } from '@ap/feature-shared/enums';
+import type { VocCreateMode } from '@ap/feature-shared/core';
 import { sql } from 'drizzle-orm';
 
 import { managedSystems } from '../../db/schema/core.js';

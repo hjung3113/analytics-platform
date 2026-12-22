@@ -1,4 +1,4 @@
-import type { VocCreateMode } from '@ap/feature-shared/enums';
+import type { VocCreateMode } from '@ap/feature-shared/core';
 import { type SQL, type SQLWrapper, and, eq, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';

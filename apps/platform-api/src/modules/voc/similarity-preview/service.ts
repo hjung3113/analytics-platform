@@ -1,6 +1,7 @@
 import type { VocSimilarityPreviewOutcome } from '@ap/feature-shared/enums';
 import type {
   SimilarityPreviewAvailabilityResponse,
+  SimilarityPreviewBudgetDetail,
   SimilarityPreviewRequest,
   SimilarityPreviewResponse,
 } from '@ap/feature-shared';
@@ -133,7 +134,7 @@ export function createSimilarityPreviewService(deps: {
           throw new HttpError(`rate_limited.${error.scope}`, 'paid preview budget exhausted', {
             budget_period: error.period,
             retry_after_seconds: error.retryAfter,
-          });
+          } satisfies SimilarityPreviewBudgetDetail);
       }
       throw new HttpError('internal.unexpected', 'preview reservation failed');
     }

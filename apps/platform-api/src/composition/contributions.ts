@@ -92,7 +92,7 @@ export interface RoutePluginContribution {
   readonly mount: RouteMountPoint;
   /**
    * May return `LaterRoutes`: one plugin then builds its services once and still keeps the place of its routes among the
-   * core's. A point that has passed stops the build.
+   * core's. A point that has passed, the plugin's own, or a name that is no mount point stops the build.
    */
   register(app: CoreFastifyInstance, deps: RoutePluginDeps): Promise<LaterRoutes> | Promise<void>;
 }

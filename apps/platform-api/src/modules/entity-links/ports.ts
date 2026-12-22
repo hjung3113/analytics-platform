@@ -1,3 +1,9 @@
+import type {
+  EntityLinkDto,
+  EntityLinkRef,
+  EntityLinkTargetSummary,
+} from '@ap/feature-shared/core';
+
 import type { Tx } from '../../db/tx.js';
 import type { EntityLinksActor } from './provider-types.js';
 import type { EntityLinkRow } from './repo.js';
@@ -10,6 +16,20 @@ export type FindingExecutionReconciler = (
   tx: Tx,
   input: { workspaceId: string; findingId: string },
 ) => Promise<void>;
+
+/** One disclosed branch of a VOC's follow-up. */
+export interface VocFollowUpTrail {
+  origin: 'direct' | 'cluster';
+  cluster?: Extract<EntityLinkTargetSummary, { type: 'voc_cluster' }>;
+  links: EntityLinkDto[];
+}
+
+/** What Entity Links answers about a VOC's follow-up; the VOC detail puts it on the wire as `linked_execution`. */
+export interface VocFollowUp {
+  findingRef: (EntityLinkRef & { type: 'finding' }) | null;
+  taskRef: (EntityLinkRef & { type: 'task' }) | null;
+  trails?: VocFollowUpTrail[];
+}
 
 /** The product half of the VOC follow-up trail. Every method runs on the handle it is given. */
 export interface VocFollowUpReader {

@@ -21,7 +21,7 @@ import {
   type AttrSchema as SharedAttrSchema,
   type SharedRichContentExtensionCapability,
   type SharedSurfaceAllowlist,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 // ── Composed public surface: feature surfaces + the SDK comment surface ──────
 

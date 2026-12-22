@@ -64,7 +64,7 @@ import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest, RoundLogEntryPreview, RoundLogPreviewRefusal } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { RoleLevel } from '@ap/feature-shared/core';
 
 export interface UploadAttachmentActor {
   actor_id: string;
