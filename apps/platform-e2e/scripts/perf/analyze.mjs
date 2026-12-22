@@ -84,6 +84,63 @@ const kindOf = action => {
   return 'discrete';
 };
 
+const USER_INPUT = new Set(['pointerdown', 'keydown', 'wheel', 'input', 'touchstart']);
+
+/**
+ * The drawings of each dock that were shown, in one walk over both ordered lists: a dock's drawing waits for the next main-thread
+ * Commit. A drawing that replaces a waiting one takes over its `first`, one that repeats what was already shown is not another
+ * drawing, and one still waiting at the end was not shown.
+ */
+function shownLayouts(layouts, commits) {
+  const shown = [];
+  const waiting = new Map();
+  const lastOf = new Map();
+  let next = 0;
+  for (const commit of commits) {
+    for (; next < layouts.length && layouts[next].ts <= commit.ts; next++) {
+      const layout = layouts[next];
+      waiting.set(layout.dock, { ...layout, first: layout.first || waiting.get(layout.dock)?.first === true });
+    }
+    for (const layout of waiting.values()) {
+      const { ts: _ts, dock, first: _first, ...drawn } = layout;
+      const text = JSON.stringify(drawn);
+      if (lastOf.get(dock) === text) continue;
+      lastOf.set(dock, text);
+      shown.push(layout);
+    }
+    waiting.clear();
+  }
+  return shown;
+}
+
+/**
+ * What the app stated about itself (`platform:` marks) from t0 to `ap:stop`, past the end of W: a gesture settles and a layout is corrected
+ * after the input's own window. `null` = not stated: the build may not have the mark at all.
+ */
+function readObservations(events, { stopTs, ...measured }) {
+  const win = { ...measured, end: stopTs };
+  const inside = e => win.onMain(e) && clip(win, { kind: 'instant', ts: e.ts }) !== null;
+  const byTime = (a, b) => a.ts - b.ts;
+  // Chromium writes a mark's detail as JSON text.
+  const detailOf = ({ args }) => (typeof args?.data?.detail === 'string' ? JSON.parse(args.data.detail) : args?.data?.detail);
+  const stated = name => events.filter(e => e.name === `platform:${name}` && inside(e)).sort(byTime)
+    .map(e => ({ ts: e.ts, ...detailOf(e) }));
+  const orNull = (list, value) => (list.length ? value(list) : null);
+
+  const layouts = shownLayouts(stated('dock-layout'), win.commits.filter(commit => inside({ ...commit, ts: commit.ts + commit.dur })));
+  const inputs = events.filter(e => e.name === 'EventDispatch' && USER_INPUT.has(e.args?.data?.type) && inside(e));
+  const corrected = first => {
+    const next = layouts.find(layout => layout.dock === first.dock && layout.ts >= first.ts && !layout.first);
+    return next !== undefined && !inputs.some(input => input.ts > first.ts && input.ts <= next.ts);
+  };
+  return {
+    gesture: orNull(stated('dock-gesture'), list => list.map(gesture => gesture.outcome)),
+    rangeDrawn: orNull(stated('chart-range'), list => round1((list.at(-1).ts - win.start) / US_PER_MS)),
+    layouts: orNull(layouts, list => list.length),
+    layoutCorrected: orNull(layouts.filter(layout => layout.first), firsts => firsts.some(corrected)),
+  };
+}
+
 /**
  * Resolves the single measurement window `W = [start, end]` from a trace recording alone.
  * Throws `IncompleteRecording` if any required mark, commit, quiet margin, pre-input margin, or integrity check fails.
@@ -506,6 +563,7 @@ export function analyze(recording, action, { reactRegion = null } = {}) {
     requests,
     kb: round1(bytes / 1024),
     download: round1(downloadUs / US_PER_MS),
+    ...readObservations(events, win),
   };
 
   // Optional sampled profile split (only when `--profile` enabled).

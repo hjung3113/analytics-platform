@@ -29,14 +29,14 @@ const paletteInput = page => page.getByRole('button', { name: '메뉴 검색…'
 const paletteBox = page => page.getByRole('dialog').getByRole('combobox', { name: '메뉴 검색' });
 const userMenu = async page => { await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click(); await page.getByRole('menu').waitFor(); };
 const click = locator => async page => { await locator(page).click(); };
-/** Drags through `parts` of a box with small pauses, then ends the gesture window. */
-async function drag(page, box, parts, { wheel = 0 } = {}) {
+/** Drags through `parts` of a box with small pauses, `down` px lower by the end, then ends the gesture window. */
+async function drag(page, box, parts, { wheel = 0, down = 0 } = {}) {
   const x = part => box.x + part * box.width, y = box.y + box.height / 2;
   await page.mouse.move(x(parts[0]), y);
   if (wheel) { await page.mouse.wheel(0, wheel); await page.mouse.wheel(0, wheel); await page.mouse.wheel(0, wheel); }
   else {
     await page.mouse.down();
-    for (const part of parts.slice(1)) { await page.mouse.move(x(part), y, { steps: 3 }); await page.waitForTimeout(24); }
+    for (const [i, part] of parts.slice(1).entries()) { await page.mouse.move(x(part), y + down * (i + 1) / (parts.length - 1), { steps: 3 }); await page.waitForTimeout(24); }
     await page.mouse.up();
   }
   await page.evaluate(() => window.__perfProbe.endContinuous());
@@ -260,6 +260,8 @@ add({ id: 'panel.hide', area: 'analysis', start: HW, setup: panelMenu, input: cl
 add({ id: 'panel.move', area: 'analysis', start: HW, setup: panelMenu, input: click(page => page.getByRole('menuitem', { name: '계층 묶음으로 옮기기', exact: true })), done: { gone: { role: 'menu' } }, anywhere: true });
 add({ id: 'panel.maximize', area: 'analysis', start: HW, input: click(page => page.getByRole('button', { name: '원본 표 최대화', exact: true })), done: 'settle', anywhere: true });
 add({ id: 'panel.resize', area: 'analysis', kind: 'continuous', start: HW, input: async page => { const box = await page.locator('[data-dock-separator]').first().boundingBox(); await drag(page, { ...box, height: Math.max(box.height, 30), y: box.y - 8 }, [.5, .4, .3, .45, .5]); } });
+// The first separator is horizontal: `panel.resize` ends where it began, this one leaves the row above it 60 px taller.
+add({ id: 'panel.resize.release', area: 'analysis', kind: 'continuous', start: HW, input: async page => { const box = await page.locator('[data-dock-separator]').first().boundingBox(); await drag(page, { ...box, height: Math.max(box.height, 30), y: box.y - 8 }, [.5, .4, .3, .45, .5], { down: 60 }); } });
 const viewStore = async page => {
   // The query editor of 사이클타임 상세: its «저장» opens the save dialog, its «저장된 뷰» button the list.
   await page.getByRole('button', { name: '조건 묶음 설비 기준', exact: true }).click();

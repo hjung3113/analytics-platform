@@ -20,6 +20,7 @@ import { HeatmapColumnAxisContext, HeatmapGridContext, heatmapColumnAxisHostByDo
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
 import { onFirstHover, splitHover } from './hoverLayer';
+import { observe, observing } from '../observation';
 
 // Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
@@ -179,6 +180,8 @@ type LiveDataZoom = {
   // ECharts exposes calculated bounds through its getters. settledOption keeps the raw, possibly unset inputs.
   settledOption: ZoomRange;
   getRangePropMode: () => ZoomState['mode'];
+  getPercentRange: () => [number, number] | undefined;
+  getValueRange: (dimension: string, index: number) => [unknown, unknown] | undefined;
   eachTargetAxis: (visit: (dimension: string, index: number) => void) => void;
   setRawRange: (range: ZoomRange) => void;
 };
@@ -428,6 +431,33 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
     const { start, end, startValue, endValue } = zoom.settledOption;
     return { topology, raw: { start, end, startValue, endValue }, mode: zoom.getRangePropMode() };
   });
+}
+
+/**
+ * After each paint, states every axis range that differs from the one last painted, for a page that opted in (`observation.ts`). The range
+ * comes from the engine's calculated window, in the unit that window is set in, so new data under the same window is not a new range.
+ * An axis starts as a full one: opening without a zoom states nothing. A draw was applied; the browser may not have presented it yet.
+ */
+function rangeReporter(instance: ECharts, name: () => string | undefined) {
+  const painted = new Map<string, string>();
+  return () => {
+    const seen = new Set<string>();
+    for (const zoom of zoomModels((instance as unknown as ModelAccess).getModel?.())) {
+      zoom.eachTargetAxis((dimension, index) => {
+        const axis = `${dimension}${index}`;
+        const percent = zoom.getPercentRange();
+        // Zooms of one axis share its window; the first one hosts it.
+        if (seen.has(axis) || !percent) return;
+        seen.add(axis);
+        const unit = zoom.getRangePropMode().includes('value') ? 'value' : 'percent';
+        const [start, end] = (unit === 'value' ? zoom.getValueRange(dimension, index) : undefined) ?? percent;
+        const range = percent[0] === 0 && percent[1] === 100 ? 'full' : JSON.stringify([unit, start, end]);
+        if (range === (painted.get(axis) ?? 'full')) return;
+        painted.set(axis, range);
+        observe('chart-range', { chart: name() ?? instance.id, axis, unit, start, end });
+      });
+    }
+  };
 }
 
 function keepsSeries(previous: unknown, next: unknown) {
@@ -718,12 +748,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
   }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame, axisViewport, completeLayout]);
 
-  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw });
+  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw, ariaLabel });
   // ResizeObserver and image capture can run before this commit's passive effects.
   useLayoutEffect(() => {
-    latest.current = { onInit, onResize, onMeasureWidth, visible, draw };
+    latest.current = { onInit, onResize, onMeasureWidth, visible, draw, ariaLabel };
     if (!visible) cancelOptionFrame();
-  }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
+  }, [onInit, onResize, onMeasureWidth, visible, draw, ariaLabel, cancelOptionFrame]);
 
   // The engine starts one commit after mount. Layout-phase measurements of that first commit (the plot width reported here, the fill
   // height a frame reads when its host attaches) change the option and the size in a synchronous re-render, so the first draw takes
@@ -750,17 +780,23 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     let catchingUp = false;
-    const paint = gatePaint(instance, () => latest.current.visible || catchingUp, completeLayout);
+    // Decided once per engine: a page opts in before it loads.
+    const reportRanges = observing() ? rangeReporter(instance, () => latest.current.ariaLabel) : null;
+    const paint = gatePaint(instance, () => latest.current.visible || catchingUp, reportRanges ? () => { completeLayout(); reportRanges(); } : completeLayout);
     columnAxis.current = createHeatmapColumnAxis(node, stage);
     chart.current = { instance, paint };
     // One silent display element for the pointer, independent of the series, Brush and option redraws.
     let hover: InstanceType<typeof echarts.graphic.Rect> | undefined;
+    // The outlined cell lives and dies with the outline, so a cell counts as outlined only while it is.
+    let outlined: [string, string] | undefined;
     heatmapHoverByDom.set(node, point => {
       if (!point) {
         if (hover) instance.getZr().remove(hover);
         hover = undefined;
+        outlined = undefined;
         return;
       }
+      if (outlined?.[0] === point[0] && outlined[1] === point[1]) return;
       const grid = heatmapGridByDom.get(node);
       const size = grid && heatmapSizeByGrid.get(grid.spec);
       if (!size || size[0] <= 0 || size[1] <= 0 || !latest.current.visible) return;
@@ -784,6 +820,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         });
         instance.getZr().add(hover);
       }
+      outlined = point;
     });
     let resizeFrame: number | null = null;
     let dockSize: { width: number; height: number } | null = null;
