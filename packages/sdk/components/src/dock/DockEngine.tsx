@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { observe, observing } from '../observation';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -13,7 +14,7 @@ import { topLevelRows } from './displayModel';
 import { panelOrder } from './percent';
 import type { DockDrop, DockEdit, DockLayoutProps, DockRows, DockFloating } from './dockTypes';
 import type { Layout } from './engine/tree';
-import { DOCK_GAP, dockGeometry, drawDock, measureDock, separatorKey, type DrawnNode, type DrawnSeparator } from './layoutGeometry';
+import { DOCK_GAP, dockGeometry, drawDock, drawnLayout, measureDock, separatorKey, type DrawnNode, type DrawnSeparator } from './layoutGeometry';
 import type { DockNode } from './schema';
 import { useDockFloat } from './useDockFloat';
 import { useDockGroupFocus } from './useDockGroupFocus';
@@ -91,6 +92,19 @@ export default function DockEngine(props: DockEngineProps) {
   const total = rows?.heights.reduce((sum, height) => sum + height, 0);
   const height = total === undefined ? undefined : maximizedPanelId && rows?.maximizedHeight !== undefined
     ? rows.maximizedHeight : total + Math.max(0, (rows?.heights.length ?? 0) - 1) * DOCK_GAP;
+
+  // States each committed drawing that differs from the last one, for a page that opted in (`observation.ts`).
+  // Limit: a dock that mounts hidden states its first drawing while it is hidden.
+  const stated = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!observing()) return;
+    const drawn = { height, ...drawnLayout(groups, roots) };
+    const text = JSON.stringify(drawn);
+    if (text === stated.current) return;
+    const first = stated.current === undefined;
+    stated.current = text;
+    observe('dock-layout', { dock: instanceId, first, ...drawn });
+  }, [instanceId, height, groups, roots]);
 
   const editRef = useRef(onEdit);
   useLayoutEffect(() => { editRef.current = onEdit; }, [onEdit]);

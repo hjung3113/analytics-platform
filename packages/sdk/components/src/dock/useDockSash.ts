@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
+import { observe, observing } from '../observation';
 import type { DockEdit, DockRows } from './dockTypes';
 import type { Layout } from './engine/tree';
 import type { DockBoundary } from './displayModel';
@@ -27,6 +28,13 @@ import { bindRowGesture } from './dockSashRow';
 import { bindSplitGesture } from './dockSashSplit';
 
 export { EDGE_SCROLL_ZONE } from './dockSashRow';
+
+/** States how a gesture that started ended. Call it before closing the record, so each one is stated once. `edited` says the edit was handed
+ * out, not that its owner took it. */
+function stateOutcome(record: GestureRecord, outcome: 'edited' | 'unchanged' | 'refused' | 'revoked') {
+  if (!observing() || record.phase === 'Starting' || record.phase === 'Closed') return;
+  observe('dock-gesture', { kind: record.kind, boundary: record.descriptor.identity, outcome });
+}
 
 type Settings = {
   root: RefObject<HTMLElement | null>;
@@ -72,6 +80,7 @@ export function useDockSash(settings: Settings) {
     record.stopAdapter();
     const hadPreview = record.previewInstalled && !record.notified;
     const ownsTransport = record.ownsTransport;
+    stateOutcome(record, 'revoked');
     record.phase = 'Closed';
     record.ownsTransport = false;
     if (slotRef.current === record) slotRef.current = null;
@@ -142,10 +151,12 @@ export function useDockSash(settings: Settings) {
     }
     if (!canCommit(record)) {
       if (slotRef.current === record) slotRef.current = null;
+      stateOutcome(record, 'refused');
       record.phase = 'Closed';
       return;
     }
     const edit = record.adapter?.materializeEdit(record.proposal) ?? null;
+    stateOutcome(record, edit ? 'edited' : 'unchanged');
     // Consume permission before calling out into the edit pipeline.
     record.phase = 'Closed';
     if (slotRef.current === record) slotRef.current = null;

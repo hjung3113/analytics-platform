@@ -23,6 +23,8 @@ export function installErrorLog() {
 }
 
 export function installProbe() {
+  // The app states its own facts as `platform:` marks only on a page that asked before it loaded.
+  window.__platformObserve = true;
   // In-page code: cannot read module scope, so every constant lives inside this function.
   const INPUTS = ['pointerdown', 'keydown', 'wheel', 'mousemove', 'input', 'popstate', 'touchstart'];
   const CONTROL = 'button,a,input,select,textarea,label,summary,[role="button"],[role="option"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="tab"],[role="switch"],[role="checkbox"],[role="radio"],[role="combobox"]';
