@@ -1,9 +1,10 @@
 // The start kit's import boundary (`check-imports.mjs`, first step of the kit's `check`; #4467): network-free, over a hand-built install.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import fs, { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -15,7 +16,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = join(repoRoot, 'tooling/sdk/fixtures/out-of-repo-assembly');
 
 /** Next to the project: a file outside it. In the project: one installed package with exact, pattern and blocked entries. */
-const OUTSIDE = { 'platform/internal.ts': 'export const outside = 1;\n', 'platform/a.css': '' };
+const OUTSIDE = { 'platform/internal.ts': 'export const outside = 1;\n' };
 const INSTALLED = {
   'node_modules/@ap/kernel/package.json': JSON.stringify({ name: '@ap/kernel', version: '0.0.0', type: 'module', exports: {
     '.': { types: './dist/index.d.ts', default: './dist/index.js' }, './styles.css': './dist/styles.css',
@@ -27,17 +28,14 @@ const INSTALLED = {
   'node_modules/@ap/kernel/dist/internal.js': 'export const internal = 1;\n',
   'node_modules/@ap/kernel/dist/styles.css': '',
   'node_modules/@ap/kernel/dist/table.css': '',
+  'node_modules/@ap/open/package.json': JSON.stringify({ name: '@ap/open', version: '0.0.0' }),
 };
-/** The kit's installed Vite: the style sheets are read with the PostCSS it brings. */
-const VITE = dirname(createRequire(join(repoRoot, 'apps/platform-web/package.json')).resolve('vite/package.json'));
-const linkVite = (root) => symlinkSync(VITE, join(root, 'node_modules/vite'), 'junction');
 function project(files, action) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ap-kit-imports-')));
   const write = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   try {
     for (const [path, text] of Object.entries(OUTSIDE)) write(path, text);
     for (const [path, text] of Object.entries({ ...INSTALLED, ...files })) write(`app/${path}`, text);
-    linkVite(join(root, 'app'));
     return action(join(root, 'app'), root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -84,7 +82,7 @@ const DEEP = /reaches into node_modules/;
 const LEAVES = /leaves the project/;
 const PRIVATE = /is not an entry of @ap\/kernel/;
 const PROJECT_FILES = {
-  'src/a.ts': 'export {};\n', 'src/b.txt': '', 'src/local.css': '', 'src/page/index.tsx': 'export {};\n', 'public/brand.svg': '<svg/>',
+  'src/a.ts': 'export {};\n', 'src/b.txt': '', 'src/page/index.tsx': 'export {};\n', 'public/brand.svg': '<svg/>',
 };
 /** One import per row, from src/. ROOT is the project's absolute path, OUT its parent. The third value is the refusal; none means accepted. */
 const SCRIPT_ROWS = [
@@ -93,6 +91,7 @@ const SCRIPT_ROWS = [
   ['a declared entry with a query', '@ap/kernel/styles.css?inline'],
   ['an entry a pattern offers', '@ap/kernel/assets/table.css'],
   ['a package that is not installed (tsc and the build answer)', '@ap/not-installed'],
+  ['a package without an exports field', '@ap/open/dist/any.js'],
   ['a third-party package', 'some-package/deep/file.js'],
   ['a node builtin', 'node:fs'],
   ['an alias', '#kit-assembly'],
@@ -125,38 +124,28 @@ const SCRIPT_ROWS = [
   ['a subpath a longer null pattern blocks', '@ap/kernel/assets/private/table.css', PRIVATE],
   ['an entry whose every condition is null', '@ap/kernel/blocked', PRIVATE],
 ].map(([name, specifier, reason]) => [name, 'src/case.ts', `import '${specifier}';`, reason]);
-const STYLE_ROWS = [
-  ['a declared entry', '@import "@ap/kernel/styles.css";'],
-  ['an entry a pattern offers', "@import '@ap/kernel/assets/table.css' layer(base);"],
-  ['a third-party sheet', '@import "tailwindcss";'],
-  ['a bare project path', '@import "local.css";'],
-  ['a remote sheet', '@import url("https://example.com/node_modules/a.css");'],
-  ['a comment', '/* @import "../node_modules/x/a.css"; */'],
-  ['a string', '.a::before { content: "See; @import \'@ap/kernel/internal.css\'"; }'],
-  ['a string with an escaped quote', '.a::before { content: "\\"; @import \'../node_modules/x/a.css\'; "; }'],
-  ['an unquoted url', '.a { background: url(data:x;@import"../node_modules/x"); }'],
-  ['the value of a custom property', '.a { --note: @import "../node_modules/x/a.css"; }'],
-  ['a comment that ends before other text', '@import /* a */ b */ "../node_modules/x/a.css";'],
-  ['another at-rule', '@import-note "../node_modules/x/a.css";'],
-  ['an at-rule in the braces of a custom property', '.a { --note: { @import "../node_modules/x/a.css"; }; }'],
-  ['a sheet that does not parse (the build answers)', '@import "../node_modules/x/a.css"; .a {'],
-  ['an unterminated url( sequence', `.a { b: ${'url('.repeat(64 * 1024)}`],
-  ['a relative path into node_modules', '@import "../node_modules/@ap/kernel/dist/table.css";', DEEP],
-  ['a bare path into node_modules', '@import "node_modules/@ap/kernel/dist/table.css";', DEEP],
-  ['an unquoted url into node_modules', '@import url(../node_modules/@ap/kernel/dist/table.css) screen;', DEEP],
-  ['a comment inside url()', '@import url("../node_modules/@ap/kernel/dist/table.css" /* a */);', DEEP],
-  ['an escaped quote in the operand', '@import "../node_modules/x/a\\"b.css";', DEEP],
-  ['an escaped parenthesis in an unquoted url', '@import url(../node_modules/x/a\\)b.css);', DEEP],
-  ['no space before the operand', '@import"../node_modules/@ap/kernel/dist/table.css";', DEEP],
-  ['a comment before the operand', '/* a */ @import /* b */ "../node_modules/@ap/kernel/dist/table.css";', DEEP],
-  ['an at-rule inside a block', '.a { color: red; @reference "../node_modules/@ap/kernel/dist/table.css"; }', DEEP],
-  ['a path out of the project', '@import "../../platform/a.css";', LEAVES],
-  ['a quoted url to an undeclared entry', '@import url( "@ap/kernel/dist/table.css" );', PRIVATE],
-  ['a plugin that is an undeclared entry', "@plugin '@ap/kernel/dist/internal.js';", PRIVATE],
-].map(([name, source, reason]) => [name, 'src/case.css', source, reason]);
+/** Whole scripts: every form that carries a module specifier, and what only looks like one. */
+const PATH = '../node_modules/@ap/kernel/dist/internal.js';
+const FORM_ROWS = [
+  ['a side-effect import', `import '${PATH}';`, DEEP],
+  ['a value import', `import { internal } from '${PATH}'; export const x = internal;`, DEEP],
+  ['a type-only import', `import type { internal } from '${PATH}'; export type X = typeof internal;`, DEEP],
+  ['a re-export', `export * from '${PATH}';`, DEEP],
+  ['a literal dynamic import', `export const x = () => import('${PATH}');`, DEEP],
+  ['an import type', `export type X = typeof import('${PATH}');`, DEEP],
+  ['an import = require', `import x = require('${PATH}'); export { x };`, DEEP],
+  ['a reference path', `/// <reference path="${PATH}" />`, DEEP],
+  ['a value import of an undeclared entry', "import { internal } from '@ap/kernel/dist/internal.js'; export const x = internal;", PRIVATE],
+  ['a line comment', `// import '${PATH}';`],
+  ['a block comment', `/* import '${PATH}'; */`],
+  ['a string', `export const text = "import '${PATH}'";`],
+  ['a computed dynamic import', `const path = '${PATH}'; export const x = () => import(path);`],
+  ['a parameter named require', `export function format(require: (text: string) => string) { return require('${PATH}'); }`],
+  ['a bare require call', `require('${PATH}');`],
+].map(([name, source, reason]) => [name, 'src/case.ts', source, reason]);
 
-for (const [name, file, source, reason] of [...SCRIPT_ROWS, ...STYLE_ROWS]) {
-  test(`${reason ? 'refused' : 'accepted'}: ${file.split('.').at(-1)}: ${name}`, () => project(PROJECT_FILES, (root, out) => {
+for (const [name, file, source, reason] of [...SCRIPT_ROWS, ...FORM_ROWS]) {
+  test(`${reason ? 'refused' : 'accepted'}: ${name}`, () => project(PROJECT_FILES, (root, out) => {
     writeFileSync(join(root, file), `\n${source.replace('ROOT', root).replace('OUT', out)}\n`);
     const failures = importFailures(root);
     assert.equal(failures.length, reason ? 1 : 0, failures.join('\n'));
@@ -164,33 +153,85 @@ for (const [name, file, source, reason] of [...SCRIPT_ROWS, ...STYLE_ROWS]) {
   }));
 }
 
-test('every import of a style sheet is read, and the refusals come in source order with their lines', () => project({
-  'src/mixed.css': '/* @import "../node_modules/x/a.css"; */\n@import "@ap/kernel/styles.css";\n@import "../node_modules/@ap/kernel/dist/table.css";\n@import "@ap/kernel/dist/table.css";\n',
-}, (root) => {
-  const failures = importFailures(root);
-  assert.equal(failures.length, 2, failures.join('\n'));
-  assert.match(failures[0], /^src\/mixed\.css:3: .* reaches into node_modules/);
-  assert.match(failures[1], /^src\/mixed\.css:4: .* is not an entry of @ap\/kernel/);
-}));
+/** A script the check refuses. */
+const AUXILIARY = { 'src/auxiliary.ts': `import '${PATH}';\n` };
 
-test('without the PostCSS of Vite the check fails and says so; style sheets are never skipped', () => project({
-  'src/a.css': '@import "../node_modules/x/a.css";\n',
+/** Paths handed to the file readers of node:fs while `action` runs. */
+function opened(t, action) {
+  const mocks = ['readFileSync', 'openSync', 'createReadStream'].map((name) => t.mock.method(fs, name));
+  syncBuiltinESMExports();
+  try { action(); } finally {
+    for (const mocked of mocks) mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return mocks.flatMap(({ mock }) => mock.calls.map(({ arguments: [path] }) => String(path)));
+}
+
+/** Style sheets belong to the build (host-entry contract §10.5). */
+test('a style sheet is not opened and gives no refusal, and a script beside it is still refused', (t) => project({
+  ...AUXILIARY, 'src/case.css': '@import "../node_modules/@ap/kernel/dist/table.css";\n@import "@ap/kernel/dist/table.css";\n.a {',
 }, (root) => {
-  unlinkSync(join(root, 'node_modules/vite'));
-  assert.throws(() => importFailures(root), /PostCSS was not found through the installed vite package/);
-  mkdirSync(join(root, 'node_modules/vite'));
-  writeFileSync(join(root, 'node_modules/vite/package.json'), '{ "name": "vite" }');
-  assert.throws(() => importFailures(root), /PostCSS was not found through the installed vite package/);
+  const paths = opened(t, () => assert.deepEqual(importFailures(root).map((line) => line.split(': ')[0]), ['src/auxiliary.ts:1']));
+  assert.ok(paths.includes(join(root, 'src/auxiliary.ts')), 'the reads are observed');
+  assert.deepEqual(paths.filter((path) => path.endsWith('.css')), []);
 }));
 
 test('a bundle copied into public/ is served as it is, so its paths are not checked; src/public/ is source', () => project({
-  'public/vendor.js': "require('../../elsewhere/x.js'); require('../node_modules/x/y.js');\n", 'src/public/a.ts': "import '../../node_modules/x/y.js';\n",
-}, (root) => assert.deepEqual(importFailures(root).map((line) => line.split(': ')[0]), ['src/public/a.ts:1'])));
+  'public/vendor.js': "import '../../node_modules/x/y.js';\n", 'src/public/vendor.js': "import '../../node_modules/x/y.js';\n",
+}, (root) => assert.deepEqual(importFailures(root).map((line) => line.split(': ')[0]), ['src/public/vendor.js:1'])));
 
-test('comments and strings of a script are no import; every literal import form is', () => project({
-  'src/a.ts': "// import '../node_modules/x';\nexport const text = \"import '../node_modules/x'\";\n",
-  'src/b.ts': "/// <reference path=\"../node_modules/x/b.d.ts\" />\nexport * from '../node_modules/x/1';\nimport y = require('../node_modules/x/2');\nrequire('../node_modules/x/3');\nexport { y };\n",
-}, (root) => assert.deepEqual(importFailures(root).map((line) => line.split(': ')[0]), ['src/b.ts:1', 'src/b.ts:2', 'src/b.ts:3', 'src/b.ts:4'])));
+test('the refusals of one script come in source order with their own lines', () => project({
+  'src/a.ts': `/// <reference path="${PATH}" />\nimport '@ap/kernel';\nexport * from '${PATH}';\nimport y = require('${PATH}');\nrequire('${PATH}');\n\nimport '@ap/kernel/blocked';\nexport const z = () => import('../../platform/internal');\nexport { y };\n`,
+}, (root) => {
+  const failures = importFailures(root);
+  assert.deepEqual(failures.map((line) => line.split(': ')[0]), ['src/a.ts:1', 'src/a.ts:3', 'src/a.ts:4', 'src/a.ts:7', 'src/a.ts:8']);
+  [DEEP, DEEP, DEEP, PRIVATE, LEAVES].forEach((reason, index) => assert.match(failures[index], reason));
+}));
+
+/** The ways to a line number: the parser's own index, or counting the newlines of the text before it. Numbers only: a failed assertion prints what it compares. */
+function lineLookups(t, action) {
+  const index = t.mock.method(Object.getPrototypeOf(ts.createSourceFile('x.ts', '', ts.ScriptTarget.Latest)), 'getLineAndCharacterOfPosition');
+  const split = t.mock.method(String.prototype, 'split');
+  try { action(); } finally { index.mock.restore(); split.mock.restore(); }
+  return { lookups: index.mock.callCount(), files: new Set(index.mock.calls.map((call) => call.this)).size, counted: split.mock.calls.filter(({ arguments: [by] }) => by === '\n').length };
+}
+for (const count of [2048, 4096, 8192]) {
+  const lines = Array.from({ length: count }, (_, index) => (index % 2 ? "import './a';" : "import '@ap/kernel';"));
+  test(`a generated script of ${count} accepted imports looks no line up`, (t) => project({ ...PROJECT_FILES, 'src/big.ts': lines.join('\n') }, (root) => {
+    assert.deepEqual(lineLookups(t, () => assert.deepEqual(importFailures(root), [])), { lookups: 0, files: 0, counted: 0 });
+  }));
+  test(`two refusals among ${count} imports are looked up in one line index`, (t) => project({
+    ...PROJECT_FILES, 'src/big.ts': lines.with(count / 2, `import '${PATH}';`).with(count - 1, "import '@ap/kernel/blocked';").join('\n'),
+  }, (root) => {
+    const seen = lineLookups(t, () => {
+      assert.deepEqual(importFailures(root).map((line) => line.split(': ')[0]), [`src/big.ts:${count / 2 + 1}`, `src/big.ts:${count}`]);
+    });
+    assert.deepEqual(seen, { lookups: 2, files: 1, counted: 0 });
+  }));
+}
+
+const CHECKER = readFileSync(join(FIXTURE, 'kit/check-imports.mjs'), 'utf8');
+test('without TypeScript the check does not start, and names it', () => project({ 'check-imports.mjs': CHECKER }, (root) => {
+  const { status, stderr } = spawnSync(process.execPath, ['check-imports.mjs'], { cwd: root, encoding: 'utf8' });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /Cannot find package 'typescript'/);
+}));
+
+test("a refused import stops the kit's check before tsc and vitest", () => {
+  const { scripts } = JSON.parse(readFileSync(join(FIXTURE, 'kit/package.json'), 'utf8'));
+  const tool = (name) => ({ [`node_modules/.bin/${name}`]: `#!/bin/sh\necho ran-${name}\n` });
+  for (const [files, ran] of [[{}, ['ran-tsc', 'ran-vitest']], [AUXILIARY, []]]) {
+    project({ 'check-imports.mjs': CHECKER, ...tool('tsc'), ...tool('vitest'), ...files }, (root) => {
+      symlinkSync(dirname(createRequire(import.meta.url).resolve('typescript/package.json')), join(root, 'node_modules/typescript'), 'junction');
+      const bin = join(root, 'node_modules/.bin');
+      for (const name of ['tsc', 'vitest']) fs.chmodSync(join(bin, name), 0o755);
+      const { status, stdout, stderr } = spawnSync(scripts.check, { cwd: root, encoding: 'utf8', shell: true, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` } });
+      assert.deepEqual(stdout.split('\n').filter(Boolean), ran, stderr);
+      assert.equal(status === 0, ran.length > 0);
+      if (ran.length === 0) assert.match(stderr, /src\/auxiliary\.ts:1: .* reaches into node_modules/);
+    });
+  }
+});
 
 test('the kit fixture and the round-trip files the upgrade gate adds pass over the real package entries', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ap-kit-imports-fixture-')));
@@ -201,7 +242,6 @@ test('the kit fixture and the round-trip files the upgrade gate adds pass over t
       mkdirSync(join(root, 'node_modules/@ap', name), { recursive: true });
       cpSync(join(repoRoot, dir, 'package.json'), join(root, 'node_modules/@ap', name, 'package.json'));
     }
-    linkVite(root);
     assert.deepEqual(importFailures(root), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
