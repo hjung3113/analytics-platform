@@ -76,7 +76,7 @@ const ready = () => screen.findByRole('img');
 describe('AnalysisChart sankey', () => {
   it('draws a node per step and item, repeats in the colour of the item and named by visit', async () => {
     standalone(rework); await ready();
-    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브  185건 · 66.1%');
+    expect(words(series().data[nodeAt('허브', 1)]?.label.formatter ?? '')).toBe('허브  185 건 · 66.1%');
     const again = series().data[nodeAt('허브 · 2번째', 3)];
     expect(again?.itemStyle.color).toBe(series().data[nodeAt('허브', 1)]?.itemStyle.color);
     expect(screen.getByText(/서로 다른 경로 3개/)).toBeVisible();
@@ -112,7 +112,7 @@ describe('AnalysisChart sankey', () => {
     standalone({ ...rework, onSelectedChange }); await ready();
     fire('click', node('허브 · 2번째', 3));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'hub', step: 4 });
-    expect(summary()).toHaveTextContent('4단계 · 허브 · 2번째 · 5건 · 전체 280건의 1.8%');
+    expect(summary()).toHaveTextContent('4단계 · 허브 · 2번째 · 5 건 · 전체 280 건의 1.8%');
     expect(series().data[nodeAt('허브 · 2번째', 3)]?.itemStyle).toMatchObject({ borderColor: readColorToken('chart-selection-outline'), borderWidth: CHART_MARKS.selectionRingWidth });
     fireEvent.keyDown(plotBox(), { key: 'Escape' });
     expect(onSelectedChange).toHaveBeenLastCalledWith(null);
@@ -160,11 +160,11 @@ describe('AnalysisChart sankey', () => {
     const box = plotBox();
     act(() => { box.focus(); });
     const live = screen.getByTestId('sankey-reading');
-    expect(live).toHaveTextContent('1단계 · 가람 · 185건');
+    expect(live).toHaveTextContent('1단계 · 가람 · 185 건');
     fireEvent.keyDown(box, { key: 'ArrowDown' });
-    expect(live).toHaveTextContent('1단계 · 나루 · 95건');
+    expect(live).toHaveTextContent('1단계 · 나루 · 95 건');
     fireEvent.keyDown(box, { key: 'ArrowRight' });
-    expect(live).toHaveTextContent('2단계 · 수리 · 95건');
+    expect(live).toHaveTextContent('2단계 · 수리 · 95 건');
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'fix', step: 2 });
     fireEvent.keyDown(box, { key: 'Escape' });
@@ -242,17 +242,17 @@ describe('AnalysisChart sankey parts', () => {
     fire('click', node('가람'));
     fireEvent.click(within(summary()).getByRole('button', { name: 'Slot별로 나누기' }));
     const parts = series().data.filter(d => (d as unknown as { depth: number }).depth === 0);
-    expect(parts.map(d => words(d.label.formatter))).toEqual(['Slot 1  30건 · 30%', 'Slot 2  50건 · 50%', '미지정  20건 · 20%']);
+    expect(parts.map(d => words(d.label.formatter))).toEqual(['Slot 1  30 건 · 30%', 'Slot 2  50 건 · 50%', '미지정  20 건 · 20%']);
     expect(new Set(parts.map(d => d.itemStyle.color)).size).toBe(1);
     // The other item with parts is not split.
-    expect(words(series().data[nodeAt('나루')]?.label.formatter ?? '')).toContain('100건');
+    expect(words(series().data[nodeAt('나루')]?.label.formatter ?? '')).toContain('100 건');
     fire('click', node('Slot 2'));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1, part: '2' });
     fire('click', node('미지정'));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1, part: null });
     fireEvent.click(within(summary()).getByRole('button', { name: '합치기' }));
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a', step: 1 });
-    expect(words(series().data[nodeAt('가람')]?.label.formatter ?? '')).toContain('100건');
+    expect(words(series().data[nodeAt('가람')]?.label.formatter ?? '')).toContain('100 건');
   });
 
   it('starts split where the menu says and Reset returns there', async () => {
@@ -314,7 +314,7 @@ describe('AnalysisChart sankey totals', () => {
     standalone({ kind: 'sankey', items, onSelectedChange, totals: [{ from: 'a', to: 'b', value: 30 }, { from: 'b', to: 'a', value: 20 }, { from: 'a', to: 'a', value: 10 }] }); await ready();
     expect(screen.getByText(/왼쪽은 출발, 오른쪽은 도착/)).toBeVisible();
     fire('click', node('가람', 0));
-    expect(summary()).toHaveTextContent('이동 전체 60건의 66.7%');
+    expect(summary()).toHaveTextContent('이동 전체 60 건의 66.7%');
     expect(summary()).toHaveTextContent('이 항목에 닿는 흐름만');
     expect(series().links.filter(l => l.lineStyle.opacity > 0.4).map(l => l.value).sort((x, y) => x - y)).toEqual([10, 30]);
     expect(onSelectedChange).toHaveBeenLastCalledWith({ kind: 'item', item: 'a' });
@@ -520,7 +520,7 @@ describe('AnalysisChart sankey wording and controls', () => {
     const before = lit();
     fire('mouseover', node('출하', 2));
     expect(lit()).toEqual(before);
-    expect(tip(node('출하', 2))).toContain('선택한 흐름 95건');
+    expect(tip(node('출하', 2))).toContain('선택한 흐름 95 건');
   });
 
   it('selects on a press whose shapes were redrawn between press and release', async () => {

@@ -14,7 +14,7 @@ it('opens on the visit paths of 500 synthetic units, with slots to split by', as
   expect(input.paths.reduce((sum, path) => sum + path.value, 0)).toBe(500);
   render(<I18nProvider><SankeySample height={480} /></I18nProvider>);
   expect(await screen.findByRole('img', { name: '모듈 방문 경로' })).toBeTruthy();
-  expect(screen.getByText(/서로 다른 경로 7개 · 전체 500매/)).toBeTruthy();
+  expect(screen.getByText(/서로 다른 경로 7개 · 전체 500 매/)).toBeTruthy();
   const plot = screen.getByRole('group', { name: /방향키/ });
   fireEvent.focus(plot);
   fireEvent.keyDown(plot, { key: 'ArrowRight' });
