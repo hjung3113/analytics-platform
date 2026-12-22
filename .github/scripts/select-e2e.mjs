@@ -23,6 +23,7 @@
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
+//     (the base-path rule also skips src/test-setup.* and src/test-support.* of these three, and src/dev/fixtures/)
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
@@ -59,6 +60,8 @@ const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 // A PR that changes this SDK code also runs these specs. Tests, fixtures and documents beside the code cannot change what a browser shows.
 const source = (folders) => new RegExp(`^(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
 const sdkSource = (folders) => source(`packages/sdk/(?:${folders})`);
+// Unit-test support at a source root and the standalone fixture pages: no cold open downloads them (#4443).
+const COLD_OPEN_TEST_ONLY = /\/src\/(?:test-(?:setup|support)\.[cm]?[jt]sx?$|dev\/fixtures\/)/;
 const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
@@ -69,7 +72,7 @@ const WATCHED = [
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   // #4443: the cold-open check. `base-path.spec.ts` sets `e2e_base_path`, it is never a main-config filter.
-  { path: source('packages/sdk/shell/src|packages/host/app-host/src|apps/platform-web'), specs: [BASE_PATH_SPEC] },
+  { path: source('packages/sdk/shell/src|packages/host/app-host/src|apps/platform-web'), except: COLD_OPEN_TEST_ONLY, specs: [BASE_PATH_SPEC] },
 ];
 // The Storybook suite checks table, detail and form rendering with the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
@@ -172,7 +175,7 @@ export function select({ event, files, fullInput, exists, estimate }) {
       continue;
     }
     if (E2E_TEST_FILE.test(path)) return { ...ALL };
-    for (const rule of WATCHED) if (rule.path.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
+    for (const rule of WATCHED) if (rule.path.test(path) && !rule.except?.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
   }
   // The base-path spec has its own run and config; the rest are main-config filters.
   const basePath = specs.delete(BASE_PATH_SPEC);
@@ -320,6 +323,19 @@ function selfTest() {
     'packages/host/app-host/src/__fixtures__/a.ts', 'packages/host/app-host/src/start.test.tsx', 'packages/sdk/shell/src/AGENTS.md',
     'apps/platform-web/README.md', 'packages/sdk/shell/package.json', 'packages/host/mock-server/src/start.ts',
   ]) check(`cold open: none for PR ${f}`, pr([f]), NONEV);
+  // Test-only paths under the watched prefixes start no base-path run; the fixture folders keep their geometry spec.
+  for (const [f, want] of [
+    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(HELD_SURFACES_SPEC)],
+    [`${HELD_TABLE_FIXTURE}/main.tsx`, sub(HELD_TABLE_SPEC)],
+    ['packages/host/app-host/src/test-setup.ts', NONEV],
+    ['packages/sdk/shell/src/test-setup.ts', NONEV],
+    ['apps/platform-web/src/test-setup.ts', NONEV],
+    ['packages/host/app-host/src/test-support.tsx', NONEV],
+  ]) check(`cold open: no base-path for test-only PR ${f}`, pr([f], all), want);
+  for (const f of [
+    'apps/platform-web/src/test-setup-panel.tsx', 'packages/sdk/shell/src/test-supportive.ts', 'packages/host/app-host/src/routing/test-setup.ts',
+    'apps/platform-web/src/dev/button-loading-fixture.tsx', 'apps/platform-web/src/dev/fixtures.ts',
+  ]) check(`cold open: production PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
   check('cold open: shell source + spec change → both', pr(['packages/sdk/shell/src/routing/RouteOutlet.tsx', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts', 'true'));
 
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
