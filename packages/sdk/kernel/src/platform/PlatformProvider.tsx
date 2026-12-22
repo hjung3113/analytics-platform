@@ -154,8 +154,9 @@ function CommitGeneration({ authority, generation }: { authority: { current: str
 
 /** Fallback tab-session id when sessionStorage is unavailable (privacy mode, tests). One per JS runtime. */
 let fallbackUsageSession: string | null = null;
-export function PlatformProvider({ adapter, registry, location: baseLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, mainTabs: asksForTabs = false, downloadAhead, children }: { addressMode?: AddressMode; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; /** The Host's runner for code downloaded ahead of need (#4380); without it a rest on a menu link downloads nothing. */ downloadAhead?: DownloadAhead; /** Keeps live tabs on the main screen (ADR-0190): history entries say which tab they belong to, and `useMainTab` works. Read once, at the first render. */ mainTabs?: boolean; children: ReactNode }) {
+export function PlatformProvider({ adapter, registry, location: firstLocation = browserLocation, slots = NO_SLOTS, equipmentAxes = NO_EQUIPMENT_AXES, queryHistory, savedViews, shareSnapshots, addressMode = 'v1', addressStates, spaceIdMigrations, serverPreferences = false, mainTabs: asksForTabs = false, downloadAhead, children }: { addressMode?: AddressMode; addressStates?: AddressStateStore; serverPreferences?: boolean; spaceIdMigrations?: Readonly<Record<string, string>>; queryHistory?: QueryHistoryStore; savedViews?: SavedViewStore; shareSnapshots?: ShareSnapshotStore; equipmentAxes?: readonly EquipmentAxisDescriptor[]; /** The browser boundary, by default the page's own address without a base path. Read once, at the first render: the history entries of a document belong to one deployment. For another base path start a new document or remount the Provider. */ location?: PlatformLocation; adapter: PlatformAdapter; registry: Registry; slots?: PlatformSlots; /** The Host's runner for code downloaded ahead of need (#4380); without it a rest on a menu link downloads nothing. */ downloadAhead?: DownloadAhead; /** Keeps live tabs on the main screen (ADR-0190): history entries say which tab they belong to, and `useMainTab` works. Read once, at the first render. */ mainTabs?: boolean; children: ReactNode }) {
   const [mainTabs] = useState(asksForTabs);
+  const [baseLocation] = useState(firstLocation);
   const effectiveAddressMode = addressStates ? addressMode : 'v1';
   if (equipmentAxes.some(axis => axis.id === CUSTOM_GROUP_AXIS)) throw new Error(`Equipment axis "${CUSTOM_GROUP_AXIS}" is reserved for platform custom groups`);
   const { menuById } = registry;
@@ -233,32 +234,31 @@ export function PlatformProvider({ adapter, registry, location: baseLocation = b
     samePath: (a, b) => addressPath(registry.canonicalHref(a)) === addressPath(registry.canonicalHref(b)),
     isCurrent: () => revisions.get() === revision && adapter.session() === session,
   }), [registry, canOpen, userId, revisions, revision, adapter, session]);
-  const deployment = baseLocation.absoluteUrl('/');
   const committedAddress = useRef<{ state: ReturnType<typeof createAddressStateLocation>; policy: AddressStatePolicy } | null>(null);
   const addressState = useMemo(() => {
     if (effectiveAddressMode !== 'state' || !addressStates) return undefined;
     const state: ReturnType<typeof createAddressStateLocation> = createAddressStateLocation({
-      location: baseLocation, store: addressStates, userId, deployment,
+      location: baseLocation, store: addressStates, userId,
       getPolicy: () => {
         const committed = committedAddress.current;
         return committed?.state === state ? committed.policy : undefined;
       },
     });
     return state;
-  }, [effectiveAddressMode, addressStates, baseLocation, userId, deployment]);
+  }, [effectiveAddressMode, addressStates, baseLocation, userId]);
   // Layout effects in children can read and write addresses. Publish their policy before any layout setup.
   useInsertionEffect(() => {
     committedAddress.current = addressState ? { state: addressState, policy: addressPolicy } : null;
     return () => { committedAddress.current = null; };
   }, [addressState, addressPolicy]);
-  const previousAddressOwner = useRef({ userId, deployment, mode: effectiveAddressMode, addressState });
+  const previousAddressOwner = useRef({ userId, mode: effectiveAddressMode, addressState });
   useLayoutEffect(() => {
     const previous = previousAddressOwner.current;
-    if (previous.userId !== userId || previous.deployment !== deployment || previous.mode !== effectiveAddressMode) {
+    if (previous.userId !== userId || previous.mode !== effectiveAddressMode) {
       previous.addressState?.clearCache();
     }
-    previousAddressOwner.current = { userId, deployment, mode: effectiveAddressMode, addressState };
-  }, [addressState, deployment, userId, effectiveAddressMode]);
+    previousAddressOwner.current = { userId, mode: effectiveAddressMode, addressState };
+  }, [addressState, userId, effectiveAddressMode]);
   useEffect(() => {
     if (addressState?.isCurrent(addressPolicy)) return addressState.start();
   }, [addressState, addressPolicy]);

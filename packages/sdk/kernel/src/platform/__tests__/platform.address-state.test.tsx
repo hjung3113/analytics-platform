@@ -302,18 +302,17 @@ it('prefers a now-admitted local row when permission is granted on a cold short 
 });
 
 it.each([
-  ['new deployment and user', 'state', 'new-user', '/next'],
-  ['new deployment, user and v1 mode', 'v1', 'new-user', '/next'],
-  ['v1 mode with the same user and deployment', 'v1', session.user.id, '/previous'],
-] as const)('clears the previous state cache when switching to %s', (_label, mode, userId, nextBase) => {
+  ['another user', 'state', 'new-user'],
+  ['another user and v1 mode', 'v1', 'new-user'],
+  ['v1 mode with the same user', 'v1', session.user.id],
+] as const)('clears the previous state cache when switching to %s', (_label, mode, userId) => {
   const previous = createBasePathLocation('/previous');
-  const next = createBasePathLocation(nextBase);
   const cache = seedAddress(previous, session.user.id);
   const screen = mountAddressPolicy(previous.href(short(href)), { location: previous });
   expect(cache.get(addressStateId(href))?.pending).toBe(true);
   act(() => {
     screen.notice(testSession(['platform:view'], { user: { id: userId } }));
-    screen.update({ mode, location: next });
+    screen.update({ mode });
   });
   expect(cache.all()).toEqual([]);
 });

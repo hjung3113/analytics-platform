@@ -55,7 +55,6 @@ type Options = {
   location: PlatformLocation;
   store: AddressStateStore;
   userId: string;
-  deployment?: string;
   cacheLimits?: AddressCacheLimits;
 } & (AddressStatePolicy | { getPolicy: () => AddressStatePolicy | undefined });
 
@@ -97,7 +96,8 @@ export function clearAddressStateCache(location: PlatformLocation, userId: strin
 
 /** Translate writes at the browser boundary. Admission and all menus see logical addresses. */
 export function createAddressStateLocation(options: Options) {
-  const { location: base, store, userId, deployment = base.absoluteUrl('/'), cacheLimits } = options;
+  const { location: base, store, userId, cacheLimits } = options;
+  const deployment = base.absoluteUrl('/');
   const getPolicy = 'getPolicy' in options ? options.getPolicy : () => options;
   const cache = createAddressStateCache(deployment, userId, cacheLimits);
   const owner = historyOwner(deployment, userId);

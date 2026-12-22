@@ -30,7 +30,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 - For the board address handoff, follow [SHL-09](../shell/AGENTS.md#invariants).
 
 - Before changing address, page keys, Back/Forward or short-state URLs, read [the URL contract](../../../docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate). Keep long and short address modes aligned.
-- State-address writes and copy confirmations belong to the session generation and Registry policy that initiated them.
+- State-address writes and copy confirmations belong to the session generation that initiated them and its Registry policy (after a host `run`, the committed one).
 - Strip `returnTo` from persisted recents and space-last and from query-history normalization. Hidden return data is local-only and fails closed if storage fails.
 - Keep the unsaved-navigation guard and `history.state.apIdx` in step with links and the shell confirmation UI ([ADR-0115](../../../docs/adr/0115-kernel-navigation-guard-for-unsaved-edits.md)). Gate `useSessionDraft` restore on confirmed identity and discard after save.
 

@@ -60,7 +60,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [matchRoute, readAddress]);
   const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
   const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
-  const tabOwner = useCallback(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
+  const tabOwner = useMemo(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
   useInsertionEffect(() => {
     mainAddress.bind({ tabOwner: mainTabs ? tabOwner : undefined, location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
       originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick });
@@ -76,14 +76,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
   }), [commit]);
 
-  // A render draws one session on one deployment, so its screen key is that owner's. Asking whose entries count now would answer nobody
+  // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
-  const { id: ownerId } = tabOwner();
-  const screenKey = useCallback(() => (mainTabs ? mainAddress.screenKey({ id: ownerId, userId }) : ''), [mainTabs, mainAddress, ownerId, userId]);
+  const screenKey = useCallback(() => (mainTabs ? mainAddress.screenKey(tabOwner) : ''), [mainTabs, mainAddress, tabOwner]);
   const tabs = useMemo<MainTabs | null>(() => mainTabs ? {
     subscribe: mainAddress.subscribe, screenKey,
-    activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: ownerId, tab, side } }),
-  } : null, [mainTabs, mainAddress, screenKey, commit, ownerId]);
+    activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
+  } : null, [mainTabs, mainAddress, screenKey, commit, tabOwner]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(screenKey), [drafts, screenKey]);

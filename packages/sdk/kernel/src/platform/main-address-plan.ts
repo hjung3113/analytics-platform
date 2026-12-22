@@ -21,7 +21,7 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   shareNotice?: ShareNotice;
   /** Usage attribution published when this write is accepted. */
   via?: MainUsageVia | null;
-  /** The tab and side screens asked for, with the owner they were asked for; absent keeps the current entry's (ADR-0190). */
+  /** The tab and side screens asked for; absent keeps the current entry's (ADR-0190). */
   tab?: TabStamp;
   /** Originating writer generation check, re-evaluated at final acceptance (including after guard callbacks). */
   authority?: () => boolean;
@@ -79,8 +79,9 @@ export function writeHref({ next, options }: WriteRequest, liveUrl: string) {
   return pathname(next) + withPagePreset(q === -1 ? '' : liveUrl.slice(q), options.redirectPage);
 }
 
-export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment, stamp = entry.stamp): WriteTarget {
+export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
   const { options, how } = request;
+  const stamp = options.tab ?? entry.stamp;
   const keys = env.hiddenKeysFor(raw);
   const { url, hidden: split } = splitHidden(raw, keys);
   let hidden = split;

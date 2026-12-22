@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { flushSync } from 'react-dom';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId } from '@ap/contracts';
+import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useSessionDraft, useUnsavedGuard } from '../../index';
 import { useHostPlatform, useLeaveRequest, useMainTab, useScreenIdentity, type LeaveRequest } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
@@ -13,12 +13,15 @@ const entry = (id: string, pageKeys: string[], extra: object = {}) => ({
   id, path: `/mars/${id}`, pageKeys, group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
   permission: 'platform:view' as const, requiresScope: false, context: noContext, pageType: 'overview' as const, features, ...extra,
 });
-const registry = createRegistry({
+const declarations = {
   spaces: [testSpace({ homeMenuId: 'editor' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
   menus: [entry('editor', ['q'], { primary: true }), entry('other', []), entry('third', ['returnTo', 'focus']), entry('hiding', ['h'], { hiddenPageKeys: ['h'] }),
     entry('apply', ['q'], { query: { mode: 'apply' as const }, context: { ...noContext, time: 'apply' as const } })],
-});
+};
+const registry = createRegistry(declarations);
+/** The same menus with `third` declared another way. */
+const registryWithThird = (extra: object) => createRegistry({ ...declarations, menus: declarations.menus.map(menu => menu.id === 'third' ? { ...menu, ...extra } : menu) });
 const session = testSession(['platform:view']);
 const side = [{ menuId: 'other', params: {}, query: '' }];
 
@@ -393,11 +396,10 @@ describe('the main screen tab in the address (#4523)', () => {
   });
 
   type Change = (view: ReturnType<typeof load>, live: ReturnType<typeof liveSession>) => void | Promise<void>;
-  const moveDeployment: Change = view => view.change({ provider: { location: movedLocation } });
   const changePerson: Change = (_view, live) => live.notice(otherSession);
   const reportPerson: Change = (_view, live) => live.report(otherSession);
 
-  it.each([['the deployment changed', moveDeployment], ['the person changed', changePerson], ['another person was reported', reportPerson]])('writes nothing for a held activation confirmed after %s', async (_name, change) => {
+  it.each([['the person changed', changePerson], ['another person was reported', reportPerson]])('writes nothing for a held activation confirmed after %s', async (_name, change) => {
     const live = liveSession();
     const view = mount('/mars/editor?v=1', live.over);
     act(() => setDirty(true));
@@ -409,19 +411,8 @@ describe('the main screen tab in the address (#4523)', () => {
     expect([here(), window.history.length, stamp(), tabs.screenKey]).toEqual(['/mars/editor?v=1', length, undefined, '']);
   });
 
-  it('sends a held link to its address in the tab of the deployment shown when it is confirmed', async () => {
-    const view = mount('/mars/editor?v=1');
-    act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
-    act(() => setDirty(true));
-    act(() => { platform.navigate('/mars/other'); });
-    await moveDeployment(view, liveSession());
-    act(() => leave!.confirm());
-    expect([here(), stamp()]).toMatchObject(['/mars/other', { owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] }]);
-  });
-
   it.each<[string, Change, unknown[]]>([
     ['nothing changed', () => {}, ['/mars/editor?v=1', owner(session.user.id), 'b', side]],
-    ['the deployment changed', moveDeployment, ['/mars/editor?v=1', owner(session.user.id, elsewhere + '/'), 'a', []]],
     ['the person changed', changePerson, ['/mars/other', owner(session.user.id), 'a', []]],
     ['another person was reported', reportPerson, ['/mars/other', owner(session.user.id), 'a', []]],
   ])('brings back the tab of a confirmed Back that fails only while its owner counts: %s', async (_name, change, expected) => {
@@ -439,39 +430,115 @@ describe('the main screen tab in the address (#4523)', () => {
     expect(tabs.screenKey).toBe(expected[2] === 'b' ? 'b' : '');
   });
 
-  it('lands a confirmed Back that fails on an equal address after the deployment changed', async () => {
-    const view = mount('/mars/editor?v=1');
-    act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
-    const departure = window.history.state as { apIdx: number };
+  it('lands a confirmed Back that fails while the browser still shows its destination', async () => {
+    mount('/mars/editor?v=1');
+    act(() => { platform.navigate('/mars/other'); });
     act(() => setDirty(true));
-    await blockedBack();
-    await moveDeployment(view, liveSession());
-    const { visit } = platform;
     refuseBack();
+    const { visit } = platform;
+    window.history.replaceState({ ...window.history.state as object, apIdx: 0 }, '', '/mars/editor?v=1');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    // Confirmed before the correction that returns to the departure has arrived.
+    expect(here()).toBe('/mars/editor?v=1');
     act(() => leave!.confirm());
-    expect([here(), stamp()]).toMatchObject(['/mars/editor?v=1', { owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] }]);
-    expect((window.history.state as { apIdx: number }).apIdx).toBe(departure.apIdx + 1);
-    expect(visit.isCurrent()).toBe(false);
+    expect([platform.pathname, visit.isCurrent()]).toEqual(['/mars/editor', false]);
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(1);
   });
 
-  it('writes nothing for a link whose host replaced the location on the way', () => {
-    const recorded = (origin: string) => {
-      const push = vi.fn(), replace = vi.fn();
-      return { ...createBrowserLocation(), absoluteUrl: (url: string) => origin + url, push, replace };
-    };
-    const before = recorded(window.location.origin);
-    const after = recorded(elsewhere);
-    const view = mount('/mars/editor?v=1', undefined, { provider: { location: before } });
-    let written: boolean | undefined;
-    const run = () => { flushSync(() => view.change({ provider: { location: after } })); return true; };
-    act(() => { written = platform.navigate('/mars/other', { run }); });
-    expect([written, platform.pathname]).toEqual([false, '/mars/editor']);
-    for (const { push, replace } of [before, after]) {
-      expect(push).not.toHaveBeenCalled();
-      expect(replace).not.toHaveBeenCalled();
-    }
+  const recorded = (origin: string) => {
+    const real = createBrowserLocation();
+    return { ...real, absoluteUrl: (url: string) => origin + url, push: vi.fn(real.push), replace: vi.fn(real.replace) };
+  };
+  const modes: [string, Host['provider']][] = [['full', {}], ['short', { addressMode: 'state', addressStates }]];
+
+  it.each(modes)('keeps the location of the first render, whatever the host passes later, with a %s address', (_name, provider) => {
+    const first = recorded(window.location.origin), later = recorded(elsewhere);
+    const view = mount('/mars/editor?v=1', undefined, { provider: { ...provider, location: first } });
+    const { location } = platform;
+    view.change({ provider: { ...provider, location: later } });
+    expect([platform.location === location, platform.absoluteUrl('/mars/other')]).toEqual([true, window.location.origin + '/mars/other']);
     act(() => { platform.navigate('/mars/other'); });
-    expect(after.push).toHaveBeenCalledOnce();
+    expect(first.push).toHaveBeenCalledOnce();
+    expect([later.push.mock.calls, later.replace.mock.calls]).toEqual([[], []]);
+    expect(stamp()).toMatchObject({ owner: owner(session.user.id), tab: 'a' });
+  });
+
+  it.each(modes)('lands a link whose host drew again with a new object for the same location on the way, with a %s address', (_name, provider) => {
+    const location = createBrowserLocation();
+    const view = mount('/mars/editor?v=1', undefined, { provider: { ...provider, location } });
+    let written: boolean | undefined;
+    const run = () => { flushSync(() => view.change({ provider: { ...provider, location: { ...location } } })); return true; };
+    act(() => { written = platform.navigate('/mars/other', { run }); });
+    expect([written, platform.pathname, window.location.pathname]).toEqual([true, '/mars/other', '/mars/other']);
+  });
+
+  const hidesFocus = registryWithThird({ hiddenPageKeys: ['focus'] });
+  const shortThird = '/mars/third?s=' + addressStateId('/mars/third?v=1&focus=x');
+  it.each<[string, Host['provider'], Host['provider'], string, unknown]>([
+    ['a Registry that hides a key', {}, { registry: hidesFocus }, '/mars/third?v=1', { v: 1, pairs: [['focus', 'x']] }],
+    ['a Registry, with short addresses', modes[1]![1], { ...modes[1]![1], registry: hidesFocus }, shortThird, undefined],
+    ['short addresses', {}, modes[1]![1], shortThird, undefined],
+    ['full addresses', modes[1]![1], {}, '/mars/third?v=1&focus=x', undefined],
+  ])('writes a link by what its host committed on the way: %s', (_name, before, after, address, hidden) => {
+    const view = mount('/mars/editor?v=1', undefined, { provider: before });
+    let written: boolean | undefined;
+    const run = () => { flushSync(() => view.change({ provider: after })); return true; };
+    act(() => { written = platform.navigate('/mars/third?v=1&focus=x', { run }); });
+    expect([written, here(), (window.history.state as { apHidden?: unknown }).apHidden]).toEqual([true, address, hidden]);
+    expect(platform.pageParam('focus')).toBe('x');
+  });
+
+  it('refuses a short address to a menu its host closed on the way', () => {
+    const view = mount('/mars/editor?v=1', undefined, { provider: modes[1]![1] });
+    const before = here();
+    let written: boolean | undefined;
+    const run = () => { flushSync(() => view.change({ provider: { ...modes[1]![1], registry: registryWithThird({ permission: 'console:access' }) } })); return true; };
+    act(() => { written = platform.navigate('/mars/third?v=1&focus=x', { run }); });
+    expect([written, here()]).toEqual([false, before]);
+  });
+
+  it('writes nothing for a link whose host changed the person on the way', () => {
+    const live = liveSession();
+    mount('/mars/editor?v=1', live.over);
+    let written: boolean | undefined;
+    const run = () => { flushSync(() => live.report(otherSession)); return true; };
+    act(() => { written = platform.navigate('/mars/other', { run }); });
+    expect([written, here(), stamp()]).toEqual([false, '/mars/editor?v=1', undefined]);
+  });
+
+  /** Opens `logical` by its short address in full mode, then turns short addresses on; `leaving` runs in that commit, with what was shown before it, ahead of the new mode. */
+  function turnShort(logical: string, location: ReturnType<typeof createBrowserLocation>, leaving: (before: { platform: typeof platform; tabs: typeof tabs }) => void) {
+    window.history.replaceState({ apAddr: { v: 1, href: logical }, apAddrOwner: owner(session.user.id) }, '', '/mars/editor?s=' + addressStateId(logical));
+    // React detaches the old ref while it commits.
+    let before = { platform, tabs };
+    const Leaves = () => <i ref={() => () => leaving(before)} />;
+    const adapter = testAdapter({ session: () => session });
+    const tree = (provider: Host['provider']) => <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} mainTabs location={location} {...provider}><Probe /><Caller /><Leaves /></PlatformProvider>
+    </I18nProvider>;
+    const view = render(tree({}));
+    before = { platform, tabs };
+    view.rerender(tree(modes[1]![1]));
+  }
+
+  it('keeps the side screens that entered history while a new address mode was being read', () => {
+    const logical = '/mars/editor?v=1&q=x';
+    let opened = false;
+    turnShort(logical, createBrowserLocation(), before => { if (!opened) opened = before.tabs.activate('a', before.platform.url, side); });
+    expect([opened, platform.url]).toEqual([true, logical]);
+    act(() => { platform.navigate('/mars/other'); });
+    expect(stamp()?.side).toEqual(side);
+  });
+
+  it('shows the address a new address mode reads although a write that failed meanwhile numbered the entry', () => {
+    const logical = '/mars/editor?v=1&q=x';
+    const location = createBrowserLocation();
+    location.push = () => { throw new DOMException('rate', 'SecurityError'); };
+    let failed = 0;
+    turnShort(logical, location, before => { try { before.platform.navigate('/mars/other'); } catch { failed += 1; } });
+    expect(failed).toBeGreaterThan(0);
+    expect(window.history.state).toMatchObject({ apIdx: 0, apTab: { tab: 'a' } });
+    expect([platform.url, platform.pageParam('q')]).toEqual([logical, 'x']);
   });
 
   it('goes on from what a rewrite left in the entry, not from the stamp it opened with', async () => {
@@ -518,13 +585,29 @@ describe('the main screen tab in the address (#4523)', () => {
     expect([here(), stamp()]).toMatchObject(['/mars/hiding?v=1', { owner: owner(session.user.id), ...(userId === 'other' ? { tab: 'a', side: [] } : { tab: 'b', side }) }]);
   });
 
-  it('refuses an activation kept from before the deployment changed', async () => {
-    const view = mount('/mars/editor?v=1');
+  it('refuses an activation kept from before the person changed', async () => {
+    const live = liveSession();
+    mount('/mars/editor?v=1', live.over);
     const { activate } = tabs;
-    await moveDeployment(view, liveSession());
+    await live.notice(otherSession);
     let written: boolean | undefined;
     act(() => { written = activate('b', '/mars/other', side); });
     expect([written, here(), stamp()]).toEqual([false, '/mars/editor?v=1', undefined]);
+  });
+
+  it('opens the entries of another deployment as ordinary links in a new document', async () => {
+    const first = mount('/mars/editor?v=1');
+    act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
+    act(() => { tabs.activate('c', '/mars/editor?v=1', side); });
+    first.unmount();
+    load(undefined, { provider: { location: movedLocation } });
+    act(() => setDirty(true));
+    for (const step of [-1, -1, 2]) {
+      await go(step);
+      expect([leave, tabs.screenKey]).toEqual([null, '']);
+    }
+    act(() => { platform.setPage({ q: 'y' }, { replace: true }); });
+    expect(stamp()).toMatchObject({ owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] });
   });
 
   it('leaves the browser entry to the earlier person until the next write', async () => {

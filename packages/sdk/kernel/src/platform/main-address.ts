@@ -50,8 +50,8 @@ function isAnalysisUndo(event: KeyboardEvent) {
 export type TabOwner = { id: string; userId: string };
 
 type AddressEnvironment = WriteEnvironment & {
-  /** The person and deployment of this commit; absent in a host without tabs. */
-  tabOwner?: () => TabOwner;
+  /** The person of this commit; absent in a host without tabs. */
+  tabOwner?: TabOwner;
   location: PlatformLocation;
   registry: AppValue['pub']['registry'];
   addressState: AppValue['internal']['addressState'];
@@ -85,10 +85,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   /** The tab that entries of `owner` without a stamp of theirs belong to: the one this document opened on. */
   const homeTab = ({ id, userId }: TabOwner) => (opening?.owner === id ? opening.tab : windowTabId(userId));
   /**
-   * Whose tab entries count now: the person of the committed session on the live deployment. Nobody while the adapter already reports
-   * another session, and nobody in a host without tabs. Ask at each use; never keep the answer.
+   * Whose tab entries count now: the person of the committed session. Nobody while the adapter already reports another session, and
+   * nobody in a host without tabs. Ask at each use; never keep the answer.
    */
-  const ownerNow = () => (environment?.originProofs.isCurrentGeneration() ? environment.tabOwner?.() : undefined);
+  const ownerNow = () => (environment?.originProofs.isCurrentGeneration() ? environment.tabOwner : undefined);
   /** What `stamp` means now: the owner's own as it is, anything else their home tab without side screens. */
   const seenTab = (stamp: TabStamp | undefined): TabStamp | undefined => {
     const owner = ownerNow();
@@ -181,16 +181,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  /** The write as it would land now; undefined when it asks for a tab of someone who does not count now. */
-  function aim(request: WriteRequest, raw: string, env: AddressEnvironment) {
-    const { tab, kind } = request.options;
-    const from = seen();
-    // A failed Back still has an address to go to, so there a tab that no longer counts only turns into an unstamped entry.
-    const stamp = kind === 'failed-pop' ? seenTab(tab) : tab ?? from.stamp;
-    if (stamp?.owner !== from.stamp?.owner) return;
-    return { from, target: prepareWrite(from, request, raw, env, stamp) };
-  }
-
   function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
     const { options, how } = request;
@@ -200,11 +190,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     // The single path-only check for each write (#1875). returnTo uses its own stricter validator.
     if (!isAppPath(raw)) return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: true };
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return { kind: 'refused', cancelFocus: false, report: false };
-    const asked = aim(request, raw, env);
-    if (!asked) return { kind: 'refused', cancelFocus: false, report: false };
-    const { url, quiet, guarded } = asked.target;
+    const from = seen();
+    const asked = prepareWrite(from, request, raw, env);
+    const { url, quiet, guarded } = asked;
     const change = { from: location.read() ?? '', to: url, ...(quiet === 'tab' && { tabChanged: true }) };
-    if (isSameWrite(asked.from, request, asked.target, change.from)) {
+    if (isSameWrite(from, request, asked, change.from)) {
       return { kind: 'refused', cancelFocus: options.kind !== 'materialize', report: false };
     }
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
@@ -213,15 +203,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return { kind: 'refused', cancelFocus: true, report: false };
     }
-    // It can also replace the location: then this write belongs to neither the old nor the new one.
-    if (environment?.location !== location || (options.authority && !options.authority())) return { kind: 'refused', cancelFocus: false, report: false };
-    if (addressState && !addressState.allowsWrite(addressPolicy, url)) return { kind: 'refused', cancelFocus: false, report: false };
-    // The host's code just ran, so what the write means is asked again.
-    const target = options.run ? aim(request, raw, env)?.target : asked.target;
-    if (!target) return { kind: 'refused', cancelFocus: false, report: false };
-    const stamping = location.readState !== undefined;
-    const state = location.readState?.();
-    const departure = location.read();
+    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
+    // It can also commit another Registry or address mode, so what the write means and whether it is allowed are asked again.
+    const now = environment ?? env;
+    const target = options.run ? prepareWrite(seen(), request, raw, now) : asked;
+    if (now.addressState && !now.addressState.allowsWrite(now.addressPolicy, target.url)) return { kind: 'refused', cancelFocus: false, report: false };
+    const stamping = now.location.readState !== undefined;
+    const state = now.location.readState?.();
+    const departure = now.location.read();
     const here = readHistoryIdx(state);
     const hereSeg = here === null ? null : readHistorySeg(state);
     // Rebase an unstamped departure in a fresh segment so older positions never match (R2-1).
@@ -234,7 +223,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     };
   }
 
-  function perform(plan: Plan, env: AddressEnvironment): boolean {
+  /** `startedBy`: whose origins the operation began under; a write records none when that owner was replaced on the way. */
+  function perform(plan: Plan, env: AddressEnvironment, startedBy = env.originProofs): boolean {
     const { guard, usageNav, pageNavigation, location } = env;
     switch (plan.kind) {
       case 'none': return false;
@@ -261,7 +251,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         for (const call of plan.calls) executeHistory(location, call);
         const written = { url: location.read(), state: location.readState?.() };
         accept(plan.nextEntry(written, {
-          ...env, currentGeneration: env.originProofs.isCurrentGeneration(), generation: Symbol(),
+          ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll });
         plan.onWritten?.();
         return true;
@@ -368,8 +358,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   function dispatch(operation: Operation) {
-    const env = environment;
-    return env ? perform(decide(operation, env), env) : false;
+    if (!environment) return false;
+    const { originProofs } = environment;
+    const plan = decide(operation, environment);
+    // Deciding a write runs the host's code, which can commit: the plan is made for the environment after it.
+    return perform(plan, environment, originProofs);
   }
 
   return {
@@ -378,14 +371,20 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       if (decorator === addressState && (!addressState || adoptedPolicy === addressPolicy)) return null;
       const raw = (addressState ? addressState.read(addressPolicy) : location.read()) ?? '';
       let read: { base: MainAddressEntry; admitted: MainAddressEntry } | undefined;
+      /** The read stands while the arrival it was made for does; whatever else a write changed in the entry is kept. */
+      const current = () => {
+        if (read?.base.arrival !== entry.arrival) return entry;
+        if (read.base !== entry) read = { base: entry, admitted: { ...entry, arrival: read.admitted.arrival } };
+        return read.admitted;
+      };
       if (decorator !== addressState || raw !== entry.arrival.url) {
         const generation = Symbol();
         read = { base: entry, admitted: { ...entry, arrival: { ...arrive(raw), generation, visitKey: generation } } };
       }
       return {
-        getSnapshot: () => read?.base === entry ? read.admitted : entry,
+        getSnapshot: current,
         adopt() {
-          if (read?.base === entry) entry = read.admitted;
+          entry = current();
           decorator = addressState;
           adoptedPolicy = addressPolicy;
           // React can retain the snapshot reader until its next subscription check.
