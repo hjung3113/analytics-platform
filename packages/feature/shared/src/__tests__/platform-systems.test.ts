@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { platformSystemsFileSchema } from '../platform-systems.js';
+import { platformSystemsFileSchema } from '../core/platform-systems.js';
 
 describe('platformSystemsFileSchema (ADR-0110 decision 5)', () => {
   it('accepts the committed shape, including an empty declaration', () => {

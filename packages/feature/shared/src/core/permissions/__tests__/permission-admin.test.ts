@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../../enums/audit-events.js';
 import { notificationDtoSchema, notificationEventTypeSchema } from '../../notifications.js';
 import {
   directPermissionGrantSchema,

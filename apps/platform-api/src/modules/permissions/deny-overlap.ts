@@ -1,4 +1,4 @@
-import type { CapabilityName } from '@ap/feature-shared';
+import type { CapabilityName } from '@ap/feature-shared/core';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { permissionDenies } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';

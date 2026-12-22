@@ -36,6 +36,7 @@ try {
     packages: 'external',
     // Bundle the schema's workspace constants from source so generation works before package builds.
     alias: {
+      '@ap/feature-shared/core': require.resolve('@ap/feature-shared/core'),
       '@ap/feature-shared/enums': require.resolve('@ap/feature-shared/enums'),
       '@ap/contract-schemas': require.resolve('@ap/contract-schemas/source'),
     },

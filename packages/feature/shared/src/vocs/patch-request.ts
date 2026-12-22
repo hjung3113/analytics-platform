@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { VOC_SEVERITIES, VOC_TRIAGE_STATES } from '../enums/voc.js';
 
-import type { ErrorCode } from '../errors/codes.js';
+import type { ErrorCode } from '../core/errors/codes.js';
 
 const severitySchema = z.enum(VOC_SEVERITIES);
 const triageStateSchema = z.enum(VOC_TRIAGE_STATES);

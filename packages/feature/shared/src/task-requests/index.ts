@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TASK_REQUEST_STATUSES, TASK_REQUEST_SOURCE_TYPES } from '../enums/tasks.js';
-import { listLimitSchema, listPageSchema } from '../list-page.js';
+import { listLimitSchema, listPageSchema } from '../core/list-page.js';
 
 export type { TaskRequestStatus, TaskRequestSourceType } from '../enums/tasks.js';
 

@@ -17,7 +17,7 @@
 //     succeeded.
 
 import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
-import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared';
+import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared/core';
 import { sql } from 'drizzle-orm';
 import type pg from 'pg';
 

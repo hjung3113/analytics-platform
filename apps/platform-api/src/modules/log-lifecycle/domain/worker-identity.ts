@@ -1,7 +1,7 @@
 import { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from '@ap/contract-schemas';
+import { cleanText } from '@ap/feature-shared';
 
 import { HttpError } from '../../../lib/errors.js';
-import { cleanText } from '../../../lib/secret-text.js';
 import { unsafeText } from '../../../lib/text-safety.js';
 
 export function parseWorkerIdentity(body: unknown): { workerKind: string; workerName: string | null } | undefined {

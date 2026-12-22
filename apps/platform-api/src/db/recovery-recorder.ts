@@ -1,4 +1,4 @@
-import type { RecoveryCategory } from '@ap/feature-shared';
+import type { RecoveryCategory } from '@ap/feature-shared/core';
 import type { Tx } from './tx.js';
 
 // The recorder half of the recovery-command contract; its lock half is `recovery-command-lock.ts`. A command takes the

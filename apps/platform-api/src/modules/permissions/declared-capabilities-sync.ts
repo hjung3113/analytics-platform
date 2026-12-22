@@ -7,9 +7,8 @@
 // - `countUndeclaredPermissionRows` counts the active grants, active denies and open requests of declared-prefix names the
 //   registry does not hold (deployment-wide count only, never names or recipients). Not a boot failure.
 
-import { OPEN_PERMISSION_REQUEST_STATUS_VALUES } from '@ap/feature-shared/enums';
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, DECLARED_CAPABILITY_PREFIX } from '@ap/feature-shared/core';
 import { checkValues } from '../../db/schema/check-values.js';
-import { DECLARED_CAPABILITY_PREFIX } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';

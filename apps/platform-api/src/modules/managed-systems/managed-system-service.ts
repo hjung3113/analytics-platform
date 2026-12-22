@@ -18,15 +18,15 @@
 // path lands in Slice 2 #11; until then the inner SELECT returns an empty
 // set and `cascaded_analytics_area_ids` is `[]`.
 
-import { RESPONSIBILITY_DEFAULT_ROLES, type VocCreateMode } from '@ap/feature-shared/enums';
+import type { AuditEventType } from '@ap/feature-shared/audit-events';
+import {
+  RESPONSIBILITY_DEFAULT_ROLES,
+  type VocCreateMode,
+  type ManagedSystemDefaultCandidates,
+  type SpaceLinksResponse,
+} from '@ap/feature-shared/core';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
-
-import type {
-  AuditEventType,
-  ManagedSystemDefaultCandidates,
-  SpaceLinksResponse,
-} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import { actors, managedSystems } from '../../db/schema/core.js';

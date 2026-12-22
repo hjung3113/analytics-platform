@@ -1,11 +1,28 @@
 import { z } from 'zod';
 
+import { recoveryCategorySchema } from './core/recovery-categories.js';
 import {
   RECOVERY_EVIDENCE_TYPES,
   RECOVERY_IDENTITY_STATES,
   RECOVERY_OUTCOMES,
   RECOVERY_PRESENTATION_STATES,
 } from './enums/dashboard.js';
+
+export {
+  COVERAGE_METRIC_IDS,
+  coverageThresholdPairSchema,
+  coverageThresholdsPatchSchema,
+  coverageThresholdsSchema,
+  resolveCoverageThresholds,
+  type CoverageMetricId,
+  type CoverageThresholdPair,
+  type CoverageThresholds,
+} from './core/coverage-thresholds.js';
+export {
+  RECOVERY_CATEGORIES,
+  recoveryCategorySchema,
+  type RecoveryCategory,
+} from './core/recovery-categories.js';
 
 export const DASHBOARD_UNASSIGNED_VOC_ROUTE = '/vocs?view=inbox&tab=unassigned';
 export const DASHBOARD_HIGH_SEVERITY_UNLINKED_ROUTE = '/vocs?view=inbox&tab=high-no-link';
@@ -15,60 +32,6 @@ export const DASHBOARD_ACTIONABLE_FINDINGS_ROUTE = '/findings?execution=none';
 export const DASHBOARD_RELEASED_TASKS_ROUTE = '/tasks?view=backlog&reporter_update=needed';
 export const DASHBOARD_OUTCOME_SURVEYS_ROUTE = '/surveys?follow_up=needed';
 export const DASHBOARD_PERMISSION_REQUESTS_ROUTE = '/admin/permissions/requests';
-
-export const COVERAGE_METRIC_IDS = [
-  'voc-task',
-  'finding-execution',
-  'high-followup',
-  'released-update',
-  'analytics-area',
-] as const;
-export type CoverageMetricId = (typeof COVERAGE_METRIC_IDS)[number];
-
-export const coverageThresholdPairSchema = z
-  .object({
-    good_min_percent: z.number().int().min(1).max(100),
-    warn_min_percent: z.number().int().min(0).max(99),
-  })
-  .strict()
-  .refine((pair) => pair.warn_min_percent < pair.good_min_percent, {
-    message: 'warn_min_percent must be less than good_min_percent',
-  });
-export type CoverageThresholdPair = z.infer<typeof coverageThresholdPairSchema>;
-
-export const coverageThresholdsSchema = z
-  .object({
-    'voc-task': coverageThresholdPairSchema,
-    'finding-execution': coverageThresholdPairSchema,
-    'high-followup': coverageThresholdPairSchema,
-    'released-update': coverageThresholdPairSchema,
-    'analytics-area': coverageThresholdPairSchema,
-  })
-  .strict();
-export const coverageThresholdsPatchSchema = coverageThresholdsSchema
-  .partial()
-  .refine((bands) => Object.keys(bands).length > 0, {
-    message: 'at least one Coverage metric is required',
-  });
-export type CoverageThresholds = z.infer<typeof coverageThresholdsSchema>;
-
-export function resolveCoverageThresholds(
-  stored?: Partial<CoverageThresholds> | null,
-): CoverageThresholds {
-  return {
-    'voc-task': stored?.['voc-task'] ?? { good_min_percent: 75, warn_min_percent: 40 },
-    'finding-execution': stored?.['finding-execution'] ?? {
-      good_min_percent: 75,
-      warn_min_percent: 40,
-    },
-    'high-followup': stored?.['high-followup'] ?? { good_min_percent: 75, warn_min_percent: 40 },
-    'released-update': stored?.['released-update'] ?? {
-      good_min_percent: 75,
-      warn_min_percent: 40,
-    },
-    'analytics-area': stored?.['analytics-area'] ?? { good_min_percent: 75, warn_min_percent: 40 },
-  };
-}
 
 const dashboardActionSchema = z.object({
   label: z.string(),
@@ -185,16 +148,6 @@ export const DASHBOARD_HOP_ROUTES = {
 } as const satisfies Record<DashboardHopId, string>;
 
 // Stable addresses are shared by the live queue and personal presentation/history.
-export const RECOVERY_CATEGORIES = [
-  'unassigned-voc',
-  'high-severity-unlinked',
-  'actionable-finding-no-execution',
-  'released-task-unresolved-voc',
-  'bad-outcome-no-followup',
-  'permission-requests-pending',
-] as const;
-export const recoveryCategorySchema = z.enum(RECOVERY_CATEGORIES);
-export type RecoveryCategory = z.infer<typeof recoveryCategorySchema>;
 export const recoveryListQuerySchema = z
   .object({
     category: recoveryCategorySchema.optional(),

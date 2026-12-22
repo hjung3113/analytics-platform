@@ -7,9 +7,9 @@
 
 import { createHash } from 'node:crypto';
 
+import { cleanText } from '@ap/feature-shared';
 import { z } from 'zod';
 
-import { cleanText } from '../../../lib/secret-text.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { RULE_RESULTS, type RuleResultValue } from './verdict.js';
 

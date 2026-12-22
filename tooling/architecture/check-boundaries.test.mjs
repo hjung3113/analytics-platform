@@ -2241,6 +2241,119 @@ runCase(
   'boundaries: OK',
 );
 
+// Rule 14, shared package half, and rule 17: one direction for the core definitions (#4466).
+const CORE_ENTRY = '@ap/feature-shared/core';
+const sharedOwners = JSON.stringify({
+  serverModules: {
+    roles: {
+      'server-platform': { allow: ['server-platform', CORE_ENTRY] },
+      'server-reference': {
+        allow: ['server-platform', 'server-reference', '@ap/feature-shared', CORE_ENTRY],
+      },
+    },
+    modules: { 'platform-notices': 'server-platform', findings: 'server-reference' },
+  },
+});
+const LIB_FILE = join(FEATURE_BACKEND, 'src', 'lib', 'errors.ts');
+for (const [where, file] of [
+  ['a server-platform module', PLATFORM_FILE],
+  ['lib/', LIB_FILE],
+]) {
+  for (const [entry, source] of [
+    ['@ap/feature-shared', "import { x } from '@ap/feature-shared';"],
+    ['@ap/feature-shared', "export type { X } from '@ap/feature-shared';"],
+    ['@ap/feature-shared/enums', "import type { X } from '@ap/feature-shared/enums';"],
+  ]) {
+    runCase(
+      `rule 14 fails ${where} that holds ${source}`,
+      { [OWNERS]: sharedOwners, [file]: `${source}\n` },
+      false,
+      [
+        `${file}:1: module direction is not allowed (direction: ${file} -> ${entry} (server-platform))`,
+        '1 boundary violation(s)',
+      ],
+    );
+  }
+}
+
+// `view.ts` sorts after the index that re-exports it: the finding must name the declaring file, not the index.
+const VIEW_FILE = join(SCHEMA_DIR, 'view.ts');
+const schemaFileRole = (owner) => ({
+  ...schemaTree,
+  [OWNERS]: sharedOwners,
+  [join(MODULES, 'platform-notices/index.ts')]: 'export {};',
+  // One table of a server-platform module makes the whole file the core server's.
+  [SCHEMA_OWNERS]: schemaOwnersOf({
+    ...owners,
+    'finding.projection': owner,
+    'finding.extra': 'findings',
+  }),
+  [join(SCHEMA_DIR, 'index.ts')]: "export * from './finding.js';\nexport * from './view.js';\n",
+  [VIEW_FILE]: [
+    "import type { X } from '@ap/feature-shared';",
+    schemaTree[VIEW_FILE],
+    "export const extra = pgSchema('finding').table('extra', { id: integer('id') });",
+  ].join('\n'),
+});
+runCase(
+  'rule 14 fails a schema file the core server owns that imports the shared barrel',
+  schemaFileRole('platform-notices'),
+  false,
+  [
+    `${VIEW_FILE}:1: a schema file the core server owns must not import @ap/feature-shared`,
+    '1 boundary violation(s)',
+  ],
+);
+runCase(
+  'rule 14 allows the shared barrel in a schema file a product owns',
+  schemaFileRole('findings'),
+  true,
+  'boundaries: OK',
+);
+runCase(
+  'rule 14 allows the core entry to every role, the barrel to a product, and any entry to a test',
+  {
+    [OWNERS]: sharedOwners,
+    [PLATFORM_FILE]: `import { x } from '${CORE_ENTRY}';\n`,
+    [LIB_FILE]: `import { x } from '${CORE_ENTRY}';\n`,
+    [join(MODULES, 'findings', 'service.ts')]: "import { x } from '@ap/feature-shared';\n",
+    [join(MODULES, 'platform-notices', '__tests__', 'a.test.ts')]:
+      "import { x } from '@ap/feature-shared';\n",
+  },
+  true,
+  'boundaries: OK',
+);
+
+const SHARED_CORE = join(FEATURE_SHARED, 'src', 'core');
+const CORE_FILE = join(SHARED_CORE, 'enums', 'platform.ts');
+for (const [how, specifier, source] of [
+  ['by value', '../../voc.js', "import { x } from '../../voc.js';"],
+  ['by import type', '../../voc.js', "import type { X } from '../../voc.js';"],
+  ['by import() type', '../../voc.js', "export type X = import('../../voc.js').X;"],
+  ['through a re-export', '../../index.js', "export * from '../../index.js';"],
+  ['by the package name', '@ap/feature-shared', "import { x } from '@ap/feature-shared';"],
+]) {
+  runCase(
+    `rule 17 fails a core file that leaves the folder ${how}`,
+    { [CORE_FILE]: `${source}\n` },
+    false,
+    [
+      `${CORE_FILE}:1: ${SHARED_CORE} must not import a definition outside it (${specifier})`,
+      '1 boundary violation(s)',
+    ],
+  );
+}
+runCase(
+  'rule 17 allows imports inside the folder, a package, a test file and the other direction',
+  {
+    [CORE_FILE]: "import { z } from 'zod';\nexport * from '../actors.js';\n",
+    [join(SHARED_CORE, '__tests__', 'a.test.ts')]: "import { x } from '../../voc.js';\n",
+    [join(FEATURE_SHARED, 'src', 'voc.ts')]: "export * from './core/enums/platform.js';\n",
+  },
+  true,
+  'boundaries: OK',
+);
+
 const SRC = join(FEATURE_BACKEND, 'src');
 const A = join(SRC, 'lib', 'a.ts');
 const B = join(SRC, 'lib', 'b.ts');

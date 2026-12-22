@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 const RETIRED_CODE = 'attachment.unsupported_pending_storage_slice';
 
-const REPO_ROOT = join(__dirname, '..', '..', '..', '..', '..', '..');
+const REPO_ROOT = join(__dirname, '..', '..', '..', '..', '..', '..', '..');
 const SCAN_ROOTS = [
   join(REPO_ROOT, 'apps', 'platform-api', 'src'),
   join(REPO_ROOT, 'packages', 'feature', 'screens', 'src'),

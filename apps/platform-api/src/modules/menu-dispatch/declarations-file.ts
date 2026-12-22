@@ -12,7 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 
-import { DECLARED_CAPABILITY_DISPLAY_NAME_MAX, ROLE_LEVEL_VALUES, isCapability } from '@ap/feature-shared';
+import { DECLARED_CAPABILITY_DISPLAY_NAME_MAX, ROLE_LEVEL_VALUES, isCapability } from '@ap/feature-shared/core';
 import { z } from 'zod';
 
 import { declaredCapabilityProblems, parseScopeCatalog, type ScopeCatalog } from '../permissions/index.js';

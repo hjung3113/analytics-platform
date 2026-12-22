@@ -1,4 +1,4 @@
-import type { FindingDto } from '@ap/feature-shared';
+import { type FindingDto, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Tx } from '../../db/tx.js';
 import { sanitizeRichContentOrThrow } from '../../lib/rich-content/sanitize-or-throw.js';
 import { checkFindingManage, checkFindingRead } from './authorization.js';
@@ -7,7 +7,7 @@ import type { FindingsActor, FindingsServiceDeps } from './service.js';
 
 export function sanitizeCommentBody(doc: unknown): unknown {
   return sanitizeRichContentOrThrow({
-    surface: 'internal-comment',
+    allowlist: SHARED_ALLOWLISTS['internal-comment'],
     doc,
     fieldPath: ['body_rich_content'],
   });
