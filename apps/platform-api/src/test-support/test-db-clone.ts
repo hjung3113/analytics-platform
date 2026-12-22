@@ -50,24 +50,23 @@ export interface CloneAccess {
 const refuseAdmin = (reason: string): TestDbRefusedError =>
   new TestDbRefusedError('admin-url-unusable', `CI_PG_ADMIN_URL ${reason} No database was reached.`);
 
+/** The database name in the grant. */
+const targetDatabase = ({ TEST_DB_RESET_TARGET: target = '' }: NodeJS.ProcessEnv): string => target.slice(target.indexOf('/') + 1);
+
 function withDatabase(url: string, database: string): string {
   const parsed = new URL(url);
   parsed.pathname = `/${database}`;
   return parsed.toString();
 }
 
-/** Admin access for cloning the authorized target: same server as the grant, connected to another database than the template. */
-export async function authorizeCloneAccess(env: NodeJS.ProcessEnv): Promise<CloneAccess> {
-  const verdict = await authorizeTestDbReset(env);
-  if (verdict.mode !== 'authorized' || !clonesTestDb(env)) {
-    throw new TestDbRefusedError('not-authorized', 'Refusing to clone: no target is authorized for clones in this run.');
-  }
-  const template = verdict.target.slice(verdict.target.indexOf('/') + 1);
+/** CI_PG_ADMIN_URL once the policy accepts it: the server the grant names, connected to another database than the target. */
+export async function authorizeAdminUrl(env: NodeJS.ProcessEnv): Promise<string> {
   const adminUrl = env.CI_PG_ADMIN_URL ?? '';
-  let onTemplate: string;
+  const target = targetDatabase(env);
+  let onTarget: string;
   let adminDatabase: string;
   try {
-    onTemplate = withDatabase(adminUrl, template);
+    onTarget = withDatabase(adminUrl, target);
     adminDatabase = decodeURIComponent(new URL(adminUrl).pathname.slice(1));
   } catch {
     // The parser's own text may quote the URL.
@@ -75,15 +74,28 @@ export async function authorizeCloneAccess(env: NodeJS.ProcessEnv): Promise<Clon
   }
   try {
     // The policy compares host, port and database, so the admin URL is judged with the target's database in it.
-    await authorizeTestDbReset({ ...env, DATABASE_URL: onTemplate, DATABASE_URL_MIGRATE: onTemplate });
+    await authorizeTestDbReset({ ...env, DATABASE_URL: onTarget, DATABASE_URL_MIGRATE: onTarget });
   } catch (error) {
     if (!(error instanceof TestDbRefusedError)) throw error;
     throw refuseAdmin('must be a plain PostgreSQL URL for the server TEST_DB_RESET_TARGET names.');
   }
-  if (adminDatabase === '' || adminDatabase === template) {
+  if (adminDatabase === '' || adminDatabase === target) {
     throw refuseAdmin('must name another database than the target (e.g. /postgres): a template cannot have open connections.');
   }
-  return { adminUrl, template, owner: decodeURIComponent(new URL(env.DATABASE_URL_MIGRATE ?? '').username) };
+  return adminUrl;
+}
+
+/** Admin access for cloning the authorized target. */
+export async function authorizeCloneAccess(env: NodeJS.ProcessEnv): Promise<CloneAccess> {
+  const verdict = await authorizeTestDbReset(env);
+  if (verdict.mode !== 'authorized' || !clonesTestDb(env)) {
+    throw new TestDbRefusedError('not-authorized', 'Refusing to clone: no target is authorized for clones in this run.');
+  }
+  return {
+    adminUrl: await authorizeAdminUrl(env),
+    template: targetDatabase(env),
+    owner: decodeURIComponent(new URL(env.DATABASE_URL_MIGRATE ?? '').username),
+  };
 }
 
 /** The environment of one clone, judged by the same policy as the target. */
@@ -125,38 +137,6 @@ async function onAdmin<T>({ adminUrl }: CloneAccess, run: (query: (text: string)
   } finally {
     await client.end();
   }
-}
-
-/**
- * Takes the template for one run, or refuses because another run has it. The setup calls it before it drops, resets or
- * seeds anything and keeps it until its teardown, so every clone the startup cleanup finds belongs to a finished run.
- * The lease is a session-level advisory lock: it ends with the connection, so a killed run leaves none behind. Advisory
- * locks belong to one database, so it works between runs whose admin URLs name the same database.
- */
-export async function leaseTemplate({ adminUrl, template }: CloneAccess): Promise<() => Promise<void>> {
-  const { default: pg } = await import('pg');
-  const client = new pg.Client({ connectionString: adminUrl });
-  // An `error` event without a listener would end the run. One lost connection can emit it more than once.
-  let warned = false;
-  client.on('error', () => {
-    if (!warned) console.warn(`[test-db-clone] lost the lease on ${template}: do not start another run on it before this one ends.`);
-    warned = true;
-  });
-  await client.connect();
-  let held = false;
-  try {
-    const { rows } = await client.query<{ held: boolean }>("select pg_try_advisory_lock(hashtextextended('test-db-clone:' || $1, 0)) as held", [template]);
-    held = rows[0]?.held === true;
-  } finally {
-    if (!held) await client.end();
-  }
-  if (!held) {
-    throw new TestDbRefusedError(
-      'target-in-use',
-      `Another test run is using the target database ${template}. This run changed nothing. Wait until the other run ends (a watch session holds it until it is closed), or use another target database.`,
-    );
-  }
-  return () => client.end();
 }
 
 const errorCode = (error: unknown): string | undefined => (error as { code?: string }).code;

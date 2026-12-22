@@ -12,19 +12,32 @@
 // port and database of both URLs. The authorization precedes everything that can write:
 // the reset, the seed, and (TEST_DB_NO_RESET=1) the suites that run without a reset.
 //
-// With an admin URL the prepared database is the template every database file clones (#4451, `test-db-clone.ts`); the
-// teardown drops the clones, and the next setup drops what a killed run left. One run at a time holds the template: a
-// second one on the same target is refused before it writes.
+// Then the run takes the target's lease (#4451, `test-db-lease.ts`) and keeps it until its teardown: a second run on the
+// same target is refused before it writes, whatever the mode of either.
+//
+// With an admin URL the prepared database is the template every database file clones (`test-db-clone.ts`); the teardown
+// drops the clones, and the next setup drops what a killed run left.
 
 import type { TestProject } from 'vitest/node';
 
 import { createDb } from '../db/client.js';
 import { runSeed } from '../seed/index.js';
 import { resetDatabase } from './reset-database.js';
-import { authorizeCloneAccess, CLONE_RUN_KEY, clonesTestDb, dropClones, leaseTemplate, newCloneRunId } from './test-db-clone.js';
+import { authorizeCloneAccess, CLONE_RUN_KEY, clonesTestDb, dropClones, newCloneRunId } from './test-db-clone.js';
 import { PREPARED_KEY, authorizeTestDbReset } from './test-db-guard.js';
+import { leaseTarget } from './test-db-lease.js';
 
 async function prepare(project: TestProject, target: string): Promise<void> {
+  if (process.env.TEST_DB_NO_RESET === '1') {
+    console.warn(
+      `[global-setup] TEST_DB_NO_RESET=1 — skipping reset of ${target}. Failure counts will ` +
+        'depend on how many times this suite has already run against this ' +
+        'database (#205).',
+    );
+    project.provide(PREPARED_KEY, target);
+    return;
+  }
+
   const { tablesTruncated } = await resetDatabase(process.env.DATABASE_URL_MIGRATE ?? '');
 
   const handle = createDb(process.env.DATABASE_URL ?? '');
@@ -44,36 +57,21 @@ export default async function setup(project: TestProject): Promise<(() => Promis
   const verdict = await authorizeTestDbReset();
   if (verdict.mode === 'unit') return undefined;
 
-  if (process.env.TEST_DB_NO_RESET === '1') {
-    console.warn(
-      `[global-setup] TEST_DB_NO_RESET=1 — skipping reset of ${verdict.target}. Failure counts will ` +
-        'depend on how many times this suite has already run against this ' +
-        'database (#205).',
-    );
-    project.provide(PREPARED_KEY, verdict.target);
-    return undefined;
-  }
-
-  if (!clonesTestDb(process.env)) {
-    await prepare(project, verdict.target);
-    return undefined;
-  }
-
-  // Judged before the reset: an admin URL for another server stops the run while the target is still untouched.
-  const access = await authorizeCloneAccess(process.env);
-  const release = await leaseTemplate(access);
+  // Judged before anything connects: an unusable admin URL stops a run with clones while the target is untouched.
+  const access = clonesTestDb(process.env) ? await authorizeCloneAccess(process.env) : undefined;
+  const release = await leaseTarget(process.env, verdict.target);
+  const runId = newCloneRunId();
   try {
-    await dropClones(access);
+    if (access) await dropClones(access);
     await prepare(project, verdict.target);
+    if (access) project.provide(CLONE_RUN_KEY, runId);
   } catch (error) {
     await release();
     throw error;
   }
-  const runId = newCloneRunId();
-  project.provide(CLONE_RUN_KEY, runId);
   return async () => {
     try {
-      await dropClones(access, runId);
+      if (access) await dropClones(access, runId);
     } finally {
       await release();
     }

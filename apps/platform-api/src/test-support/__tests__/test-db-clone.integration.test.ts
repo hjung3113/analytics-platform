@@ -9,12 +9,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TestProject } from 'vitest/node';
 
 import setup from '../global-setup.js';
 import { LOCKS_IN_THIS_DATABASE } from '../lock-scope.js';
 import { authorizeCloneAccess, type CloneAccess, CLONE_RUN_KEY, cloneEnv, cloneName, clonesTestDb, dropClones, freshClone } from '../test-db-clone.js';
+import { PREPARED_KEY } from '../test-db-guard.js';
+import { leaseTarget } from '../test-db-lease.js';
 
 const backendRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const vitestCli = join(createRequire(import.meta.url).resolve('vitest/package.json'), '..', 'vitest.mjs');
@@ -166,7 +168,7 @@ export default { ...real, test: { ...real.test, dir: ${JSON.stringify(dir)}, pro
       const { rows } = await admin.query(
         `select pg_terminate_backend(pid, 10000) as ended from pg_locks
           where locktype = 'advisory' and granted and objsubid = 1
-            and ((classid::bigint << 32) | objid::bigint) = hashtextextended('test-db-clone:' || $1, 0)`,
+            and ((classid::bigint << 32) | objid::bigint) = hashtextextended('test-db-target:' || $1, 0)`,
         [access.template],
       );
       expect(rows).toEqual([{ ended: true }]);
@@ -187,6 +189,95 @@ export default { ...real, test: { ...real.test, dir: ${JSON.stringify(dir)}, pro
     };
     await expect(setup({ provide } as unknown as TestProject)).rejects.toThrow('synthetic setup failure');
     await (await startRun()).teardown();
+  }, 60_000);
+
+  /** How a run can reach this file's database. Every kind takes the same lease. */
+  const KINDS = {
+    'with clones': () => ({}),
+    'with clones through another admin database': () => ({ CI_PG_ADMIN_URL: onDatabase(access.adminUrl, 'template1') }),
+    'without the admin URL': () => ({ CI_PG_ADMIN_URL: '' }),
+    'with TEST_DB_NO_RESET=1': () => ({ TEST_DB_NO_RESET: '1' }),
+    'with TEST_DB_NO_RESET=1 and an admin URL the policy refuses': () => ({
+      TEST_DB_NO_RESET: '1',
+      CI_PG_ADMIN_URL: onDatabase(access.adminUrl, access.template),
+    }),
+  };
+  type Kind = keyof typeof KINDS;
+  const envOf = (kind: Kind): Record<string, string> => KINDS[kind]();
+
+  const onDatabase = (url: string, database: string): string => Object.assign(new URL(url), { pathname: `/${database}` }).toString();
+
+  const target = process.env.TEST_DB_RESET_TARGET ?? '';
+  const expectTargetFree = async (): Promise<void> => (await leaseTarget(process.env, target))();
+
+  /** The real global setup as a run of this kind calls it. `failingKey`: publishing this value throws. */
+  async function startKind(kind: Kind, failingKey?: string): Promise<{ teardown: (() => Promise<void>) | undefined }> {
+    const provide = (key: string): void => {
+      if (key === failingKey) throw new Error('synthetic setup failure');
+    };
+    for (const [name, value] of Object.entries(envOf(kind))) vi.stubEnv(name, value);
+    try {
+      return { teardown: await setup({ provide } as unknown as TestProject) };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it.each<[Kind, Kind]>([
+    ['without the admin URL', 'with clones'],
+    ['with clones', 'without the admin URL'],
+    ['with TEST_DB_NO_RESET=1', 'with clones'],
+    ['with clones', 'with TEST_DB_NO_RESET=1'],
+    ['with TEST_DB_NO_RESET=1', 'without the admin URL'],
+    ['without the admin URL', 'with TEST_DB_NO_RESET=1'],
+    ['with clones through another admin database', 'with clones'],
+    ['with clones', 'with clones through another admin database'],
+    ['with clones', 'with TEST_DB_NO_RESET=1 and an admin URL the policy refuses'],
+  ])('refuses a run %s before it writes while a run %s has the target', async (contender, holder) => {
+    const first = await startKind(holder);
+    let second: Awaited<ReturnType<typeof startKind>> | undefined;
+    try {
+      // An idle clone, as the holder has between two files. Copied from template0, because a holder without a usable
+      // admin URL is connected to the target.
+      await freshClone({ ...access, template: 'template0' }, `${access.template}${LEFTOVER}`);
+      await onTemplate('delete from core.sessions'); // a kept database still has the previous case's row
+      await onTemplate(`insert into core.sessions (id, actor_id, workspace_id, expires_at, last_seen_at, created_at)
+        select 'holder', id, workspace_id, now() + interval '1 hour', now(), now() from core.actors limit 1`);
+      const refusal = await startKind(contender).then(
+        (run) => void (second = run),
+        (error: Error & { code?: string }) => error,
+      );
+      expect({ code: refusal?.code, clones: await databases(), rows: await onTemplate('select id from core.sessions') }).toEqual({
+        code: 'target-in-use',
+        clones: [LEFTOVER],
+        rows: [{ id: 'holder' }],
+      });
+      expect(refusal?.message).not.toContain('://');
+    } finally {
+      await second?.teardown?.();
+      await first.teardown?.();
+    }
+    await expectTargetFree();
+  }, 60_000);
+
+  it('never lets two runs that start at the same instant both have the target', async () => {
+    const kinds: Kind[] = ['with clones', 'with clones through another admin database', 'without the admin URL'];
+    for (let round = 0; round < 20; round += 1) {
+      const leases = await Promise.allSettled(kinds.map((kind) => leaseTarget({ ...process.env, ...envOf(kind) }, target)));
+      const held = leases.flatMap((lease) => (lease.status === 'fulfilled' ? [lease.value] : []));
+      await Promise.all(held.map((release) => release()));
+      expect(held.length).toBeLessThanOrEqual(1);
+      for (const lease of leases) if (lease.status === 'rejected') expect(lease.reason).toMatchObject({ code: 'target-in-use' });
+    }
+  }, 60_000);
+
+  it.each<[Kind, string]>([
+    ['with clones', CLONE_RUN_KEY],
+    ['without the admin URL', PREPARED_KEY],
+    ['with TEST_DB_NO_RESET=1', PREPARED_KEY],
+  ])('gives the target back when the setup of a run %s fails to publish %s', async (kind, key) => {
+    await expect(startKind(kind, key)).rejects.toThrow('synthetic setup failure');
+    await expectTargetFree();
   }, 60_000);
 
   it('does not count a waiter of another clone as a waiter here', async () => {
