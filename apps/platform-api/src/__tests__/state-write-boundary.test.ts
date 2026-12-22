@@ -224,15 +224,15 @@ const boundaries: readonly StateWriteBoundary[] = [
       eraseLinkedAttachment: ['modules/attachments/delete-parent-file.ts'],
       claimUnlinkedAttachment: [
         'modules/attachments/index.ts',
-        'modules/core/jobs/purge-unlinked-attachments.ts',
+        'modules/attachments/purge-unlinked-attachments.ts',
       ],
       deleteClaimedUnlinkedAttachment: [
         'modules/attachments/index.ts',
-        'modules/core/jobs/purge-unlinked-attachments.ts',
+        'modules/attachments/purge-unlinked-attachments.ts',
       ],
       markAttachmentBytesErased: [
         'modules/attachments/index.ts',
-        'modules/core/jobs/purge-unlinked-attachments.ts',
+        'modules/attachments/purge-unlinked-attachments.ts',
       ],
     },
     writeExceptions: [],

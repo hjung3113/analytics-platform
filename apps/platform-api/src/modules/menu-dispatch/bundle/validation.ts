@@ -1,8 +1,7 @@
 import { sameBinding } from '../binding-values.js';
 import { bindingProblems, scalarOnlyProblems, type ParamType } from './bindings.js';
 import { type Call, callBindings, callKind, isEnvelope, statementProblems } from './calls.js';
-import { type Routing, routeCall } from './routing.js';
-import { selectRoutes } from '../routing.js';
+import { type Routing, routeCall, selectRoutes } from './routing.js';
 import type { Target } from './targets.js';
 import type { ContextKey } from '../types.js';
 

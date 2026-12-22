@@ -22,12 +22,18 @@ import { buildServer } from '../../../../server.js';
 import {
   ATTACHMENTS_PURGE_CRON,
   ATTACHMENTS_PURGE_QUEUE,
+  registerAttachmentsPurge,
+} from '../../../attachments/purge-unlinked-attachments.js';
+import {
+  SESSIONS_PURGE_CRON,
+  SESSIONS_PURGE_QUEUE,
+  registerSessionsPurge,
+} from '../../../auth/sessions-purge.js';
+import {
   IDEMPOTENCY_PURGE_CRON,
   IDEMPOTENCY_PURGE_QUEUE,
   RATE_LIMITS_PURGE_CRON,
   RATE_LIMITS_PURGE_QUEUE,
-  SESSIONS_PURGE_CRON,
-  SESSIONS_PURGE_QUEUE,
   registerCoreJobs,
 } from '../index.js';
 
@@ -64,6 +70,10 @@ describe.skipIf(!runIntegration)('pg-boss boot wiring', () => {
     boss = await initBoss({ connectionString: APP_URL, log: silentLog });
     await registerCoreJobs(boss, {
       db: dbHandle.db,
+      log: silentLog,
+    });
+    await registerSessionsPurge(boss, { db: dbHandle.db, log: silentLog });
+    await registerAttachmentsPurge(boss, {
       pool: dbHandle.pool,
       storage: stubStorage,
       log: silentLog,
@@ -166,6 +176,10 @@ describe.skipIf(!runIntegration)('graceful shutdown ordering', () => {
     const boss = await initBoss({ connectionString: APP_URL, log: silentLog });
     await registerCoreJobs(boss, {
       db: dbHandle.db,
+      log: silentLog,
+    });
+    await registerSessionsPurge(boss, { db: dbHandle.db, log: silentLog });
+    await registerAttachmentsPurge(boss, {
       pool: dbHandle.pool,
       storage: stubStorage,
       log: silentLog,

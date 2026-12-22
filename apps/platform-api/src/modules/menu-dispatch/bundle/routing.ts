@@ -32,3 +32,17 @@ export function routeCall(owner: Routing, route: Route): Call {
   if (call === undefined) throw new Error('validated routing has a call for every route');
   return call;
 }
+
+export interface SelectedLeg { route: Route; targetId: string; rooms: string[] }
+
+/** Pure route-leg selection shared by bundle validation and runtime routed dispatch (#4466 slice 1). */
+export function selectRoutes(owner: Routing, site: string | null, rooms: readonly string[]): { ok: true; legs: SelectedLeg[] } | { ok: false } {
+  if (site !== null && rooms.length === 0) return { ok: true, legs: [] };
+  const routes = owner.routes.filter((route) => site === null ? route.sites === undefined : route.sites?.includes(site));
+  if (!routes.length) return { ok: false };
+  if (owner.unroutedRooms !== 'skip' && rooms.some((room) => !routes.some((route) => route.rooms === undefined || route.rooms.includes(room)))) return { ok: false };
+  return { ok: true, legs: routes.flatMap((route) => {
+    const share = route.rooms === undefined ? [...rooms] : rooms.filter((room) => route.rooms?.includes(room));
+    return site !== null && share.length === 0 ? [] : route.targets.map((targetId) => ({ route, targetId, rooms: share }));
+  }) };
+}

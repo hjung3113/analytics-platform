@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../../db/client.js';
 import { insertActorRow } from '../../../../test-support/actor-fixtures.js';
-import { purgeDeadSessions } from '../sessions-purge.js';
+import { purgeDeadSessions } from '../../../auth/sessions-purge.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';

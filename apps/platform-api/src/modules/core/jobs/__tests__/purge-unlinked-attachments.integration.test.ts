@@ -31,7 +31,7 @@ import {
   cleanupTestActorsByExternalIdPrefix,
   insertVocDirectly,
 } from '../../../../test-support/voc-fixtures.js';
-import { purgeUnlinkedAttachments } from '../purge-unlinked-attachments.js';
+import { purgeUnlinkedAttachments } from '../../../attachments/purge-unlinked-attachments.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -272,8 +272,8 @@ describe.skipIf(!runIntegration)('core.attachments_purge handler', () => {
 });
 
 describe.skipIf(!runIntegration)('core.attachments_purge registration', () => {
-  it('is exported with hourly cron from the jobs index', async () => {
-    const mod = await import('../index.js');
+  it('is exported with hourly cron from the attachments module', async () => {
+    const mod = await import('../../../attachments/purge-unlinked-attachments.js');
     expect(mod.ATTACHMENTS_PURGE_QUEUE).toBe('core.attachments_purge');
     // Stagger 30 min from idempotency_purge (0 * * * *) and rate_limits_purge (15 * * * *).
     expect(mod.ATTACHMENTS_PURGE_CRON).toBe('30 * * * *');

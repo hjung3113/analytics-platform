@@ -20,8 +20,8 @@
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 
-import type { Db } from '../../../db/client.js';
-import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../../lib/job-log.js';
+import type { Db } from '../../db/client.js';
+import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../lib/job-log.js';
 
 /** Queue name. Format: `<module>.<action>` per FO ADR-0009. Pre-created in migration 0084. */
 export const SESSIONS_PURGE_QUEUE = 'core.sessions_purge';

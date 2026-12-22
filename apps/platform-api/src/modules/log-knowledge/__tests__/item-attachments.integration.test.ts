@@ -26,7 +26,7 @@ import { createIdempotencyService } from '../../core/idempotency/idempotency-ser
 import { createCheckService, PLATFORM_CAPABILITY_REGISTRY } from '../../permissions/index.js';
 import { knowledgeItemAttachmentParent } from '../attachment-parent.js';
 import { hashToken } from '../../api-tokens/token-format.js';
-import { purgeUnlinkedAttachments } from '../../core/jobs/purge-unlinked-attachments.js';
+import { purgeUnlinkedAttachments } from '../../attachments/purge-unlinked-attachments.js';
 import { whileVfLockHeld } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import { allocateItemNo } from '../repositories/item-number.js';
 

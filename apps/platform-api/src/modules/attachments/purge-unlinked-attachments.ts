@@ -30,13 +30,13 @@
 import type pg from 'pg';
 import type { PgBoss } from 'pg-boss';
 
-import { type JobLog, JOB_WORK_OPTIONS, errorFields, withJobLogging } from '../../../lib/job-log.js';
-import type { StorageBackend } from '../../../lib/storage/index.js';
+import { type JobLog, JOB_WORK_OPTIONS, errorFields, withJobLogging } from '../../lib/job-log.js';
+import type { StorageBackend } from '../../lib/storage/index.js';
 import {
   claimUnlinkedAttachment,
   deleteClaimedUnlinkedAttachment,
   markAttachmentBytesErased,
-} from '../../attachments/index.js';
+} from './repo.js';
 
 /** Queue name. Format: `<module>.<action>` per FO ADR-0009. */
 export const ATTACHMENTS_PURGE_QUEUE = 'core.attachments_purge';
@@ -217,7 +217,7 @@ export async function registerAttachmentsPurge(
   const queues = await boss.getQueues([ATTACHMENTS_PURGE_QUEUE]);
   if (queues.length === 0) {
     throw new Error(
-      `pg-boss queue '${ATTACHMENTS_PURGE_QUEUE}' is not pre-created. Run migrations (ADR-0008 + PLAN-22 C4b).`,
+      `pg-boss queue '${ATTACHMENTS_PURGE_QUEUE}' is not pre-created. Run migrations (FO ADR-0008 + PLAN-22 C4b).`,
     );
   }
 
