@@ -252,6 +252,58 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(editor).toHaveCount(0);
   });
 
+  // #4531: the chart library starts to listen outside its canvas only after a move inside it, so it never heard this release.
+  test('플롯에서 누르자마자 밖으로 빠져나가 놓아도 구간을 고르고, 다음 누름이 앞의 끌기를 이어받지 않는다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('fast', '빠른 끌기', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=fast');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    // Puts the plot and range selection in place.
+    await holdRangeDrag(page, panel);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(chosen).toHaveCount(0);
+
+    const plot = (await settledBox(panel.getByRole('img').first()))!;
+    const middle = plot.y + plot.height / 2;
+    await page.mouse.move(plot.x + plot.width * 0.5, middle);
+    await page.mouse.down();
+    await page.mouse.move(plot.x + plot.width + 60, middle);
+    await page.mouse.up();
+    await expect(chosen, 'a release outside selects').toBeVisible();
+    const kept = await chosen.innerText();
+
+    await page.mouse.move(plot.x + plot.width * 0.25, middle);
+    await page.mouse.down();
+    await page.mouse.up();
+    await nextFrames(page);
+    await expect(chosen, 'the next press is only a click').toHaveText(kept);
+  });
+
+  // #4531: the button can be released in another window, which this page never hears of.
+  test('끌던 중에 창이 포커스를 잃으면 그 끌기는 끝나고, Escape는 원래 뜻대로 편집기를 닫으며 다시 끌 수 있다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('blur', '창 전환', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=blur');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    const editor = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택' });
+    await holdRangeDrag(page, panel);
+    await expect(editor).toBeVisible();
+    // Playwright keeps every page focused, so the event is sent by hand. The mouse and its capture are real.
+    await page.evaluate(() => { window.dispatchEvent(new FocusEvent('blur')); });
+    await page.keyboard.press('Escape');
+    await expect(editor, 'Escape is not taken by a drag that is over').toHaveCount(0);
+    await page.mouse.up();
+    await nextFrames(page);
+    await expect(chosen, 'the release selects nothing').toHaveCount(0);
+
+    await holdRangeDrag(page, panel);
+    await page.mouse.up();
+    await expect(chosen, 'a new drag selects').toBeVisible();
+  });
+
   // Focus inside the editor the drag closes used to go back to its button with a scroll, which hid the row again.
   test('2x2 칸에서 빠른 구간을 쓴 뒤 끌어 골라도 조작이 보인 채로 남고, 적용 확인도 보인다 (#4522)', async ({ page }, testInfo) => {
     const sheet = boardSheet('editor', '편집기 뒤 끌기', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null, null, null]);

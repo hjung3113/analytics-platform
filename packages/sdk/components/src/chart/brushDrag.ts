@@ -3,9 +3,24 @@ import type { ECharts } from 'echarts/core';
 
 type BrushType = 'rect' | 'lineX' | 'lineY' | false;
 
-/** Drops the Brush drag that is going on, without a `brushEnd`, and leaves Brush ready for the next press. */
-function dropEngineDrag(chart: ECharts | null, brush: unknown, brushType: BrushType) {
-  if (!chart || chart.isDisposed?.()) return;
+type BrushSetup = {
+  /** The chart's current Brush option. */
+  brush: unknown;
+  /** The armed Brush, false while range selection is off. A change cancels the drag. */
+  brushType: BrushType;
+  /** Told when a drag is cancelled. */
+  onCancel?: () => void;
+};
+
+type EngineSurface = { painter?: { getViewportRoot?: () => HTMLElement | undefined } };
+
+/** The Brush model stands for the controller that holds the drag: a compatible redraw keeps both, and a new model always gets a new controller, without the drag. */
+function brushModel(chart: ECharts) {
+  return (chart as unknown as { getModel?: () => { getComponent(name: string): unknown } | undefined }).getModel?.()?.getComponent('brush');
+}
+
+/** Drops the engine's drag without a `brushEnd` and leaves Brush ready for the next press. */
+function dropEngineDrag(chart: ECharts, brush: unknown, brushType: BrushType) {
   // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
   // Replace just the anonymous Brush component so the next press starts on a fresh controller.
   chart.setOption({ brush }, { replaceMerge: ['brush'], silent: true });
@@ -13,81 +28,117 @@ function dropEngineDrag(chart: ECharts | null, brush: unknown, brushType: BrushT
   chart.getZr?.().flush();
 }
 
-/** The Brush model that owns the engine's drag. A compatible redraw keeps it; a rebuild or `dropEngineDrag` makes another, and the drag is gone with the old one. */
-function brushOwner(chart: ECharts) {
-  return (chart as unknown as { getModel?: () => { getComponent(name: string): unknown } | undefined }).getModel?.()?.getComponent('brush');
+/** What the engine listens to: pointer events in Edge, mouse and touch events elsewhere. */
+const INPUT = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'touchstart', 'touchmove', 'touchend'] as const;
+/** The engine hears these outside its own element too, once a drag has moved. */
+const HEARD_ANYWHERE = /^(?:pointer|mouse)(?:move|up)$/;
+
+/** Lets only the owning pointer's moves and primary button reach the engine, which tracks one drag without knowing whose it is. */
+function ownInput(own: globalThis.PointerEvent, root: HTMLElement) {
+  // A mouse or touch event has no pointer id, but follows the pointer event it came from.
+  let last = own.pointerId;
+  return (event: Event) => {
+    if ('pointerId' in event) last = (event as globalThis.PointerEvent).pointerId;
+    const mine = event.type === 'touchmove'
+      // One event for all fingers. The engine reads the first finger on it, the one that pressed.
+      ? own.pointerType === 'touch'
+      : last === own.pointerId && !(/^mouse(?:down|up)$/.test(event.type) && (event as MouseEvent).button !== 0);
+    if (!mine && (HEARD_ANYWHERE.test(event.type) || root.contains(event.target as Node))) event.stopPropagation();
+    return mine;
+  };
 }
 
-type BrushSetup = {
-  /** The chart's current Brush option. */
-  brush: unknown;
-  /** The armed Brush, false while range selection is off. A change ends the drag. */
-  brushType: BrushType;
-  /** Told before the engine drops a drag. */
-  onCancel?: () => void;
-};
-
-/** The primary press that may drag. `held` until it is released or its drag is over; `cancelled` once it can no longer select. */
-type Press = { event: globalThis.PointerEvent; state: 'held' | 'released' | 'cancelled'; listener: AbortController };
+/** `held` until the pointer is released, `released` until the engine has heard that release. No gesture otherwise. */
+type Gesture = { event: globalThis.PointerEvent; state: 'held' | 'released'; chart: ECharts; model: unknown; stop: () => void };
 
 /**
- * Owns one Brush drag from its press to its end (#4531). The drag lives while the press is held and the engine keeps the Brush model that took it.
- * Escape, a `pointercancel`, a change of Brush type and `cancel` end it here; a redraw that rebuilds the Brush ends it in the engine, which the
- * next key or release finds. While it lives Escape is taken on the window before any other listener, so it works wherever focus is and does not
- * also close an open editor or panel. Without a live drag Escape keeps its meaning.
+ * Owns one Brush drag from its press to its end (#4531). Pointer capture on the engine's element makes the engine hear every move and the release, so it
+ * ends the drag it started, and `lostpointercapture` tells of whatever the browser takes away. The gesture is over when the engine hears the release, or
+ * when it is cancelled here, which takes the drag from the engine too. While it is held, Escape is taken on the window before any other listener, so it
+ * works wherever focus is and does not also close an open editor or panel.
  */
 export function useBrushDrag(chart: RefObject<ECharts | null>, setup: BrushSetup) {
   const latest = useRef(setup);
-  const press = useRef<Press | null>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const cancelled = useRef<Event | null>(null);
   const [drag] = useState(() => {
-    const end = (state: 'released' | 'cancelled') => {
-      if (press.current?.state !== 'held') return;
-      press.current.state = state;
-      press.current.listener.abort();
+    /** Whether the engine still has the controller that took the press. */
+    const intact = ({ chart: instance, model }: Gesture) => !instance.isDisposed?.() && brushModel(instance) === model;
+    /** Ends the gesture here. */
+    const leave = () => {
+      gesture.current?.stop();
+      gesture.current = null;
     };
-    const cancel = () => {
-      end('cancelled');
+    /** Ends the gesture here and in the engine. A controller that came after the press is left alone. */
+    const drop = () => {
+      const held = gesture.current;
+      if (!held) return;
+      leave();
+      cancelled.current = held.event;
       const { brush, brushType, onCancel } = latest.current;
       onCancel?.();
-      dropEngineDrag(chart.current, brush, brushType);
+      if (intact(held)) dropEngineDrag(held.chart, brush, brushType);
     };
+    /** Cancels the held drag, if any. */
+    const cancel = () => { if (gesture.current?.state === 'held') drop(); };
     return {
-      /** Drops the drag that is going on, if any, and leaves Brush ready for the next press. */
       cancel,
-      cancelHeld: () => { if (press.current?.state === 'held') cancel(); },
-      leave: () => end('cancelled'),
+      leave,
       /** Whether `event` is the press of a drag that was cancelled: its release and click are not a click outside an open editor. */
-      wasCancelled: (event: Event) => press.current?.event === event && press.current.state === 'cancelled',
-      /** Called with each press on the plot while Brush is on. */
+      wasCancelled: (event: Event) => cancelled.current === event,
+      /** Called with each press on the plot while Brush is on, before the engine hears it. */
       start: ({ button, clientX, clientY, currentTarget, nativeEvent }: PointerEvent) => {
-        end('released');
+        // Whatever the engine still holds would end, and select, with this press.
+        drop();
         const instance = chart.current;
         const view = currentTarget.ownerDocument.defaultView;
         if (button !== 0 || !view || !instance || instance.isDisposed?.()) return;
-        const box = instance.getDom().getBoundingClientRect();
+        const dom = instance.getDom();
+        const box = dom.getBoundingClientRect();
         // Brush starts only inside the plot.
         if (!instance.containPixel?.({ gridIndex: 0 }, [clientX - box.left, clientY - box.top])) return;
+        const { pointerId } = nativeEvent;
+        const zr = instance.getZr?.();
+        const surface = (zr as unknown as EngineSurface | undefined)?.painter?.getViewportRoot?.();
         const listener = new AbortController();
-        press.current = { event: nativeEvent, state: 'held', listener };
-        const owner = brushOwner(instance);
-        const live = () => !instance.isDisposed?.() && brushOwner(instance) === owner;
         const on = { capture: true, signal: listener.signal };
-        view.addEventListener('pointerup', event => { if (event.pointerId === nativeEvent.pointerId) end(live() ? 'released' : 'cancelled'); }, on);
-        // The engine does not hear this one, and would finish the old range on the next press.
-        view.addEventListener('pointercancel', event => { if (event.pointerId === nativeEvent.pointerId) cancel(); }, on);
-        view.addEventListener('keydown', event => {
-          if (event.key !== 'Escape') return;
-          if (!live()) { end('cancelled'); return; }
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          cancel();
+        const held: Gesture = {
+          event: nativeEvent, state: 'held', chart: instance, model: brushModel(instance),
+          stop: () => {
+            listener.abort();
+            zr?.off?.('mouseup', leave);
+            if (surface?.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId);
+          },
+        };
+        gesture.current = held;
+        // The engine ends its drag on this same event.
+        zr?.on?.('mouseup', leave);
+        const isOwn = ownInput(nativeEvent, dom);
+        for (const type of INPUT) view.addEventListener(type, event => {
+          if (held.state !== 'held' || !isOwn(event)) return;
+          if (type === 'pointerup' && intact(held)) held.state = 'released';
+          // Another press of this pointer means its release was never seen.
+          else if (type === 'pointerup' || type === 'pointerdown') drop();
         }, on);
+        // Follows every release as well, when the drag is no longer held.
+        view.addEventListener('lostpointercapture', event => { if (event.pointerId === pointerId) cancel(); }, on);
+        // The release may go to another window. A control losing focus also passes here.
+        view.addEventListener('blur', event => { if (event.target === event.currentTarget) cancel(); }, on);
+        view.addEventListener('keydown', event => {
+          if (event.key !== 'Escape' || held.state !== 'held') return;
+          if (intact(held)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+          drop();
+        }, on);
+        surface?.setPointerCapture?.(pointerId);
       },
     };
   });
   useLayoutEffect(() => { latest.current = setup; });
   // Turning Brush off only detaches the engine's handlers: its drag would wait for the next press after Brush is on again.
-  useLayoutEffect(() => { drag.cancelHeld(); }, [drag, setup.brushType]);
+  useLayoutEffect(() => { drag.cancel(); }, [drag, setup.brushType]);
   useEffect(() => drag.leave, [drag]);
   return drag;
 }

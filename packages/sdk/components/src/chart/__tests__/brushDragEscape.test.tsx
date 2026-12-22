@@ -17,11 +17,39 @@ vi.mock('echarts/core', async importOriginal => {
 });
 echarts.use(SVGRenderer);
 
+// zrender hears pointer events in Edge and mouse events in Chrome, Safari and Firefox. It chooses when a chart starts.
+type Input = 'mouse' | 'pointer';
+const INPUTS: Input[] = ['mouse', 'pointer'];
+const engineHears = (input: Input) => Object.assign(echarts.env, { pointerEventsSupported: input === 'pointer', touchEventsSupported: false });
+
+/** jsdom has no pointer capture. As in a browser, a captured pointer's events go to the capturing element and a release ends the capture. */
+const captured = new Map<number, Element>();
+function loseCapture(pointerId: number) {
+  const element = captured.get(pointerId);
+  captured.delete(pointerId);
+  element?.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true, pointerId }));
+}
+
+const initialEnv = { ...echarts.env };
 beforeEach(() => {
-  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
+  engineHears('mouse');
+  captured.clear();
+  Object.assign(Element.prototype, {
+    setPointerCapture(this: Element, id: number) { captured.set(id, this); },
+    hasPointerCapture(this: Element, id: number) { return captured.get(id) === this; },
+    releasePointerCapture: loseCapture,
+  });
   echarts.setPlatformAPI({ measureText: text => ({ width: text.length * 7 }) });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  Object.assign(echarts.env, initialEnv);
+  for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) Reflect.deleteProperty(Element.prototype, name);
+  window.history.replaceState(null, '', '/');
+});
 
 const ROWS = ['A', 'B', 'C', 'D'];
 const series: ChartSeries[] = [{ id: 'a', name: 'A', unit: 's', color: 'chart-blue', kind: 'bar', points: ROWS.map((x, n) => [x, n + 1] as [string, number]) }];
@@ -44,18 +72,22 @@ async function mount(node: React.ReactNode) {
   });
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
   const box = { x: 420, y: 260 };
-  // React hears `pointerdown` before zrender receives the matching `mousedown`. Places are fractions of the canvas.
-  const at = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
-    const place = { clientX: box.x * x, clientY: box.y * y };
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, ...place });
-    if (type === 'mouseup') fireEvent.pointerUp(window, place);
-    act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX: place.clientX, zrY: place.clientY })));
-  };
+  /** One native input of one pointer, as the browser routes it: the pointer event, then its mouse event. Places are fractions of the canvas, beyond 0 to 1 outside it. */
+  const input = (kind: 'down' | 'move' | 'up' | 'cancel', x: number, y: number, { pointerId = 1, button = 0 } = {}) => act(() => {
+    const init = { bubbles: true, cancelable: true, button, clientX: box.x * x, clientY: box.y * y };
+    const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    const target = captured.get(pointerId) ?? (inside ? image.querySelector('svg')! : document.body);
+    // Only the first button down and the last button up are pointer events.
+    if (button === 0) target.dispatchEvent(new PointerEvent(`pointer${kind}`, { ...init, pointerId }));
+    if ((kind === 'up' && button === 0) || kind === 'cancel') loseCapture(pointerId);
+    if (kind !== 'cancel') target.dispatchEvent(new MouseEvent(`mouse${kind}`, init));
+  });
+  const at = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => input(type.slice(5) as 'down' | 'move' | 'up', x, y);
   const covers = () => (chart.getZr().storage.getDisplayList(true) as unknown as { name?: string; parent?: { name?: string }; style?: { lineWidth?: number }; ignore?: boolean }[])
     .filter(shape => shape.name === 'main').length;
   /** The browser's click after a release on the canvas. */
   const click = () => fireEvent.click(image);
-  return { image, at, click, covers, rerender: (next: React.ReactNode) => rerender(page(next)), escape: (target: Element | Window = window) => fireEvent.keyDown(target, { key: 'Escape' }) };
+  return { image, chart, input, at, click, covers, rerender: (next: React.ReactNode) => { rerender(page(next)); }, escape: (target: Element | Window = window) => fireEvent.keyDown(target, { key: 'Escape' }) };
 }
 /** A frame shows no summary region until something is selected. */
 const summary = () => screen.queryByRole('region', { name: '선택 요약' })?.textContent ?? '';
@@ -137,18 +169,23 @@ const toggleBrush = () => fireEvent.click(screen.getByRole('button', { name: '�
 const frame = CASES[0]!;
 const scatterCase = CASES[2]!;
 
-type End = { name: string; end: (chart: Awaited<ReturnType<typeof mount>>) => void; off?: boolean };
+type Mounted = Awaited<ReturnType<typeof mount>>;
+/** `gone`: the release never reaches this window. */
+type End = { name: string; end: (chart: Mounted) => void; off?: boolean; gone?: boolean };
 const ENDS: End[] = [
-  { name: 'the browser cancels the pointer', end: () => fireEvent.pointerCancel(window) },
+  { name: 'the browser cancels the pointer', end: ({ input }) => input('cancel', 0.5, 0.5) },
+  { name: 'another element takes the capture', end: () => act(() => loseCapture(1)) },
+  { name: 'the window loses focus', end: () => fireEvent.blur(window), gone: true },
   { name: 'Brush is turned off', end: toggleBrush, off: true },
   { name: 'Brush is turned off and on', end: () => { toggleBrush(); toggleBrush(); } },
 ];
-it.each([
+it.each(INPUTS.flatMap(input => [
   ...[frame, scatterCase].flatMap(chart => ENDS.map(end => ({ ...end, chart, on: chart.name }))),
   // A fixed row pitch drops the Zoom, which rebuilds the option under the same kind of Brush.
   { name: 'a redraw replaces the controller', chart: CASES[1]!, on: CASES[1]!.name, off: false,
-    end: ({ rerender }: Awaited<ReturnType<typeof mount>>) => { rerender(pitched); rerender(horizontal); } },
-] as (End & { chart: (typeof CASES)[number]; on: string })[])('ends the drag and gives Escape back when $name on $on (#4531)', async ({ end, off, chart: { node, drag } }) => {
+    end: ({ rerender }: Mounted) => { rerender(pitched); rerender(horizontal); } },
+].map(end => ({ ...end, input })) as (End & { chart: (typeof CASES)[number]; on: string; input: Input })[]))('ends the drag and gives Escape back when $name on $on, $input events (#4531)', async ({ end, off, gone, input, chart: { node, drag } }) => {
+  engineHears(input);
   const chart = await mount(node);
   const empty = summary();
   chart.at('mousedown', ...drag.from); chart.at('mousemove', ...drag.to);
@@ -156,7 +193,7 @@ it.each([
   end(chart);
   expect(chart.covers(), 'the dragged band is gone').toBe(0);
   expect(escapeIsHeard(chart.escape), 'Escape is not swallowed').toBe(true);
-  chart.at('mouseup', ...drag.to);
+  if (!gone) chart.at('mouseup', ...drag.to);
   expect(summary(), 'the release selects nothing').toBe(empty);
 
   if (off) toggleBrush();
@@ -174,9 +211,105 @@ it('keeps the drag and its Escape through a redraw that keeps the controller (#4
   expect(chart.covers()).toBe(1);
   expect(escapeIsHeard(chart.escape)).toBe(false);
   expect(chart.covers()).toBe(0);
+  chart.at('mouseup', 0.4, 0.5);
+
+  chart.at('mousedown', 0.7, 0.5); chart.at('mousemove', 0.9, 0.5);
+  chart.rerender(vertical);
+  chart.at('mouseup', 0.9, 0.5);
+  expect(summary(), 'the release still selects').toContain('선택 구간: C – D');
 });
 
-it('gives Escape back when a URL change drops the drag of a bound chart (#4531)', async () => {
+const OUTSIDE: [number, number] = [1.4, 0.1];
+it.each(INPUTS.flatMap(input => [frame, scatterCase].map(chart => ({ ...chart, input }))))('selects a drag whose first move is already outside, on $name with $input events (#4531)', async ({ node, input, drag: { from, to, other } }) => {
+  engineHears(input);
+  const slow = await mount(node);
+  slow.at('mousedown', ...from); slow.at('mousemove', ...to); slow.at('mousemove', ...OUTSIDE); slow.at('mouseup', ...OUTSIDE);
+  const ordinary = summary();
+  cleanup();
+
+  const fast = await mount(node);
+  const empty = summary();
+  fast.at('mousedown', ...from); fast.at('mousemove', ...OUTSIDE); fast.at('mouseup', ...OUTSIDE);
+  const chosen = summary();
+  expect(chosen).not.toBe(empty);
+  expect(chosen, 'the same range as a drag that moved inside first').toBe(ordinary);
+  expect(escapeIsHeard(fast.escape), 'the drag is over').toBe(true);
+  fast.at('mousedown', ...other[0]); fast.at('mouseup', ...other[0]);
+  expect(summary(), 'the next press is a click').toBe(chosen);
+});
+
+it.each(INPUTS)('lets no other pointer or button move, end or replace the drag, with %s events (#4531)', async hears => {
+  engineHears(hears);
+  const { input, at, covers, escape } = await mount(vertical);
+  const empty = summary();
+  const others = () => {
+    for (const [x, y] of [[0.8, 0.5], [1.4, 0.5]] as const) for (const kind of ['down', 'move', 'up'] as const) input(kind, x, y, { pointerId: 2 });
+    input('down', 0.8, 0.5, { button: 2 }); input('up', 0.8, 0.5, { button: 2 });
+  };
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.4, 0.5);
+  others();
+  expect(summary(), 'nothing is selected yet').toBe(empty);
+  expect(covers()).toBe(1);
+  expect(escapeIsHeard(escape), 'Escape still belongs to the drag').toBe(false);
+  expect(covers()).toBe(0);
+  at('mouseup', 0.4, 0.5);
+
+  at('mousedown', 0.7, 0.5); at('mousemove', 0.9, 0.5);
+  others();
+  at('mouseup', 0.9, 0.5);
+  expect(summary(), 'the range of the pointer that pressed').toContain('선택 구간: C – D');
+  expect(escapeIsHeard(escape)).toBe(true);
+  // A pointer that is new after the drag drags as usual.
+  input('down', 0.2, 0.5, { pointerId: 3 }); input('move', 0.4, 0.5, { pointerId: 3 }); input('up', 0.4, 0.5, { pointerId: 3 });
+  expect(summary()).toContain('선택 구간: A – B');
+});
+
+it.each(INPUTS)('starts over at a second press when the release was never seen, with %s events (#4531)', async hears => {
+  engineHears(hears);
+  const { at, covers } = await mount(vertical);
+  const empty = summary();
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.4, 0.5);
+  captured.clear();
+  at('mousedown', 0.7, 0.5);
+  expect(covers()).toBe(0);
+  expect(summary(), 'the old range is not selected').toBe(empty);
+  at('mousemove', 0.9, 0.5); at('mouseup', 0.9, 0.5);
+  expect(summary()).toContain('선택 구간: C – D');
+});
+
+it('does not finish the old range at the next press when the engine missed the release (#4531)', async () => {
+  const { at, escape } = await mount(vertical);
+  const empty = summary();
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.4, 0.5);
+  window.addEventListener('mouseup', event => event.stopPropagation(), { capture: true, once: true });
+  at('mouseup', 0.4, 0.5);
+  expect(escapeIsHeard(escape)).toBe(true);
+  at('mousedown', 0.7, 0.5);
+  expect(summary()).toBe(empty);
+  at('mousemove', 0.9, 0.5); at('mouseup', 0.9, 0.5);
+  expect(summary()).toContain('선택 구간: C – D');
+});
+
+it('keeps the drag when a control, not the window, loses focus (#4531)', async () => {
+  const { at, covers, escape } = await mount(vertical);
+  at('mousedown', 0.2, 0.5); at('mousemove', 0.4, 0.5);
+  fireEvent.blur(screen.getByLabelText('elsewhere'));
+  expect(covers()).toBe(1);
+  expect(escapeIsHeard(escape)).toBe(false);
+});
+
+const brushModel = (chart: echarts.ECharts) => (chart as unknown as { getModel(): { getComponent(name: string): unknown } }).getModel().getComponent('brush');
+it('replaces only the controller that took the press (#4531)', async () => {
+  const { chart, input, at, rerender } = await mount(horizontal);
+  at('mousedown', 0.5, 0.2); at('mousemove', 0.5, 0.4);
+  rerender(pitched); rerender(horizontal);
+  const replacement = brushModel(chart);
+  input('cancel', 0.5, 0.4);
+  expect(brushModel(chart)).toBe(replacement);
+});
+
+/** A scatter whose selection lives in the URL, beside a control that changes the URL. */
+function boundScatter() {
   const registry = createRegistry({
     spaces: [testSpace()],
     groups: [{ id: groupId('overview'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
@@ -194,7 +327,11 @@ it('gives Escape back when a URL change drops the drag of a bound chart (#4531)'
       </DeclaredQueryPanelContext.Provider>
     </>;
   }
-  const chart = await mount(<PlatformProvider registry={registry} adapter={adapter}><Plot /></PlatformProvider>);
+  return <PlatformProvider registry={registry} adapter={adapter}><Plot /></PlatformProvider>;
+}
+
+it('gives Escape back when a URL change drops the drag of a bound chart (#4531)', async () => {
+  const chart = await mount(boundScatter());
   const { from, to } = scatterCase.drag;
   chart.at('mousedown', ...from); chart.at('mousemove', ...to);
   expect(chart.covers()).toBe(1);
@@ -203,26 +340,45 @@ it('gives Escape back when a URL change drops the drag of a bound chart (#4531)'
   expect(escapeIsHeard(chart.escape)).toBe(true);
 });
 
+it('leaves the engine alone when a URL change finds no drag on a bound chart (#4531)', async () => {
+  const { chart, at } = await mount(boundScatter());
+  const controller = brushModel(chart);
+  // A press on the axis labels expects marks, but Brush does not start there.
+  at('mousedown', 0.3, 0.99);
+  fireEvent.click(screen.getByRole('button', { name: 'Sort' }));
+  await waitFor(() => expect(window.location.search).toContain('sort=desc'));
+  expect(brushModel(chart)).toBe(controller);
+});
+
 it('keeps the range editor through the release and click of a cancelled drag, then closes it as usual (#4531)', async () => {
   const chart = await mount(vertical);
-  // The popover listens for outside presses and settles their click one task later.
-  const settle = () => act(() => new Promise(resolve => { setTimeout(resolve, 20); }));
-  await settle();
-  const cancelled = async () => {
+  // The popover starts to listen for outside presses one task after it opens, and settles their click one task later.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const settle = () => act(() => { vi.runAllTimers(); });
+  const reopen = () => { toggleBrush(); toggleBrush(); settle(); };
+  const outsidePresses = vi.fn();
+  window.addEventListener('dismissableLayer.pointerDownOutside', outsidePresses, true);
+  const cancelled = () => {
+    outsidePresses.mockClear();
     chart.at('mousedown', 0.2, 0.5); chart.at('mousemove', 0.4, 0.5);
     chart.escape(screen.getByLabelText('elsewhere'));
     chart.at('mouseup', 0.4, 0.5); chart.click();
-    await settle();
+    settle();
+    expect(outsidePresses, 'the popover did take the press for one outside it').toHaveBeenCalledOnce();
     expect(screen.getByRole('dialog'), 'the cancelled drag is not a press outside').toBeVisible();
   };
-  await cancelled();
-  chart.escape(screen.getByLabelText('elsewhere'));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  try {
+    reopen();
+    cancelled();
+    chart.escape(screen.getByLabelText('elsewhere'));
+    settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
 
-  toggleBrush(); toggleBrush();
-  await settle();
-  await cancelled();
-  const outside = screen.getByLabelText('elsewhere');
-  fireEvent.pointerDown(outside, { button: 0 }); fireEvent.pointerUp(outside); fireEvent.click(outside);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    reopen();
+    cancelled();
+    const outside = screen.getByLabelText('elsewhere');
+    fireEvent.pointerDown(outside, { button: 0 }); fireEvent.pointerUp(outside); fireEvent.click(outside);
+    settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally { window.removeEventListener('dismissableLayer.pointerDownOutside', outsidePresses, true); }
 });
