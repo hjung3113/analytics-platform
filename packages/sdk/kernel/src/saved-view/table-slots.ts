@@ -29,7 +29,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 function createScreenSlots() {
   const fields = new Map<string, Map<string, Slot[]>>();
   const listeners = new Set<() => void>();
-  const watchers = new Set<() => void>();
+  const openings = new Set<{ paneId: string | null; listener: () => void }>();
   let revision = 0;
   let applied: { token: object; viewId: string; fields: Record<string, Record<string, unknown> | undefined>; consumed: Set<string> } | null = null;
   const emit = () => { revision += 1; listeners.forEach(listener => listener()); };
@@ -45,14 +45,15 @@ function createScreenSlots() {
     const { viewId } = applied;
     for (const entry of accepted) entry.apply(values[key] as never, viewId);
   };
-  const deliver = (viewId: string, values: Record<string, Record<string, unknown> | undefined>) => {
-    applied = { token: {}, viewId, fields: values, consumed: new Set() };
-    for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
-  };
   return {
-    /** Hears every view the user opens, the one already open included. Unlike `register` it holds no value, so it changes no save and no comparison. */
-    watch(listener: () => void) { watchers.add(listener); return () => { watchers.delete(listener); }; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    /** Panes of one menu and Scope share these slots, so a pick is told only to the screen that received it. */
+    onOpened(paneId: string | null, listener: () => void) {
+      const entry = { paneId, listener };
+      openings.add(entry);
+      return () => { openings.delete(entry); };
+    },
+    opened(paneId: string | null) { for (const entry of [...openings]) if (entry.paneId === paneId) entry.listener(); },
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
@@ -98,15 +99,15 @@ function createScreenSlots() {
       });
     },
     apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
-      deliver(viewId, values);
-      for (const watcher of [...watchers]) watcher();
+      applied = { token: {}, viewId, fields: values, consumed: new Set() };
+      for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
     /**
      * Re-entry and the personal default: deliver a view's values once. For the view already applied, only fields it did not carry yet are
      * added, so a re-entry restore and a default apply of the same view, in either order, reach each slot once. A pick uses `apply`.
      */
     restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>) {
-      if (applied?.viewId !== viewId) { deliver(viewId, values); return; }
+      if (applied?.viewId !== viewId) { this.apply(viewId, values); return; }
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;

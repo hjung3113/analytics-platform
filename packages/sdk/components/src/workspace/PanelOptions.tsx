@@ -53,7 +53,7 @@ export function changedPanelOptions(options: readonly PanelOption[], values: Pan
 export function usePanelOptions(options: readonly PanelOption[]): {
   values: PanelOptionValues;
   setValue: (id: string, value: string | boolean) => void;
-  /** Writes every value that differs from the current one in one history entry. */
+  /** Writes the given values together, in one history entry. */
   setValues: (next: PanelOptionValues) => void;
   reset: (id: string) => void;
   rules: PageKeyRule[];
@@ -69,12 +69,11 @@ export function usePanelOptions(options: readonly PanelOption[]): {
     setPage({ [option.pageKey]: rawOf(option, value) });
   }, [options, setPage]);
   const setValues = useCallback((next: PanelOptionValues) => {
-    const changed = options.flatMap(option => {
+    setPage(Object.fromEntries(options.flatMap(option => {
       const value = next[option.id];
-      return value === undefined || value === values[option.id] ? [] : [[option.pageKey, rawOf(option, value)] as const];
-    });
-    if (changed.length) setPage(Object.fromEntries(changed));
-  }, [options, values, setPage]);
+      return value === undefined ? [] : [[option.pageKey, rawOf(option, value)]];
+    })));
+  }, [options, setPage]);
   const reset = useCallback((id: string) => {
     const option = options.find(item => item.id === id);
     if (option) setPage({ [option.pageKey]: null });

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Text } from '@ap/contracts';
-import { usePlatform, usePlatformSelector, useQueryContext, useSavedViewPanels, type RegisteredPanel } from '@ap/kernel';
+import { usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
+import { useScreenIdentity } from '@ap/kernel/host';
 import { panelRecipe, type PanelRecipeHost } from '../../panel-recipe/panelRecipe';
 import { PanelRecipeBack, PanelRecipeFrame } from '../../panel-recipe/PanelRecipeBack';
 import { PageKeyWarning, usePageKeyRules } from '../../table/tableUrlWarning';
@@ -20,6 +21,8 @@ type Abilities = {
    * `back` draws another reverse side for a declared panel id without taking the state.
    */
   readonly explain?: true | Owned<{ readonly back?: (panel: string, close: () => void) => ReactNode }, string | null>;
+  /** `explain` replaces the `recipe` of `workspace()`. */
+  readonly recipe?: never;
 };
 
 export type DeclaredWorkspaceProps = Omit<WorkspaceSettings<OptionsRender>, 'key'> & CheckedWorkspaceRoles<OptionsRender> & Abilities & {
@@ -70,15 +73,12 @@ function DeclaredRecipe({ panel, host, options, onClose }: { panel: RegisteredPa
 export function DeclaredWorkspace({ persistKey, options, explain, roles, added, toolbar, ...declaration }: DeclaredWorkspaceProps) {
   const registry = usePlatformSelector(platform => platform.registry);
   const menu = usePlatformSelector(platform => platform.route?.menu);
-  const userId = usePlatformSelector(platform => platform.session.user.id);
-  const revision = usePlatformSelector(platform => platform.revision);
-  const context = useQueryContext();
+  const subject = useScreenIdentity() + JSON.stringify(useQueryContext());
 
   const optionItems = options?.items ?? NO_OPTIONS;
-  const ownItems = useControlled('options', options) ? NO_OPTIONS : optionItems;
-  const undeclared = ownItems.find(({ pageKey }) => !menu?.pageKeys.includes(pageKey));
+  const undeclared = optionItems.find(({ pageKey }) => !menu?.pageKeys.includes(pageKey));
   if (undeclared) throw new Error(`[DeclaredWorkspace] option "${undeclared.id}" uses page key "${undeclared.pageKey}", which the menu does not declare`);
-  const own = usePanelOptions(ownItems);
+  const own = usePanelOptions(useControlled('options', options) ? NO_OPTIONS : optionItems);
   const keys = usePageKeyRules(own.rules);
   const values = options?.value ?? own.values;
   const setValues = options?.onChange ?? own.setValues;
@@ -106,13 +106,12 @@ export function DeclaredWorkspace({ persistKey, options, explain, roles, added, 
     key: persistKey,
     roles: Object.fromEntries(Object.entries(roles).map(([id, role]) => [id, withAbilities(id, role)])),
     added: added?.map(role => withAbilities(role.id, role)),
-    toolbar: options ? <><PanelOptions collapsed options={optionItems} values={values} onChange={(id, value) => setValues({ ...values, [id]: value })} />{toolbar}</> : toolbar,
+    toolbar: options ? <><PanelOptions collapsed options={optionItems} values={values} onChange={(id, value) => { if (value !== values[id]) setValues({ ...values, [id]: value }); }} />{toolbar}</> : toolbar,
     recipe: explanation && ((panel, slot) => registered(panel) ? () => setOpenSlot(slot) : undefined),
   });
 
   // An explanation belongs to the conditions and the panel it was opened on; coming back to either does not reopen it.
-  useSavedViewPanels({ onOpen: close });
-  const subject = JSON.stringify([userId, revision, context]);
+  useSavedViewOpened(close);
   const openedOn = useRef(subject);
   const panelClosed = keys.invalid || !explanation || !workspace.panels.some(({ id }) => id === openSlot);
   useLayoutEffect(() => {

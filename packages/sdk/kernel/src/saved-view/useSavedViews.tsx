@@ -314,6 +314,7 @@ function useSavedViewController(
           if (view.kind === 'condition-set') panelSlots.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
           panelSlots[method](view.id, panels);
         }
+        if (method === 'apply') slots?.opened(paneId);
         break;
       }
     }

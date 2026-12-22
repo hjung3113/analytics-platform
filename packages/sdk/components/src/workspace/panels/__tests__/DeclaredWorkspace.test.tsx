@@ -5,11 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, NO_FEATURES, type MenuViewPanels, type PanelDeclaration, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useSavedViewPanels, type MenuPlatform } from '@ap/kernel';
+import { PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { groupId } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { installResizeObserver } from '../../../dock/__tests__/harness';
-import { conditional, DeclaredWorkspace, declaredWorkspace, PanelWorkspace, split, tabs, workspace, type DeclaredWorkspaceProps, type PanelOption, type PanelOptionValues } from '../../../index';
+import { conditional, DeclaredWorkspace, declaredWorkspace, PanelWorkspace, split, tabs, usePanelOptions, workspace, type DeclaredWorkspaceProps, type PanelOption, type PanelOptionValues, type WorkspaceRole } from '../../../index';
 
 // A neutral third menu: orders by region and store (#4493). It declares; it holds no state and wires no callback.
 const text = (ko: string, en = ko) => ({ ko, en });
@@ -81,7 +82,8 @@ async function mount(ui: ReactNode = <DeclaredWorkspace {...WORKSPACE} />, searc
   window.history.replaceState(null, '', BASE + search);
   let session = testSession(['platform:view'], { scopes });
   const listeners = new Set<() => void>();
-  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  const connect = () => testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  let adapter = connect();
   const store = createFakeSavedViewStore([view('default-order', []), view('by-sum', [['barOrder', 'sum']]), view('graph', [], FROM, GRAPH)]);
   const tree = (node: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store}>
     <main tabIndex={-1}><Buttons /><Caught>{node}</Caught></main></PlatformProvider></I18nProvider>;
@@ -93,6 +95,12 @@ async function mount(ui: ReactNode = <DeclaredWorkspace {...WORKSPACE} />, searc
     signIn: (id: string) => act(async () => {
       session = testSession(['platform:view'], { scopes, user: { id } });
       for (const listener of [...listeners]) listener();
+    }),
+    /** The same user at the same revision, on a new session. */
+    replaceSession: () => act(async () => {
+      session = testSession(['platform:view'], { scopes });
+      adapter = connect();
+      mounted.rerender(tree(ui));
     }),
   };
 }
@@ -209,6 +217,39 @@ describe('declared options', () => {
     await mount(<DeclaredWorkspace {...WORKSPACE} options={{ items: [{ ...ORDER, pageKey: 'barSort' }] }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('barSort');
   });
+
+  it('refuses it also when the menu owns the value', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mount(<DeclaredWorkspace {...WORKSPACE} options={{ items: [{ ...ORDER, pageKey: 'barSort' }], value: { order: 'name' }, onChange: () => {} }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('barSort');
+  });
+
+  it('a menu that keeps the page keys itself can set and reset before a render: the last call wins', async () => {
+    function Menu() {
+      const { values, setValues } = usePanelOptions([ORDER, LABELS]);
+      return <>
+        <button type="button" onClick={() => { setValues({ ...values, order: 'sum', labels: true }); setValues({ ...values, order: 'name', labels: true }); }}>바꾸고 되돌리기</button>
+        <DeclaredWorkspace {...WORKSPACE} options={{ items: [ORDER, LABELS], value: values, onChange: setValues }} />
+      </>;
+    }
+    await mount(<Menu />);
+    await screen.findByText('막대 name false');
+    await press('바꾸고 되돌리기');
+    expect(screen.getByText('막대 name true')).toBeInTheDocument();
+    expect(platform.page).toEqual([['barLabels', '1']]);
+  });
+
+  it('choosing the current value again writes no history entry, also when a later key follows it in the address', async () => {
+    await mount(<DeclaredWorkspace {...WORKSPACE} options={{ items: [{ ...ORDER, pageKey: 'date' }, LABELS] }} />);
+    await screen.findByText('막대 name false');
+    await option('합계순');
+    await press('드릴');
+    const entries = window.history.length;
+    const address = window.location.href;
+    await option('합계순');
+    expect(window.history.length).toBe(entries);
+    expect(window.location.href).toBe(address);
+  });
 });
 
 describe('declared explanations', () => {
@@ -247,6 +288,28 @@ describe('declared explanations', () => {
     await waitFor(() => expect(explanations()).toHaveLength(0));
   });
 
+  it('W17: in a board pane it closes on the pick that pane received, the same view included, and on no other', async () => {
+    const picks: Record<string, SavedViews> = {};
+    function Picker({ id }: { id: string }) { picks[id] = useSavedViews(); return null; }
+    // As on a board: the pane's Context bar holds the picker in a provider of its own on the same pane.
+    function Pane({ id, children }: { id: string; children?: ReactNode }) {
+      const [at, setAt] = useState<PaneScreen>({ menuId: 'orders', params: {}, query: BASE.slice(BASE.indexOf('?')) });
+      const pane = { paneId: id, screen: at, onChange: setAt, onLeave: () => {} };
+      return <><PaneScreenProvider {...pane} countUsage={false}><Picker id={id} /></PaneScreenProvider><PaneScreenProvider {...pane}>{children}</PaneScreenProvider></>;
+    }
+    await mount(<><Pane id="left"><DeclaredWorkspace {...WORKSPACE} /></Pane><Pane id="right" /></>);
+    await waitFor(() => expect([picks.left!.status, picks.right!.status]).toEqual(['ready', 'ready']));
+    const pick = (views: SavedViews) => act(async () => { expect(await views.select('by-sum')).toMatchObject({ ok: true }); });
+    await pick(picks.left!);
+    await screen.findByText('막대 sum false');
+    await explain();
+    await pick(picks.right!);
+    await pick(views);
+    expect(explanations()).toHaveLength(1);
+    await pick(picks.left!);
+    expect(explanations()).toHaveLength(0);
+  });
+
   it('W18, W21: a drill, Back and Forward leave it open', async () => {
     await mount();
     await explain();
@@ -273,6 +336,16 @@ describe('declared explanations', () => {
     const { signIn } = await mount();
     await explain();
     await signIn('u2');
+    await waitFor(() => expect(trend()).toBeInTheDocument());
+    expect(explanations()).toHaveLength(0);
+  });
+
+  it('W20: another session of the same user at the same revision closes it', async () => {
+    const { replaceSession } = await mount();
+    await explain();
+    const { revision } = platform;
+    await replaceSession();
+    expect(platform.revision).toBe(revision);
     await waitFor(() => expect(trend()).toBeInTheDocument());
     expect(explanations()).toHaveLength(0);
   });
@@ -375,6 +448,22 @@ describe('one owner per ability', () => {
     await second.rerender(<DeclaredWorkspace {...WORKSPACE} />);
     expect(screen.getByRole('alert')).toHaveTextContent(`"${name}"`);
   });
+});
+
+it('keeps the types of plain callers', () => {
+  const bars = conditional({ title: text('막대'), render: (name?: string) => name ?? 'front' });
+  expect(bars.render()).toBe('front');
+  const role: WorkspaceRole = { title: text('추세'), render: () => 'front' };
+  const plain = conditional({ ...role, render: () => 'front' });
+  plain.render = () => null;
+  expect(plain.render()).toBeNull();
+  const reading = conditional({ title: text('막대'), render: (options: PanelOptionValues) => String(options.order) });
+  expect(reading.render({ order: 'sum' })).toBe('sum');
+  const withRecipe = { ...declaration, recipe: () => undefined };
+  // @ts-expect-error -- `explain` replaces `recipe`
+  declaredWorkspace(withRecipe);
+  // @ts-expect-error -- `explain` replaces `recipe`
+  declaredWorkspace({ ...declaration, recipe: () => undefined });
 });
 
 it('a menu that declares neither looks as it does with plain workspace()', async () => {

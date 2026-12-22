@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { followHeldSets, groupId, spaceId, type MenuView, type MenuViewPanels, type Result, type SavedViewEntry, type SavedViewSupport } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport } from '../../index';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewOpened, useSavedViewPanels, useSavedViewSupport } from '../../index';
 import { PaneScreenProvider, useHostPlatform, useSavedViews, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
 import { AppContext, LentPanelPlatformContext } from '../../platform/contexts';
@@ -472,9 +472,9 @@ it('followHeldSets keeps a held set\'s receiving mode and leaves an omitted one 
   expect('use' in converted).toBe(false);
 });
 
-it('without a value it only hears the user open a view, the open one included, and leaves the stored panels to their owner (#4493)', async () => {
+it('useSavedViewOpened only hears the user open a view, the open one included, and leaves the stored panels to their owner (#4493)', async () => {
   const heard = vi.fn();
-  function Watcher() { useSavedViewPanels({ onOpen: heard }); return null; }
+  function Watcher() { useSavedViewOpened(heard); return null; }
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const store = await mount({ registrations: 0, children: <Watcher /> });
   expect(heard).not.toHaveBeenCalled();
@@ -485,13 +485,46 @@ it('without a value it only hears the user open a view, the open one included, a
   const update = vi.spyOn(store, 'update');
   await act(async () => { await views.saveToSelected(); });
   expect(update.mock.calls[0]![1]).not.toHaveProperty('panels');
+  expect(heard).toHaveBeenCalledTimes(2);
   expect(warn).not.toHaveBeenCalled();
 });
 
 it('a default applied on entry is not an Open for a watcher (#4493)', async () => {
   const heard = vi.fn();
-  function Watcher() { useSavedViewPanels({ onOpen: heard }); return null; }
+  function Watcher() { useSavedViewOpened(heard); return null; }
   await mount({ store: createFakeSavedViewStore([row()], { 'u1:home': 'saved' }), menus: makeRegistry(true), children: <Watcher /> });
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
+  expect(heard).not.toHaveBeenCalled();
+});
+
+it('each screen hears only its own picks, and a lent panel hears none (#4493)', async () => {
+  const heard = { main: vi.fn(), left: vi.fn(), right: vi.fn(), lent: vi.fn() };
+  const picks: Record<string, SavedViews> = {};
+  function Watcher({ at }: { at: keyof typeof heard }) {
+    useSavedViewOpened(heard[at]);
+    picks[at] = useSavedViews();
+    return null;
+  }
+  function Lent() { return <LentPanelPlatformContext.Provider value={useHostPlatform()}><Watcher at="lent" /></LentPanelPlatformContext.Provider>; }
+  const pane = (at: 'left' | 'right') => <PaneScreenProvider paneId={at} screen={{ menuId: 'home', params: {}, query: '' }} onChange={() => {}} onLeave={() => {}}><Watcher at={at} /></PaneScreenProvider>;
+  await mount({ children: <><Watcher at="main" /><Lent />{pane('left')}{pane('right')}</> });
+  await waitFor(() => expect([picks.left!.status, picks.right!.status]).toEqual(['ready', 'ready']));
+  const calls = () => Object.values(heard).map(({ mock }) => mock.calls.length);
+  await act(async () => { await picks.left!.select('saved'); });
+  await act(async () => { await picks.left!.select('saved'); });
+  expect(calls()).toEqual([0, 2, 0, 0]);
+  await act(async () => { await views.select('saved'); });
+  expect(calls()).toEqual([1, 2, 0, 0]);
+});
+
+it('a selection restored on re-entry is not an Open (#4493)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  cleanup();
+  opened.mockClear();
+  const heard = vi.fn();
+  function Watcher() { useSavedViewOpened(heard); return null; }
+  await mount({ store, children: <Watcher /> });
   await waitFor(() => expect(opened).toHaveBeenCalledWith(panels));
   expect(heard).not.toHaveBeenCalled();
 });
