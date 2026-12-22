@@ -2,7 +2,8 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import { heatmapMinCanvasHeight } from '../analysisChartGeometry';
 import type { EChartProps } from '../EChart';
 import { itemAt } from '../../itemAt';

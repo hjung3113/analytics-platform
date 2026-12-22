@@ -1,0 +1,103 @@
+import { formatText, type Lang } from '@ap/kernel';
+import type { ThemeColorToken } from '@ap/ui/theme';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, type KindProjection } from './analysisChartShared';
+import type { ScatterSpec } from './AnalysisChart';
+import { chartDiagnostic, unique, type ChartRow } from './analysisChartData';
+import { chartTheme, token } from './EChart';
+import { selectionRing } from './chartMarks';
+import { itemAt } from '../itemAt';
+import { scatterExtras } from './scatterCategories';
+import { QUIET_SCATTER } from './scatterDensity';
+import { kindItemTooltip } from './kindItemTooltip';
+import { referenceBandData, referenceLineOption, referenceValues, scatterReferenceMarks } from './referenceMarks';
+import { valueAxisLabel } from './valueAxis';
+
+const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
+
+export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindProjection {
+  if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, plain => scatterData(plain, lang, unit));
+  const unknown = unknownLabel(lang);
+  const defaultLabel = formatText(COMPONENTS_MESSAGES.chartDefaultGroup, lang);
+  // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
+  const groupKey = (id?: string) => JSON.stringify(id === undefined ? ['default'] : ['group', id]);
+  const groupByKey = new Map<string, { label: string; color?: ThemeColorToken; plotted: ScatterSpec['points'] }>(
+    unique(spec.groups ?? []).map(g => [groupKey(g.id), { label: g.label, color: g.color, plotted: [] }]),
+  );
+  const points = unique(spec.points).filter(p => {
+    const valid = (p.x === null || Number.isFinite(p.x)) && (p.y === null || Number.isFinite(p.y));
+    if (!valid) chartDiagnostic('non-finite scatter coordinates dropped');
+    return valid;
+  }).map(point => {
+    const key = groupKey(point.group);
+    let group = groupByKey.get(key);
+    if (!group) {
+      if (spec.groups) chartDiagnostic('undeclared scatter group appended');
+      group = { label: point.group ?? defaultLabel, plotted: [] };
+      groupByKey.set(key, group);
+    }
+    if (point.x !== null && point.y !== null) group.plotted.push(point);
+    return { point, group };
+  });
+  const groups = [...groupByKey.values()];
+  if (groups.length > 4) chartDiagnostic('more than four scatter groups; overflow uses remainder and repeated symbols');
+  const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
+  const xText = (v: number | null) => v === null ? unknown : `${v} ${spec.xUnit}`;
+  const yText = (v: number | null) => v === null ? unknown : `${spec.valueFormat?.(v) ?? v} ${unit}`;
+  const rows: ChartRow[] = points.map(({ point: p }) => ({
+    key: rowKey('scatter', p.id),
+    // Selection names must still identify a point when its display label is shared.
+    label: p.label && p.label !== p.id ? `${p.id} · ${p.label}` : p.id,
+    value: p.y,
+    drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined,
+  }));
+  const tableValues = points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, xText(p.x), yText(p.y)]);
+  const plotted = groups.map(g => g.plotted);
+  const marks = scatterReferenceMarks(spec);
+  const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
+    const references = referenceValues(marks, axis);
+    const min = Math.min(extent.min, ...references); const max = Math.max(extent.max, ...references);
+    const padding = (max - min || Math.abs(min) || 1) * 0.05;
+    return { min: min - padding, max: max + padding };
+  };
+  // One key per point, shared by the brush lookup and the selection ring (#2812).
+  const seriesKeys = plotted.map(g => g.map(p => rowKey('scatter', p.id)));
+  const axisRange = (axis: 'x' | 'y') => ({ scale: true, min: (extent: { min: number; max: number }) => bounds(axis, extent).min, max: (extent: { min: number; max: number }) => bounds(axis, extent).max });
+  return {
+    rows, total: 0, empty: !plotted.some(g => g.length),
+    summary: formatText(COMPONENTS_MESSAGES.chartScatterSummary, lang, {
+      total: points.length,
+      unknown: points.filter(({ point }) => point.x === null || point.y === null).length,
+      legend: legend.map(g => g.label).join(', '),
+      xLabel: spec.xLabel,
+      xUnit: spec.xUnit,
+      yLabel: spec.yLabel,
+      unit,
+    }),
+    csvValues: points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, p.x ?? unknown, p.y ?? unknown]),
+    csvHeaders: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`],
+    headers: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`], tableValues, legend,
+    seriesKeys,
+    option: active => {
+      const theme = chartTheme();
+      const chosen = new Set(active);
+      const bands = referenceBandData(theme, marks);
+      return {
+        tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
+          const point = plotted[p.seriesIndex]?.[p.dataIndex];
+          return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
+        }),
+        grid: { top: 32, bottom: 56, left: 48, right: 40, containLabel: true },
+        xAxis: { type: 'value', ...axisRange('x'), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
+        yAxis: { type: 'value', ...axisRange('y'), name: `${spec.yLabel} (${unit})`, axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
+        ...brushOptions(),
+        series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
+          ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),
+          markLine: i === 0 ? referenceLineOption(theme, marks, { scatterX: true }) : undefined,
+          ...(i === 0 && bands.length ? { markArea: { silent: true, data: bands } } : {}),
+          data: group.map((p, j) => ({ value: [p.x, p.y], itemStyle: { ...(spec.density === 'quiet' ? { opacity: QUIET_SCATTER.normalOpacity } : {}), color: legendColor(itemAt(legend, i).color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(itemAt(itemAt(seriesKeys, i), j))) } })),
+        })),
+      };
+    },
+  };
+}

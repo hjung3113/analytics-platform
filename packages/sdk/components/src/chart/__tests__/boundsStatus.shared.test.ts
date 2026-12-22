@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { chartSegmentedBoundsTheme } from '../EChart';
 import { projectChartBounds } from '../chartBounds';
-import { legendColor, scatterData } from '../analysisChartKinds';
+import { legendColor } from '../analysisChartShared';
+import { scatterData } from '../scatterOption';
 import { buildChartOption } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 

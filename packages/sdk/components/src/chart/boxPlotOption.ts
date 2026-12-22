@@ -1,0 +1,83 @@
+import { formatText, type Lang } from '@ap/kernel';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { seriesColors as fills, unknownLabel, rowKey, type KindProjection } from './analysisChartShared';
+import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
+import { chartDiagnostic, unique } from './analysisChartData';
+import { chartTheme, strokeToken, token } from './EChart';
+import { itemAt } from '../itemAt';
+import { tooltipValueSegments } from './chartLabelData';
+import { kindItemTooltip } from './kindItemTooltip';
+import { isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
+import { axisEnds, valueAxisLabel } from './valueAxis';
+
+function validStats(stats: BoxStats, mode: BoxPlotSpec['whisker']) {
+  const { min, q1, median, q3, max, outliers = [], n } = stats;
+  const iqr = q3 - q1;
+  return [min, q1, median, q3, max, ...outliers].every(Number.isFinite)
+    && min <= q1 && q1 <= median && median <= q3 && q3 <= max
+    && (n === undefined || (Number.isInteger(n) && n >= 0))
+    && (mode !== 'tukey' || (q1 - 1.5 * iqr <= min && max <= q3 + 1.5 * iqr));
+}
+
+export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindProjection {
+  const unknown = unknownLabel(lang);
+  const groups = unique(spec.groups).map(g => {
+    if (g.stats && !validStats(g.stats, spec.whisker)) { chartDiagnostic('invalid box statistics; using Unknown'); return { ...g, stats: null }; }
+    return g;
+  });
+  const rows = groups.map(g => ({ key: rowKey('boxPlot', g.id), label: g.label, value: g.stats?.median ?? null, drill: spec.onGroupClick ? () => spec.onGroupClick?.(g.id) : undefined }));
+  const text = (v?: number) => v === undefined ? unknown : `${v} ${unit}`;
+  const noneLabel = formatText(COMPONENTS_MESSAGES.chartNone, lang);
+  const tableValues = groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(text), g.stats?.n === undefined ? unknown : String(g.stats.n), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown]);
+  const headers = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
+  const outliers = groups.flatMap((g, i) => (g.stats?.outliers ?? []).map(value => ({ group: i, value })));
+  const medians = groups.flatMap((g, group) => g.stats ? [{ group, value: g.stats.median }] : []);
+  const unknownGroups = groups.flatMap((g, i) => g.stats ? [] : [i]);
+  const marks = (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line', axis: 'y' })))?.filter(isFiniteReferenceMark);
+  const yReferences = referenceValues(marks, 'y', { bandExtent: 'required' });
+  return {
+    rows, total: 0, empty: !groups.some(g => g.stats),
+    headers, tableValues, wrapColumns: [7],
+    csvHeaders: headers.map((header, i) => i > 0 && i !== 6 ? `${header} (${unit})` : header),
+    csvValues: groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(value => value ?? unknown), g.stats?.n ?? unknown, g.stats ? JSON.stringify(g.stats.outliers ?? []) : unknown]),
+    summary: formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
+      groups: groups.length,
+      unknown: groups.filter(g => !g.stats).length,
+      unit,
+    }),
+    legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
+    seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
+    option: active => {
+      const theme = chartTheme();
+      const chosen = new Set(active);
+      const bands = referenceBandData(theme, marks);
+      return {
+        grid: { top: 24, bottom: 24, left: 24, right: 24, containLabel: true },
+        tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
+          let index: number | undefined = p.dataIndex;
+          if (p.seriesIndex === 1) index = outliers[p.dataIndex]?.group;
+          else if (p.seriesIndex === 2) index = medians[p.dataIndex]?.group;
+          const values = index === undefined ? undefined : tableValues[index];
+          return values && tooltipValueSegments(headers, values);
+        }),
+        xAxis: { type: 'category', data: groups.map(g => g.label), axisLine: theme.axisLine, axisLabel: theme.axisLabel },
+        yAxis: [{ type: 'value', name: unit, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine,
+          ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
+        }, { type: 'value', show: false, min: 0, max: 1 }],
+        series: [
+          { type: 'boxplot', boxWidth: [24, 24], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
+            markLine: referenceLineOption(theme, marks),
+            ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
+            data: groups.map((g, i) => ({ value: g.stats ? [g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max] : ['-', '-', '-', '-', '-'], itemStyle: { color: token(itemAt(fills, i % 4)), borderColor: token(strokeToken(itemAt(fills, i % 4))), borderWidth: chosen.has(itemAt(rows, i).key) ? 3 : 1.5 } })), // A box is drawn by its outline, so selection thickens it instead of a ring that would hide its colour (#2736).
+          },
+          { type: 'scatter', symbolSize: 5, data: outliers.map(o => ({ value: [o.group, o.value], itemStyle: { color: token(strokeToken(itemAt(fills, o.group % 4))) } })) },
+          // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token.
+          { type: 'scatter', symbol: 'rect', symbolSize: [24, 2], z: 3, itemStyle: { color: token('chart-median-on-fill') }, data: medians.map(({ group, value }) => ({ value: [group, value] })) },
+          // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
+          { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false },
+            label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },
+        ],
+      };
+    },
+  };
+}

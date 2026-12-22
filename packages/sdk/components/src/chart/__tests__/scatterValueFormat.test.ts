@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
 import type { ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 
 const Y = 2.3000000000000003;
 const X = 8.125;

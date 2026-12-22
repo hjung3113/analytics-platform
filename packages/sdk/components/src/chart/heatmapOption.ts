@@ -1,0 +1,210 @@
+import type { Text } from '@ap/contracts';
+import type { Tone } from '@ap/ui';
+import type { ThemeColorToken } from '@ap/ui/theme';
+import type { EChartsCoreOption } from 'echarts/core';
+import { chartTheme, token } from './EChart';
+import { brushOptions } from './analysisChartShared';
+import { chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic, heatmapReadingDetail, type ChartRow } from './analysisChartData';
+import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
+import { heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
+import { CHART_MARKS, chartFontFamily } from './chartMarks';
+import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
+import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
+import { kindItemTooltip } from './kindItemTooltip';
+import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
+import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
+
+const HEATMAP_TEXT_CONTRAST = 4.5;
+
+export type HeatmapCell = {
+  x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
+  /** Localized judgment and optional reason for the tooltip, selection summary, accessible name and data table. */
+  reading?: Pick<ChartStatus, 'label' | 'reason'> & {
+    /** The category conveys this judgment in the visible table and selection summary. */
+    categoryCoversLabel?: boolean;
+  };
+  /** Set to false to disable Details and cell activation while keeping the cell selectable. */
+  actionable?: boolean;
+  /** Set to false for a placeholder that has no mark to share through markSelection. */
+  markSelectable?: boolean;
+};
+export type HeatmapCategory = { id: string; label: Text; tone: Tone };
+export type HeatmapSpec = ChartReferenceOptions & {
+  kind: 'heatmap';
+  /** Explicit axis order. Missing coordinates remain empty; null is an unmeasured cell. */
+  xLabels: string[]; yLabels: string[]; cells: HeatmapCell[];
+  /** Label for explicit null values. Defaults to the localized Not measured label. */
+  nullLabel?: string;
+  /** Controlled plot outline and fallback action cell by axis label. Null clears it; `label` can replace the default summary label. */
+  selectedCell?: { x: string; y: string; label?: string } | null;
+  /** Opt-in categorical fill and legend; missing/unknown category ids use the unknown fill and label. */
+  categories?: readonly HeatmapCategory[];
+  /** Positive row floor in px; fill plots scroll vertically, other sizes grow. Shows every y label. */
+  minRowHeight?: number;
+  /** Keep status outlines and accessible text; omit repeated cell glyphs. Default: marker. */
+  statusDisplay?: 'marker' | 'border';
+  /** Thresholds are only for approved real judgements, not inferred status. */
+  scale?: { type: 'sequential'; domain?: [number, number] }
+    | { type: 'diverging'; pivot: number; pivotLabel?: string; domain?: [number, number]; lowerIsBetter?: boolean }
+    | { type: 'threshold'; breaks: [number, number]; labels: [string, string, string] };
+  valueFormat?: (v: number) => string;
+  /** Explicit drill from Details only; canvas clicks select. */
+  onCellClick?: (x: string, y: string) => void;
+  /** Opt-in canvas gesture; the keyboard selection action invokes the same callback. */
+  cellActivation?: { on: 'click' | 'dblclick'; onActivate: (x: string, y: string) => void };
+};
+
+const sequential = [colors.seq0, colors.seq1, colors.seq2, colors.seq3, colors.seq4] as const;
+const diverging = [colors.div0, colors.div1, colors.div2, colors.div3, colors.div4] as const;
+
+/** The colour ramp of a heatmap drawn without categories or valid thresholds. */
+export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSpec['scale']; validThreshold: boolean; cells: readonly HeatmapCell[] }): HeatmapRampScale {
+  if (!validThreshold) diagnostic('threshold breaks must be increasing; using sequential scale');
+  let domain = scale && 'domain' in scale ? scale.domain : undefined;
+  if (!domain) {
+    const values = cells.flatMap(cell => cell.value === null ? [] : [cell.value]);
+    domain = values.length ? [Math.min(...values), Math.max(...values)] : [0, 0];
+  }
+  if (scale?.type !== 'diverging') return heatmapRampScale(domain, sequential);
+  const [min, max] = domain;
+  const half = Math.max(Math.abs(min - scale.pivot), Math.abs(max - scale.pivot));
+  const symmetric = [scale.pivot - half, scale.pivot + half] as const;
+  const [low, lowMiddle, middle, highMiddle, high] = diverging;
+  return heatmapRampScale(symmetric, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging);
+}
+
+export function buildHeatmapOption({ spec, cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
+  spec: HeatmapSpec; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
+  scale: HeatmapSpec['scale']; validThreshold: boolean; ramp: HeatmapRampScale | undefined;
+  plotSize: { width: number; height: number }; heatmapGrid: HeatmapGridSpec | null; rowFloor: number | undefined;
+  effectiveControlledKey: string | null; isOutlinedKey: (key: string) => boolean; valueText: (value: number | null) => string;
+}): EChartsCoreOption {
+  const theme = chartTheme();
+  // One computed-style read per token for this option, not two per cell; index and selection lookups by map and set (#822).
+  const read = new Map<ThemeColorToken, string>();
+  const tone = (name: ThemeColorToken) => { let value = read.get(name); if (value === undefined) { value = token(name); read.set(name, value); } return value; };
+  const xIndex = new Map(spec.xLabels.map((label, index) => [label, index] as const));
+  const yIndex = new Map(spec.yLabels.map((label, index) => [label, index] as const));
+  const borderOnly = spec.statusDisplay === 'border';
+  const categories = spec.categories !== undefined ? new Map(spec.categories.map(category => [category.id, category])) : undefined;
+  const categoryTokens = (cell: HeatmapCell) => {
+    const category = cell.category === undefined ? undefined : categories?.get(cell.category);
+    return category ? HEATMAP_CATEGORY_TOKENS[category.tone] : UNKNOWN_HEATMAP_CATEGORY_TOKENS;
+  };
+  function cellColor(value: number | null) {
+    if (value === null) return tone(colors.unknown);
+    if (scale?.type === 'threshold' && validThreshold) return tone(value < scale.breaks[0] ? colors.good : value < scale.breaks[1] ? colors.warn : colors.critical);
+    const shade = ramp?.colorFor(value);
+    return shade === undefined ? undefined : tone(shade);
+  }
+  const heatmapSeries = () => {
+    const size = heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length);
+    const takenIds = new Set<string>();
+    const selectionStroke = tone(colors.selection);
+    const paint = heatmapOutlineColors(tone, theme.tooltip.textStyle.color);
+    const surface = tone('surface-card');
+    const foreground = theme.tooltip.textStyle.color;
+    // eslint-disable-next-line shadcn/no-raw-colors -- SDK theme token for a light label on the darkest chart fills
+    const valueLight = tone('text-on-accent');
+    const labelFontSize = theme.referenceLine.label.fontSize;
+    let labelFontFamily: string | undefined;
+    const textByFill = new Map<string, { color: string; backgroundColor?: string }>();
+    const categoryText = new Map<ThemeColorToken, { color: string; backgroundColor?: string }>();
+    const labelPaint = (fill: string) => {
+      const cached = textByFill.get(fill);
+      if (cached) return cached;
+      let color = foreground;
+      let contrast = chartColorContrast(foreground, fill);
+      for (const candidate of [valueLight, surface]) {
+        const score = chartColorContrast(candidate, fill);
+        if (score > contrast) { color = candidate; contrast = score; }
+      }
+      const result = contrast >= HEATMAP_TEXT_CONTRAST ? { color } : { color: foreground, backgroundColor: surface };
+      textByFill.set(fill, result);
+      return result;
+    };
+    const categoryLabelPaint = ({ fill, text }: { fill: ThemeColorToken; text: ThemeColorToken }) => {
+      const cached = categoryText.get(fill);
+      if (cached) return cached;
+      const color = tone(text);
+      const background = tone(fill);
+      const result = chartColorContrast(color, background) >= HEATMAP_TEXT_CONTRAST ? { color } : labelPaint(background);
+      categoryText.set(fill, result);
+      return result;
+    };
+    const missingCells: (number | null)[][] = [];
+    const statusCells: Parameters<typeof heatmapStatusOutlines>[0][number][] = [];
+    const selectionItems: Parameters<typeof heatmapSelectionOutlines>[0][number][] = [];
+    const data = cells.map(cell => {
+      const key = keyOf(cell.x, cell.y);
+      const controlled = key === effectiveControlledKey;
+      const outlined = isOutlinedKey(key);
+      const x = xIndex.get(cell.x) ?? -1;
+      const y = yIndex.get(cell.y) ?? -1;
+      const value = [x, y, cell.value];
+      const category = categories && categoryTokens(cell);
+      const fill = category ? tone(category.fill) : cellColor(cell.value);
+      const status = cell.status;
+      const statusPaint = status && fill !== undefined ? paint.status(status, fill) : undefined;
+      if (status && fill !== undefined) statusCells.push({ value, status, fill, opacity: 1 });
+      if (outlined && x >= 0 && y >= 0) selectionItems.push({ x, y, dashed: cell.value === null && !controlled });
+      if (!status && cell.value === null) missingCells.push(value);
+      const markerStatus = borderOnly ? undefined : status;
+      const marker = markerStatus && statusMarker(markerStatus, { fontSize: labelFontSize, color: tone(statusColorToken(markerStatus)), surface });
+      const label = valueText(cell.value);
+      const combined = marker ? `${label}\n{statusGap| }\n${marker.formatter}` : label;
+      let measuredSize: [number, number] | undefined;
+      let fittedLabel = '';
+      const fitLabel = ([width, height]: [number, number]) => {
+        // SSR and engine substitutes can provide their own symbol size without the visual stage.
+        if (!width && !height && !(heatmapGrid && heatmapSizeByGrid.has(heatmapGrid))) return combined;
+        const ring = statusRing(Math.min(width, height));
+        const padding = CHART_MARKS.heatmapLabelPadding + (statusPaint ? ring.border + (statusPaint.backing ? ring.backing : 0) : 0);
+        if (height - 2 * padding < labelFontSize) return '';
+        const font = { fontFamily: labelFontFamily ??= chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 };
+        const fits = (text: string | undefined, glyph: ChartStatus | undefined) => {
+          const box = heatmapStatusLabelSize(text, glyph, font);
+          return box.width + 2 * padding <= width && box.height + 2 * padding <= height;
+        };
+        if (fits(label, markerStatus)) return combined;
+        if (markerStatus && fits(undefined, markerStatus)) return marker?.formatter ?? '';
+        return fits(label, undefined) ? label : '';
+      };
+      const formatter = () => {
+        const next = (heatmapGrid && heatmapSizeByGrid.get(heatmapGrid)) ?? size;
+        if (next !== measuredSize) {
+          fittedLabel = fitLabel(next);
+          measuredSize = next;
+        }
+        return fittedLabel;
+      };
+      return {
+        value,
+        itemStyle: { color: fill, borderWidth: 0 },
+        label: {
+          ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,
+          ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap } } }),
+          ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
+          textBorderWidth: 0,
+        },
+      };
+    });
+    return [
+      { type: 'scatter', symbol: heatmapSymbol(size[0] > 0 && size[1] > 0 ? size : [CHART_MARKS.heatmapGap, CHART_MARKS.heatmapGap]), symbolSize: size, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', scale: false, itemStyle: { color: 'inherit', opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data },
+      ...heatmapMissingOutlines(missingCells, size, takenIds, tone(colors.pattern)),
+      ...heatmapStatusOutlines(statusCells, size, takenIds, paint.status),
+      ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, () => surface),
+    ];
+  };
+  return {
+    tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
+      const row = rows[params.dataIndex];
+      return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
+    }),
+    grid: { top: 16, bottom: 16, left: 16, right: 16, containLabel: true },
+    xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
+    yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
+    ...brushOptions({ heatmap: true }),
+    series: heatmapSeries(),
+  };
+}

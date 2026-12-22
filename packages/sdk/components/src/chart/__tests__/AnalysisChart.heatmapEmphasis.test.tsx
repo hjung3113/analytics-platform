@@ -10,7 +10,8 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 
 echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, LegacyGridContainLabel, CanvasRenderer, SVGRenderer]);
 

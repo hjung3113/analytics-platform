@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildHistogramOption } from '../buildChartOption';
+import { buildHistogramOption } from '../histogramOption';
 
 function option(count: number, yMax?: number) {
   return buildHistogramOption({

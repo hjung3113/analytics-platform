@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { AnalysisChart, type ChartSpec, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import type { EChartProps } from '../EChart';
 
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => <div role="img" aria-label={props.ariaLabel} /> }));

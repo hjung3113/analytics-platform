@@ -4,7 +4,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import type { TopNBarSpec } from './AnalysisChart';
 import { chartDiagnostic, readCategoryTopN, type ChartRow } from './analysisChartData';
 import { otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, sumCategoryValues } from './categoryTopN';
-import type { KindProjection } from './analysisChartKinds';
+import type { KindProjection } from './analysisChartShared';
 import { chartTheme, token } from './EChart';
 import { kindItemTooltip } from './kindItemTooltip';
 import { barRadius, selectionRing } from './chartMarks';

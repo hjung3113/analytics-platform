@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type ScatterPoint, type ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import type { ChartBounds } from '../chartBounds';
 
 type FormatterParams = { seriesIndex: number; dataIndex: number; data?: { tooltipText?: string } };

@@ -1,10 +1,14 @@
 import { parseDateTime } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
+import type { EChartsCoreOption } from 'echarts/core';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { CategoryChartSpec, HistogramBin } from './AnalysisChart';
+import type { ChartRow } from './analysisChartData';
 import { CHART_MARKS, rangeBandFill } from './chartMarks';
+import type { ChartStatus } from './chartStatus';
 import { token } from './EChart';
+import type { FittedSplit } from './valueAxisTicks';
 
 export const seriesColors: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4'];
 export const rowKey = (kind: string, id: string) => JSON.stringify([kind, 'row', id]);
@@ -23,6 +27,19 @@ export function followedChartKey(spec: CategoryChartSpec): string | null | undef
     default: return spec.selectedId == null ? spec.selectedId : rowKey(spec.kind, spec.selectedId);
   }
 }
+export type KindProjection = {
+  rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; tableValues: string[][]; csvHeaders: string[]; csvValues: (string | number)[][];
+  numericColumns?: readonly number[];
+  /** Columns of unbounded free text (outlier lists, status reasons): the table view lets them wrap instead of widening the table. */
+  wrapColumns?: readonly number[];
+  legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
+  seriesKeys: (string | undefined)[][];
+  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. */
+  option: (active: string[], fittedSplit?: FittedSplit) => EChartsCoreOption;
+  /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
+  labels?: ReadonlyMap<string, string>;
+};
+export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
 export const percent = (value: number) => `${Number(value.toFixed(1))}%`;
 export const unknownLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartUnknown, lang);
 export const isBrushableKind = (kind: CategoryChartSpec['kind']) => kind === 'heatmap' || kind === 'scatter';

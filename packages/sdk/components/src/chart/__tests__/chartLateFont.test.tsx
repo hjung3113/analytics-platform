@@ -5,7 +5,8 @@ import { applyMotionPreference } from '@ap/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import { EChart } from '../EChart';
 
 const WIDTH = 640;

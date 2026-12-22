@@ -3,16 +3,26 @@ import type { Reaggregation } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { topNData } from './topNBar';
 import { histogramData } from './histogram';
-import { seriesColors, unknownLabel } from './analysisChartShared';
-import { scatterData, boxPlotData, paretoData, type KindProjection } from './analysisChartKinds';
+import { seriesColors, unknownLabel, type KindProjection } from './analysisChartShared';
+import { scatterData } from './scatterOption';
+import { boxPlotData } from './boxPlotOption';
+import { paretoData } from './paretoOption';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { statusLabel, type ChartStatus } from './chartStatus';
-import type { CategoryChartSpec, HeatmapCell, HeatmapSpec } from './AnalysisChart';
+import type { CategoryChartSpec } from './AnalysisChart';
+import type { HeatmapCell, HeatmapSpec } from './heatmapOption';
 import { categoryOtherBlocked, otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 
 export type ChartRow = { groupLabel?: string; status?: ChartStatus; reading?: HeatmapCell['reading']; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
 export const cellKey = (x: string, y: string) => JSON.stringify([x, y]);
 export function chartDiagnostic(message: string) { if (process.env.NODE_ENV !== 'production') console.error(`AnalysisChart: ${message}`); }
+export function unique<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    if (seen.has(item.id)) { chartDiagnostic('duplicate ID dropped'); return false; }
+    seen.add(item.id); return true;
+  });
+}
 
 export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? formatText(COMPONENTS_MESSAGES.chartHeatmapNotMeasured, lang);
 

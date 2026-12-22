@@ -5,7 +5,8 @@ import { CHART_ECHARTS_THEME, paintRangeBand, rangeBandFill, selectionRing } fro
 import { insideLabelStyle } from '../chartValueLabels';
 import { chartPointKey } from '../chartStatus';
 import { brushOptions } from '../analysisChartShared';
-import { paretoData, scatterData } from '../analysisChartKinds';
+import { paretoData } from '../paretoOption';
+import { scatterData } from '../scatterOption';
 import { topNData } from '../topNBar';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { itemAt } from '../../itemAt';
