@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import type { HttpError } from '../../../lib/errors.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -144,7 +145,7 @@ describe.skipIf(!runIntegration)('Finding authorization consumer contract (#169)
       db: dbHandle.db,
       auditService,
       checkService,
-      providers: buildEntityLinkProviders(),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
       vocFollowUp: vocFollowUpReader,
     });
     findingsService = createFindingsService({

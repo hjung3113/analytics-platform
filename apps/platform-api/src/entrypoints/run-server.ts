@@ -1,9 +1,11 @@
-// Shipped server runner (#4466 slices 1 and 2a): the core runner plus the Log and equipment visualization contributions.
+// Shipped server runner (#4466): the core runner plus the Log, equipment visualization and Reference contributions.
 
 import type { FastifyInstance } from 'fastify';
 
 import { logJobRegistrars } from '../composition/log.js';
+import { referenceJobRegistrars } from '../composition/reference.js';
 import { sourceAssemblyFromEnv } from '../modules/log-explorer/source-assembly.js';
+import { createEmbeddingProvider } from '../modules/voc/embedding/factory.js';
 import { type BuildServerOptions, buildServer, shippedServerContributions } from '../server.js';
 import { type RunCoreServerDeps, type RunningServer, runCoreServer } from './run-core-server.js';
 
@@ -15,11 +17,16 @@ export interface RunServerDeps extends Omit<RunCoreServerDeps, 'buildServer'> {
 }
 
 export async function runServer(deps: RunServerDeps = {}): Promise<RunningServer | undefined> {
-  return runCoreServer({ ...deps, buildServer: deps.buildServer ?? buildServer }, () => {
+  return runCoreServer({ ...deps, buildServer: deps.buildServer ?? buildServer }, (config) => {
     const { sourceReadPort, sourceOwnerAccess } = (deps.sourceAssemblyFromEnv ?? sourceAssemblyFromEnv)();
+    const embeddingProvider = createEmbeddingProvider(config);
     return {
-      server: shippedServerContributions(sourceReadPort ? { logExplorer: { sourceReadPort, sourceOwnerAccess } } : {}),
-      jobRegistrars: logJobRegistrars,
+      server: shippedServerContributions({
+        config,
+        embeddingProvider,
+        ...(sourceReadPort ? { logExplorer: { sourceReadPort, sourceOwnerAccess } } : {}),
+      }),
+      jobRegistrars: [...logJobRegistrars, ...referenceJobRegistrars({ config, embeddingProvider })],
     };
   });
 }
