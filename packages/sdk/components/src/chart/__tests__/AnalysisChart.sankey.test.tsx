@@ -214,7 +214,7 @@ describe('AnalysisChart sankey', () => {
     for (let i = 0; i < 6; i += 1) fireEvent.keyDown(box, { key: 'ArrowRight' });
     const { left, width, data, nodeWidth } = (plot.option as { series: [{ left: number; width: number; nodeWidth: number; data: { localX: number }[] }] }).series[0];
     const start = left + (data[6]?.localX ?? 0) * width;
-    const canvas = 12 * 124;
+    const canvas = Number.parseFloat((box.firstElementChild as HTMLElement).style.width);
     // The label budget ends at the side padding in the last column.
     const label = canvas - left - (left + width);
     expect(box.scrollLeft + 300).toBeGreaterThanOrEqual(start + nodeWidth + label);
@@ -222,7 +222,7 @@ describe('AnalysisChart sankey', () => {
 
   it('extends the steps and Reset folds them again', async () => {
     standalone({ ...rework, maxSteps: 2 }); await ready();
-    const headings = () => (plot.option as { graphic: { style: { text?: string } }[] }).graphic.map(g => g.style.text);
+    const headings = () => (plot.option as { graphic: { type: string; style: { text?: string } }[] }).graphic.filter(({ type }) => type === 'text').map(g => g.style.text);
     expect(headings()).toEqual(['1단계', '2단계', '이후']);
     fireEvent.click(screen.getByRole('button', { name: '단계 더 보기' }));
     expect(headings()).toContain('4단계');

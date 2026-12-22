@@ -65,9 +65,9 @@ afterEach(() => {
 });
 
 const plotBox = () => screen.getByRole('group', { name: /방향키|arrow keys/ });
-async function mount(width: number, height: number, spec: SankeySpec, unit = '건', wrap: (chart: ReactNode) => ReactNode = chart => chart) {
+async function mount(width: number, height: number, spec: SankeySpec, unit = '건', wrap: (chart: ReactNode) => ReactNode = chart => chart, chrome: 'standard' | 'full' = 'standard') {
   place(width, height);
-  const view = (more: typeof wrap, next = spec) => <I18nProvider>{more(<AnalysisChart chartId="flow" title="흐름" unit={unit} size="fill" chrome="standard" spec={next} />)}</I18nProvider>;
+  const view = (more: typeof wrap, next = spec) => <I18nProvider>{more(<AnalysisChart chartId="flow" title="흐름" unit={unit} size="fill" chrome={chrome} spec={next} />)}</I18nProvider>;
   const { rerender } = render(view(wrap));
   await screen.findByRole('img');
   return (more: typeof wrap, next = spec) => { rerender(view(more, next)); };
@@ -78,14 +78,14 @@ type Rect = { x: number; y: number; width: number; height: number; applyTransfor
 /** One text the engine drew: the pieces of a label in one. */
 type Words = { text: string; left: number; right: number; middle: number };
 
-/** Draws the chart's last option in the engine, at the size the chart gives its canvas. */
-function engine() {
+/** Draws the chart's last option in the engine, at the size the chart gives its canvas. `mouse`: the pointer is one point; jsdom passes for a touch screen, where ECharts looks for the nearest mark. */
+function engine(option = plot.option, { mouse = false } = {}) {
   const root = document.createElement('div');
   document.body.appendChild(root);
   const width = Number.parseFloat((plotBox().firstElementChild as HTMLElement).style.width) || box.width;
-  const chart = echarts.init(root, null, { renderer: 'svg', width, height: plot.height });
+  const chart = echarts.init(root, null, { renderer: 'svg', width, height: plot.height, ...(mouse && { useCoarsePointer: false }) });
   drawn.push({ chart, root });
-  chart.setOption(plot.option);
+  chart.setOption(option);
   const marks = (chart.getZr().storage as unknown as { getDisplayList: (update: boolean) => Drawn[] }).getDisplayList(true);
   const pieces = new Map<unknown, Words>();
   for (const mark of marks) {
@@ -111,7 +111,17 @@ function engine() {
     const tip = [...root.children].at(-1) as HTMLElement;
     return tip.style.visibility === 'hidden' || tip.style.display === 'none' ? '' : tip.textContent ?? '';
   };
-  return { width, all, headings, bars, starts: [...new Set(bars.map(({ x }) => x - nodeWidth / 2))].sort((a, b) => a - b), said };
+  /** The same, and nothing where no mark is: the tooltip itself stays a moment after the pointer left. */
+  const reads = (x: number, y: number) => {
+    const { target } = (chart.getZr().handler as unknown as { findHover: (x: number, y: number) => { target?: unknown } }).findHover(x, y);
+    return target ? said(x, y) : '';
+  };
+  /** The browser's own order of one press. */
+  const press = (x: number, y: number) => {
+    chart.on('click', params => { act(() => { plot.onEvents?.click?.(params as never, chart); }); });
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) chart.getZr().handler.dispatch(type, { zrX: x, zrY: y, offsetX: x, offsetY: y, which: 1 } as never);
+  };
+  return { width, press, reads, all, headings, bars, starts: [...new Set(bars.map(({ x }) => x - nodeWidth / 2))].sort((a, b) => a - b), said };
 }
 
 /** The plot's own box at the panel sizes of #4576: 340x320, 550x320 and 550x170 less the tools, the legend and the summary. */
@@ -173,6 +183,102 @@ describe('what the pointer reads in a drawn Sankey', () => {
     expect(all.filter(({ text }) => text.startsWith('Prod'))).toEqual([]);
     const part = bars.find(({ value }) => value === 60)!;
     expect(said(part.x, part.y)).toContain(`${twin('north')} 90 건`);
+  });
+});
+
+describe('the pointer area of a thin bar', () => {
+  const uneven: SankeySpec = { kind: 'sankey', minShare: 0, maxItemsPerStep: 15, items: Array.from({ length: 15 }, (_, i) => ({ id: `i${i}`, label: `Item ${i + 1}.` })), paths: Array.from({ length: 15 }, (_, i) => ({ steps: [`i${i}`], value: i === 7 ? 1_000_000 : 1 })) };
+  const label = (name: string) => uneven.items.find(({ id }) => name.includes(`"${id}"`))!.label;
+
+  it('gives every item whole CSS pixels of its own, and leads to the same item on a press', async () => {
+    await mount(550, 80, uneven);
+    const { bars, reads, press } = engine(plot.option, { mouse: true });
+    const x = Math.round(bars[0]!.x);
+    const read = Array.from({ length: plot.height! }, (_, y) => reads(x, y));
+    const at = bars.map(({ name }) => read.flatMap((tip, y) => tip.includes(label(name)) ? [y] : []));
+    bars.forEach(({ name, y }, i) => {
+      expect(at[i]!.length, label(name)).toBeGreaterThanOrEqual(2);
+      // Its pixels lie together, around its own bar.
+      expect(at[i]!.at(-1)! - at[i]![0]!, label(name)).toBe(at[i]!.length - 1);
+      expect(at[i]![0]! - 1, label(name)).toBeLessThan(y); expect(at[i]!.at(-1)! + 1, label(name)).toBeGreaterThan(y);
+    });
+    const hidden = bars.findIndex(bar => !bar.label);
+    expect(hidden).toBeGreaterThanOrEqual(0);
+    press(x, at[hidden]![0]!);
+    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent(label(bars[hidden]!.name));
+  });
+
+  it.each([
+    ['equal bars', { ...uneven, paths: uneven.paths!.map(path => ({ ...path, value: 1 })) } as SankeySpec],
+    ['ribbons that pass a column', { kind: 'sankey', minShare: 0, items: labelled({ a: 'Aaa', b: 'Bbb', c: 'Ccc', d: 'Ddd' }), totals: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 }, { from: 'a', to: 'c', value: 500 }, { from: 'c', to: 'd', value: 300 }, { from: 'a', to: 'd', value: 400 }] } as SankeySpec],
+  ])('covers nothing that is drawn (%s)', async (_, spec) => {
+    await mount(550, 80, spec);
+    const marks = plot.option as { graphic: { type: string }[] };
+    const [withAreas, drawnOnly] = [engine(plot.option, { mouse: true }), engine({ ...plot.option, graphic: marks.graphic.filter(({ type }) => type === 'text') }, { mouse: true })];
+    let added = 0;
+    for (const x of new Set(withAreas.bars.map(bar => Math.round(bar.x)))) for (let y = 0; y < plot.height!; y += 1) {
+      const [tip, before] = [withAreas.reads(x, y), drawnOnly.reads(x, y)];
+      if (before) expect(tip, `${x},${y}`).toBe(before); else if (tip) added += 1;
+    }
+    expect(added).toBeGreaterThan(0);
+  });
+});
+
+describe('the room a Sankey gives its text', () => {
+  const ones = '1'.repeat(31);
+  const line = 'production processing line for wafers '.repeat(3);
+  /** Two of these start and end the same at every width used here. */
+  const twin = (side: string) => `${line}${side} ${line}`;
+  const scrolls = () => plotBox().querySelectorAll('[data-column-stop]').length > 0;
+
+  it('writes a small name that fits where a larger one beside it cannot be written', async () => {
+    const names = ['First label', twin('north'), ...Array.from({ length: 13 }, (_, i) => `S${i}`), twin('south')];
+    await mount(550, 80, { kind: 'sankey', minShare: 0, maxItemsPerStep: 16, items: names.map((label, i) => ({ id: `i${i}`, label })), paths: names.map((_, i) => ({ steps: [`i${i}`], value: i === 1 ? 4 : i === 15 ? 3 : 1 })) });
+    const { bars } = engine();
+    expect([bars[1]!.label, bars[15]!.label]).toEqual([undefined, undefined]);
+    expect(bars[0]!.label?.text).toContain('First label  1 건');
+    const kept = bars.filter(({ label }) => label);
+    kept.slice(1).forEach(({ y }, i) => { expect(y - kept[i]!.y).toBeGreaterThanOrEqual(15 - 1e-6); });
+  });
+
+  it('asks for no width for the value of an item whose name cannot be written', async () => {
+    const spec: SankeySpec = { kind: 'sankey', minShare: 0, items: labelled({ a: twin('north'), b: twin('south'), c: 'Cut', d: 'Dry', e: 'End' }), valueFormat: value => value > 5 ? '1'.repeat(20) : `${value}`,
+      paths: [{ steps: ['a'], value: 9 }, { steps: ['b'], value: 8 }, { steps: ['c', 'd', 'e'], value: 1 }] };
+    await mount(340, 230, spec);
+    const { bars } = engine();
+    expect(bars.map(({ label }) => label?.text.split(' 건')[0])).toEqual([undefined, undefined, 'Cut  1', 'Dry  1', 'End  1']);
+    expect(scrolls()).toBe(false);
+  });
+
+  it('shows a long value in the last column where its equal share holds it', async () => {
+    await mount(600, 230, { kind: 'sankey', items: labelled({ a: 'ABC', b: 'DEF' }), paths: [{ steps: ['a', 'b'], value: 1 }], valueFormat: () => ones });
+    const { bars, width } = engine();
+    expect(bars.map(({ label }) => label?.text)).toEqual([expect.stringContaining(`ABC  ${ones} 건`), expect.stringContaining(`DEF  ${ones} 건`)]);
+    expect(bars[0]!.label!.right).toBeLessThanOrEqual(bars[1]!.x - 6);
+    expect(bars[1]!.label!.right).toBeLessThanOrEqual(width - 8 + 1e-6);
+  });
+
+  it('gives the room a short last label does not need to the ribbons, and keeps the step name over it whole', async () => {
+    await mount(550, 230, { kind: 'sankey', items: labelled({ a: 'A', b: 'B' }), paths: [{ steps: ['a', 'b'], value: 1 }] });
+    expect(engine().bars[1]!.label!.right).toBeCloseTo(550 - 8);
+    cleanup();
+    const step = 10_000_000_000;
+    await mount(550, 230, { kind: 'sankey', items: labelled({ a: 'A', b: 'B' }), totals: [{ from: 'a', to: 'b', step, value: 1 }] });
+    const { headings } = engine();
+    expect(headings.at(-1)!.text).toBe(`${step + 1}단계`);
+    expect(headings.at(-1)!.right).toBeLessThanOrEqual(550 - 8 + 1e-6);
+  });
+
+  // Four columns of 12 + 24 + «Rec» 21 + gap 14 + value 60, a last one of 12 + 6 + 102, and the padding of a full card on both sides.
+  it.each([['fit', 676, false], ['do not fit', 675, true]] as const)('scrolls five steps only where they %s', async (_, width, scrolled) => {
+    await mount(width, 400, { ...split, paths: split.paths!.slice(0, 2) }, '건', chart => chart, 'full');
+    const { bars, starts, width: canvas } = engine();
+    expect(scrolls()).toBe(scrolled);
+    expect(canvas > width).toBe(scrolled);
+    for (const { x, value, label } of bars) {
+      expect(label?.text).toContain(`${value.toLocaleString('en-US')} 건`);
+      expect(label!.right).toBeLessThanOrEqual((starts.find(start => start > x) ?? canvas - 16) + 1e-6);
+    }
   });
 });
 

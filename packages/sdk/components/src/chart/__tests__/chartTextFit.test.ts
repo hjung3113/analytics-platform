@@ -91,6 +91,16 @@ describe('fitAxisNames', () => {
     expect(fitAxisNames(['Name'], { axis: 'row', width: 1, height: 20 }, font)).toEqual(['']);
     expect(fitAxisNames(['Name'], { axis: 'row', width: 3, height: 20 }, font)).toEqual(['·']);
   });
+  it.each([
+    ['nothing in a strip lower than a dot', { axis: 'column', width: 20, height: 1 }, ['', '', '']],
+    ['dots alone in a strip lower than a line', { axis: 'column', width: 20, height: 5 }, ['·', '·', '·']],
+    ['names in a strip of one line', { axis: 'column', width: 20, height: 11 }, ['Alo…', '·', 'X']],
+    ['nothing on rows that are together lower than a dot', { axis: 'row', width: 90, height: 0.5 }, ['', '', '']],
+    ['a dot on rows that are together lower than a line', { axis: 'row', width: 90, height: 2 }, ['·', '', '']],
+  ] as const)('draws %s', (_, cell, drawn) => {
+    setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 8);
+    expect(fitAxisNames(['Along name', 'Another item', 'X'], cell, font)).toEqual(drawn);
+  });
   it('thins rows under 16px and keeps every row of 16px', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));

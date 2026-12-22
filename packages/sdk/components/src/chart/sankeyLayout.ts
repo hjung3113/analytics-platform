@@ -28,7 +28,7 @@ export type SankeyLayout = {
   nodes: ReadonlyMap<string, Box>;
   /** Box around the parts of each split node, and the middle of its name line above. */
   groups: (Box & { key: string; column: number; name: number })[];
-  /** Nodes whose name has no room beside the names above and below it. */
+  /** Nodes whose name has no room beside the names above and below it, were every name written. Which are written is known once they are fitted (`sankeyLabels`). */
   hidden: ReadonlySet<string>;
 };
 
@@ -65,17 +65,20 @@ function tightLayout(columns: readonly Entry[][], fullest: number, asked: number
   const height = Math.max(asked, Math.ceil(needed(columns, least, spacings)));
   const scale = fit(columns, height, height / fullest, spacings);
   const placed = columns.map((nodes, column) => place(nodes, scale, spacings[column]));
-  return { scale, height, ...collect(placed), hidden: new Set(placed.flatMap(({ boxes }) => thinned(boxes))) };
+  return { scale, height, ...collect(placed), hidden: new Set(placed.flatMap(({ boxes }) => thinned(boxes, () => true))) };
 }
 
 const collect = (placed: readonly ReturnType<typeof place>[]) => ({ nodes: new Map(placed.flatMap(({ boxes }) => boxes)), groups: placed.flatMap(({ groups }) => groups) });
 
-/** The nodes of a column left without a name: from the largest down, the earlier of two equal ones first, a name stays where it overlaps none that stayed. */
-function thinned(boxes: readonly [string, Box][]): string[] {
+/**
+ * The nodes of a column left without a name: from the largest down, the earlier of two equal ones first, a name stays where it overlaps none
+ * that stayed. One that cannot be `written` takes no place from another; it is asked only of names that have the place.
+ */
+export function thinned(boxes: readonly (readonly [string, Box])[], written: (key: string) => boolean): string[] {
   const kept: number[] = [];
   return [...boxes].sort(([, a], [, b]) => b.height - a.height).flatMap(([key, { y, height }]) => {
     const middle = y + height / 2;
-    if (kept.some(other => Math.abs(other - middle) < SANKEY_LABEL.line - 1e-6)) return [key];
+    if (kept.some(other => Math.abs(other - middle) < SANKEY_LABEL.line - 1e-6) || !written(key)) return [key];
     kept.push(middle);
     return [];
   });

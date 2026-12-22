@@ -82,11 +82,13 @@ export type ChartTextParts = {
 /** `value` holds the share too when that is shown, and is empty when the value is dropped. */
 export type FittedParts = { name: string; value: string };
 
-const wholeParts = ({ name, note, value, share }: ChartTextParts): FittedParts => ({ name: note ? name + PART_GAP + note : name, value: share ? value + PART_GAP + share : value });
+/** Everything a mark has to say. */
+export const wholeParts = ({ name, note, value, share }: ChartTextParts): FittedParts => ({ name: note ? name + PART_GAP + note : name, value: share ? value + PART_GAP + share : value });
 const joined = ({ name, value }: FittedParts) => value ? name + VALUE_GAP + value : name;
 
-/** Whether a mark's words fit on one line with nothing dropped. */
-export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => widthOf(joined(wholeParts(parts)), font) <= width;
+/** The width of a mark's words on one line with nothing dropped, and whether they fit. */
+export const partsWidth = (parts: ChartTextParts, font: ChartTextFont) => widthOf(joined(wholeParts(parts)), font);
+export const partsFit = (parts: ChartTextParts, width: number, font: ChartTextFont) => partsWidth(parts, font) <= width;
 
 /** The words of one mark on one line. */
 export function fitParts(parts: ChartTextParts, width: number, others: readonly string[], font: ChartTextFont, options?: { keepEnd?: boolean }): FittedParts {
@@ -120,7 +122,7 @@ export type AxisCell = { axis: 'column' | 'row'; width: number; height: number }
 
 /**
  * The names of an axis, one for each place. Which are shown is arithmetic: only those are measured, so the cost follows the room and not the
- * number of names. A dot stands only where it touches no name and no other dot, and fits the strip or the gutter.
+ * number of names. A dot stands only where it touches no name and no other dot. Neither is wider or taller than the strip or the gutter.
  */
 export function fitAxisNames(names: readonly string[], { axis, width, height }: AxisCell, font: ChartTextFont): string[] {
   const pitch = axis === 'column' ? width : height;
@@ -130,12 +132,15 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   // Between the dots on its two sides, or, where they stand too close for a name, up to the next name.
   const between = every > 1 ? 2 * width - dot - 2 * NAME_GAP : width - NAME_GAP;
   const room = axis === 'row' ? width : between >= LEAST_PITCH.column - NAME_GAP || every === 1 ? between : every * width - NAME_GAP;
-  const covers = axis === 'row' ? (chartTextLineHeight(font) + DOT_HEIGHT) / 2 : (room + dot) / 2;
-  const hidden = dot <= room ? HIDDEN_NAME : '';
+  /** The height there is for a line: that of the strip, or of all rows together. */
+  const tall = axis === 'row' ? height * names.length : height;
+  const lineHeight = chartTextLineHeight(font);
+  const covers = axis === 'row' ? (lineHeight + DOT_HEIGHT) / 2 : (room + dot) / 2;
+  const hidden = dot <= room && DOT_HEIGHT <= tall ? HIDDEN_NAME : '';
   /** Every how many places a dot has room beside the next one, counted from the middle between two names. */
   const apart = Math.ceil(((axis === 'row' ? DOT_HEIGHT : dot) + NAME_GAP) / pitch);
   const middle = Math.floor(every / 2);
-  const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor(height / chartTextLineHeight(font)));
+  const lines = axis === 'row' && every > 1 ? 1 : Math.min(MAX_LINES, Math.floor(height / lineHeight));
   return names.map((name, index) => {
     const after = index % every;
     if (after) {
@@ -143,6 +148,7 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
       const nearest = next < names.length ? Math.min(after, next - index) : after;
       return nearest * pitch < covers || (after - middle) % apart ? '' : hidden;
     }
+    if (lineHeight > tall) return hidden;
     if (widthOf(name, font) <= room) return name;
     return (lines > 1 && wrapName(name, room, font)) || fitName(name, room, names, font) || hidden;
   });

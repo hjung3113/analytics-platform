@@ -32,7 +32,7 @@ import { EChart } from './EChart';
 import { layoutSankey } from './sankeyLayout';
 import { SANKEY_MESSAGES } from './sankeyMessages';
 import { SANKEY_STEP_CEILING, buildSankey, highlightSankey, readSankey, selectionOf, type SankeyGraph, type SankeyNode } from './sankeyModel';
-import { SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyLabels, sankeyLeastColumn, sankeyOption, type SankeyLabels, type SankeyMark } from './sankeyOption';
+import { fitSankey, SANKEY_FOOT, sankeyColors, sankeyColumns, sankeyHead, sankeyOption, type SankeyLabels, type SankeyMark } from './sankeyOption';
 import type { SankeySpec } from './sankeySpec';
 import { sankeyText, type SankeyRow, type SankeyRows } from './sankeyText';
 
@@ -185,9 +185,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const [mountedHidden] = useState(!visible);
   /** Mounted in a panel that has not been shown: there is no width to fit text to. */
   const unseen = mountedHidden && plotSize === null;
-  const least = useMemo(() => { void fontGeneration; return unseen ? 0 : sankeyLeastColumn(graph, layout, text, inset); }, [graph, layout, text, inset, unseen, fontGeneration]);
-  const columns = useMemo(() => sankeyColumns(graph, width, inset, least), [graph, width, inset, least]);
-  const labels = useMemo(() => { void fontGeneration; return unseen ? NO_LABELS : sankeyLabels({ graph, layout, columns, text }); }, [graph, layout, columns, text, unseen, fontGeneration]);
+  const { columns, labels } = useMemo(() => {
+    void fontGeneration;
+    return unseen ? { columns: sankeyColumns(graph, width, inset), labels: NO_LABELS } : fitSankey({ graph, layout, text, available: width, inset });
+  }, [graph, layout, text, width, inset, unseen, fontGeneration]);
 
   const colorOf = useMemo(() => sankeyColors(spec), [spec]);
   const built = useMemo(() => {
