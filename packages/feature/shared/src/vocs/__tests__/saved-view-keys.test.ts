@@ -2,7 +2,7 @@
 // renamed there must fail here — the filter object is pinned with `toEqual`.
 
 import { describe, expect, it } from 'vitest';
-import { savedViewFilterToVocSearch, vocSearchToSavedViewFilter } from '../saved-view-keys';
+import { savedViewFilterToVocSearch, vocSearchToSavedViewFilter } from '../saved-view-keys.js';
 
 describe('VOC saved-view key translation', () => {
   it.each([
