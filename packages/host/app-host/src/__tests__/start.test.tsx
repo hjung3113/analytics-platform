@@ -10,13 +10,13 @@ import type { StartAppHostOptions } from '../types';
 import { AXES, QUERY_HISTORY, testAssembly, testDeclarations, testMenu } from '../test-support';
 
 /** What `@ap/shell` puts on `RouteOutlet` for the Host to start; the tests replace it. */
-const shell = vi.hoisted(() => ({ start: undefined as undefined | (() => readonly Promise<unknown>[]), own: undefined as unknown }));
+const shell = vi.hoisted(() => ({ start: undefined as undefined | ((menu?: unknown) => readonly Promise<unknown>[]), own: undefined as unknown }));
 vi.mock('@ap/shell', async original => {
   const actual = await original<typeof import('@ap/shell')>();
   const key = Symbol.for('platform:shell-start-downloads');
   shell.own = Reflect.get(actual.RouteOutlet, key);
   const Outlet = () => <actual.RouteOutlet />;
-  Object.defineProperty(Outlet, key, { value: () => shell.start?.() ?? [] });
+  Object.defineProperty(Outlet, key, { value: (menu?: unknown) => shell.start?.(menu) ?? [] });
   return { ...actual, RouteOutlet: Outlet };
 });
 
@@ -182,6 +182,20 @@ describe('startAppHost start screen download', () => {
     expect(other).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['matched', '/first', expect.objectContaining({ id: 'first' }), 'menu first'],
+    ['unmatched', '/unmatched-start', undefined, null],
+  ])('starts shell downloads only for a matched start path (%s, #4443)', async (_kind, path, expected, text) => {
+    window.history.replaceState(null, '', path);
+    const startDownloads = vi.fn(() => []);
+    shell.start = startDownloads;
+    onTestFinished(() => { shell.start = undefined; });
+    await start({ createAssembly: () => testAssembly() });
+    if (text) expect(await screen.findByText(text)).toBeInTheDocument();
+    if (expected === undefined) expect(startDownloads).not.toHaveBeenCalled();
+    else expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
   it("starts the shell's own chunks before the session answers, and their failure shows no new-version notice until a screen needs one (#4380)", async () => {
     expect(shell.own).toBeTypeOf('function');
     const order: string[] = [];
@@ -202,9 +216,13 @@ describe('startAppHost start screen download', () => {
     window.history.replaceState(null, '', '/demo/other?v=1');
     const first = vi.fn(() => []);
     const other = vi.fn(() => []);
+    const startDownloads = vi.fn(() => []);
+    shell.start = startDownloads;
+    onTestFinished(() => { shell.start = undefined; });
     await start({ basePath: '/demo/', declarations: menus(first, other) });
     expect(other).toHaveBeenCalledOnce();
     expect(first).not.toHaveBeenCalled();
+    expect(startDownloads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'other' }));
   });
 
   it('still opens the screen when the menu preload throws at once', async () => {

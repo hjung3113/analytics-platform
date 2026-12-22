@@ -53,7 +53,10 @@ const RouteOutletBody = memo(function RouteOutletBody() {
   </>;
 });
 
-declareStartDownloads(RouteOutlet, () => [pageFrameModule.load(true), loadContextBar()]);
+declareStartDownloads(RouteOutlet, menu => [
+  ...(menu === undefined || Boolean(menu.moduleScreen) || !isImplementedMenu(menu) ? [pageFrameModule.load(true)] : []),
+  ...(menu === undefined || menuUsesContextBar(menu) ? [loadContextBar()] : []),
+]);
 
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
