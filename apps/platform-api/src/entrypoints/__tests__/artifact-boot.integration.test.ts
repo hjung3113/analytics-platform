@@ -273,9 +273,7 @@ const isInstalled = (path: string): boolean => path.split(sep).includes('node_mo
 /**
  * The files a booted child loaded, installed dependencies left out, from the coverage Node writes at exit
  * (`NODE_V8_COVERAGE`). It lists the scripts V8 ran, after the loader resolved them, so an escape by relative path, an
- * `exports` condition, a computed `import()` and the imports inside workspace packages show in it. A JSON file is no
- * script and does not. No record is an error; a record cut short by the server itself, or missing from a worker or
- * child process, is not noticed.
+ * `exports` condition, a computed `import()` and the imports inside workspace packages show in it. No record is an error.
  */
 function loadedFiles(recordDir: string): string[] {
   const records = existsSync(recordDir) ? readdirSync(recordDir).filter((name) => /^coverage-.*\.json$/.test(name)) : [];
@@ -305,10 +303,9 @@ function loadedSources(outDir: string, loaded: readonly string[]): string[] {
 
 /**
  * The workspace package files that emitted files name in an import, also a lazy `import()` that boot does not reach,
- * which the load record cannot show. A child with the boot's loader resolves each name from the importing file, under
- * the conditions of an `import`, also for a literal `require()` (the core uses one only for installed packages). A
- * relative name must stay inside the output. Computed names, and what a lazily imported package file imports itself, are
- * not seen.
+ * which the load record cannot show. TypeScript's preprocessor reads the names; built-in and installed packages are left
+ * out. A name written as a path must be an emitted file. A package name is resolved in a child with the boot's loader,
+ * from the importing file and under the conditions of an `import`.
  */
 async function workspaceImports(emitted: readonly string[]): Promise<string[]> {
   const output = new Set(emitted);
@@ -670,13 +667,15 @@ describe.skipIf(!runIntegration)('emitted dist/index.js artifact boot (#4466 sli
   }, 65_000);
 });
 
-// The product files in the core: none, and a new one fails (#4466). Covered: the scripts in the boot's coverage record,
-// also inside workspace packages; the source of every emitted file; every workspace file an emitted file names in an
-// import, loaded or not. Not covered: a script that record misses (`loadedFiles`); after boot, a computed import, or what
-// a lazily imported package file imports itself; a JSON file; a type-only import of a product package, which the output
-// no longer has. A workspace package's file is judged by its package and path, not by the sources compiled into it. An
-// empty list does not prove the core free of product code: it counts neither a product table in a schema file the core
-// owns (`core.saved_views`) nor product behaviour inside mixed modules.
+// The product files in the core: none, and a new one fails (#4466). Three lists are judged, and each misses something:
+// - loaded by the boot (`loadedFiles`): a JSON file, and a script that ran after the server cut its record short or in a
+//   worker or child process that left none; the records are not checked to come from the booted process alone.
+// - emitted: a type-only import of a product package, which the output no longer has.
+// - named in an import (`workspaceImports`): a name the preprocessor does not report, such as a computed one, and what a
+//   named package file imports itself.
+// A workspace package's file is judged by its package and path, not by the sources compiled into it
+// (`@ap/contract-schemas`). An empty list does not prove the core free of product code: it counts neither a product table
+// in a schema file the core owns (`core.saved_views`) nor product behaviour inside mixed modules.
 const CORE_PRODUCT_REACH: readonly string[] = [];
 
 describe.skipIf(!runIntegration)('emitted core entry boot and product reach (#4466)', () => {
