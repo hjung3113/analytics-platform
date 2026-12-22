@@ -657,10 +657,11 @@ describe('chart annotations are keyed by chart and Scope (06 §16 layer 4)', () 
     await screen.findByText(/PM 작업/);
     const areas = plottedSeries.find(s => s.markArea)?.markArea?.data ?? [];
     // markArea labels default to `top`: same range + same position = the two labels draw on top of each other.
-    // The band's own label is hidden and a raised layer draws it (#4522), so read the labels that are painted.
+    // A raised layer draws the selection label (#4522), and the band is a layer without one (#4531), so read the labels that are painted.
     const painted = plottedSeries.flatMap(s => s.markArea?.data ?? []).filter(([start]) => start.label?.show !== false);
     const position = (name: string) => painted.find(([start]) => start.name === name)?.[0].label?.position ?? 'top';
-    expect(areas.map(([start]) => start.name)).toEqual(['선택', 'PM 작업']);
+    expect(areas.map(([start]) => start.name)).toEqual(['PM 작업']);
+    expect(plottedSeries.some(s => s.id === '__selectionBand')).toBe(true);
     expect(painted.map(([start]) => start.name).sort()).toEqual(['PM 작업', '선택']);
     expect(position('선택')).not.toBe(position('PM 작업'));
   });

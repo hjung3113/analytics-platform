@@ -83,6 +83,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [selection, setSelection] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [laneReveal, setLaneReveal] = useState(0);
+  const [gestureClears, setGestureClears] = useState(0);
   const brush = useRangeBrush();
   const brushRange = brush.range;
   const [textView, setTextView] = useState(false);
@@ -276,6 +277,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       select(null);
       setHover(null);
       brush.clear();
+      setGestureClears(n => n + 1);
       return;
     }
     if (event.key === '+' || event.key === '=') {
@@ -580,6 +582,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   focused={focused?.id ?? null}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
+                  gestureClears={gestureClears}
                   timeLabels={timeLabels}
                   brushMode={brush.mode}
                   brush={brush.range}

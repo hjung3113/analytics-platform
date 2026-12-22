@@ -72,7 +72,7 @@ it('keeps the Back-restored mark on the recovery press and clears it on a fresh 
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
     // React captures pointerdown before zrender receives the matching mousedown.
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0 });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
   fireEvent.click(screen.getByRole('button', { name: 'Sort' }));
@@ -132,7 +132,7 @@ it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell label
   const button = screen.getByRole('button', { name: '구간 선택' });
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0 });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
 

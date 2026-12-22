@@ -12,12 +12,12 @@ import { assertComplete, kernelCopyMismatches, NEGATIVES, NEGATIVE_IDS, manifest
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'out-of-repo-assembly', 'negatives');
 
-test('the table is exactly the ten §10.5 ids, each once, each with a reason', () => {
+test('the table is exactly the eleven §10.5 ids, each once, each with a reason', () => {
   assert.deepEqual(NEGATIVE_IDS, [
     'duplicate-menu-id', 'undeclared-permission', 'unsupported-contract-integer', 'missing-required-host-feature', 'two-kernel-copies',
-    'removed-menu-stored-items-kept', 'unknown-url-key-preserved', 'sourcemap-in-output', 'external-origin-in-output', 'install-needs-network',
+    'removed-menu-stored-items-kept', 'unknown-url-key-preserved', 'internal-path-import', 'sourcemap-in-output', 'external-origin-in-output', 'install-needs-network',
   ]);
-  assert.equal(new Set(NEGATIVE_IDS).size, 10);
+  assert.equal(new Set(NEGATIVE_IDS).size, 11);
   for (const entry of NEGATIVES) assert.ok(entry.reason.length > 0, `${entry.id} needs its own reason`);
 });
 

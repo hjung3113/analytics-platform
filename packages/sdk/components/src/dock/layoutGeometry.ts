@@ -225,3 +225,14 @@ export function drawDock(
   }
   return { groups, roots, separators };
 }
+
+/** What a drawing shows, in its own CSS lengths. A group's box names lengths (`--dock-length-*`) whose values its split holds. */
+export function drawnLayout(groups: readonly DrawnGroup[], roots: readonly DrawnNode[]) {
+  const splitsOf = (nodes: readonly DrawnNode[]): Pick<DrawnBranch, 'box' | 'lengths'>[] => nodes.flatMap(node =>
+    ('group' in node ? [] : [{ box: node.box, lengths: node.lengths }, ...splitsOf(node.children)]));
+  return {
+    groups: groups.filter(entry => !entry.hidden).map(({ group, box }) => ({ panels: group.panels, active: group.active, box })),
+    // A maximized group fills the surface: the splits behind it draw nothing.
+    splits: groups.some(entry => entry.hidden) ? [] : splitsOf(roots),
+  };
+}

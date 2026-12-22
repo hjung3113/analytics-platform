@@ -8,6 +8,7 @@ import type { SankeySpec } from './sankeySpec';
 import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
+import { useBrushDrag } from './brushDrag';
 import { percent, unknownLabel, brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
@@ -352,8 +353,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   }, [blockedOther]);
   const brushable = isBrushableKind(spec.kind);
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
-  const liveBrushType = useRef(brushType);
-  useLayoutEffect(() => { liveBrushType.current = brushType; }, [brushType]);
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, p.unit), [spec, lang, p.unit]);
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
@@ -446,11 +445,13 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     [controlledCellSupplied, effectiveControlledKey, activeSet],
   );
   const heatmap = spec.kind === 'heatmap';
+  const dropBrushMarks = useCallback(() => { brush.current = { kind: bound ? 'invalidated' : 'idle' }; }, [bound]);
+  const brushDrag = useBrushDrag(chart, { brush: brushOptions({ heatmap }).brush, brushType, onCancel: dropBrushMarks });
   const invalidateBrush = useCallback(() => {
     if (brush.current.kind !== 'pending') return;
-    brush.current = { kind: bound ? 'invalidated' : 'idle' };
-    if (bound) cancelBrushDrag(chart.current, liveBrushType.current, { heatmap });
-  }, [bound, heatmap]);
+    dropBrushMarks();
+    if (bound) brushDrag.cancel();
+  }, [bound, brushDrag, dropBrushMarks]);
   useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
   const brushReset = JSON.stringify([contextKey, brushable, bound]);
   const previousBrushReset = useRef(brushReset);
@@ -865,6 +866,14 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const rendered = !(spec.kind === 'topNBar' && spec.hideWhenEmpty && empty);
   useDockChartHead(titleId, { mounted: rendered && !preview, acceptsHead: false });
   if (!rendered) return null;
+  /** zrender keeps its last hovered cell when the pointer leaves the canvas, so a return to that cell sends `mousemove` and no `mouseover` (#4531). */
+  const hoverCell = (params: PlotEvent, instance: ECharts) => {
+    const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
+    if (!cell || brushMode) return;
+    if (isOutlinedKey(keyOf(cell.x, cell.y))) return;
+    heatmapHoverByDom.get(instance.getDom())?.([cell.x, cell.y]);
+  };
+  const leaveCell = (_: unknown, instance: ECharts) => { heatmapHoverByDom.get(instance.getDom())?.(); };
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
     const cell = activatingCell('click', params);
@@ -921,9 +930,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           const instance = chart.current;
           if (instance && !instance.isDisposed()) instance.dispatchAction({ type: 'hideTip' });
         } : undefined}
-        onPointerDownCapture={bound && brushMode ? event => {
+        onPointerDownCapture={brushable && brushMode ? event => {
           if (event.button === 0 && !(event.target as Element).closest('[data-heatmap-column-axis]')) {
-            brush.current = { kind: 'pending', marks: [] };
+            if (bound) brush.current = { kind: 'pending', marks: [] };
+            brushDrag.start(event);
           }
         } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
@@ -942,13 +952,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {
-            mouseover: (params: PlotEvent, instance: ECharts) => {
-              const updateHover = heatmapHoverByDom.get(instance.getDom());
-              const cell = params.componentType === 'series' && params.seriesIndex === 0 ? cells[params.dataIndex] : undefined;
-              if (cell && !brushMode && !isOutlinedKey(keyOf(cell.x, cell.y))) updateHover?.([cell.x, cell.y]);
-            },
-            mouseout: (_, instance) => heatmapHoverByDom.get(instance.getDom())?.(),
-            globalout: (_, instance) => heatmapHoverByDom.get(instance.getDom())?.(),
+            mouseover: hoverCell,
+            mousemove: hoverCell,
+            mouseout: leaveCell,
+            globalout: leaveCell,
           }),
           mousedown: ctrlPress.down,
           click: (params: PlotEvent) => { if (!ctrlPress.tail()) plotClick(params); },
@@ -1043,15 +1050,6 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   const clear = { type: 'brush', areas: [] };
   if (silent) chart.dispatchAction(clear, { silent });
   else chart.dispatchAction(clear);
-}
-
-function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false, { heatmap = false } = {}) {
-  if (!chart || chart.isDisposed?.()) return;
-  // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
-  // Replace just the anonymous Brush component so the next press starts on a fresh controller.
-  chart.setOption({ brush: brushOptions({ heatmap }).brush }, { replaceMerge: ['brush'], silent: true });
-  chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType, brushMode: 'single' } }, { silent: true });
-  chart.getZr?.().flush();
 }
 
 function Swatch({ color, unknown = false, fixed = false, rounded = false }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean }) {

@@ -229,6 +229,13 @@ export function createLaneRenderer(input: RendererInput) {
     if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     drag = null;
   }
+  /** Escape ends the gesture under a pointer that is still down: the rest of it neither pans, selects nor picks a range. */
+  function dropDrag() {
+    const held = drag; drag = null;
+    if (brushDraft) { brushDraft = null; schedule(false); }
+    // After `drag` is cleared, so `lostpointercapture` finds nothing to end.
+    if (held && canvas.hasPointerCapture?.(held.pointer)) canvas.releasePointerCapture(held.pointer);
+  }
   function pointerLeave() { if (!drag) { tooltip.hidden = true; lastHover = null; onHover(null); } }
   function scrollView() { invalidateHover(); schedule(); }
   function reveal(index: number) {
@@ -281,10 +288,9 @@ export function createLaneRenderer(input: RendererInput) {
     // Escape clears the React tooltip; the cache must follow or the next same-segment move would keep it empty (C3).
     clearHover: () => { lastHover = null; tooltip.hidden = true; },
     revealById: (id: string) => { const item = model.byId.get(id); if (item) reveal(item.index); },
+    dropDrag,
     destroy() {
-      if (drag && canvas.hasPointerCapture?.(drag.pointer)) canvas.releasePointerCapture(drag.pointer);
-      drag = null;
-      destroyed = true; if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
+      destroyed = true; dropDrag(); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
       canvas.removeEventListener('wheel', wheel); canvas.removeEventListener('pointerdown', pointerDown); canvas.removeEventListener('pointermove', pointerMove);
       canvas.removeEventListener('pointerup', endDrag); canvas.removeEventListener('pointercancel', endDrag); canvas.removeEventListener('lostpointercapture', endDrag); canvas.removeEventListener('pointerleave', pointerLeave);
       scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', resize);
