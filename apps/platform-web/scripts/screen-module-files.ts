@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { posix } from 'node:path';
+import { isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { normalizePath, type Plugin, type Rolldown } from 'vite';
@@ -18,7 +18,7 @@ function bindSource(id: string, code: string) {
 
 /** 24 bits of the path from the app root: the same in every checkout and independent of the transform order. A shared number fails the build. */
 function screenNumber(root: string, id: string): number {
-  const path = posix.isAbsolute(id) ? posix.relative(root, id) : id;
+  const path = isAbsolute(id) ? normalizePath(relative(root, id)) : id;
   return Number.parseInt(createHash('sha256').update(path).digest('hex').slice(0, 6), 16);
 }
 
