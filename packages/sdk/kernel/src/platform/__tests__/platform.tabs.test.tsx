@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
+import { flushSync } from 'react-dom';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
@@ -15,7 +16,8 @@ const entry = (id: string, pageKeys: string[], extra: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'editor' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [entry('editor', ['q'], { primary: true }), entry('other', []), entry('third', ['returnTo', 'focus']), entry('hiding', ['h'], { hiddenPageKeys: ['h'] })],
+  menus: [entry('editor', ['q'], { primary: true }), entry('other', []), entry('third', ['returnTo', 'focus']), entry('hiding', ['h'], { hiddenPageKeys: ['h'] }),
+    entry('apply', ['q'], { query: { mode: 'apply' as const }, context: { ...noContext, time: 'apply' as const } })],
 });
 const session = testSession(['platform:view']);
 const side = [{ menuId: 'other', params: {}, query: '' }];
@@ -46,9 +48,16 @@ function Caller() {
   drawn.push(tabs.screenKey);
   return null;
 }
-// Eight zero-delay hops cover a history traversal in jsdom (see platform.nav-guard.test.tsx).
-const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); });
-const go = async (delta: number) => { act(() => window.history.go(delta)); await settle(); };
+/** Runs `move` and waits until the browser has delivered `pops` traversals, after the Provider has handled each. */
+const traverse = (move: () => void, pops = 1) => act(() => new Promise<void>(resolve => {
+  let left = pops;
+  const onPop = () => { if (--left === 0) { window.removeEventListener('popstate', onPop); resolve(); } };
+  window.addEventListener('popstate', onPop);
+  move();
+}));
+const go = (delta: number) => traverse(() => window.history.go(delta));
+/** A Back the guard blocks: the move itself, then the correction that returns to the entry it left. */
+const blockedBack = () => traverse(() => window.history.go(-1), 2);
 const here = () => window.location.pathname + window.location.search;
 const stamp = () => (window.history.state as { apTab?: { tab: string; side: unknown[] } } | null)?.apTab;
 type Over = Parameters<typeof testAdapter>[0];
@@ -163,13 +172,22 @@ describe('the main screen tab in the address (#4523)', () => {
     mount('/mars/editor?v=1');
     act(() => { tabs.activate('b', '/mars/editor?v=1'); });
     act(() => setDirty(true));
-    await go(-1);
+    await blockedBack();
     expect(leave).not.toBeNull();
     expect(tabs.screenKey).toBe('b');
     refuseBack();
     act(() => leave!.confirm());
-    await settle();
     expect([stamp()?.tab, tabs.screenKey]).toEqual(['a', '']);
+  });
+
+  it('keeps the primary visit when Back removes a side screen from an entry whose address is shortened on arrival', async () => {
+    const entryOf = (apIdx: number, screens: typeof side) => ({ apIdx, apTab: { v: 1, owner: owner(session.user.id), tab: 'a', side: screens } });
+    window.history.replaceState(entryOf(0, []), '', '/mars/hiding?v=1&h=x');
+    window.history.pushState(entryOf(1, side), '', '/mars/hiding?v=1&h=x');
+    load();
+    const { visit } = platform;
+    await go(-1);
+    expect([here(), stamp()?.side, visit.isCurrent()]).toEqual(['/mars/hiding?v=1', [], true]);
   });
 
   it('retires a pending leave question when Back removes a side screen', async () => {
@@ -388,7 +406,6 @@ describe('the main screen tab in the address (#4523)', () => {
     const length = window.history.length;
     await change(view, live);
     act(() => held.confirm());
-    await settle();
     expect([here(), window.history.length, stamp(), tabs.screenKey]).toEqual(['/mars/editor?v=1', length, undefined, '']);
   });
 
@@ -413,19 +430,78 @@ describe('the main screen tab in the address (#4523)', () => {
     act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
     act(() => { tabs.activate('a', '/mars/other'); });
     act(() => setDirty(true));
-    await go(-1);
+    await blockedBack();
     const held = leave!;
     await change(view, live);
     refuseBack();
     act(() => held.confirm());
-    await settle();
     expect([here(), (stamp() as { owner?: string }).owner, stamp()?.tab, stamp()?.side]).toEqual(expected);
     expect(tabs.screenKey).toBe(expected[2] === 'b' ? 'b' : '');
   });
 
-  it('lands a link in the tab its host moved to on the way', () => {
+  it('lands a confirmed Back that fails on an equal address after the deployment changed', async () => {
+    const view = mount('/mars/editor?v=1');
+    act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
+    const departure = window.history.state as { apIdx: number };
+    act(() => setDirty(true));
+    await blockedBack();
+    await moveDeployment(view, liveSession());
+    const { visit } = platform;
+    refuseBack();
+    act(() => leave!.confirm());
+    expect([here(), stamp()]).toMatchObject(['/mars/editor?v=1', { owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] }]);
+    expect((window.history.state as { apIdx: number }).apIdx).toBe(departure.apIdx + 1);
+    expect(visit.isCurrent()).toBe(false);
+  });
+
+  it('writes nothing for a link whose host replaced the location on the way', () => {
+    const recorded = (origin: string) => {
+      const push = vi.fn(), replace = vi.fn();
+      return { ...createBrowserLocation(), absoluteUrl: (url: string) => origin + url, push, replace };
+    };
+    const before = recorded(window.location.origin);
+    const after = recorded(elsewhere);
+    const view = mount('/mars/editor?v=1', undefined, { provider: { location: before } });
+    let written: boolean | undefined;
+    const run = () => { flushSync(() => view.change({ provider: { location: after } })); return true; };
+    act(() => { written = platform.navigate('/mars/other', { run }); });
+    expect([written, platform.pathname]).toEqual([false, '/mars/editor']);
+    for (const { push, replace } of [before, after]) {
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+    }
+    act(() => { platform.navigate('/mars/other'); });
+    expect(after.push).toHaveBeenCalledOnce();
+  });
+
+  it('goes on from what a rewrite left in the entry, not from the stamp it opened with', async () => {
+    window.history.replaceState({ apTab: { v: 1, owner: owner(session.user.id), tab: 'b', side } }, '', '/mars/hiding?v=1&h=x');
+    const live = liveSession();
+    live.report(otherSession);
+    load(live.over);
+    expect([here(), stamp()]).toMatchObject(['/mars/hiding?v=1', { owner: owner('other'), side: [] }]);
+    await live.notice(session);
+    act(() => { platform.navigate('/mars/other'); });
+    // The document opened on this person's tab 'b', which stays their home; the side screens went with the rewrite.
+    expect([stamp(), tabs.screenKey]).toMatchObject([{ owner: owner(session.user.id), tab: 'b', side: [] }, '']);
+  });
+
+  it('keeps unapplied conditions over entries that carry stamps in a host that did not ask for tabs', async () => {
+    const entryOf = (tab: string) => ({ apTab: { v: 1, owner: owner(session.user.id), tab, side: [] } });
+    window.history.replaceState(entryOf('a'), '', '/mars/apply?v=1');
+    window.history.pushState(entryOf('b'), '', '/mars/apply?v=1');
+    load(undefined, { mainTabs: false });
+    act(() => platform.queryDraft.setDraftPage({ q: 'kept' }));
+    await go(-1);
+    expect([stamp()?.tab, platform.queryDraft.draft.page]).toEqual(['a', [['q', 'kept']]]);
+  });
+
+  it.each<[string, (move: () => boolean) => boolean]>([
+    ['on the way', move => move()],
+    ['and drew on the way', move => flushSync(move)],
+  ])('lands a link in the tab its host moved to %s', (_name, drawn) => {
     mount('/mars/editor?v=1');
-    act(() => { platform.navigate('/mars/other', { run: () => tabs.activate('b', '/mars/third', side) }); });
+    act(() => { platform.navigate('/mars/other', { run: () => drawn(() => tabs.activate('b', '/mars/third', side)) }); });
     expect([here(), stamp()?.tab, stamp()?.side]).toEqual(['/mars/other', 'b', side]);
   });
 

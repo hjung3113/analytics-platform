@@ -41,6 +41,7 @@ export type MemoChange =
   | { kind: 'origin'; idx: number; seg: string | null; origin: OriginMemo | undefined }
   | { kind: 'selection'; idx: number; seg: string | null; url: string };
 export type Acceptance = {
+  /** Its `stamp` is not used: the store holds what the browser's entry says. */
   entry: MainAddressEntry;
   memos: MemoChange[];
   /** `stamp`: Back or Forward changed only the screens beside the first one, so nothing arrives. */
@@ -104,8 +105,8 @@ function quietChange(entry: MainAddressEntry, next: TabStamp | undefined, url: s
 }
 
 export function isSameWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, from: string) {
-  // A short-address open publishes even if the decorator resolved it from the cache first.
-  return request.options.kind !== 'address-open' && target.url === from && sameHidden(target.hidden, entry.arrival.hidden)
+  // A short-address open publishes even if the decorator resolved it from the cache first. A failed replay is a confirmed Back: it always lands.
+  return request.options.kind !== 'address-open' && request.options.kind !== 'failed-pop' && target.url === from && sameHidden(target.hidden, entry.arrival.hidden)
     && !changesStamp(entry.stamp, target.stamp);
 }
 
@@ -247,7 +248,7 @@ function planWritten(
   }
   if (keepStep && here !== null) memos.push({ kind: 'selection', idx: here, seg: hereSeg, url });
   // The first screen did not move: its arrival, visit and origin stay, and only the entry is new.
-  if (target.quiet === 'side') return { entry: { ...entry, idx, seg, stamp: target.stamp }, memos, move: { kind: 'write', keepsPick: true } };
+  if (target.quiet === 'side') return { entry: { ...entry, idx, seg }, memos, move: { kind: 'write', keepsPick: true } };
 
   let shareNotice = options.shareNotice;
   const previous = arrival.shareNotice;
@@ -263,7 +264,7 @@ function planWritten(
   const visitKey = continues ? arrival.visitKey : env.generation;
 
   const next = {
-    entry: { idx, seg, stamp: target.stamp, arrival: {
+    entry: { idx, seg, arrival: {
       url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal,
       shareNotice: shareNotice?.pathname === pathname(url) ? shareNotice : undefined,
     } },
@@ -338,7 +339,7 @@ export function planPopArrival(entry: MainAddressEntry, browser: Position & { st
   const { stamp } = browser;
   // Back or Forward over a side screen change: the first screen is where it was, so its arrival and visit stay.
   if (stamp && quietChange(entry, stamp, url, arrived.hidden) === 'side' && browser.idx !== null && browser.seg === entry.seg) {
-    return { entry: { ...entry, idx: browser.idx, stamp }, memos: [], move: { kind: 'stamp' } };
+    return { entry: { ...entry, idx: browser.idx }, memos: [], move: { kind: 'stamp' } };
   }
   const from = env.originProofs.address(entry.arrival.url);
   const memos: MemoChange[] = [];

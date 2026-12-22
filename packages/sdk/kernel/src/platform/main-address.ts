@@ -26,7 +26,7 @@ export type Arrival = ReadArrival & {
   traversal?: MainTraversal;
   shareNotice?: ShareNotice;
 };
-/** `stamp`: what the entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). */
+/** `stamp`: what the browser's entry itself says about its tab, whoever its owner is; `seen` decides what it means now (ADR-0190). */
 export type MainAddressEntry = { arrival: Arrival; idx: number | null; seg: string | null; traversed?: symbol; stamp?: TabStamp };
 
 const editableTarget = 'input, textarea, select, [role="textbox"], [role="combobox"]';
@@ -138,7 +138,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       publishVia(plan.move.via, env);
     }
     applyMemos(plan.memos, env.originProofs);
-    entry = plan.move.kind === 'traversal' ? { ...plan.entry, traversed: plan.entry.arrival.generation } : plan.entry;
+    // The stamp was taken from the browser's entry when that was written or arrived at.
+    entry = { ...plan.entry, stamp: entry.stamp, ...(plan.move.kind === 'traversal' && { traversed: plan.entry.arrival.generation }) };
     switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
@@ -154,6 +155,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
 
+  function holdStamp(state: unknown) {
+    entry = { ...entry, stamp: readTabStamp(state) };
+  }
+
+  /** Every history call of the main screen. A write leaves in memory the stamp the browser's entry has after it. */
   function executeHistory(location: PlatformLocation, call: HistoryWrite | { kind: 'go'; delta: number }) {
     switch (call.kind) {
       case 'replace': location.replace(call.url, { keepFragment: call.keepFragment, state: call.state }); break;
@@ -161,8 +167,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (call.state !== undefined) location.push(call.url, call.state);
         else location.push(call.url);
         break;
-      case 'go': location.go?.(call.delta); break;
+      case 'go': location.go?.(call.delta); return;
     }
+    holdStamp(location.readState ? location.readState() : call.state);
   }
 
   function requestFocus(navigation: AddressEnvironment['pageNavigation'], focus: Focus) {
@@ -206,7 +213,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (!env.admitsPick(options.myMenuPick) || (options.run && !options.run({ ...change, from: location.read() ?? '' }))) {
       return { kind: 'refused', cancelFocus: true, report: false };
     }
-    if (options.authority && !options.authority()) return { kind: 'refused', cancelFocus: false, report: false };
+    // It can also replace the location: then this write belongs to neither the old nor the new one.
+    if (environment?.location !== location || (options.authority && !options.authority())) return { kind: 'refused', cancelFocus: false, report: false };
     if (addressState && !addressState.allowsWrite(addressPolicy, url)) return { kind: 'refused', cancelFocus: false, report: false };
     // The host's code just ran, so what the write means is asked again.
     const target = options.run ? aim(request, raw, env)?.target : asked.target;
@@ -267,12 +275,14 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const state = location.readState?.();
         const arrived = readArrival(raw, state, env.hiddenKeysFor(raw));
         const stamp = seenTab(readTabStamp(state));
+        const from = seen();
         if (arrived.rewrite) executeHistory(location, { kind: 'replace', url: arrived.url, keepFragment: true, state: withTabStamp(withHiddenState(state, arrived.hidden), stamp) });
         const shown = location.readState?.();
         const seg = idx === null ? null : readHistorySeg(shown);
         const record = idx === null ? undefined : memos.origin(seg, idx, { url: arrived.url, owner: env.originProofs });
-        const arrival = planPopArrival(seen(), { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
-        accept({ ...arrival, entry: { ...arrival.entry, stamp: readTabStamp(shown) } }, env);
+        const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
+        holdStamp(shown);
+        accept(arrival, env);
         return false;
       }
       case 'compensate': {

@@ -77,9 +77,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }), [commit]);
 
   // A render draws one session on one deployment, so its screen key is that owner's. Asking whose entries count now would answer nobody
-  // in the middle of a session change and draw the screen under another key for one pass.
+  // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const { id: ownerId } = tabOwner();
-  const screenKey = useCallback(() => mainAddress.screenKey({ id: ownerId, userId }), [mainAddress, ownerId, userId]);
+  const screenKey = useCallback(() => (mainTabs ? mainAddress.screenKey({ id: ownerId, userId }) : ''), [mainTabs, mainAddress, ownerId, userId]);
   const tabs = useMemo<MainTabs | null>(() => mainTabs ? {
     subscribe: mainAddress.subscribe, screenKey,
     activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: ownerId, tab, side } }),

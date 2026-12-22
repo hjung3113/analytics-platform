@@ -52,9 +52,14 @@ function mount(path: string) {
   window.history.replaceState(null, '', path);
   return render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Probe /><RouteOutlet /></PlatformProvider></I18nProvider>);
 }
-// Eight zero-delay hops cover a history traversal in jsdom, a guarded Back included (see the kernel's platform.nav-guard.test.tsx).
-const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); });
-const back = async () => { act(() => window.history.back()); await settle(); };
+/** Runs `move` and waits until the browser has delivered `pops` traversals, after the Provider has handled each. */
+const traverse = (move: () => void, pops = 1) => act(() => new Promise<void>(resolve => {
+  let left = pops;
+  const onPop = () => { if (--left === 0) { window.removeEventListener('popstate', onPop); resolve(); } };
+  window.addEventListener('popstate', onPop);
+  move();
+}));
+const back = () => traverse(() => window.history.back());
 const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement;
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const values = () => [field('typed').value, field('kept').value];
@@ -77,11 +82,11 @@ describe('two tabs on the main screen (#4523)', () => {
     expect(values()).toEqual(['', '']);
     expect(identity).not.toBe(first);
     type('typed', 'from B');
-    await back();
+    // Blocked: Back, then the correction.
+    await traverse(() => window.history.back(), 2);
     expect(leave).not.toBeNull();
     expect(values()).toEqual(['from B', '']);
-    act(() => leave!.confirm());
-    await settle();
+    await traverse(() => leave!.confirm());
     expect(values()).toEqual(['', '']);
     expect(identity).toBe(first);
   });
@@ -105,7 +110,6 @@ describe('two tabs on the main screen (#4523)', () => {
     });
     localStorage.setItem(boardKey, saved);
     mount('/mars/live');
-    await settle();
     act(() => { tabs.activate('b', '/mars/apply'); });
     const live = sessionStorage.getItem(tabKey);
     expect(live).not.toBeNull();

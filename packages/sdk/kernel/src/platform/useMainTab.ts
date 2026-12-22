@@ -5,8 +5,9 @@ const noSubscribe = () => () => {};
 const noTab = () => '';
 
 /**
- * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on, in a host without
- * `mainTabs` and outside the main screen. An outlet keys the screen by it.
+ * What tells the main screen of one live tab from another's (ADR-0190): empty on the tab this document opened on and in a host without
+ * `mainTabs`. An outlet keys the screen by it. Inside a board pane it is still the main screen's key, not the pane's: a reader that can be
+ * drawn in one uses it only where `paneId` is null.
  */
 export function useTabKey(): string {
   const tabs = useContext(MainTabContext);
