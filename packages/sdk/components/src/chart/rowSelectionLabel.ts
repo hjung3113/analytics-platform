@@ -16,17 +16,19 @@ const MAX_BAR_REACH = 2;
 export function rowSelectionLabel(
   lastRow: number | null,
   name: string,
-  { color, fontFamily, fontSize, fontWeight, backgroundColor, padding, borderRadius }: LabelStyle,
-  /** Width of the drawn chip, measured in the font given above. */
-  width: number,
-  /** Room the value axis name takes at the plot's end, on the plot's bottom edge. */
-  axisNameInset: number,
+  style: LabelStyle,
+  /** Width of the drawn chip and height of its text line, measured in the font given above. */
+  chip: { width: number; lineHeight: number },
+  /** Room the value axis name takes inward from the plot's end and up from its bottom edge. */
+  axisName: { width: number; height: number },
 ) {
+  const { color, fontFamily, fontSize, fontWeight, backgroundColor, padding, borderRadius } = style;
   return {
     type: 'custom', silent: true, animation: false, clip: false, tooltip: { show: false },
     // No axis dimension: a Zoom that hides the row would otherwise filter the datum out.
     encode: { x: -1, y: -1 },
-    data: lastRow === null ? [] : [{ name, value: [lastRow] }],
+    // What `renderItem` draws from is data as well: a declared panel holds an equal drawing, and functions compare equal.
+    data: lastRow === null ? [] : [{ name, value: [lastRow], drawnFrom: { style, chip, axisName } }],
     renderItem: ((params, api) => {
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
       const size = api.size?.([0, 1]);
@@ -38,15 +40,17 @@ export function rowSelectionLabel(
       const bottom = grid.y + grid.height;
       // Half a px for rounding: the visible end counts, the top edge belongs to a hidden row.
       if (!(y > grid.y + 0.5 && y <= bottom + 0.5)) return;
-      const x = grid.x + grid.width - (y >= bottom - 0.5 ? axisNameInset : 0);
-      if (x - width < grid.x) return;
+      // A gap lower than the chip takes the text without its vertical padding.
+      const paddingY = gap < fontSize + 2 * padding[0] ? 0 : padding[0];
+      const besideName = y + chip.lineHeight / 2 + paddingY > bottom - axisName.height;
+      const x = grid.x + grid.width - (besideName ? axisName.width : 0);
+      if (x - chip.width < grid.x) return;
       return {
         type: 'text',
         style: {
           x, y, text: name, fill: color, fontFamily, fontSize, fontWeight,
           align: 'right', verticalAlign: 'middle', backgroundColor, borderRadius,
-          // A gap lower than the chip takes the text without its vertical padding.
-          padding: [gap < fontSize + 2 * padding[0] ? 0 : padding[0], padding[1]],
+          padding: [paddingY, padding[1]],
         },
       };
     }) satisfies RenderItem,

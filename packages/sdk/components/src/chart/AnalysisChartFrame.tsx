@@ -966,7 +966,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const selectedPointText = useMemo(() => (selectedPointTextKey
     ? new Map<string, string>(JSON.parse(selectedPointTextKey) as [string, string][]) : undefined), [selectedPointTextKey]);
   const measuresRowLabels = !!rowGroups || (horizontal && rowPitch !== undefined && horizontalOptions?.rowLabelWidth === 'auto');
-  const fontGeneration = useChartFontGeneration({ enabled: measuresRowLabels || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
+  // The selection label of a free-height horizontal chart stands clear of the axis name, so the name is measured as this chart draws it (#4522).
+  const measuresAxisName = horizontal && rowPitch === undefined && !!selection && !!unit;
+  const measuresAxisFont = measuresRowLabels || measuresAxisName;
+  const fontGeneration = useChartFontGeneration({ enabled: measuresAxisFont || !!plotRowLabels?.byCategory.size || !!(totalUnit && unit && plotTotals?.size) });
   const [rowAxisFontSize, setRowAxisFontSize] = useState<number>();
   const exactPointOutline = p.markSelection !== undefined;
   const barStackMeta = useMemo(
@@ -995,14 +998,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       live.current.axisTooltip = undefined;
       return;
     }
-    if (!measuresRowLabels) return;
+    if (!measuresAxisFont) return;
     // Before the instance exists the plot box carries the caption size its engine inherits, so the first draw already has the row
     // axis font (#4426); afterwards the instance's own element stays the source.
     const engine = chart.current;
     const element = engine && !engine.isDisposed?.() ? engine.getDom?.() : undefined;
     const box = element ?? pointChart.current;
     if (box) setRowAxisFontSize(chartAxisFontSize(box));
-  }, [plotEmpty, measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption, live, pointChart]);
+  }, [plotEmpty, measuresAxisFont, instanceReady, themeRevision, chartWidth, builtOption, live, pointChart]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
   const syncAxisBreak = useCallback((instance: ECharts) => {
@@ -1050,8 +1053,9 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, publishOnPointClick, choosePoint, horizontal, onActiveCategoryChange]);
 
   /**
-   * Commits a dragged range at once, then shows the action row it opened (#4522). Nothing waits: a range the URL or the menu takes later, or
-   * declines, does not scroll, because a missed scroll is harmless and a late one is not.
+   * Commits a dragged range at once, then shows its action row if that range is now the selection (#4522). A range the menu declines does not
+   * scroll, unless it is the range already selected. Nothing waits: a range the URL or the menu takes later does not scroll either, because a
+   * missed scroll is harmless and a late one is not.
    */
   const settleDrag = useCallback((range: Selection, commit: () => void) => {
     // Closing the editor hands focus back to its button with a scroll, which would undo the reveal: move focus there first.

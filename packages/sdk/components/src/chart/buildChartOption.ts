@@ -28,7 +28,7 @@ import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
-import { measureChartText, measureChartTextLines } from './chartTextMeasure';
+import { chartTextLineHeight, measureChartText, measureChartTextLines } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { insideLabelStyle, labelFitsSegment, labelWidth, segmentLabelStyle, shortNumber, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
@@ -636,16 +636,19 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** A horizontal chart has rows above the band, not headroom: the label sits in the gap under the last selected row. */
   function horizontalSelectionLabel() {
     const ends = i.selection ? [categories.indexOf(i.selection.from), categories.indexOf(i.selection.to)] : [];
-    // Without a row pitch the value axis name ends beside the plot, on its bottom edge. ECharts shortens each of its lines to the canvas.
-    const drawnNameWidth = () => {
-      const font = rowAxisFont();
+    // Without a row pitch the value axis name ends beside the plot and stands on its bottom edge, in the caption size of the mounted chart.
+    // ECharts shortens each of its lines to the canvas.
+    const nameRoom = () => {
+      const font = rowAxisFont(i.rowAxisFontSize);
       const drawn = format.truncateText(valueAxisName, axisNameMaxWidth, `${font.fontWeight} ${font.fontSize}px ${font.fontFamily}`, '...');
-      return measureChartTextLines(drawn, font);
+      return {
+        width: Math.max(0, Math.ceil(measureChartTextLines(drawn, font) - axisNameGap + SELECTION_LABEL_PADDING[1])),
+        height: drawn.split('\n').length * chartTextLineHeight(font),
+      };
     };
-    const nameInset = i.selection && i.rowPitch === undefined && !lanes && valueAxisName
-      ? drawnNameWidth() - axisNameGap + SELECTION_LABEL_PADDING[1] : 0;
+    const axisName = i.selection && i.rowPitch === undefined && !lanes && valueAxisName ? nameRoom() : { width: 0, height: 0 };
     return rowSelectionLabel(ends.length && Math.min(...ends) >= 0 ? Math.max(...ends) : null, selectionName, { ...selectionChip, ...selectionFont },
-      selectionWidth, Math.max(0, Math.ceil(nameInset)));
+      { width: selectionWidth, lineHeight: chartTextLineHeight(selectionFont) }, axisName);
   }
   function verticalSelectionLabel(selection: { from: string; to: string }) {
     return { ...selectionChip, padding: [...SELECTION_LABEL_PADDING], textBorderWidth: 0,
