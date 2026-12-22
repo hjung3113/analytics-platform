@@ -56,7 +56,7 @@ The shipped screen is the reference for an existing surface (FO ADR-0060). A new
 - Screens compose typed API hooks and shared components. The backend decides permissions.
 - `packages/feature/screens/src/features/*` is frozen for new screens (ADR-0133); a new feature goes in `platform/<feature>/`. Existing folders: `home`, `voc`, `findings`, `voc-cluster`, `surveys`, `tasks`, `cross-system`, `integration`, `admin`, `api-tokens`, `log-lifecycle`, `log-datasets`.
 - Findings mount at `/findings` and VOC Clusters at `/voc-clusters`. Evidence, Coverage and Links belong to Integration under `/integration/*` (FO ADR-0065). Managed System Registry, Analytics Areas, Permission Requests and workspace settings are Admin routes.
-- `packages/feature/shared` imports neither app, and from the SDK only types of `@ap/contracts` (`import type`, boundary rule 11). `packages/feature/screens/src/ui` calls no API and owns no domain mutation.
+- `packages/feature/shared` imports neither app, and from the SDK only types of `@ap/contracts` (`import type`, `export type … from` or `import('…').T`, boundary rule 11). `packages/feature/screens/src/ui` calls no API and owns no domain mutation.
 
 ## Verification
 

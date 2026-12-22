@@ -132,7 +132,7 @@ const RULES = [
   ...[FEATURE_BACKEND, FEATURE_FRONTEND, FEATURE_SHARED, FEATURE_OPS].map((scope) => ({
     scope,
     kind: 'platform-package-imports',
-    msg: 'Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas and feature-shared `import type` from @ap/contracts; other SDK packages remain test-only (ADR-0097)',
+    msg: "Feature source may import only @ap/ui from the platform; core-server also permits @ap/contract-schemas and feature-shared types of exactly @ap/contracts (`import type`, `export type … from`, `import('…').T`); other SDK packages remain test-only (ADR-0097)",
   })),
 ];
 

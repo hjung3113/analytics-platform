@@ -146,12 +146,15 @@ function writeConsumerFiles(consumerRoot) {
     '',
   ].join('\n'));
   writeFileSync(join(consumerRoot, 'runtime-consumer.mjs'), [
-    "import { buildQuery, defineEndpoint, groupId, KERNEL_PERMISSIONS, parseQuery } from '@ap/contracts';",
+    "import { buildQuery, defineEndpoint, groupId, KERNEL_PERMISSIONS, parseQuery, ROW_REFERENCE_LIMITS } from '@ap/contracts';",
     'for (const [name, value] of Object.entries({ buildQuery, defineEndpoint, groupId, parseQuery })) {',
     "  if (typeof value !== 'function') throw new Error(`${name} is not a function`);",
     '}',
     "if (groupId('overview') !== 'overview') throw new Error('groupId is not an identity cast');",
     "if (!Array.isArray(KERNEL_PERMISSIONS) || KERNEL_PERMISSIONS.length === 0) throw new Error('KERNEL_PERMISSIONS is not a non-empty value');",
+    "if (!ROW_REFERENCE_LIMITS || typeof ROW_REFERENCE_LIMITS !== 'object' || Object.keys(ROW_REFERENCE_LIMITS).sort().join(',') !== 'perComment,rowSpan' || ROW_REFERENCE_LIMITS.perComment !== 10 || ROW_REFERENCE_LIMITS.rowSpan !== 1000) {",
+    '  throw new Error(`ROW_REFERENCE_LIMITS drifted: ${JSON.stringify(ROW_REFERENCE_LIMITS)}`);',
+    '}',
     "const { default: vocab } = await import('@ap/contracts/vocab.json', { with: { type: 'json' } });",
     "if (JSON.stringify(vocab.kernelPermissions) !== JSON.stringify(KERNEL_PERMISSIONS)) throw new Error('vocab.json kernelPermissions differ from KERNEL_PERMISSIONS');",
     '',
