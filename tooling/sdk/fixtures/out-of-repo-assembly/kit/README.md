@@ -13,6 +13,7 @@
 | `real/assembly.tsx` | `@ap/http-adapter`로 bootstrap한 뒤 Host 입력·로그인 이동·연결 실패·요청 제한 화면을 고르는 조립 |
 | `menus/<메뉴>/conformance.ts` | 그 메뉴 엔드포인트의 서버 경계 적합성 사례. 폴더를 복사하면 따라온다(아래 «적합성 검사») |
 | `src/conformance.test.tsx` | 모든 메뉴 폴더의 적합성 사례를 mock 어댑터로 돌리는 시험 |
+| `check-imports.mjs` | import 경계 검사. `pnpm check`의 첫 단계다(아래 «지킬 것») |
 | `src/start.test.tsx` | 렌더 시험. `menus/sample`을 복사한 메뉴는 시험을 고치지 않아도 자기 URL에서 렌더되는지 검사된다 |
 | `vendor/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `patches/` | 고정 버전 설치 재료. 손으로 고치지 않는다. 버전을 바꿀 때는 목표 버전 키트의 것을 통째로 쓴다(아래 «버전 교체와 되돌리기») |
 | `sdk-bundle-check.mjs`, `third-party.json`, `SHA256SUMS` | 설치 검사와 그 입력 |
@@ -45,7 +46,7 @@ node sdk-bundle-check.mjs installed                     # @ap/* 패키지가 하
 ```sh
 pnpm dev     # vite dev 서버: 첫 화면(키트 개요)
 pnpm build   # 운영 빌드(dist/)
-pnpm check   # tsc + vitest 렌더 시험
+pnpm check   # import 경계 + tsc + vitest 렌더 시험
 pnpm build:real # 실어댑터 빌드(dist/): vite build --mode real
 ```
 
@@ -109,6 +110,7 @@ pnpm install --frozen-lockfile && node sdk-bundle-check.mjs installed && pnpm ch
 ## 지킬 것
 
 - 사내 조립 저장소에서는 규정을 확인하기 전까지 외부 클라우드 코딩 에이전트와 원격 LLM을 쓰지 않는다. 공개 CI로 검증할 수 없는 가장 큰 반출 경로이기 때문이다.
+- 플랫폼 패키지는 공개 진입으로만 import한다(각 패키지 `package.json`의 `exports`에 있는 것). `node_modules` 안의 경로, 이 폴더 밖의 경로, 선언되지 않은 `@ap/*` 진입은 `check-imports.mjs`가 파일과 줄을 적고 거부한다. 그런 파일은 다음 버전에서 말없이 옮겨질 수 있다. `dockview-react`, `echarts` 같은 서드파티의 공개 진입은 막지 않는다.
 - 산출물(`dist/`)에는 `.map` 파일과 외부 origin이 없어야 한다. 공개 CI가 이 키트의 빌드를 검사한다.
 - 메뉴 lint 프리셋과 메뉴 생성기는 이 버전에 들어 있지 않다(ADR-0142 Deferred). 메뉴는 견본을 복사해 만든다.
 - 공개 저장소에 올리는 예시와 재현은 합성 이름만 쓴다(ADR-0151). 사내 `.npmrc`·lockfile·로그·화면은 공개 이슈에 붙이지 않는다.

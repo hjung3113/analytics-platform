@@ -3,9 +3,9 @@
 //   code  'false' only for a pull request with a non-empty diff whose every file is Markdown or under .agents/ and none is a Markdown file
 //         that code or a test reads (CODE_READS_MD, #1884); the heavy steps then skip.
 //   site  'false' only for a pull request with a non-empty diff that touches nothing the intro-site captures depend on (#608).
-//   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs and outside-consumer check read
-//         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, root package.json, lockfile, workspace yaml;
-//         #2658); 'true' runs that check on the PR, which main push always runs.
+//   sdk   'false' only for a pull request whose changed files include nothing the SDK release tarballs, outside-consumer check and upgrade gate read
+//         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, root package.json, lockfile, workspace yaml,
+//         and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
 //   server 'false' only for a PR that cannot affect the API integration suite.
 //   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
 //   full  'true' for a manual run with full=true (weekly cold run), and whenever this script cannot decide: the consumers then run cold
@@ -47,8 +47,10 @@ const SITE_FILES = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|GLOSSAR
 const ZERO_SHA = /^0+$/;
 // Everything `sdk:pack` and `sdk:consumer-check` read: the release package dirs come from the release list, so a new package is covered.
 const SDK_DIRS = [...new Set(['packages/sdk/', 'tooling/sdk/', 'tooling/tsconfig/', 'patches/', ...releasePackages().map((p) => `${p.dir}/`)])];
+// The upgrade gate runs the kit browser checks: their config, their specs and what the config imports (#4467).
+const SDK_BROWSER_FILES = /^apps\/platform-e2e\/(?:playwright\.kit\.config\.ts$|tests-kit\/|tests-real\/port\.ts$|contract-reporter\.ts$)/;
 const SDK_ROOT_FILES = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
-export const isSdkPath = (file) => SDK_DIRS.some((dir) => file.startsWith(dir)) || SDK_ROOT_FILES.test(file);
+export const isSdkPath = (file) => SDK_DIRS.some((dir) => file.startsWith(dir)) || SDK_ROOT_FILES.test(file) || SDK_BROWSER_FILES.test(file);
 
 /** 'false' only for a pull request with a known diff that changes no SDK code; anything else runs the SDK kit check. */
 export function sdkChanged({ event, files }) {
@@ -386,6 +388,12 @@ function selfTest() {
   check('sdk: pr packages/sdk CHANGELOG only → false', sdk('pull_request', ['packages/sdk/CHANGELOG.md']), F);
   check('sdk: pr menus only → false', sdk('pull_request', ['menus/mars/hw-time/src/x.ts']), F);
   for (const { dir } of releasePackages()) check(`sdk: pr ${dir} → true`, sdk('pull_request', [`${dir}/src/index.ts`]), T);
+  // #4467: what the upgrade gate reads outside the SDK folders: its browser checks and the files they import.
+  for (const f of ['apps/platform-e2e/playwright.kit.config.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'apps/platform-e2e/tests-real/port.ts', 'apps/platform-e2e/contract-reporter.ts']) {
+    check(`sdk: pr ${f} → true`, sdk('pull_request', [f]), T);
+    check(`repo file exists: ${f}`, existsSync(resolve(fileURLToPath(import.meta.url), '../../..', f)), true);
+  }
+  check('sdk: pr neighbours of the gate inputs → false', sdk('pull_request', ['apps/platform-e2e/playwright.config.ts', 'apps/platform-e2e/tests/a.spec.ts', 'apps/platform-e2e/tests-real/a.spec.ts']), F);
   check('sdk: pr workspace yaml → true', sdk('pull_request', ['pnpm-workspace.yaml']), T);
   check('sdk: pr patches → true', sdk('pull_request', ['patches/x.patch']), T);
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);

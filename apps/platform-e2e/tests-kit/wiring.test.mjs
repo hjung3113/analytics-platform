@@ -37,9 +37,10 @@ test('kit, app-host, mock-server and browser driver changes select the kit gate 
     assert.equal(sdkChanged({ event: 'pull_request', files: [file] }), 'true', file);
   }
   for (const file of ['apps/platform-e2e/tests-kit/kit.spec.ts', 'apps/platform-e2e/playwright.kit.config.ts']) {
-    // Kit-only files need no mock run on a PR, where the kit gate never runs (#1931, #2048 CI--12); a push selects all, so the kit gate runs.
+    // Kit-only files need no mock run on a PR (#1931, #2048 CI--12); there the SDK upgrade gate runs these specs (#4467). A push selects all, so the kit gate runs.
     assert.equal(select({ event: 'pull_request', files: [file], exists: () => true }).e2e, 'none', file);
     assert.equal(select({ event: 'push', files: [file], exists: () => true }).e2e, 'all', file);
+    assert.equal(sdkChanged({ event: 'pull_request', files: [file] }), 'true', file);
   }
   const run = spawnSync(process.execPath, ['.github/scripts/select-e2e.mjs'], {
     cwd: new URL('../../..', import.meta.url), encoding: 'utf8',
