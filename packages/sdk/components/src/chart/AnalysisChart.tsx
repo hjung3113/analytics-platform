@@ -958,7 +958,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             globalout: leaveCell,
           }),
           mousedown: ctrlPress.down,
-          click: (params: PlotEvent) => { if (!ctrlPress.tail() && !brushDrag.wasCancelled(params.event?.event)) plotClick(params); },
+          click: (params: PlotEvent) => { if (!ctrlPress.tail()) plotClick(params); },
           contextmenu: (params: PlotEvent) => {
             const event = params.event?.event;
             // Only a press on a chart mark is the chart's: elsewhere the browser keeps its menu.

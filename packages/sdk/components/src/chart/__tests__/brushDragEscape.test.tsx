@@ -100,10 +100,10 @@ async function mount(node: React.ReactNode) {
 }
 /** Presses on one mark, and releases there with the click a browser makes of it. */
 async function markOf(node: React.ReactNode, value: number[]) {
-  const { chart, at, click, escape } = await mount(node);
+  const { chart, at, click, ...page } = await mount(node);
   const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, value) as unknown as [number, number];
   const mark: [number, number] = [x / 420, y / 260];
-  return { escape, press: () => { at('mousedown', ...mark); }, release: () => { at('mouseup', ...mark); click(...mark); } };
+  return { ...page, mark, press: () => { at('mousedown', ...mark); }, release: () => { at('mouseup', ...mark); click(...mark); } };
 }
 /** A frame shows no summary region until something is selected. */
 const summary = () => screen.queryByRole('region', { name: '선택 요약' })?.textContent ?? '';
@@ -144,19 +144,51 @@ it.each(CASES)('cancels only the drag on $name, and the same gesture works again
   expect(summary(), 'the new range').toContain(next);
 });
 
-it.each([
-  { name: 'a scatter point', spec: scatter, value: [2, 2], chosen: 'Alpha' },
-  { name: 'a heatmap cell', spec: heatmap, value: [0, 0], chosen: 'Y1 · X1' },
-])('does not select $name when a press on it was cancelled and released there (#4531)', async ({ spec, value, chosen }) => {
-  const { escape, press, release } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} />, value);
+it.each(INPUTS.flatMap(hears => [
+  { hears, name: 'a scatter point', spec: scatter, value: [2, 2], chosen: 'Alpha' },
+  { hears, name: 'a heatmap cell', spec: heatmap, value: [0, 0], chosen: 'Y1 · X1' },
+]))('does not select $name when a press on it was cancelled and released there, with $hears events (#4531)', async ({ hears, spec, value, chosen }) => {
+  engineHears(hears);
+  const { input, escape, mark, press, release } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={spec} />, value);
   const empty = summary();
   press(); escape(); release();
   expect(summary(), 'Escape').toBe(empty);
+  press(); escape(); input('down', 0.99, 0.99, { pointerId: 2 }); input('up', 0.99, 0.99, { pointerId: 2 }); release();
+  expect(summary(), 'another pointer pressed elsewhere before the release').toBe(empty);
   press(); toggleBrush(); release();
   expect(summary(), 'range selection turned off while pressed').toBe(empty);
-  // The first release is never seen, so the click after the second press is its own.
-  toggleBrush(); press(); toggleBrush(); press(); release();
+  // The release is never seen. With another button down, the next press has no pointerdown of its own, which an engine that hears pointers misses.
+  toggleBrush(); press();
+  if (hears === 'mouse') input('down', ...mark, { button: 2 });
+  toggleBrush(); press(); release();
   expect(summary(), 'the click of a new press').toContain(chosen);
+});
+
+it('does not select a mark when a touch on it was cancelled and lifted there (#4531)', async () => {
+  Object.assign(echarts.env, { pointerEventsSupported: false, touchEventsSupported: true });
+  const { image, mark: [x, y], escape } = await markOf(<AnalysisChart chartId="c" title="Chart" unit="s" spec={scatter} />, [2, 2]);
+  const touch = (type: 'start' | 'end') => act(() => {
+    // jsdom has no layout to place a finger by, so it carries its own offsets.
+    const finger = { identifier: 1, clientX: 420 * x, clientY: 260 * y, offsetX: 420 * x, offsetY: 260 * y };
+    const target = image.querySelector('svg')!;
+    target.dispatchEvent(new PointerEvent(type === 'start' ? 'pointerdown' : 'pointerup', { bubbles: true, button: 0, pointerId: 1, pointerType: 'touch', clientX: finger.clientX, clientY: finger.clientY }));
+    target.dispatchEvent(Object.assign(new Event(`touch${type}`, { bubbles: true, cancelable: true }), { touches: type === 'start' ? [finger] : [], targetTouches: type === 'start' ? [finger] : [], changedTouches: [finger] }));
+  });
+  const empty = summary();
+  // zrender makes the click from the `touchend` itself.
+  touch('start'); escape(); touch('end');
+  expect(summary()).toBe(empty);
+  touch('start'); touch('end');
+  expect(summary(), 'a tap still selects').toContain('Alpha');
+});
+
+it('does not choose a bar that stays drawn when range selection is turned off while it is pressed (#4531)', async () => {
+  const onActiveCategoryChange = vi.fn();
+  const { press, release } = await markOf(<AnalysisChartFrame chartId="c" title="Chart" unit="s" xType="category" orientation="horizontal" markContinuity horizontal={{ rowPitch: 40, onActiveCategoryChange }} series={series} />, [0.2, 2]);
+  press(); toggleBrush(); release();
+  expect(onActiveCategoryChange).not.toHaveBeenCalled();
+  press(); release();
+  expect(onActiveCategoryChange).toHaveBeenCalledExactlyOnceWith('C', 'pointer');
 });
 
 it.each([
