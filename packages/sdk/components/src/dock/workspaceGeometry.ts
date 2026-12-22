@@ -52,3 +52,5 @@ export const rowPreferredOf = (declared: ReadonlyMap<string, number>, panels: Pa
   };
   return px(row);
 };
+
+// CI time measurement only (#4493); never merged.
