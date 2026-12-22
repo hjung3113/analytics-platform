@@ -17,6 +17,7 @@ This repo builds the **platform**. Sample Consumers verify its contracts. In-hou
 [Platform UI contract index](docs/contract/platform-ui-contract.md) links each owning section (§24 commonization, §29 Platform Done).
 
 - **SDK promotion:** a domain-free piece another menu can use as is goes in the SDK, regardless of consumer count ([ADR-0052](docs/adr/0052-rich-content-stays-in-the-sdk.md)). Add a compatible option. Promote a menu-specific pattern only after 2–3 real consumers confirm it (§24). Kernel duties (§4) have their own contract.
+- **Same concept first:** start a design by naming the existing code that already has the same concept, and extend it. New code states what the existing code cannot do. Same concept means the same rules and lifetime, not a similar look, so one idea is built once and unrelated state stays apart.
 - Menus declare their own hierarchy, step count, names and gestures. The SDK composes them. Its contract gives the security, integrity or accessibility reason for each constraint ([ADR-0063](docs/adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md)).
 - Touch sample menus only to verify the platform contract. Fit menu requests to common contracts and raise any needed contract change with the owner. Confirm scope before building three or more new menu screens in a row.
 

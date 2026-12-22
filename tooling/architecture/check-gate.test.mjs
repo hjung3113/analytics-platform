@@ -1,4 +1,4 @@
-// End-to-end fixtures for the full verified-head architecture gate (#4464 PR 2, option f).
+// End-to-end fixtures for the verified-head architecture gate (#4464).
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -20,7 +20,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { loadBaseline } from './baseline.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ARCH_DIR = fileURLToPath(new URL('./', import.meta.url));
@@ -30,44 +29,15 @@ const SURFACES = 'tooling/architecture/check-boundaries.surfaces.json';
 const BASELINE = 'tooling/architecture/check-boundaries.baseline.json';
 const SCHEMA_OWNERS = 'tooling/architecture/check-boundaries.schema-owners.json';
 const SCHEMA_BASELINE = 'tooling/architecture/check-boundaries.schema-baseline.json';
+const GRAPH_BASELINE = 'tooling/architecture/check-boundaries.graph-baseline.json';
 const OWNERS = 'tooling/architecture/owners.json';
-const OLD_SURFACES = 'ops/platform-api/scripts/check-boundaries.surfaces.json';
-const OLD_BASELINE = 'ops/platform-api/scripts/check-boundaries.baseline.json';
-const OLD_SCHEMA_OWNERS = 'ops/platform-api/scripts/check-boundaries.schema-owners.json';
-const OLD_SCHEMA_BASELINE = 'ops/platform-api/scripts/check-boundaries.schema-baseline.json';
-const TRAILER_KEY = 'Architecture-Policy-Growth';
 const NODE_PIN = process.versions.node;
-const GATE_FILES = ['check-gate.mjs', 'snapshot.mjs', 'policy-approval.mjs', 'owners.mjs'];
+const GATE_FILES = ['check-gate.mjs', 'snapshot.mjs'];
 
 const BASE_OWNERS = {
-  schemaVersion: 1,
-  devToolRoles: [],
-  roles: {
-    web: {
-      description: 'Web.',
-      allow: [],
-      allowDev: [],
-      allowPeer: [],
-      allowedPeerExternals: [],
-      allowedEntryFields: [],
-      allowedExports: [],
-    },
-  },
-  ownerPublicEntries: {},
+  roles: { web: { description: 'Web.', allow: [] } },
   owners: { 'apps/web': 'web' },
-  rootManifest: {
-    role: 'web',
-    disposition: 'workspace-root',
-    allowedFields: ['name', 'private'],
-  },
-  supportedContexts: {},
-  nonWorkspaceManifestDispositions: {},
-  ignoredTopLevelDirs: ['ops', 'tooling'],
-  packageShapedPrefixes: ['apps/', 'menus/', 'packages/', 'platform/'],
-  devMockRoots: { directories: ['apps/web/src/dev'], menuMockSubdir: 'src/mock', reason: 'Dev.' },
-  allowedExternalAliases: [],
   serverModules: {
-    root: 'apps/platform-api/src/modules',
     roles: { 'server-platform': { description: 'Platform.', allow: ['server-platform'] } },
     modules: {},
   },
@@ -146,10 +116,6 @@ const commit = (cwd, msg) => {
   git(cwd, 'commit', '--allow-empty', '-m', msg);
   return git(cwd, 'rev-parse', 'HEAD');
 };
-const amend = (cwd, msg) => {
-  git(cwd, 'commit', '--amend', '--allow-empty', '-m', msg);
-  return git(cwd, 'rev-parse', 'HEAD');
-};
 const clone = () => {
   const d = tmp('arch-r-');
   cpSync(TPL, d, { recursive: true });
@@ -181,20 +147,10 @@ const worktreePaths = (repo) =>
     .filter((line) => line.startsWith('worktree '))
     .map((line) => realpathSync(line.slice(9)));
 
-function runGate(cwd, args, envExtra = {}) {
+function runGate(cwd, args, envExtra = {}, script = join(cwd, GATE_SCRIPT)) {
   const marker = join(tmp('arch-m-'), 'runs.log');
-  const env = {
-    ...process.env,
-    ARCH_MARKER_FILE: marker,
-    ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: '1',
-    ...envExtra,
-  };
-  for (const [k, v] of Object.entries(envExtra)) if (v === undefined) delete env[k];
-  const res = spawnSync(process.execPath, [join(ARCH_DIR, 'check-gate.mjs'), ...args], {
-    cwd,
-    encoding: 'utf8',
-    env,
-  });
+  const env = { ...process.env, ARCH_MARKER_FILE: marker, ...envExtra };
+  const res = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env });
   return { ...res, output: `${res.stdout ?? ''}${res.stderr ?? ''}`, runs: readRuns(marker) };
 }
 const runPr = (cwd, base, head, extra = [], envExtra = {}) =>
@@ -215,38 +171,24 @@ const runPr = (cwd, base, head, extra = [], envExtra = {}) =>
     ],
     envExtra,
   );
-function printDigest(cwd, base, head) {
-  const res = runGate(cwd, [
-    '--root',
-    cwd,
-    '--event',
-    'pull_request',
-    '--base',
-    base,
-    '--head',
-    head,
-    '--print-digest',
-  ]);
-  assert.equal(res.status, 0, res.output);
-  const m = /digest:\s*([0-9a-f]{64})/.exec(res.output);
-  assert.ok(m, res.output);
-  return m[1];
-}
-function growthRepo(tag) {
+const growthOf = (output) =>
+  output
+    .split('\n')
+    .filter((line) => line.startsWith('[arch-gate]   + '))
+    .map((line) => line.slice('[arch-gate]   + '.length))
+    .sort();
+/** A feature branch off `base` whose only change is `mutate`, run as a PR. */
+function policyPr(mutate, envExtra = {}) {
   const repo = clone();
-  const base = commit(repo, `base ${tag}`);
+  const base = commit(repo, 'base');
   git(repo, 'checkout', '-b', 'feature');
-  write(repo, SURFACES, {
-    surfaces: [
-      ...BASE_SURFACES.surfaces,
-      { target: 'modules/gamma/index.ts#g', reason: 'Added', typeOnly: false },
-    ],
-  });
-  return { repo, base, head: commit(repo, 'feat: add surface') };
+  mutate(repo);
+  const head = commit(repo, 'feat: policy change');
+  return { repo, base, head, res: runPr(repo, base, head, [], envExtra) };
 }
 function extractCiStep() {
   const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const marker = '      - name: Architecture gate (verified head and approval)\n';
+  const marker = '      - name: Architecture gate (verified head)\n';
   const i = ci.indexOf(marker);
   assert.ok(i >= 0, 'ci.yml missing Architecture gate step');
   const runIdx = ci.indexOf('        run: |\n', i);
@@ -271,6 +213,7 @@ before(() => {
   write(TPL, BASELINE, BASE_BASELINE);
   write(TPL, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
   write(TPL, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
+  write(TPL, GRAPH_BASELINE, { total: 0, pairs: [] });
   write(TPL, OWNERS, BASE_OWNERS);
   write(TPL, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 1;\n');
   syncSources(TPL);
@@ -378,285 +321,6 @@ test('provenance rejects mismatched head, dirty tree, shallow history, ambiguous
   assert.match(ambRes.output, /invalid-merge-base/);
   assert.equal(ambRes.runs.length, 0);
 
-  // --root is bound to the running CLI checkout unless test harness opts out.
-  const rootMismatch = runGate(
-    repo,
-    ['--root', repo, '--event', 'pull_request', '--base', base, '--head', head],
-    { ARCH_GATE_TEST_ALLOW_EXTERNAL_ROOT: undefined },
-  );
-  assert.equal(rootMismatch.status, 2, rootMismatch.output);
-  assert.match(rootMismatch.output, /--root must match/);
-  assert.equal(rootMismatch.runs.length, 0);
-
-  // --local is refused whenever CI is present (any value, including empty).
-  for (const ciVal of ['', '1', 'true']) {
-    const refused = runGate(
-      repo,
-      [
-        '--root',
-        repo,
-        '--event',
-        'pull_request',
-        '--base',
-        base,
-        '--head',
-        head,
-        '--print-digest',
-        '--local',
-      ],
-      { CI: ciVal },
-    );
-    assert.equal(refused.status, 2, `CI=${JSON.stringify(ciVal)}:\n${refused.output}`);
-    assert.match(refused.output, /--local is not permitted in CI/);
-  }
-  const localOk = runGate(
-    repo,
-    [
-      '--root',
-      repo,
-      '--event',
-      'pull_request',
-      '--base',
-      base,
-      '--head',
-      head,
-      '--print-digest',
-      '--local',
-    ],
-    { CI: undefined },
-  );
-  assert.equal(localOk.status, 0, localOk.output);
-  assert.match(localOk.output, /digest:\s*[0-9a-f]{64}/);
-});
-
-test('base advance with fixed head and merge-base invalidates approval digest', () => {
-  const { repo, base, head } = growthRepo('base-adv');
-  const oldDigest = printDigest(repo, base, head);
-  const approved = amend(repo, `feat\n\n${TRAILER_KEY}: #1 v2 ${oldDigest} ok`);
-  assert.equal(runPr(repo, base, approved).status, 0);
-
-  git(repo, 'checkout', 'main');
-  write(repo, 'base-move.txt', 'x\n');
-  const advBase = commit(repo, 'main move');
-  git(repo, 'checkout', approved);
-  assert.equal(git(repo, 'merge-base', advBase, approved), base);
-  const stale = runPr(repo, advBase, approved);
-  assert.equal(stale.status, 1, stale.output);
-  assert.match(stale.output, /trailer-digest-mismatch/);
-  assert.equal(stale.runs.length, 1);
-
-  const newDigest = printDigest(repo, advBase, approved);
-  assert.notEqual(newDigest, oldDigest);
-  assert.equal(
-    runPr(repo, advBase, amend(repo, `feat\n\n${TRAILER_KEY}: #1 v2 ${newDigest} ok`)).status,
-    0,
-  );
-});
-
-test('partial base absence fails exit 2 and joint-absence bootstrap requires approval', () => {
-  const pRepo = clone();
-  unlinkSync(join(pRepo, BASELINE));
-  const pBase = commit(pRepo, 'partial base');
-  git(pRepo, 'checkout', '-b', 'fix');
-  write(pRepo, BASELINE, BASE_BASELINE);
-  const pRes = runPr(pRepo, pBase, commit(pRepo, 'restore'));
-  assert.equal(pRes.status, 2);
-  assert.match(pRes.output, /partial-base-state/);
-  assert.equal(pRes.runs.length, 1);
-
-  const bRepo = clone();
-  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE]) unlinkSync(join(bRepo, f));
-  const bBase = commit(bRepo, 'empty base');
-  git(bRepo, 'checkout', '-b', 'boot');
-  write(bRepo, SURFACES, BASE_SURFACES);
-  write(bRepo, BASELINE, BASE_BASELINE);
-  write(bRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
-  write(bRepo, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
-  const bHead = commit(bRepo, 'bootstrap');
-  const noTr = runPr(bRepo, bBase, bHead);
-  assert.equal(noTr.status, 1);
-  assert.match(noTr.output, /missing-trailer/);
-  const d = printDigest(bRepo, bBase, bHead);
-  assert.equal(
-    runPr(bRepo, bBase, amend(bRepo, `boot\n\n${TRAILER_KEY}: #4464 v2 ${d} boot`)).status,
-    0,
-  );
-
-  // Owners-only base absence bootstraps independently of the legacy four-file set.
-  const oRepo = clone();
-  unlinkSync(join(oRepo, OWNERS));
-  const oBase = commit(oRepo, 'owners absent base');
-  git(oRepo, 'checkout', '-b', 'owners-boot');
-  write(oRepo, OWNERS, BASE_OWNERS);
-  const oHead = commit(oRepo, 'owners bootstrap');
-  const oNoTr = runPr(oRepo, oBase, oHead);
-  assert.equal(oNoTr.status, 1, oNoTr.output);
-  assert.match(oNoTr.output, /missing-trailer/);
-  const oDigest = printDigest(oRepo, oBase, oHead);
-  assert.equal(
-    runPr(oRepo, oBase, amend(oRepo, `owners boot\n\n${TRAILER_KEY}: #4464 v2 ${oDigest} boot`))
-      .status,
-    0,
-  );
-
-  const dRepo = clone();
-  const dBase = commit(dRepo, 'del base');
-  git(dRepo, 'checkout', '-b', 'del');
-  unlinkSync(join(dRepo, SURFACES));
-  const dRes = runPr(dRepo, dBase, commit(dRepo, 'delete'));
-  assert.equal(dRes.status, 1);
-  assert.match(dRes.output, /missing-head-file/);
-
-  // Pre-move merge base under ops/platform-api/scripts/ resolves without false bootstrap.
-  const mRepo = clone();
-  for (const f of [SURFACES, BASELINE, SCHEMA_OWNERS, SCHEMA_BASELINE]) unlinkSync(join(mRepo, f));
-  write(mRepo, OLD_SURFACES, BASE_SURFACES);
-  write(mRepo, OLD_BASELINE, BASE_BASELINE);
-  write(mRepo, OLD_SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
-  write(mRepo, OLD_SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
-  const oldBase = commit(mRepo, 'pre-move base');
-  git(mRepo, 'checkout', '-b', 'move');
-  for (const f of [OLD_SURFACES, OLD_BASELINE, OLD_SCHEMA_OWNERS, OLD_SCHEMA_BASELINE])
-    unlinkSync(join(mRepo, f));
-  write(mRepo, SURFACES, BASE_SURFACES);
-  write(mRepo, BASELINE, BASE_BASELINE);
-  write(mRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
-  write(mRepo, SCHEMA_BASELINE, BASE_SCHEMA_BASELINE);
-  const moveOk = runPr(mRepo, oldBase, commit(mRepo, 'unchanged move'));
-  assert.equal(moveOk.status, 0, moveOk.output);
-  assert.equal(moveOk.runs.length, 1);
-
-  git(mRepo, 'checkout', '-b', 'move-grow', oldBase);
-  for (const f of [OLD_SURFACES, OLD_BASELINE, OLD_SCHEMA_OWNERS, OLD_SCHEMA_BASELINE])
-    unlinkSync(join(mRepo, f));
-  write(mRepo, SURFACES, BASE_SURFACES);
-  write(mRepo, BASELINE, BASE_BASELINE);
-  write(mRepo, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
-  write(mRepo, SCHEMA_BASELINE, {
-    total: 2,
-    pairs: [...BASE_SCHEMA_BASELINE.pairs, 'apps/api/src/modules/beta/new.ts -> import widgets'],
-  });
-  const mgHead = commit(mRepo, 'move with rule-13 growth');
-  const mgDigest = printDigest(mRepo, oldBase, mgHead);
-  const mgRes = runPr(
-    mRepo,
-    oldBase,
-    amend(mRepo, `move with rule-13 growth\n\n${TRAILER_KEY}: #1 v2 ${mgDigest} override`),
-  );
-  assert.equal(mgRes.status, 1, mgRes.output);
-  assert.match(mgRes.output, /strict-baseline-growth/);
-  assert.equal(mgRes.runs.length, 1);
-
-  // Present but broken canonical base file stays terminal instead of falling back.
-  const cRepo = clone();
-  write(cRepo, OLD_SURFACES, BASE_SURFACES);
-  write(cRepo, SURFACES, '{broken json\n');
-  const cBase = commit(cRepo, 'broken canonical base');
-  git(cRepo, 'checkout', '-b', 'c-fix');
-  write(cRepo, SURFACES, BASE_SURFACES);
-  const cRes = runPr(cRepo, cBase, commit(cRepo, 'fix canonical'));
-  assert.equal(cRes.status, 2, cRes.output);
-  assert.match(cRes.output, /invalid-json/);
-  assert.equal(cRes.runs.length, 1);
-});
-
-test('formatting and pure shrink pass free; rule 13 schema baseline is strictly shrink-only', () => {
-  const repo = clone();
-  const base = commit(repo, 'fmt base');
-  git(repo, 'checkout', '-b', 'shrink');
-  write(repo, SURFACES, `${JSON.stringify({ surfaces: [BASE_SURFACES.surfaces[0]] })}\n`);
-  write(repo, BASELINE, { total: 1, pairs: [BASE_BASELINE.pairs[0]] });
-  const ok = runPr(repo, base, commit(repo, 'shrink'));
-  assert.equal(ok.status, 0, ok.output);
-  assert.equal(ok.runs.length, 1);
-
-  const sRepo = clone();
-  const sBase = commit(sRepo, 's base');
-  git(sRepo, 'checkout', '-b', 's-grow');
-  write(sRepo, SCHEMA_BASELINE, {
-    total: 2,
-    pairs: [...BASE_SCHEMA_BASELINE.pairs, 'apps/api/src/modules/beta/new.ts -> import widgets'],
-  });
-  const sHead = commit(sRepo, 'grow');
-  const d = printDigest(sRepo, sBase, sHead);
-  const sRes = runPr(sRepo, sBase, amend(sRepo, `grow\n\n${TRAILER_KEY}: #1 v2 ${d} override`));
-  assert.equal(sRes.status, 1);
-  assert.match(sRes.output, /strict-baseline-growth/);
-  assert.equal(sRes.runs.length, 1);
-});
-
-test('JSON intake rejects duplicate raw keys and preserves own-property reason maps without null coercion', () => {
-  const r1 = clone();
-  const b1 = commit(r1, 'b1');
-  git(r1, 'checkout', '-b', 'dup');
-  write(
-    r1,
-    SCHEMA_OWNERS,
-    '{"owners":[["widgets","alpha"]],"sharedReads":{"widgets":"a","\\u0077idgets":"b"}}\n',
-  );
-  const d1 = runPr(r1, b1, commit(r1, 'dup escaped'));
-  assert.equal(d1.status, 2);
-  assert.match(d1.output, /duplicate JSON key/);
-  assert.equal(d1.runs.length, 1);
-
-  const r2 = clone();
-  write(
-    r2,
-    SCHEMA_OWNERS,
-    '{"owners":[["widgets","alpha"]],"sharedReads":{"widgets":"a","widgets":"b"}}\n',
-  );
-  const b2 = commit(r2, 'dup base');
-  git(r2, 'checkout', '-b', 'fix');
-  write(r2, SCHEMA_OWNERS, BASE_SCHEMA_OWNERS);
-  const d2 = runPr(r2, b2, commit(r2, 'fix'));
-  assert.equal(d2.status, 2);
-  assert.match(d2.output, /duplicate JSON key/);
-
-  const r3 = clone();
-  const b3 = commit(r3, 'b3');
-  git(r3, 'checkout', '-b', 'null');
-  write(r3, SCHEMA_OWNERS, {
-    owners: [['widgets', 'alpha']],
-    sharedReads: { widgets: 'r' },
-    writeExceptions: null,
-  });
-  const d3 = runPr(r3, b3, commit(r3, 'null'));
-  assert.equal(d3.status, 2);
-  assert.match(d3.output, /invalid-policy/);
-  assert.equal(d3.runs.length, 1);
-  write(r3, SCHEMA_OWNERS, {
-    owners: [['widgets', 'alpha']],
-    sharedReads: { widgets: 'Synthetic shared read reason' },
-  });
-  assert.equal(runPr(r3, b3, commit(r3, 'omitted')).status, 0);
-
-  const r4 = clone();
-  const b4 = commit(r4, 'b4');
-  git(r4, 'checkout', '-b', 'proto');
-  write(
-    r4,
-    SCHEMA_OWNERS,
-    '{"owners":[["widgets","alpha"]],"sharedReads":{"widgets":"Synthetic shared read reason","__proto__":"own"}}\n',
-  );
-  const d4 = runPr(r4, b4, commit(r4, 'proto'));
-  assert.equal(d4.status, 1);
-  assert.match(d4.output, /missing-trailer/);
-
-  // Leading UTF-8 BOM is preserved and rejected consistently with the legacy reader.
-  const bomRepo = clone();
-  const bomBase = commit(bomRepo, 'bom base');
-  git(bomRepo, 'checkout', '-b', 'bom');
-  const bomBytes = Buffer.concat([
-    Buffer.from([0xef, 0xbb, 0xbf]),
-    Buffer.from(`${JSON.stringify(BASE_BASELINE, null, 2)}\n`),
-  ]);
-  write(bomRepo, BASELINE, bomBytes);
-  assert.throws(() => loadBaseline(join(bomRepo, BASELINE)), SyntaxError);
-  const bomRes = runPr(bomRepo, bomBase, commit(bomRepo, 'bom baseline'));
-  assert.equal(bomRes.status, 2, bomRes.output);
-  assert.match(bomRes.output, /invalid-json/);
-  assert.equal(bomRes.runs.length, 1);
-
   const bomPinRepo = clone();
   const bomPinBase = commit(bomPinRepo, 'bom pin base');
   git(bomPinRepo, 'checkout', '-b', 'bom-pin');
@@ -669,83 +333,136 @@ test('JSON intake rejects duplicate raw keys and preserves own-property reason m
   assert.equal(bomPinRes.status, 2, bomPinRes.output);
   assert.match(bomPinRes.output, /invalid-nvmrc/);
   assert.equal(bomPinRes.runs.length, 0);
+
+  // --root is bound to the checkout of the running CLI.
+  const rootMismatch = runGate(
+    repo,
+    ['--root', repo, '--event', 'pull_request', '--base', base, '--head', head],
+    {},
+    join(ARCH_DIR, 'check-gate.mjs'),
+  );
+  assert.equal(rootMismatch.status, 2, rootMismatch.output);
+  assert.match(rootMismatch.output, /--root must match/);
 });
 
-test('trailer verification enforces exactly-one matching keyed trailer across commits', () => {
-  const { repo, base, head } = growthRepo('trailers');
-  const d = printDigest(repo, base, head);
-  const stale = '0'.repeat(64);
-  const check = (msg, status, re) => {
-    const res = runPr(repo, base, amend(repo, msg));
-    assert.equal(res.status, status, `${re}:\n${res.output}`);
-    if (re) assert.match(res.output, re);
-    assert.equal(res.runs.length, 1);
-  };
-  check(`feat\n\n${TRAILER_KEY}: #1 v2 ${d} body\n\nTrailing.`, 1, /missing-trailer/);
-  check(`feat\n\n${TRAILER_KEY}: #1 v2 ${stale} stale`, 1, /trailer-digest-mismatch/);
-  check(`feat\n\n${TRAILER_KEY}: `, 1, /malformed-trailer/);
-  check(`feat\n\n${TRAILER_KEY}:    `, 1, /malformed-trailer/);
-  check(`feat\n\n${TRAILER_KEY}: #1 v2 ${d} ok\n${TRAILER_KEY}: `, 1, /malformed-trailer/);
-  check(
-    `feat\n\n${TRAILER_KEY}: #1 v2 ${d} ok\n${TRAILER_KEY}: #1 v2 ${stale} s`,
-    1,
-    /trailer-digest-mismatch/,
+test('growth summary lists each new grant on stdout and in the step summary and never fails the job', () => {
+  const summaryFile = join(tmp('arch-sum-'), 'summary.md');
+  const { res } = policyPr(
+    (repo) => {
+      const owners = structuredClone(BASE_OWNERS);
+      owners.roles.web.allow = ['web'];
+      owners.roles.worker = { description: 'Worker.', allow: [] };
+      owners.owners = { 'apps/web': 'worker', 'apps/worker': 'worker' };
+      write(repo, OWNERS, owners);
+      write(repo, SURFACES, {
+        surfaces: [
+          ...BASE_SURFACES.surfaces,
+          { target: 'modules/gamma/index.ts#g', reason: 'Added', typeOnly: false },
+        ],
+      });
+      write(repo, BASELINE, { total: 3, pairs: [...BASE_BASELINE.pairs, 'c.ts -> d.ts'] });
+      write(repo, SCHEMA_OWNERS, {
+        ...BASE_SCHEMA_OWNERS,
+        sharedReads: { ...BASE_SCHEMA_OWNERS.sharedReads, gadgets: 'Another shared read' },
+      });
+    },
+    { GITHUB_STEP_SUMMARY: summaryFile },
   );
-  check(
-    `feat\n\n${TRAILER_KEY}: #1 v2 ${d} a\n${TRAILER_KEY}: #1 v2 ${d} b`,
-    1,
-    /duplicate-trailer/,
+  assert.equal(res.status, 0, res.output);
+  assert.deepEqual(
+    growthOf(res.output),
+    [
+      `${BASELINE}: pairs: c.ts -> d.ts`,
+      `${SCHEMA_OWNERS}: sharedReads: gadgets`,
+      `${SURFACES}: surfaces: {"target":"modules/gamma/index.ts#g","typeOnly":false}`,
+      `${OWNERS}: owners.apps/web = worker`,
+      `${OWNERS}: owners.apps/worker = worker`,
+      `${OWNERS}: roles.web.allow: web`,
+      `${OWNERS}: roles.worker`,
+    ].sort(),
   );
-  check(`feat\n\n${TRAILER_KEY}: #1 v2 ${d} ok`, 0, null);
-  write(repo, 'apps/web/src/dev/second.ts', 'export const s = 1;\n');
-  const across = runPr(repo, base, commit(repo, `chore\n\n${TRAILER_KEY}: #1 v2 ${d} dup`));
-  assert.equal(across.status, 1);
-  assert.match(across.output, /duplicate-trailer/);
+  const summary = readFileSync(summaryFile, 'utf8');
+  assert.match(summary, /### Architecture gate/);
+  for (const line of growthOf(res.output)) assert.ok(summary.includes(line), line);
+  assert.equal(res.runs[0].hasSummary, false, 'fixture child must not inherit GITHUB_STEP_SUMMARY');
 });
 
-test('post-provenance acquisition failure runs fixtures once and keeps exit 2; failing fixture exits 1', () => {
+test('reason, description, formatting and shrink changes add no growth; a rebase onto a newer base needs nothing', () => {
+  const { repo, res } = policyPr((dir) => {
+    write(
+      dir,
+      SURFACES,
+      `${JSON.stringify({ surfaces: [{ ...BASE_SURFACES.surfaces[0], reason: 'Reworded' }] })}\n`,
+    );
+    write(dir, BASELINE, { total: 1, pairs: [BASE_BASELINE.pairs[0]] });
+    write(dir, SCHEMA_OWNERS, { ...BASE_SCHEMA_OWNERS, sharedReads: { widgets: 'Reworded' } });
+    const owners = structuredClone(BASE_OWNERS);
+    owners.roles.web.description = 'Reworded.';
+    write(dir, OWNERS, owners);
+  });
+  assert.equal(res.status, 0, res.output);
+  assert.deepEqual(growthOf(res.output), []);
+  assert.match(res.output, /policy growth since [0-9a-f]+: none/);
+
+  git(repo, 'checkout', 'main');
+  write(repo, 'base-move.txt', 'x\n');
+  const newBase = commit(repo, 'main move');
+  git(repo, 'checkout', 'feature');
+  git(repo, 'rebase', 'main');
+  const rebased = runPr(repo, newBase, git(repo, 'rev-parse', 'HEAD'));
+  assert.equal(rebased.status, 0, rebased.output);
+});
+
+test('a policy file new since the merge-base lists all its grants; an unreadable base side is reported and does not fail', () => {
+  const fresh = clone();
+  unlinkSync(join(fresh, GRAPH_BASELINE));
+  const freshBase = commit(fresh, 'no graph baseline yet');
+  git(fresh, 'checkout', '-b', 'add');
+  write(fresh, GRAPH_BASELINE, { total: 1, pairs: ['direction: a.ts -> b'] });
+  const added = runPr(fresh, freshBase, commit(fresh, 'add graph baseline'));
+  assert.equal(added.status, 0, added.output);
+  assert.deepEqual(growthOf(added.output), [`${GRAPH_BASELINE}: pairs: direction: a.ts -> b`]);
+
   const repo = clone();
   const base = commit(repo, 'acq base');
   const oid = git(repo, 'rev-parse', `${base}:${SURFACES}`);
-  const obj = join(repo, '.git/objects', oid.slice(0, 2), oid.slice(2));
-  assert.ok(existsSync(obj));
   git(repo, 'checkout', '-b', 'acq');
-  write(repo, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 3;\n');
+  write(repo, SURFACES, { surfaces: [BASE_SURFACES.surfaces[0]] });
   const head = commit(repo, 'change');
-  unlinkSync(obj);
-  const summaryFile = join(tmp('arch-sum-'), 'summary.md');
-  const res = runPr(repo, base, head, [], { GITHUB_STEP_SUMMARY: summaryFile });
-  assert.equal(res.status, 2);
-  assert.match(res.output, /git-command-failed/);
-  assert.equal(res.runs.length, 1, 'fixtures must run once even when acquisition fails');
-  assert.equal(res.runs[0].hasSummary, false, 'fixture child must not inherit GITHUB_STEP_SUMMARY');
-  assert.match(readFileSync(summaryFile, 'utf8'), /### Architecture gate \(full\)/);
-
-  // Nonzero base ls-tree runs in the policy phase: fixtures run once and exit stays 2.
-  const lsRepo = clone();
-  const lsBase = commit(lsRepo, 'ls base');
-  git(lsRepo, 'checkout', '-b', 'ls-feat');
-  write(lsRepo, 'apps/web/src/dev/sample-plugin.ts', 'export const plugin = 5;\n');
-  const lsHead = commit(lsRepo, 'ls change');
-  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-  const lsBin = fakeBin({
-    git: `if [ "$1" = "ls-tree" ] && [ "$2" = "-r" ] && [ "$3" = "-z" ] && [ "$4" = "${lsBase}" ]; then echo "simulated ls-tree failure" >&2; exit 128; fi\nexec "${realGit}" "$@"`,
-  });
-  const lsRes = runPr(lsRepo, lsBase, lsHead, [], { PATH: `${lsBin}:${process.env.PATH}` });
-  assert.equal(lsRes.status, 2, lsRes.output);
-  assert.match(lsRes.output, /simulated ls-tree failure/);
-  assert.equal(lsRes.runs.length, 1, 'fixtures must run once when base ls-tree fails');
-
-  const fRepo = clone();
-  const fBase = commit(fRepo, 'f base');
-  git(fRepo, 'checkout', '-b', 'f');
-  write(fRepo, FIXTURE_SCRIPT, FAILING_FIXTURE);
-  const fRes = runPr(fRepo, fBase, commit(fRepo, 'fail'));
-  assert.equal(fRes.status, 1);
-  assert.match(fRes.output, /intentional fixture failure/);
+  unlinkSync(join(repo, '.git/objects', oid.slice(0, 2), oid.slice(2)));
+  const res = runPr(repo, base, head);
+  assert.equal(res.status, 0, res.output);
+  assert.deepEqual(
+    growthOf(res.output).map((line) => line.split(' (')[0]),
+    [`${SURFACES}: not compared`],
+  );
+  assert.equal(res.runs.length, 1);
 });
 
-test('non-PR events run full check and fixtures without inventing PR ancestry', () => {
+test('fixtures run only when asked for, and a failing fixture exits 1', () => {
+  const repo = clone();
+  const head = commit(repo, 'main');
+  const plain = runGate(repo, ['--root', repo, '--event', 'push', '--head', head]);
+  assert.equal(plain.status, 0, plain.output);
+  assert.equal(plain.runs.length, 0);
+  assert.match(plain.output, /policy growth: not compared \(no base commit\)/);
+
+  write(repo, FIXTURE_SCRIPT, FAILING_FIXTURE);
+  const bad = runGate(repo, [
+    '--root',
+    repo,
+    '--event',
+    'push',
+    '--head',
+    commit(repo, 'fail'),
+    '--fixtures',
+    FIXTURE_SCRIPT,
+  ]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.output, /intentional fixture failure/);
+});
+
+test('non-PR events check provenance and run fixtures without inventing PR ancestry; every policy file must be committed', () => {
   const repo = clone();
   const head = commit(repo, 'main');
   for (const ev of ['push', 'workflow_dispatch', 'release']) {
@@ -775,7 +492,7 @@ test('non-PR events run full check and fixtures without inventing PR ancestry', 
   ]);
   assert.equal(bad.status, 2);
   assert.match(bad.output, /missing-head-file/);
-  assert.equal(bad.runs.length, 1);
+  assert.equal(bad.runs.length, 0);
 });
 
 test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and cleanup', () => {
@@ -824,24 +541,34 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
   assert.deepEqual(ok.leftovers, []);
   assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
 
-  git(repo, 'checkout', 'ci-pr');
-  write(repo, SURFACES, {
-    surfaces: [
-      ...BASE_SURFACES.surfaces,
-      { target: 'm/d.ts#d', reason: 'Unapproved', typeOnly: false },
-    ],
+  const skipped = runStep(repo, {
+    ARCH_EVENT: 'pull_request',
+    ARCH_BASE_SHA: base,
+    ARCH_HEAD_SHA: head,
+    ARCH_PUSH_SHA: mergeSha,
+    ARCH_SELF_TESTS: 'false',
   });
-  const unapproved = commit(repo, 'grow');
+  assert.equal(skipped.status, 0, skipped.output);
+  assert.equal(skipped.runs.length, 0);
+  assert.match(skipped.output, /\[arch-gate\] pass /);
+
+  git(repo, 'checkout', 'ci-pr');
+  write(
+    repo,
+    FIXTURE_SCRIPT,
+    `${MARKER_FIXTURE}${FAILING_FIXTURE.replace("import { test } from 'node:test';\n", '')}`,
+  );
+  const failing = commit(repo, 'failing fixture');
   git(repo, 'checkout', 'ci-merge');
   const fail = runStep(repo, {
     ARCH_EVENT: 'pull_request',
     ARCH_BASE_SHA: base,
-    ARCH_HEAD_SHA: unapproved,
+    ARCH_HEAD_SHA: failing,
     ARCH_PUSH_SHA: mergeSha,
   });
   assert.equal(fail.status, 1, fail.output);
   assert.equal(fail.runs.length, 1);
-  assert.equal(fail.runs[0].sha, unapproved);
+  assert.equal(fail.runs[0].sha, failing);
   assert.deepEqual(fail.leftovers, []);
   assert.deepEqual(worktreePaths(repo), [realpathSync(repo)]);
 
@@ -855,7 +582,7 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
     {
       ARCH_EVENT: 'pull_request',
       ARCH_BASE_SHA: base,
-      ARCH_HEAD_SHA: unapproved,
+      ARCH_HEAD_SHA: failing,
       ARCH_PUSH_SHA: mergeSha,
     },
     { PATH: `${rmFailGit}:${process.env.PATH}` },
@@ -874,7 +601,7 @@ test('extracted ci.yml step runs cleanly on bash 3.2 and enforces provenance and
     {
       ARCH_EVENT: 'pull_request',
       ARCH_BASE_SHA: base,
-      ARCH_HEAD_SHA: unapproved,
+      ARCH_HEAD_SHA: failing,
       ARCH_PUSH_SHA: mergeSha,
     },
     { PATH: `${rmBothFail}:${process.env.PATH}` },

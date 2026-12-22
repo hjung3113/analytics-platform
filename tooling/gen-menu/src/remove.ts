@@ -11,6 +11,7 @@ import {
 } from './generate.ts';
 import { writeAppFile } from './app-write.ts';
 import { CODEOWNERS, codeownerRow, readCodeownersLines } from './codeowners.ts';
+import { OWNERS_JSON, ownerRow, removeOwnerRow } from './owners-json.ts';
 
 export type InsertSpec = { relPath: string; line: string; start?: string; end?: string };
 
@@ -69,7 +70,7 @@ export function planRemove(root: string, group: string): RemovePlan {
   }
   if (inputs.folder !== kebab(group) || expected !== location) throw mismatch;
   const packageDir = join(root, location);
-  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS]) checkInsideRoot(realRoot, join(root, rel), `--remove: ${rel}`);
+  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS, OWNERS_JSON]) checkInsideRoot(realRoot, join(root, rel), `--remove: ${rel}`);
 
   const changelogPath = join(packageDir, 'CHANGELOG.md');
   const changelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '';
@@ -123,6 +124,11 @@ export function planRemove(root: string, group: string): RemovePlan {
     const owner = codeownerRow(readCodeownersLines(readFileSync(ownersPath, 'utf8')), location);
     if (owner !== undefined) inserts.push({ relPath: CODEOWNERS, line: owner.text });
   }
+  const ownerListPath = join(root, OWNERS_JSON);
+  if (existsSync(ownerListPath)) {
+    const row = ownerRow(readFileSync(ownerListPath, 'utf8'), location);
+    if (row !== undefined) inserts.push({ relPath: OWNERS_JSON, line: row });
+  }
 
   return { root, inputs, packageDir, inserts, deleteDir: location };
 }
@@ -173,6 +179,11 @@ function removeOwnedLine(text: string, ins: InsertSpec, packageRel: string): str
     const row = codeownerRow(readCodeownersLines(text), packageRel);
     if (row?.text !== ins.line) throw new GenMenuError(`--remove: ${CODEOWNERS} was edited since planning`);
     return text.slice(0, row.start) + text.slice(row.end);
+  }
+  if (ins.relPath === OWNERS_JSON) {
+    const after = removeOwnerRow(text, ins.line);
+    if (after === undefined) throw new GenMenuError(`--remove: ${OWNERS_JSON} was edited since planning`);
+    return after;
   }
   const { lines, eol } = splitLines(text);
   const owned = ins.start !== undefined && ins.end !== undefined

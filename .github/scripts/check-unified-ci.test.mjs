@@ -38,7 +38,7 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
     e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
-    e2e_parallel: '3', integration_parallel: '3' };
+    e2e_parallel: '3', integration_parallel: '3', arch: 'false' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
   assert.deepEqual(new Set(references.map(([, key]) => key)), new Set(Object.keys(partial)));

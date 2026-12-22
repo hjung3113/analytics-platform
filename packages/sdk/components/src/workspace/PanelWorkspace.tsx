@@ -666,6 +666,21 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const previouslyCommittedPanels = useRef(seenPanels.ids);
   const [dockReveal, setDockReveal] = useState<{ panelId: string; seq: number } | null>(null);
   const localRevealSeq = useRef(0);
+  const exitMaximizeView = useCallback(({
+    keepPanelId,
+    clearSavedScroll = true,
+    clearPeek = false,
+  }: { keepPanelId?: string; clearSavedScroll?: boolean; clearPeek?: boolean } = {}) => {
+    const currentMaximized = live.current.maximizedId;
+    const shouldExit = keepPanelId === undefined
+      ? true
+      : currentMaximized !== null && currentMaximized !== keepPanelId;
+    if (shouldExit) {
+      if (clearSavedScroll) savedScroll.current = null;
+      setMaximized(null);
+    }
+    if (clearPeek) setPeek(null);
+  }, []);
   const revealPanel = useCallback((panelId: string, {
     show = false,
     exitMaximize = false,
@@ -673,10 +688,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     focus = false,
     seq,
   }: { show?: boolean; exitMaximize?: boolean; clearSavedScroll?: boolean; focus?: boolean; seq?: number }) => {
-    const currentMaximized = live.current.maximizedId;
-    if (exitMaximize && currentMaximized !== null && currentMaximized !== panelId) {
-      if (focus || clearSavedScroll) savedScroll.current = null;
-      setMaximized(null);
+    if (exitMaximize) {
+      exitMaximizeView({ keepPanelId: panelId, clearSavedScroll: focus || clearSavedScroll });
     }
     const activation = { type: 'activate', panelId } as const;
     if (show) dispatch({ type: 'show', panelId }, activation);
@@ -684,7 +697,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     // The one-group narrow display has its own selection.
     setDockReveal({ panelId, seq: seq ?? --localRevealSeq.current });
     if (focus) focusReveal(panelId);
-  }, [dispatch, focusReveal]);
+  }, [dispatch, exitMaximizeView, focusReveal]);
   useLayoutEffect(() => () => { revealWatch.current?.stopWatching(); }, [revealSeq, revealId]);
   useLayoutEffect(() => () => {
     revealWatch.current?.dispose();
@@ -805,7 +818,12 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     return [
       ...parsed.presets.map(([id, text]): WorkspaceCommand => ({
         id: `${PRESET_PREFIX}${id}`, label: text, kind: 'radio', checked: id === parsed.current, disabled: parsed.narrow, description: parsed.narrow ? m(presetReason) : undefined,
-        run: () => { if (!live.current.narrow) dispatch({ type: 'preset', id }); },
+        run: () => {
+          if (!live.current.narrow) {
+            exitMaximizeView({ clearPeek: true });
+            dispatch({ type: 'preset', id });
+          }
+        },
       })),
       ...(['fit', 'stack'] as const).map((mode): WorkspaceCommand => ({
         id: `${MODE_PREFIX}${mode}`, label: m(mode === 'fit' ? 'workspaceModeFit' : 'workspaceModeStack'), kind: 'radio', group: 'mode', groupLabel: m('workspaceHeightMode'),
@@ -818,10 +836,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       })),
       {
         id: RESET_ID, label: m('workspaceResetLayout'), kind: 'action',
-        run: () => { dispatch({ type: 'reset' }); },
+        run: () => { exitMaximizeView({ clearPeek: true }); dispatch({ type: 'reset' }); },
       },
     ];
-  }, [shape, dispatch, revealPanel, focusReveal, setMode, m]);
+  }, [shape, dispatch, exitMaximizeView, revealPanel, focusReveal, setMode, m]);
   const hosted = useRegisterWorkspaceCommands(commands, depth);
 
   const edgeButtons = useRef(new Map<string, HTMLButtonElement>());
