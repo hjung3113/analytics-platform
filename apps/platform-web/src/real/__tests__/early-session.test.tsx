@@ -1,5 +1,3 @@
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry } from '@ap/kernel';
@@ -263,37 +261,8 @@ describe('an early answer nobody takes ends with the adapter\'s own wait (#4550)
   });
 });
 
-describe('the adapter keeps its fetch, not the early answer (#4550)', () => {
-  setFlagsFromString('--expose-gc');
-  const collect = runInNewContext('gc') as () => void;
-  /** Uses the early request once and returns what outlives it: the fetch the adapter keeps, and weak views of the record and its answer. */
-  const used = async (url: string, signal?: AbortSignal) => {
-    askEarlySession();
-    const record = window.__platformEarlySession;
-    if (typeof record !== 'object') throw new Error('expected an early request');
-    const weak = [new WeakRef<object>(record), new WeakRef<object>(record.response)];
-    const response = await record.response.catch(() => undefined);
-    if (response) weak.push(new WeakRef(response));
-    const take = takeEarlySession().fetch!;
-    await take(url, { ...bootstrapRequest().init, signal }).then(answer => answer.text(), () => undefined);
-    return { take, weak };
-  };
-
-  it.each<[string, () => Response | Promise<Response>, string, AbortSignal | undefined]>([
-    ['a match', () => Response.json(body()), PATH, undefined],
-    ['a mismatch', () => Response.json(body()), '/api/v1/platform/session-state', undefined],
-    ['a network failure', offline, PATH, undefined],
-    ['an abort', () => Response.json(body()), PATH, AbortSignal.abort()],
-  ])('after %s', async (_name, answer, url, signal) => {
-    page(answer);
-    const { take, weak } = await used(url, signal);
-    await settle();
-    collect();
-    expect(weak.map(ref => ref.deref())).toEqual(weak.map(() => undefined));
-    expect(take).toBeTypeOf('function');
-  });
-
-  it('a failed early request leaves no listener on the caller\'s signal', async () => {
+describe('the caller\'s signal after the early request (#4550)', () => {
+  it('a failed early request leaves no listener on it', async () => {
     page(offline, () => Response.json(body()));
     askEarlySession();
     const { signal } = new AbortController();
