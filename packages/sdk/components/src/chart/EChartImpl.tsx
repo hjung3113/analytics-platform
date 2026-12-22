@@ -199,6 +199,7 @@ type ModelAccess = {
   getModel?: () => ChartModel | null;
   _theme?: Record<string, unknown>;
   __pendingUpdate?: object | null;
+  __flagInMainProcess?: boolean;
 };
 
 function hasPendingOption(instance: ECharts): boolean {
@@ -206,17 +207,27 @@ function hasPendingOption(instance: ECharts): boolean {
   return !!(instance as unknown as ModelAccess).__pendingUpdate;
 }
 
+/** Whether ECharts 6.1 is inside its own update, where it refuses `setOption` and `resize` without throwing. */
+function inEnginePass(instance: ECharts): boolean {
+  return !!(instance as unknown as ModelAccess).__flagInMainProcess;
+}
+
 /** ECharts 6.1 keeps the initial theme on the instance, then shares it with the model. Update that theme so even axes
- * created by a responsive branch on the first draw use current tokens. */
-function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
+ * created by a responsive branch on the first draw use current tokens. Returns the way back for an option that fails to apply. */
+function refreshThemeAxisText(instance: ECharts, axisText: AxisText): () => void {
+  const undo: (() => void)[] = [];
   const access = instance as unknown as ModelAccess;
   const theme = access.getModel?.()?.getTheme?.().option ?? access._theme;
-  if (!theme) return;
-  for (const key of CHART_THEME_AXIS_KEYS) {
-    const axis = theme[key];
+  for (const key of theme ? CHART_THEME_AXIS_KEYS : []) {
+    const axis = theme?.[key];
     if (!isOptionObject(axis)) continue;
-    for (const part of AXIS_PARTS) axis[part] = { ...(isOptionObject(axis[part]) ? axis[part] : {}), ...axisText };
+    for (const part of AXIS_PARTS) {
+      const before = axis[part];
+      undo.push(() => { axis[part] = before; });
+      axis[part] = { ...(isOptionObject(before) ? before : {}), ...axisText };
+    }
   }
+  return () => { for (const back of undo) back(); };
 }
 
 const BODY_DESTINATION = Symbol('appendToBody');
@@ -359,7 +370,7 @@ export function applyOption(
 /**
  * Puts the last applied option and Brush cursor back after the engine's `restore`, which knows only the last option applied in full
  * (#3670). One full application in this engine: no action, so no other chart and no consumer handler hears of it. The engine's own
- * waiting events (such as the emptied Brush selection) follow it.
+ * waiting events (such as the emptied Brush selection) follow it, and the engine may forward them to connected charts.
  */
 function replayApplied(instance: ECharts, { resolved, brushCursor }: AppliedOption & { brushCursor: BrushCursor | undefined }) {
   const dom = instance.getDom();
@@ -517,7 +528,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         } else {
           cancelOptionFrame();
           pendingOption.current = false;
-          if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
+          const undoAxisText = !markContinuity || previous?.envKey !== envKey ? refreshThemeAxisText(instance, axisText) : undefined;
           // setOption can synchronously emit its first rendered event. Publish the new axis
           // after the main painter succeeds and before ZRender sends that event.
           reportLayout(next);
@@ -529,7 +540,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           try {
             drawn = applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush });
           } finally {
-            if (!drawn) applied.current = previous;
+            if (!drawn) {
+              applied.current = previous;
+              undoAxisText?.();
+            }
           }
           if (!drawn) {
             pendingLayout.current = null;
@@ -540,8 +554,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           }
           if (!previous) {
             instance.on('datazoom', () => { zoomed.current = true; });
-            // Ahead of the consumer's handlers (`syncEvents` below) and of connected charts, so both find the repaired chart. A hidden or
-            // held chart is repaired too; only its paint waits (`gatePaint`).
+            // Ahead of the `onEvents` and `onReady` handlers (`syncEvents` below) and of connected charts, so all find the repaired chart. A
+            // hidden or held chart is repaired too; only its paint waits (`gatePaint`).
             instance.on('restore', () => {
               if (!applied.current) return;
               zoomed.current = false;
@@ -738,7 +752,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       }
       catchingUp = true;
       try {
-        latest.current.draw({ capture: true });
+        // Inside its own pass the engine refuses an option, so a draw would only lose the queued one. The copy takes the scene as it is.
+        if (!inEnginePass(instance)) latest.current.draw({ capture: true });
         return getDataURL.call(this, opts);
       } finally {
         catchingUp = false;
