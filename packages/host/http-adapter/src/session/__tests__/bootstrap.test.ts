@@ -167,9 +167,9 @@ describe('confirmSessionLoss asks the server first (#4342)', () => {
     const { s, r, onSessionLost } = await reported(() => new Promise<Response>(resolve => { answerCheck = resolve; }));
     r.confirmSessionLoss!();
     r.confirmSessionLoss!();
+    expect(s.count('/platform/bootstrap')).toBe(2); // the first read and the one check the reports opened
     await r.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
-    expect(s.count('/platform/bootstrap')).toBe(2); // the first read and one check that is still open
-    expect(r.sessionCheck!()).toMatchObject({ state: 'checking', started: 1 });
+    expect(s.count('/platform/bootstrap')).toBe(2);
     expect(onSessionLost).not.toHaveBeenCalled();
     answerCheck(new Response('', { status: 401 }));
     await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledExactlyOnceWith());

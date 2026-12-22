@@ -4,7 +4,6 @@
 // or reach the network outside `lib/api/client.ts` (a test in the bridge menu walks this graph).
 // Eagerly loaded bridge code (the notifications slot) imports this subset, so the screen barrel stays out of the main chunk.
 export { configureApiClient } from '../lib/api/client';
-export { sendUnderSession, type SessionCheck } from '../lib/api/session-check';
 export { useUnreadNotificationCount } from '../lib/cross-system/useUnreadNotificationCount';
 export type { DetailParts } from '../lib/host/detail-parts';
 export type { HostLinkProps, HostNavigate, HostNotice, HostSeam } from '../lib/host/host-seam';
@@ -38,4 +37,4 @@ export { meBridgeQueryOptions, meCanOpenGrantedScreen } from '../lib/api/me';
 export { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../lib/api/permission-admin';
 export { workspaceAdminApproved } from '../lib/api/admin-read-denial';
 export { grantTargetRefusal, type GrantTarget } from '../features/admin/permissions/permission-grant-target';
-export { isCapability, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
+export { SESSION_ACTOR_HEADER, isCapability, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';

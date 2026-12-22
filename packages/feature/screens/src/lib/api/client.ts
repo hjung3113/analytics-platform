@@ -1,5 +1,5 @@
+import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
-import { sendUnderSession, type SessionCheck } from './session-check';
 import {
   ApiError,
   type ApiErrorEnvelope,
@@ -41,27 +41,27 @@ export interface ApiResponse<T> {
 /** One session's transport. Never changed after it is configured, so a request keeps the one it started under. */
 type Transport = Readonly<{
   basePath: string;
+  /** Actor id of this session, sent with every request: only the server can compare it with the cookie (#4342). */
+  actorId: string | null;
   onUnauthorized: (() => void) | undefined;
   isSessionCurrent: () => boolean;
   /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
   isSuperseded: () => boolean;
-  /** Whose session the cookie holds, when the host can tell; `sendUnderSession` owns what a request does with it. */
-  sessionCheck: (() => SessionCheck) | undefined;
 }>;
 
 function createTransport(config: {
   basePath: string;
+  actorId?: string | null;
   onUnauthorized?: () => void;
   isSessionCurrent?: () => boolean;
   isSuperseded?: () => boolean;
-  sessionCheck?: (() => SessionCheck) | undefined;
 }): Transport {
   return {
     basePath: config.basePath,
+    actorId: config.actorId ?? null,
     onUnauthorized: config.onUnauthorized,
     isSessionCurrent: config.isSessionCurrent ?? (() => true),
     isSuperseded: config.isSuperseded ?? (() => false),
-    sessionCheck: config.sessionCheck,
   };
 }
 
@@ -120,7 +120,9 @@ async function sendRequest(
   opts: ApiClientOptions,
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
+  const transport = mounted;
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  if (transport.actorId !== null) headers[SESSION_ACTOR_HEADER] = transport.actorId;
 
   // Only JSON bodies set Content-Type; multipart leaves it to the browser
   // so it can append the boundary parameter.
@@ -146,25 +148,20 @@ async function sendRequest(
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
-  const transport = mounted;
-  // Every POST here writes, so only the safe methods count as reads.
+  // A superseded generation's read never settles, so its result cannot reach the next generation's cache. A write
+  // always settles: the server may have committed it, and the caller's compensation, refetch and rollback hang on the
+  // result. Every POST here writes, so only the safe methods count as reads. A request its caller aborted still rejects.
   const isRead = upper === 'GET' || upper === 'HEAD';
-  const { res, text } = await sendUnderSession(
-    {
-      sessionCheck: transport.sessionCheck,
-      isSuperseded: transport.isSuperseded,
-      signal,
-      unconfirmed: () => new ApiError(503, { code: 'internal.unexpected', message: 'The session is not confirmed' }),
-      ...(isRead
-        ? {}
-        : { refuseWrite: () => new ApiError(401, { code: 'auth.session_invalid', message: 'The session ended before the request was sent' }) }),
-    },
-    async () => {
-      const response = await fetch(transport.basePath + path, fetchInit);
-      const hasNoApiBody = response.status === 304 || isRefusedDownload(response);
-      return { res: response, text: hasNoApiBody ? '' : await response.text() };
-    },
-  );
+  const isDropped = () => isRead && transport.isSuperseded() && !signal?.aborted;
+  const never = () => new Promise<never>(() => {});
+  let res: Response;
+  try {
+    res = await fetch(transport.basePath + path, fetchInit);
+  } catch (error) {
+    if (isDropped()) return never();
+    throw error;
+  }
+  if (isDropped()) return never();
 
   const etag = res.headers.get('etag') ?? undefined;
   const requestId = res.headers.get('x-request-id') ?? undefined;
@@ -185,10 +182,19 @@ async function sendRequest(
 
   // A file download (`Content-Disposition: attachment`) is never an API success body, whatever its
   // Content-Type: refuse it before reading, for both adapters (#2049).
-  if (isRefusedDownload(res)) {
+  if (res.ok && isAttachmentDisposition(res.headers.get('content-disposition'))) {
     void res.body?.cancel().catch(() => undefined);
     throw new ApiParseError(res.status, endpointOf(upper, path), [], requestId);
   }
+
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (error) {
+    if (isDropped()) return never();
+    throw error;
+  }
+  if (isDropped()) return never();
 
   if (!res.ok) {
     if (res.status === 401 && !signal?.aborted && transport.isSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
@@ -232,9 +238,6 @@ function endpointOf(method: string, path: string): string {
 function isAttachmentDisposition(value: string | null): boolean {
   return value !== null && /^\s*attachment\s*(;|$)/i.test(value);
 }
-
-const isRefusedDownload = (res: Response): boolean =>
-  res.ok && isAttachmentDisposition(res.headers.get('content-disposition'));
 
 function rawToResponse<T>(raw: RawApiResponse, data: T): ApiResponse<T> {
   const base: ApiResponse<T> = {

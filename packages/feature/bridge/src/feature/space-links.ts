@@ -1,6 +1,6 @@
-import { sendUnderSession } from '@ap/feature-screens/global-screens/core';
+import { SESSION_ACTOR_HEADER } from '@ap/feature-screens/global-screens/core';
 import type { FeatureApi } from '../feature-api';
-import { unauthorizedReporter, type SessionIdentity } from './session';
+import { sessionActorId, unauthorizedReporter, type SessionIdentity } from './session';
 import { isUuid } from './uuid';
 
 /**
@@ -42,23 +42,14 @@ export function parseSpaceLinks(data: unknown): SpaceLinks {
 
 async function getJson(api: FeatureApi, path: string, signal?: AbortSignal, identity?: SessionIdentity): Promise<unknown> {
   const reportUnauthorized = unauthorizedReporter(api, identity);
-  const { response, body } = await sendUnderSession({
-    sessionCheck: api.sessionCheck,
-    // The app aborts these reads when the host session changes; the check's own revision covers the rest.
-    isSuperseded: () => false,
-    signal,
-    unconfirmed: () => new FeatureReadError(0, 'the session is not confirmed'),
-  }, async () => {
-    let response: Response;
-    try {
-      response = await fetch(api.basePath + path, { method: 'GET', credentials: 'include', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) });
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      throw new FeatureReadError(0, 'network failure');
-    }
-    if (!response.ok) return { response, body: undefined };
-    try { return { response, body: await response.json() as unknown }; } catch { throw new FeatureReadError(0, 'body is not JSON'); }
-  });
+  const actorId = sessionActorId(identity);
+  let response: Response;
+  try {
+    response = await fetch(api.basePath + path, { method: 'GET', credentials: 'include', headers: { Accept: 'application/json', ...(actorId === null ? {} : { [SESSION_ACTOR_HEADER]: actorId }) }, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new FeatureReadError(0, 'network failure');
+  }
   if (response.status === 401) {
     // A superseded request (aborted) never redirects or retires; a current one goes through the bridge's shared, generation-aware handling.
     if (signal?.aborted) throw signal.reason ?? new DOMException('aborted', 'AbortError');
@@ -66,7 +57,7 @@ async function getJson(api: FeatureApi, path: string, signal?: AbortSignal, iden
     throw new FeatureReadError(401, 'unauthorized');
   }
   if (!response.ok) throw new FeatureReadError(response.status, `HTTP ${response.status}`);
-  return body;
+  try { return await response.json(); } catch { throw new FeatureReadError(0, 'body is not JSON'); }
 }
 
 /** `GET /managed-systems/space-links`: every link of the workspace (declared or not) and its 「플랫폼」 system id. */

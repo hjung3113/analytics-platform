@@ -76,7 +76,7 @@ export function useVocComposeController({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const host = useHostSeam();
-  const { notifyError, notifySuccess } = host;
+  const { notifyError, notifySuccess, lang = 'ko' } = host;
   const navigate = useOptionalHostNavigate();
   const isSessionCurrent = captureApiSession();
 
@@ -176,7 +176,7 @@ export function useVocComposeController({
           if (mapped) return;
         }
       }
-      notifyError(mapHostedError(err).message);
+      notifyError(mapHostedError(err, { lang }).message);
     },
   });
 
@@ -334,7 +334,7 @@ export function useVocComposeController({
 
   function handleAttachmentError(err: unknown): void {
     if ((err as ApiError | null)?.status === 401 && !isSessionCurrent()) return;
-    notifyError(mapHostedError(err).message);
+    notifyError(mapHostedError(err, { lang }).message);
   }
 
   return {

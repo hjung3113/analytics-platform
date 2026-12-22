@@ -42,21 +42,6 @@ export type SessionStoreConfig = {
   onSessionLost?: (details?: SessionLossDetails) => void;
 };
 
-/**
- * Whose session the cookie holds. A 401 leaves that open until the server answers one bootstrap read, so whoever sends
- * requests of its own reads this first (contract §6).
- */
-export type SessionCheck = Readonly<{
-  /** `checking` until the server answers; `failed` when it gave no answer, until a retry does; `lost` after a login answer. */
-  state: 'confirmed' | 'checking' | 'failed' | 'lost';
-  /** Moves with `sessionVersion`: another account, permissions or Scope. A new CSRF token alone does not move it. */
-  revision: number;
-  /** Number of checks started, so a request can tell that one ran while it was in flight. */
-  started: number;
-  /** Resolves when the running check ends, whatever its result; already resolved when none runs. Never rejects. */
-  settled: Promise<void>;
-}>;
-
 export type SessionStore = {
   session(): Session;
   publishedMetrics(): readonly PublishedMetric[];
@@ -65,7 +50,6 @@ export type SessionStore = {
   csrfToken(): string;
   /** Revision of the live session and its CSRF token, or null after confirmed loss. */
   generation(): number | null;
-  check(): SessionCheck;
   subscribe(onChange: () => void): () => void;
   beginUpload(): () => void;
   /**
@@ -85,10 +69,6 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
   const defaultRangeTo = initial.defaultRangeTo;
 
   let generation: number | null = 0;
-  let revision = 0;
-  let checksStarted = 0;
-  /** From the start of a check until the server confirms the session; a failed check leaves it set. */
-  let unconfirmed = false;
   let inflight: Promise<void> | null = null;
   let pendingLossReason: SessionLossDetails['reason'];
   let uploadsInFlight = 0;
@@ -157,14 +137,12 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
     failures = 0;
     blockedUntil = 0;
-    unconfirmed = false;
     pendingLossReason = undefined;
     const revisionChanged = read.payload.sessionVersion !== sessionVersion;
     if (revisionChanged || read.payload.csrfToken !== csrfToken) generation += 1;
     // The token follows the cookie session, not the session content (contract §3 identity rule 2).
     csrfToken = read.payload.csrfToken;
     if (revisionChanged) {
-      revision += 1;
       session = read.payload.session;
       sessionVersion = read.payload.sessionVersion;
       notify();
@@ -179,8 +157,6 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     // This check takes the place of a queued retry; left alone, the retry would ask again right after it.
     if (retryTimer !== null) clearTimeout(retryTimer);
     retryTimer = null;
-    unconfirmed = true;
-    checksStarted += 1;
     inflight = run().finally(() => {
       inflight = null;
     });
@@ -211,22 +187,12 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     pollTimer = setTimeout(() => void poll(), pollMs);
   }
 
-  const check = (): SessionCheck => {
-    const ignore = () => undefined;
-    let state: SessionCheck['state'] = 'confirmed';
-    if (generation === null) state = 'lost';
-    else if (inflight !== null) state = 'checking';
-    else if (unconfirmed) state = 'failed';
-    return { state, revision, started: checksStarted, settled: inflight?.then(ignore, ignore) ?? Promise.resolve() };
-  };
-
   return {
     session: () => session,
     publishedMetrics: () => publishedMetrics,
     defaultRangeTo: () => defaultRangeTo,
     csrfToken: () => csrfToken,
     generation: () => generation,
-    check,
     beginUpload() {
       uploadsInFlight += 1;
       return () => { uploadsInFlight -= 1; };

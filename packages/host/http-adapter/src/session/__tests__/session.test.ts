@@ -413,7 +413,7 @@ describe('re-check failure scope', () => {
   });
 });
 
-describe('check(): whose session the cookie holds (#4342)', () => {
+describe('a re-check and the queued retry (#4342)', () => {
   type Reply = Awaited<ReturnType<Transport['send']>>;
   const reply = (status: number, version = 'v1', csrfToken?: string): Reply => ({ kind: 'response', status, ok: status === 200, correlationId: 'srv-b', text: JSON.stringify(bootstrapBody(version, csrfToken)) });
   function controlled() {
@@ -424,44 +424,6 @@ describe('check(): whose session the cookie holds (#4342)', () => {
   }
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
-
-  it('goes confirmed, checking, failed, checking, confirmed, lost; only a new sessionVersion moves the revision', async () => {
-    const { store, answer } = controlled();
-    expect(store.check()).toMatchObject({ state: 'confirmed', revision: 0, started: 0 });
-
-    void store.recheck();
-    void store.recheck();
-    const { settled } = store.check();
-    expect(store.check()).toMatchObject({ state: 'checking', revision: 0, started: 1 });
-    await answer(reply(503));
-    await expect(settled).resolves.toBeUndefined();
-    expect(store.check()).toMatchObject({ state: 'failed', revision: 0, started: 1 });
-    void store.recheck(); // still backing off: no check starts
-    expect(store.check()).toMatchObject({ state: 'failed', started: 1 });
-
-    await vi.advanceTimersByTimeAsync(5_000);
-    void store.recheck();
-    expect(store.check()).toMatchObject({ state: 'checking', started: 2 });
-    await answer(reply(200, 'v1', 'token-of-the-next-sign-in'));
-    expect(store.csrfToken()).toBe('token-of-the-next-sign-in');
-    expect(store.check()).toMatchObject({ state: 'confirmed', revision: 0, started: 2 });
-
-    void store.recheck();
-    await answer(reply(200, 'v2'));
-    expect(store.check()).toMatchObject({ state: 'confirmed', revision: 1, started: 3 });
-
-    void store.recheck();
-    await answer(reply(401));
-    expect(store.check()).toMatchObject({ state: 'lost', revision: 1 });
-  });
-
-  it('settles without rejecting, and stays unconfirmed, when a check breaks instead of answering', async () => {
-    const store = createSessionStore(toBootstrap(bootstrapBody())!, { transport: { send: () => Promise.reject(new TypeError('transport bug')) }, pollMs: 1e9, timeoutMs: 1000 });
-    const failing = expect(store.recheck()).rejects.toThrow('transport bug');
-    await expect(store.check().settled).resolves.toBeUndefined();
-    await failing;
-    expect(store.check().state).toBe('failed');
-  });
 
   it('a check that starts at the retry deadline uses up the queued retry', async () => {
     const { store, send, answer } = controlled();

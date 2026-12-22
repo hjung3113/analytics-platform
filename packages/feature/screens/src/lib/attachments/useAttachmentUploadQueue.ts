@@ -62,13 +62,16 @@ export function useAttachmentUploadQueue({
   const [rows, setRows] = React.useState<AttachmentUploadQueueRow[]>([]);
   const [dragOver, setDragOver] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
-  // `addFiles` is a stable callback, so it reads the notifier through a ref.
+  // `addFiles` is a stable callback, so it reads the notifier and the host language through refs.
   const host = useHostSeam();
   const effectiveNotifyError = notifyError ?? host.notifyError;
   const notifyErrorRef = React.useRef(effectiveNotifyError);
+  const { lang = 'ko' } = host;
+  const langRef = React.useRef(lang);
   React.useEffect(() => {
     notifyErrorRef.current = effectiveNotifyError;
-  }, [effectiveNotifyError]);
+    langRef.current = lang;
+  }, [effectiveNotifyError, lang]);
 
   const uploadedIds = React.useMemo(
     () =>
@@ -141,7 +144,7 @@ export function useAttachmentUploadQueue({
       return result;
     } catch (err) {
       const apiErr = err as ApiError;
-      const mapped = mapHostedError(err);
+      const mapped = mapHostedError(err, { lang: langRef.current });
       if (apiErr.code === 'storage.unavailable') notifyErrorRef.current(mapped.message);
       const message = apiErr.code === 'attachment.too_large' ? COPY.oversize : apiErr.code === 'attachment.unsupported_type' ? COPY.unsupportedType : mapped.message;
       setRows(current => current.map(item => item.rowId === row.rowId ? { ...item, state: { kind: 'error', code: apiErr.code ?? 'internal.unexpected', message } } : item));

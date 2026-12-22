@@ -33,6 +33,15 @@ export function retireFeatureSession(adapter: PlatformAdapter): void {
   featureQueryClient.clear();
 }
 
+/**
+ * The Actor id a request outside the configured client sends (`SESSION_ACTOR_HEADER`): the user of the identity it runs under, or without
+ * one the user of the mounted generation. Kernel's `user.id` is the server's Actor id: bootstrap answers `session.user.id` with it.
+ */
+export function sessionActorId(identity?: SessionIdentity): string | null {
+  const userId = identity === undefined ? lastReady?.userId : identity[2];
+  return typeof userId === 'string' ? userId : null;
+}
+
 /** The unauthorized handler of the generation configured last (`null` until a feature session mounted). Written only inside the layout effect. */
 type Active = { epoch: number; fire: () => void };
 let active: Active | null = null;
@@ -106,7 +115,7 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
     }
     const ready = lastReady;
     const { epoch } = ready;
-    const { onSessionLost, sessionCheck } = api;
+    const { onSessionLost } = api;
     const assemblyRetires = 'retiresFeatureSession' in onSessionLost && onSessionLost.retiresFeatureSession === true;
     const fire = () => {
       if (lastReady?.epoch !== epoch) return;
@@ -116,13 +125,12 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
     active = { epoch, fire };
     configureApiClient({
       basePath: api.basePath,
+      actorId: userId,
       onUnauthorized: fire,
       // The host can publish a new generation before the bridge clears the shared cache.
-      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration() && sessionCheck?.().state !== 'lost',
+      isSessionCurrent: () => lastReady === ready && retiredEpoch !== epoch && isCurrentGeneration(),
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
-      // With a session check, reads also end as soon as the host publishes or loses a generation, before this effect runs again.
-      isSuperseded: () => lastReady !== ready || (sessionCheck !== undefined && (retiredEpoch === epoch || !isCurrentGeneration())),
-      sessionCheck,
+      isSuperseded: () => lastReady !== ready,
     });
     setReady(ready);
   }, [api, adapter, revision, userId, isCurrentGeneration]);

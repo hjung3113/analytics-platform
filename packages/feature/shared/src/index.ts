@@ -83,6 +83,7 @@ export * from './voc-clusters/index.js';
 export * from './vocs/index.js';
 export * from './rich-content/index.js';
 export * from './core/auth/list-actors.js';
+export { SESSION_ACTOR_HEADER } from './core/auth/session-actor.js';
 export * from './surveys/results.js';
 export * from './surveys/dto.js';
 export * from './surveys/list.js';

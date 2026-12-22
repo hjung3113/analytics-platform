@@ -20,6 +20,7 @@ export * from './audit/platform-saved-view.js';
 export * from './audit/platform-share-snapshot.js';
 export * from './audit/workspace-settings.js';
 export * from './auth/list-actors.js';
+export { SESSION_ACTOR_HEADER } from './auth/session-actor.js';
 export * from './coverage-thresholds.js';
 export * from './entity-links.js';
 export * from './errors/codes.js';

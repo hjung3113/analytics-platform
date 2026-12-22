@@ -2,6 +2,7 @@ import cookiePlugin from '@fastify/cookie';
 import Fastify, { type preHandlerHookHandler } from 'fastify';
 import { describe, expect, it } from 'vitest';
 
+import { setTokenSession, type TokenLoadedSession } from '../../modules/api-tokens/request-state.js';
 import type { SessionService } from '../../modules/auth/session-service.js';
 import { requireCsrf } from '../../modules/platform-port/index.js';
 import { SESSION_COOKIE_NAME, requireSession } from '../require-session.js';
@@ -71,6 +72,13 @@ const denialCases: Array<{
     expectedCode: 'auth.session_invalid',
   },
   {
+    name: 'request that names another actor than the cookie session (#4342)',
+    preHandler: requireSession(fakeSessionService('ws-expected')),
+    headers: { cookie: SESSION_COOKIE, 'X-AP-Session-Actor': 'actor-2' },
+    expectedStatus: 401,
+    expectedCode: 'auth.session_invalid',
+  },
+  {
     name: 'workspace mismatch',
     preHandler: [requireSession(fakeSessionService('ws-other')), requireWorkspace('ws-expected')],
     headers: { cookie: SESSION_COOKIE },
@@ -113,7 +121,10 @@ describe('preHandler denial replies', () => {
     },
   );
 
-  it('allows the route handler for a session in the expected workspace', async () => {
+  it.each([
+    { name: 'without a named actor', headers: {} },
+    { name: 'that names the actor of the cookie session', headers: { 'X-AP-Session-Actor': 'actor-1' } },
+  ])('allows the route handler for a session in the expected workspace $name', async ({ headers }) => {
     const preHandler = [
       requireSession(fakeSessionService('ws-expected')),
       requireWorkspace('ws-expected'),
@@ -123,8 +134,26 @@ describe('preHandler denial replies', () => {
       const response = await app.inject({
         method: 'GET',
         url: '/guarded',
-        headers: { cookie: SESSION_COOKIE },
+        headers: { cookie: SESSION_COOKIE, ...headers },
       });
+
+      expect(response.statusCode).toBe(200);
+      expect(routeCalls()).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not compare a named actor with an API token call (#4342)', async () => {
+    const { app, routeCalls } = await buildGuardedApp(requireSession(fakeSessionService(null)));
+    app.addHook('onRequest', async (req) => {
+      setTokenSession(req, {
+        session: { id: 'token:1', actorId: 'actor-1', workspaceId: 'ws-expected', roleLevel: 'user' },
+        actor: {},
+      } as TokenLoadedSession);
+    });
+    try {
+      const response = await app.inject({ method: 'GET', url: '/guarded', headers: { 'X-AP-Session-Actor': 'actor-2' } });
 
       expect(response.statusCode).toBe(200);
       expect(routeCalls()).toBe(1);

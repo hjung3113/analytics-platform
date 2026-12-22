@@ -6,7 +6,8 @@ import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import * as core from '@ap/feature-screens/global-screens/core';
-import { setFeatureApi, type FeatureApi } from '../../feature-api';
+import { setFeatureApi } from '../../feature-api';
+import { fetchAllManagedSystems } from '../space-links';
 import { featureQueryClient, resetFeatureSessionForTests, useFeatureSession } from '../session';
 
 const registry = createRegistry({
@@ -25,7 +26,7 @@ afterEach(() => {
   core.configureApiClient({ basePath: '' });
 });
 
-function mountHost(replacementCommit?: Promise<void>, sessionCheck?: FeatureApi['sessionCheck']) {
+function mountHost(replacementCommit?: Promise<void>) {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   let session = testSession(['platform:view'], { user: { id: 'synthetic-first' } });
@@ -38,7 +39,7 @@ function mountHost(replacementCommit?: Promise<void>, sessionCheck?: FeatureApi[
     },
   });
   const onSessionLost = vi.fn(() => session.user.id);
-  setFeatureApi({ basePath: '/api/features', onSessionLost, ...(sessionCheck ? { sessionCheck } : {}) });
+  setFeatureApi({ basePath: '/api/features', onSessionLost });
   const wrapper = ({ children }: PropsWithChildren) => (
     <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Suspense>{children}</Suspense></PlatformProvider></I18nProvider>
   );
@@ -125,27 +126,17 @@ it.each([200, 401])('drops a read %i that arrives after the next generation is r
   unregister();
 });
 
-it('closes the gap between the host publishing a replacement and the bridge layout effect, for reads already sent and new ones (#4342)', async () => {
-  let allowCommit!: () => void;
-  const replacementCommit = new Promise<void>(resolve => { allowCommit = resolve; });
-  // The check itself says «confirmed»: only the host generation tells the old screen apart here.
-  const { result, replaceSession } = mountHost(replacementCommit, () => ({ state: 'confirmed', revision: 0, started: 0, settled: Promise.resolve() }));
-  const initiatingSession = result.current;
-  let answer!: (response: Response) => void;
-  const send = vi.fn(() => new Promise<Response>(resolve => { answer = resolve; }));
-  vi.stubGlobal('fetch', send);
-  const settled = vi.fn();
+it('both transports name the user of the ready generation, before and right after a session change (#4342)', async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ items: [], total: 0 }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { replaceSession } = mountHost();
+  const send = async () => {
+    fetchMock.mockClear();
+    await Promise.allSettled([core.fetchNavCounts(), fetchAllManagedSystems({ basePath: '/api/features', onSessionLost: () => undefined })]);
+    return fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-AP-Session-Actor'));
+  };
 
-  await act(async () => {
-    core.fetchNavCounts().then(settled, settled);
-    replaceSession();
-    core.fetchNavCounts().then(settled, settled);
-    answer(Response.json({ counts: {} }));
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(result.current).toBe(initiatingSession);
-    expect(send).toHaveBeenCalledOnce();
-    expect(settled).not.toHaveBeenCalled();
-    allowCommit();
-  });
-  expect(result.current).toEqual({ status: 'ready', epoch: 2 });
+  expect(await send()).toEqual(['synthetic-first', 'synthetic-first']);
+  act(() => replaceSession());
+  expect(await send()).toEqual(['synthetic-replacement', 'synthetic-replacement']);
 });
