@@ -28,7 +28,7 @@ export function useSideSplit(area: RefObject<HTMLElement | null>, split: boolean
     /** Width of the first card while the two stand side by side. */
     basis: `calc((100% - ${GAP}px) * ${drawn / 100})`,
     splitter: stacked || track <= 0 ? null : {
-      value: drawn, bounds: { min: least, max: 100 - least }, extent: track, placement: { left: GAP + track * drawn / 100, top: GAP, width: GAP, height: `calc(100% - ${2 * GAP}px)` },
+      value: drawn, kept: [share, 100 - share], bounds: { min: least, max: 100 - least }, extent: track, placement: { left: GAP + track * drawn / 100, top: GAP, width: GAP, height: `calc(100% - ${2 * GAP}px)` },
       onChange: ([first]: number[]) => { setShare(first); },
     },
   };

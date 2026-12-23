@@ -5,14 +5,14 @@ import type { SplitBounds } from './layout';
 /**
  * Two-track splitter. Pixel bounds describe effective sizes; only explicit gestures save percentages. `final` is false for the moves of a
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
- * puts back the value it started from and saves nothing.
+ * puts back `kept` as it was at the press and saves nothing. `kept` is the owner's own ratio; `value` is what the bounds of the present size leave of it.
  */
-export function PaneSplitter({ horizontal, label, controls, value, bounds, extent, placement, onChange }: {
-  horizontal?: boolean; label: string; controls: string; value: number; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string };
+export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, onChange }: {
+  horizontal?: boolean; label: string; controls: string; value: number; kept: readonly number[]; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string };
   onChange: (values: number[], final: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointerId: number; start: number; value: number; extent: number; last?: number } | null>(null);
+  const drag = useRef<{ pointerId: number; start: number; value: number; kept: readonly number[]; extent: number; last?: number } | null>(null);
   const clamp = (next: number) => Math.max(bounds.min, Math.min(bounds.max, next));
   const change = (next: number, final: boolean) => {
     const clamped = clamp(next);
@@ -56,7 +56,7 @@ export function PaneSplitter({ horizontal, label, controls, value, bounds, exten
         // Cleared first: releasing the capture ends a drag still in progress where it stands.
         drag.current = null;
         if (event.currentTarget.hasPointerCapture(active.pointerId)) event.currentTarget.releasePointerCapture(active.pointerId);
-        if (active.last !== undefined) onChange([active.value, 100 - active.value], false);
+        if (active.last !== undefined) onChange([...active.kept], false);
         return;
       }
       const delta = horizontal ? (event.key === 'ArrowUp' ? -5 : event.key === 'ArrowDown' ? 5 : 0)
@@ -70,7 +70,7 @@ export function PaneSplitter({ horizontal, label, controls, value, bounds, exten
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { pointerId: event.pointerId, start: horizontal ? event.clientY : event.clientX, value, extent };
+      drag.current = { pointerId: event.pointerId, start: horizontal ? event.clientY : event.clientX, value, kept, extent };
     }}
     onPointerMove={event => {
       const active = drag.current;

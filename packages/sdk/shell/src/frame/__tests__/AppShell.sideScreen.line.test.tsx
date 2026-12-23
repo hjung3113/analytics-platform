@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useEffect, type ComponentType } from 'react';
@@ -44,6 +44,8 @@ const range = { from: '2026-09-24T07:00:00', to: '2026-09-24T22:00:00' };
 
 let tab: ReturnType<typeof useMainTab>;
 let areaWidth: number;
+let scrollbar: number;
+let resizeArea: (width: number) => void;
 /** `p-2` of the area while two screens are shown: the observer reports the box inside it, `getBoundingClientRect` the one around it. */
 const AREA_PADDING = 8;
 function Tab() { tab = useMainTab(); return null; }
@@ -60,6 +62,7 @@ const open = async (menuId: string) => { await act(async () => { beside!.open(me
 
 beforeEach(() => {
   areaWidth = 1380;
+  scrollbar = 0;
   mounted.mockClear();
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage());
@@ -68,7 +71,10 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
-      this.callback([{ target, contentRect: box(target.hasAttribute('data-board-window-area') ? areaWidth - 2 * AREA_PADDING : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      const area = target.hasAttribute('data-board-window-area');
+      const report = () => { this.callback([{ target, contentRect: box(area ? areaWidth - scrollbar - 2 * AREA_PADDING : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver); };
+      if (area) resizeArea = width => { areaWidth = width; report(); };
+      report();
     }
     unobserve() {}
     disconnect() {}
@@ -79,6 +85,9 @@ beforeEach(() => {
     if (this.parentElement?.hasAttribute('data-context-chip-measure')) return box(this.textContent?.startsWith('+') ? 30 : 100, 32);
     return box(0, 32);
   });
+  // A classic scrollbar takes its width from inside the stacked area only.
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => areaWidth);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.hasAttribute('data-board-window-area') ? areaWidth - scrollbar : areaWidth; });
   window.history.replaceState(null, '', address);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -213,6 +222,47 @@ it.each([
   await mount();
   await open('live');
   expect(screen.getByRole('separator', { name: '두 화면 너비 조절' }).style.getPropertyValue('--split-left')).toBe(left);
+});
+
+it('puts the two side by side as soon as both fit, whatever the scrollbar of the stacked area takes', async () => {
+  areaWidth = 700;
+  scrollbar = 15;
+  await mount();
+  await open('live');
+  const split = () => screen.queryByRole('separator', { name: '두 화면 너비 조절' });
+  expect(split()).toBeNull();
+  act(() => { resizeArea(703); });
+  expect(split()).toBeNull();
+  act(() => { resizeArea(704); });
+  expect(split()).not.toBeNull();
+  // Side by side the area does not scroll, so its scrollbar is gone and the splitter stays in the gap.
+  scrollbar = 0;
+  act(() => { resizeArea(704); });
+  expect(split()!.style.getPropertyValue('--split-left')).toBe('348px');
+});
+
+it('returns to the share the person set when Escape ends a drag begun while a narrow window held it back', async () => {
+  areaWidth = 1016;
+  await mount();
+  await open('live');
+  const split = screen.getByRole('separator', { name: '두 화면 너비 조절' });
+  const share = () => Number(split.getAttribute('aria-valuenow'));
+  fireEvent.keyDown(split, { key: 'ArrowRight' }); fireEvent.keyDown(split, { key: 'ArrowRight' });
+  expect(share()).toBe(60);
+  act(() => { resizeArea(800); });
+  const held = share();
+  expect(held).toBeLessThan(60);
+  split.setPointerCapture = vi.fn(); split.hasPointerCapture = () => false;
+  const pointer = (type: string, clientX: number) => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+    Object.defineProperty(event, 'pointerId', { value: 7 }); fireEvent(split, event);
+  };
+  pointer('pointerdown', 400); pointer('pointermove', 360);
+  expect(share()).toBeLessThan(held);
+  fireEvent.keyDown(split, { key: 'Escape' });
+  expect(share()).toBe(held);
+  act(() => { resizeArea(1016); });
+  expect(share()).toBe(60);
 });
 
 it('stacks the two screens without a splitter where a half would be too narrow', async () => {

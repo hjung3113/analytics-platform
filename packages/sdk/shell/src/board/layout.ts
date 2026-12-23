@@ -9,15 +9,21 @@ export const PANE_MIN_WIDTH = 340;
 /** The grid gap in px (`gap-3` = 12px); `drawnColumns` needs the number. */
 export const GRID_GAP = 12;
 
-/** What a ResizeObserver reports as `contentRect.width`, for the first read before it answers. */
+const pixels = (...edges: string[]) => edges.reduce((sum, edge) => sum + (parseFloat(edge) || 0), 0);
+/** The first read, before the observer answers. */
 const contentWidth = (element: HTMLElement): number => {
   const style = getComputedStyle(element);
-  return [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-    .reduce((width, edge) => width - (parseFloat(edge) || 0), element.getBoundingClientRect().width);
+  return element.getBoundingClientRect().width - pixels(style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth);
+};
+/** What a space-taking scrollbar of the element itself takes from `contentRect`; 0 for an overlay one. */
+const scrollbarWidth = (element: HTMLElement): number => {
+  const style = getComputedStyle(element);
+  return Math.max(0, element.offsetWidth - element.clientWidth - pixels(style.borderLeftWidth, style.borderRightWidth));
 };
 
 /**
- * Width of an element's content box, tracked with a ResizeObserver. 0 until measured (or where there is no observer).
+ * Width of an element's content box, tracked with a ResizeObserver, a scrollbar of its own counted in: the layout this width picks may be what
+ * brings that scrollbar, so it must not decide the next pick. 0 until measured (or where there is no observer).
  * While `active` is false (the board is minimized: `display: none` measures 0) nothing is observed and the last valid width stays;
  * becoming active measures again.
  */
@@ -30,7 +36,7 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>, active = tru
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => {
       const entry = entries[entries.length - 1];
-      if (entry) setWidth(entry.contentRect.width);
+      if (entry) setWidth(entry.contentRect.width + scrollbarWidth(element));
     });
     observer.observe(element);
     return () => observer.disconnect();
