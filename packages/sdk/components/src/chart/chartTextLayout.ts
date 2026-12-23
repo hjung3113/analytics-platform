@@ -53,7 +53,7 @@ type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 type Element = {
   type: string; id: number; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
-  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number }; extra?: { stackValue?: StackValue };
+  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
   textConfig?: { position?: unknown };
   getBoundingRect: () => Rect & { clone: () => Rect & { applyTransform: (matrix: number[]) => void } };
   getTextContent: () => Element | undefined; setTextConfig: (config: object) => void; setStyle: (style: object) => void; markRedraw: () => void;
@@ -379,7 +379,9 @@ function containReferences(hosts: readonly Element[], painted: ReadonlyMap<Eleme
   const shorten = (text: Element, room: number) => {
     text.setStyle({ width: undefined });
     if (text.getBoundingRect().width > room) text.setStyle({ width: Math.max(0, room), overflow: 'truncate', ellipsis: '…' });
-    if (!text.getBoundingRect().width) text.setStyle({ width: undefined });
+    // The engine writes the lines of a text when it is measured.
+    text.getBoundingRect();
+    if (!text.childrenRef?.().some(line => line.style.text?.trim())) text.setStyle({ width: undefined });
   };
   for (const host of hosts) {
     const text = host.getTextContent();

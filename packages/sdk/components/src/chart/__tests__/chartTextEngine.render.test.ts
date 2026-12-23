@@ -77,6 +77,7 @@ function missingParts(model: unknown, api: unknown): string[] {
     ['zr.storage.getDisplayList', drawn.length > 0],
     ['a line of a text is a tspan', spans.length > 0],
     ['the parent of a tspan is its text', spans.some(each => at(each, 'parent', 'type') === 'text' && isNumber(at(each, 'parent', 'style', 'fontSize')))],
+    ['text.childrenRef holds its lines', Array.isArray(ask(ask(line, 'getTextContent'), 'childrenRef')) && (ask(ask(line, 'getTextContent'), 'childrenRef') as unknown[]).some(each => at(each, 'style', 'text') === 'Limit')],
     ['the chip of a text is an element of it', drawn.some(each => at(each, 'type') === 'rect' && at(each, 'parent', 'type') === 'text')],
     ['element.getBoundingRect().clone().applyTransform', spans.every(each => typeof at(ask(ask(each, 'getBoundingRect'), 'clone'), 'applyTransform') === 'function')],
     ['element.transform', spans.some(each => Array.isArray(at(each, 'transform')))],
