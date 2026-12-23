@@ -6,6 +6,7 @@ import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
 import { selectionRing } from './chartMarks';
+import { withUnit } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS } from './valueAxisTicks';
@@ -60,7 +61,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
       if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
       return tooltipLines?.(p.dataIndex);
     }),
-    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
+    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: withUnit(spec.xLabel, spec.xUnit), nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
             ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),

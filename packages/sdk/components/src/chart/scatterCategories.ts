@@ -6,6 +6,7 @@ import { legendColor, rowKey, writtenOnce, type KindProjection } from './analysi
 import { chartGroupFont } from './chartMarks';
 import { referenceText } from './chartNumbers';
 import { measureChartText } from './chartTextMeasure';
+import { valueWithUnit, withUnit } from './chartUnit';
 import { BOUND_DASH, boundItemsText, boundLabelsOf, normalizeBound, type Bound } from './chartBounds';
 import { referenceValues, scatterReferenceMarks } from './referenceMarks';
 import { chartDiagnostic } from './chartRows';
@@ -146,17 +147,22 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   const csvHeaders = [...base.csvHeaders];
   if (categories) { headers[3] = spec.xLabel; csvHeaders[3] = spec.xLabel; }
   if (groups) { headers.splice(3, 0, groups.header); csvHeaders.splice(3, 0, groups.header); }
-  if (categories?.bounds) { headers.push(labels.lower, labels.upper); csvHeaders.push(labels.lower, labels.upper); }
-  if (statuses.length) { headers.push(m('chartHeaderStatus')); csvHeaders.push(m('chartHeaderStatus')); }
-  const tableRow = (index: number) => {
-    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, index); const row = base.tableRow?.(index) ?? [...itemAt(base.tableValues, index)];
+  // A tooltip reads the bound under its plain name.
+  const readingHeaders = [...headers];
+  if (categories?.bounds) {
+    readingHeaders.push(labels.lower, labels.upper);
+    for (const columns of [headers, csvHeaders]) columns.push(withUnit(labels.lower, unit), withUnit(labels.upper, unit));
+  }
+  if (statuses.length) for (const columns of [headers, csvHeaders, readingHeaders]) columns.push(m('chartHeaderStatus'));
+  const rowTexts = (index: number, as: 'cells' | 'reading') => {
+    const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, index); const row = base.rowTexts?.(index, as) ?? [...itemAt(base.tableValues, index)];
     if (categories) row[3] = categoryLabel;
     if (groups) row.splice(3, 0, categoryGroup);
     if (categories?.bounds) row.push(...[bound.lower, bound.upper].map(value => value === undefined ? '' : formatBound(value)));
     if (statuses.length) row.push(statusText(point.status));
     return row;
   };
-  const tableValues = writtenOnce(() => accepted.map((_, i) => tableRow(i)));
+  const tableValues = writtenOnce(() => accepted.map((_, i) => rowTexts(i, 'cells')));
   const csvValues = base.csvValues.map((values, i) => {
     const { point, bound, categoryLabel, categoryGroup } = itemAt(accepted, i); const row = [...values];
     if (categories) row[3] = categoryLabel;
@@ -168,7 +174,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   const pointDetails = ({ point, bound, categoryText }: typeof accepted[number]) => {
     const detail = categories ? [categoryText] : [];
     if (categories?.bounds) {
-      const text = boundItemsText(bound, labels, value => `${formatBound(value)} ${unit}`);
+      const text = boundItemsText(bound, labels, value => valueWithUnit(formatBound(value), unit));
       if (text) detail.push(text);
     }
     if (point.status) detail.push(statusText(point.status));
@@ -177,7 +183,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   const rows = base.rows.map((row, i) => ({ ...row, label: [row.label, pointDetails(itemAt(accepted, i))].filter(Boolean).join(' · ') }));
   const summary = cells ? formatText(COMPONENTS_MESSAGES.chartScatterCategorySummary, lang, {
     total: points.length, unknown: points.filter(point => point.y === null).length,
-    legend: quiet ? formatText(COMPONENTS_MESSAGES.chartScatterGroupCount, lang, { count: base.legend.length }) : base.legend.map(item => item.label).join(', '), xLabel: spec.xLabel, yLabel: spec.yLabel, unit,
+    legend: quiet ? formatText(COMPONENTS_MESSAGES.chartScatterGroupCount, lang, { count: base.legend.length }) : base.legend.map(item => item.label).join(', '), xLabel: spec.xLabel, yLabel: withUnit(spec.yLabel, unit),
   }) : base.summary;
   const statusOutlines = base.seriesKeys.flatMap((keys, groupIndex) => {
     const data = keys.flatMap(key => {
@@ -199,14 +205,15 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
   });
   return {
     // Not `...base`: a spread would read its table.
-    total: base.total, empty: base.empty, rows, headers, csvHeaders, tableRow, csvValues, legend,
+    total: base.total, empty: base.empty, rows, headers, csvHeaders, rowTexts, csvValues, legend,
     get tableValues() { return tableValues(); },
     wrapColumns: statuses.length ? [headers.length - 1] : undefined,
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
     summary: [summary, ...statuses.map(status => `${statusGlyph(status)} ${status.label}: ${points.filter(point => point.status && statusKey(point.status) === statusKey(status)).length}`)].join(' · '),
     seriesKeys: [...base.seriesKeys, ...statusOutlines.map(() => []), ...(groups ? [[]] : []), ...(separateBoundLines ? [[]] : [])],
-    option: active => {
-      const original = base.option(active);
+    unitAxes: base.unitAxes,
+    option: (active, fittedSplit, axisNames) => {
+      const original = base.option(active, fittedSplit, axisNames);
       const chosen = new Set(active);
       const theme = chartTheme();
       const series = (original.series as ScatterSeriesOption[]).map((series, s) => ({ ...series,
@@ -271,7 +278,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
         // HTML mode escapes every consumer string; rich-text braces remain literal text, never style instructions.
         tooltip: kindItemTooltip<{ seriesIndex?: number; dataIndex?: number }>(p => {
           const record = p.seriesIndex === undefined || p.dataIndex === undefined ? undefined : pointForDatum(p.seriesIndex, p.dataIndex);
-          return record && tooltipValueSegments(headers, tableRow(record.rowIndex));
+          return record && tooltipValueSegments(readingHeaders, rowTexts(record.rowIndex, 'reading'));
         }),
         series: [
           ...series,

@@ -70,7 +70,7 @@ describe('sankey look', () => {
       const formatter = data.find(node => node.name === other)!.label.formatter;
       expect(formatter).toContain('{name|A}');
       // The value goes to the calmer role with its node.
-      expect(formatter).toMatch(/\{name\|  61 wafers[^}]*\}/);
+      expect(formatter).toMatch(/\{name\|  61(?! wafers)[^}]*\}/);
       expect(formatter).not.toContain('{value|');
     }
   });

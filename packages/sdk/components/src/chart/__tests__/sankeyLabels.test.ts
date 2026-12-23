@@ -13,10 +13,11 @@ const plain = (words: string) => words.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const widthOf = (words: string) => measureChartText(words, { fontFamily: chartFontFamily(), fontSize: chartMarkFontSize(), fontWeight: 400 });
 type Drawing = { split?: (item: string, step?: number) => boolean; width?: number; maxSteps?: number; maxItems?: number };
 const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width, maxSteps = 60, maxItems = 8 }: Drawing = {}) => {
-  const spec = { kind: 'sankey', ...given } as SankeySpec;
+  // The menu writes the unit in its own format, so a drawn value ends in it (#4605).
+  const spec = { kind: 'sankey', ...given, valueFormat: value => `${given.valueFormat?.(value) ?? value} 건` } as SankeySpec;
   const graph = buildSankey(readSankey(spec), { maxSteps, maxItems, minShare: 0, isSplit: ({ item, step }) => split(item, step) });
   const columns = sankeyColumns(graph, width ?? NARROW * (Math.max(...graph.nodes.map(node => node.column)) + 1));
-  const text = sankeyText(graph, spec, 'ko', '건');
+  const text = sankeyText(graph, spec, 'ko', '');
   const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text, colorOf: sankeyColors(spec),
     ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
   const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
@@ -26,10 +27,10 @@ const draw = (given: Omit<SankeySpec, 'kind'>, { split = () => false, width, max
 
 const labels = (label: string, lang: 'ko' | 'en') => {
   const spec: SankeySpec = { kind: 'sankey', items: [{ id: 'hub', label: '허브' }, { id: 'out', label: '출하' }], parts: { label },
-    paths: ['1', '3', '12'].map(part => ({ steps: [{ item: 'hub', part }, 'out', 'hub', 'out', 'hub', 'out'], value: 1_234_567 })) };
+    paths: ['1', '3', '12'].map(part => ({ steps: [{ item: 'hub', part }, 'out', 'hub', 'out', 'hub', 'out'], value: 1_234_567 })), valueFormat: value => `${value.toLocaleString('en-US')} wafers` };
   const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: ({ item, step }) => item === 'hub' && step === 1 });
   const columns = sankeyColumns(graph, NARROW * 6);
-  const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text: sankeyText(graph, spec, lang, 'wafers'), colorOf: sankeyColors(spec),
+  const { option } = sankeyOption({ graph, layout: layoutSankey(graph, 440), columns, text: sankeyText(graph, spec, lang, ''), colorOf: sankeyColors(spec),
     ribbon: 'quiet', highlight: null, litKey: null, activeKey: null, pinnedKey: null, focusKey: null, overlap: () => undefined });
   const [{ data }] = option.series as [{ data: { depth: number; label: { formatter: string } }[] }];
   const drawn = data.filter(({ depth }) => depth === 0).map(node => node.label.formatter.replace(/\{\w+\|([^}]*)\}/g, '$1'));
@@ -318,9 +319,9 @@ describe('at every width the plot scrolls only where its columns do not all fit 
     return widthOf([...name].length > 3 ? `${name.slice(0, 3)}…  ` : `${name}  `) + Math.min(200, widthOf(text.amount(node.value)));
   };
   it.each(samples)('%s', (_, given) => {
-    const spec = { kind: 'sankey', ...given } as SankeySpec;
+    const spec = { kind: 'sankey', ...given, valueFormat: value => `${given.valueFormat?.(value) ?? value} wafers` } as SankeySpec;
     const graph = buildSankey(readSankey(spec), { maxSteps: 8, maxItems: 8, minShare: 0, isSplit: ({ item }) => item === 'b' && spec.parts !== undefined });
-    const [text, layout] = [sankeyText(graph, spec, 'en', 'wafers'), layoutSankey(graph, 300)];
+    const [text, layout] = [sankeyText(graph, spec, 'en', ''), layoutSankey(graph, 300)];
     const seen = new Set<boolean>();
     for (const inset of [8, 16]) for (let width = 300; width <= 1100; width += 20) {
       const { columns, labels } = fitSankey({ graph, layout, text, available: width, inset });
@@ -363,9 +364,9 @@ describe('at every width the plot scrolls only where its columns do not all fit 
   it('stays in view for two names that no short form tells apart', () => {
     setChartTextMeasurer(words => words.length * 7);
     const names = { a: 'Production line for wafers north one two', b: 'Production line for wafers south one two', c: 'Bb' };
-    const spec: SankeySpec = { kind: 'sankey', items: items(names), paths: [{ steps: ['a', 'b'], value: 9 }, { steps: ['a', 'c'], value: 1 }], valueFormat: value => value === 9 ? '1'.repeat(13) : `${value}` };
+    const spec: SankeySpec = { kind: 'sankey', items: items(names), paths: [{ steps: ['a', 'b'], value: 9 }, { steps: ['a', 'c'], value: 1 }], valueFormat: value => `${value === 9 ? '1'.repeat(13) : value} units` };
     const graph = buildSankey(readSankey(spec), { maxSteps: 6, maxItems: 8, minShare: 0, isSplit: () => false });
-    const [text, layout] = [sankeyText(graph, spec, 'en', 'units'), layoutSankey(graph, 20, { bounded: true })];
+    const [text, layout] = [sankeyText(graph, spec, 'en', ''), layoutSankey(graph, 20, { bounded: true })];
     const { columns, labels } = fitSankey({ graph, layout, text, available: 380 });
     expect(graph.nodes.filter(({ key }) => labels.marks.get(key)?.name).map(({ item }) => item)).toEqual(['a', 'b']);
     expect(columns.shown).toBe(columns.count);

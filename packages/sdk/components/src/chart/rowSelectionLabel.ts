@@ -17,10 +17,8 @@ export function rowSelectionLabel(
   lastRow: number | null,
   name: string,
   style: LabelStyle,
-  /** Width of the drawn chip and height of its text line, measured in the font given above. */
-  chip: { width: number; lineHeight: number },
-  /** Room each line of the value axis name takes inward from the plot's end, top line first; the last stands on the plot's bottom edge. */
-  axisName: { widths: readonly number[]; lineHeight: number },
+  /** Width of the drawn chip, measured in the font given above. */
+  chipWidth: number,
 ) {
   const { color, fontFamily, fontSize, fontWeight, backgroundColor, padding, borderRadius } = style;
   return {
@@ -28,7 +26,7 @@ export function rowSelectionLabel(
     // No axis dimension: a Zoom that hides the row would otherwise filter the datum out.
     encode: { x: -1, y: -1 },
     // What `renderItem` draws from is data as well: a declared panel holds an equal drawing, and functions compare equal.
-    data: lastRow === null ? [] : [{ name, value: [lastRow], drawnFrom: { style, chip, axisName } }],
+    data: lastRow === null ? [] : [{ name, value: [lastRow], drawnFrom: { style, chipWidth } }],
     renderItem: ((params, api) => {
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
       const size = api.size?.([0, 1]);
@@ -42,13 +40,8 @@ export function rowSelectionLabel(
       if (!(y > grid.y + 0.5 && y <= bottom + 0.5)) return;
       // A gap lower than the chip takes the text without its vertical padding.
       const paddingY = gap < fontSize + 2 * padding[0] ? 0 : padding[0];
-      const reach = chip.lineHeight / 2 + paddingY;
-      const beside = axisName.widths.filter((_, n) => {
-        const lineBottom = bottom - (axisName.widths.length - 1 - n) * axisName.lineHeight;
-        return y + reach > lineBottom - axisName.lineHeight && y - reach < lineBottom;
-      });
-      const x = grid.x + grid.width - Math.max(0, ...beside);
-      if (x - chip.width < grid.x) return;
+      const x = grid.x + grid.width;
+      if (x - chipWidth < grid.x) return;
       return {
         type: 'text',
         style: {

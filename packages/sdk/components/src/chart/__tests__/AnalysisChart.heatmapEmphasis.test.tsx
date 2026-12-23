@@ -139,7 +139,7 @@ it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
       const children = path?.getTextContent?.()?.childrenRef() ?? [];
       const badge = children.find(el => el.type === 'rect' && el.style.stroke === readColorToken('chart-status-critical'));
       expect(badge).toBeDefined();
-      const value = children.find(el => el.style.text === '84 s');
+      const value = children.find(el => el.style.text === '84');
       if (showValue) {
         const box = value!.getBoundingRect();
         expect(badge!.shape.y - badge!.style.lineWidth / 2 - (box.y + box.height)).toBeGreaterThanOrEqual(1);
@@ -387,8 +387,8 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       });
     };
     const beforeBrush = labels();
-    expect(beforeBrush[0]).toMatch(/ s/);
-    expect(beforeBrush[1]).toMatch(/ s/);
+    expect(beforeBrush[0]).toMatch(/^\d/);
+    expect(beforeBrush[1]).toMatch(/^\d/);
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
     act(() => {
       const zr = chart.getZr().handler;

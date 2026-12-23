@@ -50,7 +50,7 @@ describe('AnalysisChart box plot', () => {
     expect(series[0]?.itemStyle?.borderColor).toBe(readColorToken('chart-series-1-stroke'));
     expect(screen.getByText(/수염: 1.5×IQR/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-    expect(screen.getByRole('table')).toHaveTextContent('9 ea');
+    expect(screen.getByRole('table')).toHaveTextContent('9');
     expect(screen.getByRole('table')).toHaveTextContent('12');
   });
 });
@@ -68,7 +68,7 @@ describe('AnalysisChart Pareto', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
-    expect(rows[3]).toHaveTextContent('기타30 ea100%');
+    expect(rows[3]).toHaveTextContent('기타30100%');
   });
 });
 

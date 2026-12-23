@@ -523,7 +523,7 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     const workspace = page.getByRole('region', { name: '차트 작업 영역', exact: true });
     const stacked = workspace.getByRole('region', { name: /상태별 시간/ });
     await stacked.getByRole('button', { name: '표로 보기', exact: true }).click();
-    await expect(stacked.getByRole('table').getByRole('columnheader', { name: '합계', exact: true })).toBeVisible();
+    await expect(stacked.getByRole('table').getByRole('columnheader', { name: '합계 (분)', exact: true })).toBeVisible();
     await expect(workspace.locator('[data-breakdown-server-total]')).toContainText(/서버 합계 · 그룹 A [\d.]+% · 그룹 B 없음/);
     await workspace.getByRole('checkbox', { name: '최소·최대 표시' }).check();
     await expect(workspace.getByRole('checkbox', { name: '최소·최대 표시' })).toBeChecked();
