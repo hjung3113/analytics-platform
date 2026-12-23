@@ -10,18 +10,42 @@ import { menuDeclarationSnapshot } from '../menu-declaration-snapshot.ts';
 
 const load = vi.fn(async (_path: string) => ({ declarations: { spaces: [], groups: [], menus: [] as object[] } }));
 const kitPlugin = () => menuDeclarationSnapshotPlugin({ registry: 'fixture', declarationModules: [], sdkVersion: '0.0.0-test', load });
+const TAG_TEXT = '<meta name="ap-declarations">';
+const TAG_SCRIPT = `globalThis.text = '${TAG_TEXT}';`;
+const HEAD_SCRIPT = 'globalThis.text = "<head>";';
 const PAGES = {
   'index.html': '<!doctype html><html><head><meta charset="UTF-8" /><title>page</title></head><body><script type="module" src="/main.js"></script></body></html>',
   // The parser supplies the head this page leaves out.
   'bare.html': '<!doctype html><title>bare</title><p>text</p><script type="module" src="/main.js"></script>',
   'comment.html': '<!doctype html><html><head><!-- an example of </head> and <meta name="ap-declarations"> --><title>comment</title></head><body></body></html>',
   'script.html': '<!doctype html><html><head><script>globalThis.text = "</head>";</script><title>script</title></head><body></body></html>',
+  // The tag's own text, where the parser sees no element.
+  'text-script.html': `<!doctype html><html><head><script>${TAG_SCRIPT}</script><title>text-script</title></head><body></body></html>`,
+  'text-attribute.html': `<!doctype html><html><head><meta name="description" content='${TAG_TEXT}'><title>text-attribute</title></head><body></body></html>`,
+  // No head element: a later "<head>" or "<header>" is not one.
+  'bare-script.html': `<!doctype html><title>bare-script</title><script>${HEAD_SCRIPT}</script><p>text</p>`,
+  'bare-header.html': '<!doctype html><title>bare-header</title><header>text</header>',
+  'header-first.html': '<!doctype html><html lang="ko"><header>text</header><script>document.title = "";</script></html>',
+  // What may stand before the head's content.
+  'comments.html': '<!-- <head> --><!doctype html><!--><!---><!-- <html><head> --><html lang="ko"><!-- <head> -->\n<head data-y="1"><title>comments</title></head><body></body></html>',
+  'attributes.html': `<!doctype html><html data-x="a>b" data-z='<head>' lang=ko><head data-y="c>d" data-w = 'e>f'><title>attributes</title></head><body></body></html>`,
+  'bom.html': '\uFEFF<!doctype html>\n<html lang="ko">\n  <head>\n<title>bom</title></head><body></body></html>',
+  'upper.html': '<!DOCTYPE HTML><HTML LANG="ko"><HEAD DATA-Y="1"><TITLE>upper</TITLE></HEAD><BODY></BODY></HTML>',
 };
+/** Pages with a tag of an older build. */
+const OLD_PAGES = {
+  'old.html': '<!doctype html><html><head><meta name="ap-declarations" content="sha256:old"><title>old</title></head><body></body></html>',
+  'old-reference.html': '<!doctype html><html><head><meta name="ap&#45;declarations" content="sha256:old"><title>old</title></head><body></body></html>',
+};
+const PLUGINS = [
+  { name: 'shared plugin', plugin: kitPlugin },
+  { name: 'app plugin', plugin: menuDeclarationSnapshot },
+];
 
 let root: string;
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'declaration-digest-'));
-  for (const [name, source] of Object.entries({ ...PAGES, 'main.js': 'globalThis.app = 1;' })) await writeFile(join(root, name), source);
+  for (const [name, source] of Object.entries({ ...PAGES, ...OLD_PAGES, 'main.js': 'globalThis.app = 1;' })) await writeFile(join(root, name), source);
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
@@ -38,32 +62,41 @@ async function output(plugin: Plugin, input: string[]) {
 }
 // The build needs the Node environment, and jsdom has no type package here.
 const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string) => { window: { document: Document } } };
-const parsed = (html: string) => new JSDOM(html).window.document;
+// A browser drops a leading BOM when it decodes the page; jsdom does that for bytes only.
+const parsed = (html: string) => new JSDOM(html.replace(/^\uFEFF/, '')).window.document;
 
 describe('declaration digest in the built page (#4459)', () => {
   // The app's own plugin loads the real Registry and declaration modules through Vite.
-  it.each([
-    { name: 'shared plugin', plugin: kitPlugin },
-    { name: 'app plugin', plugin: menuDeclarationSnapshot },
-  ])('$name: every page names the digest of the emitted file, in its head', { timeout: 60_000 }, async ({ plugin }) => {
+  it.each(PLUGINS)('$name: every page names the digest of the emitted file, in its head', { timeout: 60_000 }, async ({ plugin }) => {
     const { text, digest } = await output(plugin(), Object.keys(PAGES));
     expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     for (const page of Object.keys(PAGES)) {
       const document = parsed(text(page));
-      expect([...document.head.querySelectorAll('meta[name="ap-declarations"]')].map(tag => tag.getAttribute('content')), page).toEqual([digest]);
-      expect(document.compatMode, page).toBe('CSS1Compat');
-      expect(document.title, page).toBe(page === 'index.html' ? 'page' : page.replace('.html', ''));
+      expect.soft([...document.head.querySelectorAll('meta[name="ap-declarations"]')].map(tag => tag.getAttribute('content')), page).toEqual([digest]);
+      expect.soft(document.compatMode, page).toBe('CSS1Compat');
+      expect.soft(document.querySelectorAll('meta[name="ap-declarations"]'), page).toHaveLength(1);
+      expect.soft(document.title, page).toBe(page === 'index.html' ? 'page' : page === 'header-first.html' ? '' : page.replace('.html', ''));
     }
     expect(parsed(text('script.html')).querySelector('script')?.textContent).toBe('globalThis.text = "</head>";');
+    expect(parsed(text('text-script.html')).querySelector('script')?.textContent).toBe(TAG_SCRIPT);
+    expect(parsed(text('text-attribute.html')).querySelector('meta[name="description"]')?.getAttribute('content')).toBe(TAG_TEXT);
+    expect(parsed(text('bare-script.html')).querySelector('script')?.textContent).toBe(HEAD_SCRIPT);
+    const attributes = (page: string) => {
+      const { documentElement, head } = parsed(text(page));
+      return [documentElement, head].map(element => Object.fromEntries([...element.attributes].map(({ name, value }) => [name, value])));
+    };
+    expect(attributes('comments.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
+    expect(attributes('attributes.html')).toEqual([{ 'data-x': 'a>b', 'data-z': '<head>', lang: 'ko' }, { 'data-y': 'c>d', 'data-w': 'e>f' }]);
+    expect(attributes('bom.html')).toEqual([{ lang: 'ko' }, {}]);
+    expect(attributes('upper.html')).toEqual([{ lang: 'ko' }, { 'data-y': '1' }]);
   });
 
-  it.each([
-    '<meta name="ap-declarations" content="sha256:old">',
-    "<META content=x name = 'ap-declarations'/>",
-    '<meta name=ap-declarations>',
-  ])('refuses a page that already has the tag: %s', async (tag) => {
-    await writeFile(join(root, 'taken.html'), `<!doctype html><html><head>${tag}</head><body></body></html>`);
-    await expect(output(kitPlugin(), ['taken.html'])).rejects.toThrow(/taken\.html already has a <meta name="ap-declarations">/);
+  it.each(PLUGINS)('$name: the tag comes before one the page already has', { timeout: 60_000 }, async ({ plugin }) => {
+    const { text, digest } = await output(plugin(), Object.keys(OLD_PAGES));
+    for (const page of Object.keys(OLD_PAGES)) {
+      // As `@ap/http-adapter` reads it.
+      expect(parsed(text(page)).querySelector('meta[name="ap-declarations"]')?.getAttribute('content'), page).toBe(digest);
+    }
   });
 
   it('still writes the file for a build without a page', async () => {

@@ -242,7 +242,7 @@ GET /api/v1/platform/bootstrap
 - 경로 버전 `/api/v1` [제안]. 호환이 깨지는 변경만 `/api/v2`(필드 추가는 v1 안에서 — 단, 서버가 모르는 키를 거부하므로 **요청** 필드 추가는 서버 먼저 배포).
 - 클라이언트 번들과 서버의 엔드포인트 선언 사본이 다를 때: 모르는 엔드포인트 id는 200 + `error`(체크리스트 §3 1단계), 선언과 다른 kind는 Kernel `contract_violation`. 이것만으로도 화면에 드러나지만 원인이 버전 차이인지 알 수 없다.
 - 선언 버전 헤더: `POST /api/v1/menu-query`와 `POST /api/v1/menu-action`에만 `X-Platform-Declarations: sha256:<소문자 16진수 64자>`를 싣는다. 값은 이 웹을 빌드할 때 낸 메뉴 선언 스냅샷의 `digest`다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)).
-  - 빌드 플러그인(`menuDeclarationSnapshotPlugin`)이 같은 값을 페이지의 `<meta name="ap-declarations">`에 적고 어댑터가 부트스트랩 때 읽는다. 조립이 `declarationsDigest`를 넘기면 그 값을 쓴다. 값이 없거나 형식이 다르면(dev 서버, 이전 빌드) 헤더를 보내지 않는다. 같은 이름의 `meta`가 이미 있는 페이지는 빌드가 실패한다.
+  - 빌드 플러그인(`menuDeclarationSnapshotPlugin`)이 같은 값을 페이지의 `<meta name="ap-declarations">`에 적고 어댑터가 부트스트랩 때 읽는다. 조립이 `declarationsDigest`를 넘기면 그 값을 쓴다. 값이 없거나 형식이 다르면(dev 서버, 이전 빌드) 헤더를 보내지 않는다. 태그는 `<head>`의 맨 앞에 오고 어댑터는 첫 태그를 읽으므로, 페이지에 같은 이름의 `meta`가 이미 있어도 이 값을 쓴다.
   - `base`가 다른 출처인 조립은 서버의 CORS 허용 헤더(`Access-Control-Allow-Headers`)에 `X-Platform-Declarations`를 넣는다. 빠지면 브라우저가 메뉴 조회와 동작 요청을 보내지 않는다.
   - 답: 200 + `error`, `message`는 `declarations_stale: web sha256:…, server sha256:…`. 서버가 언제 이렇게 답하는지는 [ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)이 정한다. 클라이언트는 digest를 비교하지 않는다.
   - 화면은 버전이 다르다고 알리고 새로고침을 안내한다. Kernel은 `reportClientError`로 `name: 'declarations_stale'` 보고를 페이지를 불러온 뒤 한 번만 보낸다. 보고에 digest는 싣지 않는다.

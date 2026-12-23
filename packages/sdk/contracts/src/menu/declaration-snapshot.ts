@@ -193,6 +193,22 @@ export type MenuDeclarationSnapshotPluginOptions = {
 };
 
 /**
+ * What HTML allows before the head's content, from the start of the page: a BOM, whitespace, comments and the doctype, then
+ * `<html …>` and `<head …>` where the page has them. Without `<head>`, a tag placed here makes the parser open the head.
+ * Every part is optional, so it always matches, and never looks further into the page. At each position one alternative
+ * applies at most, which keeps it linear.
+ */
+const BEFORE_HEAD_CONTENT = (() => {
+  const space = '[\\t\\n\\f\\r ]';
+  // A comment, also `<!-->` and `<!--->`; then the doctype and what the parser reads as a comment (`<?xml …?>`).
+  const between = `${space}*(?:(?:<!--(?:-?>|[^]*?--!?>)|<!(?!--)[^>]*>|<\\?[^>]*>)${space}*)*`;
+  // An attribute value may hold `>` in quotes; a quote elsewhere opens nothing.
+  const value = `=${space}*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r "'>][^\\t\\n\\f\\r >]*(?=[\\t\\n\\f\\r >])|(?=>))`;
+  const open = (name: string) => `<${name}(?=[\\t\\n\\f\\r />])(?:[^>=]|${value})*>`;
+  return new RegExp(`^\\uFEFF?${between}(?:${open('html')}${between})?(?:${open('head')})?`, 'i');
+})();
+
+/**
  * Vite build plugin: writes `menu-declarations.snapshot.json` into the build output from the Registry input and the
  * declaration modules, and names the file's digest in every built HTML page (`<meta name="ap-declarations">`), which
  * `@ap/http-adapter` sends to the server. Add it to the build that produces the deployable web for a real server; the
@@ -210,12 +226,10 @@ export function menuDeclarationSnapshotPlugin(options: MenuDeclarationSnapshotPl
     async generateBundle(this: SnapshotEmitContext) {
       this.emitFile({ type: 'asset', fileName: MENU_DECLARATION_SNAPSHOT_FILE, source: `${JSON.stringify(await snapshot(), null, 2)}\n` });
     },
-    /** Vite places the tag right after `<head>`. */
-    async transformIndexHtml(html: string, page: { path: string }) {
-      if (/<meta\b[^>]*\sname\s*=\s*(["']?)ap-declarations\1[\s/>]/i.test(html.replace(/<!--[\s\S]*?-->/g, ''))) {
-        throw new MenuDeclarationSnapshotError([`${page.path} already has a <meta name="ap-declarations">; remove it, the build writes this tag`]);
-      }
-      return [{ tag: 'meta', attrs: { name: 'ap-declarations', content: (await snapshot()).digest }, injectTo: 'head-prepend' as const }];
+    /** The page with the tag as the first content of its head, so it also comes before a tag of the same name in the page. */
+    async transformIndexHtml(html: string) {
+      const { digest } = await snapshot();
+      return html.replace(BEFORE_HEAD_CONTENT, (prefix) => `${prefix}<meta name="ap-declarations" content="${digest}">`);
     },
   };
 }
