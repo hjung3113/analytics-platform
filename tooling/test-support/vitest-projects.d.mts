@@ -21,7 +21,7 @@ export interface TestNamedDirectoryCheck {
 
 export interface SplitNodeAndJsdomProjectConfig {
   extends: true;
-  /** Fails Vitest at startup when a directory under the search root is named like a test file. */
+  /** Fails Vitest at startup when a directory under the search root, outside `node_modules` and `.git`, is named like a test file. */
   plugins: TestNamedDirectoryCheck[];
   resolve?: { alias: JsdomAlias[] };
   test: SplitNodeAndJsdomProjectTestConfig;

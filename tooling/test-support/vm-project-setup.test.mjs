@@ -114,13 +114,15 @@ test('without the switch the jsdom project gets no pool, setup file or alias', (
 // The package is `pkg/` in the fixture, so that a run can start next to it.
 const PKG_CONFIG = { 'pkg/vitest.config.mjs': `export { default } from '../vitest.config.mjs';\n` };
 
-for (const { project, directory, child } of [
+for (const { project, directory, child, options } of [
   { project: 'jsdom', directory: '.hidden/x.isolated.test.ts', child: 'a.test.mjs' },
   { project: 'jsdom-isolated', directory: 'x.test.ts', child: 'a.isolated.test.mjs' },
+  // Vitest takes an empty `dir` as the root.
+  { project: 'jsdom', directory: 'x.node.test.ts', child: 'a.test.mjs', options: { jsdomVm: true, jsdom: { dir: '' } } },
 ]) {
   test(`${directory}/ stops a run of the ${project} test in it, started from another folder`, () => {
     const files = { ...PKG_CONFIG, 'sibling/a.txt': '', [`pkg/${directory}/${child}`]: PASSING };
-    withFixture({ files }, (dir) => {
+    withFixture({ files, options }, (dir) => {
       // `--passWithNoTests`: without the check this run finds no test and passes.
       const args = ['run', '--root', '../pkg', '--project', project, '--passWithNoTests', `${directory}/${child}`];
       const result = vitest(dir, args, path.join(dir, 'sibling'));

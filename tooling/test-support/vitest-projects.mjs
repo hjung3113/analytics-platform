@@ -75,7 +75,8 @@ function testNamedDirectoryCheck() {
   return {
     name: 'ap:test-named-directories',
     configureVitest({ project }) {
-      const root = path.resolve(project.config.dir ?? project.config.root);
+      // `||` as in Vitest: an empty `dir` means the root.
+      const root = path.resolve(project.config.dir || project.config.root);
       if (checked.has(root)) return;
       checked.add(root);
       rejectTestNamedDirectories(root);
