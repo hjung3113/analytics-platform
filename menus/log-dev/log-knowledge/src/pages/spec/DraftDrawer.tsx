@@ -10,6 +10,7 @@ import { specRows, specText } from './specModel';
 import { compareSpecDraft, parseSpecDraftText, unavailableSpecSummary, type SpecSummary } from './specSummary';
 import { SpecField, specFieldErrors, type FieldRoute } from './SpecControls';
 import { failedRead, isLostRead } from '../lostRead';
+import { useFocusKeeper } from '../useFocusKeeper';
 /** Draft wire errors land on the control that owns them: row and TSV paths on the TSV editor, the rest by name. */
 const DRAFT_ROUTE: FieldRoute = path => {
   const head = path[0] ?? '';
@@ -74,6 +75,10 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   const [rows, setRows] = useState<ReturnType<typeof specRows> | null>(null), [textDirty, setTextDirty] = useState(false);
   const [source, setSource] = useState(NO_SOURCE), [typed, setTyped] = useState<readonly (keyof Source)[]>([]);
   const [savedSource, setSavedSource] = useState(source);
+  // What the person changed since the editor last matched a saved draft or a picked answer: the only input a later answer does not replace.
+  const [edited, setEdited] = useState<readonly DraftField[]>([]);
+  // The editor holds release content no draft has saved yet: it goes when the release can no longer be read.
+  const [fromRelease, setFromRelease] = useState(false);
   const [version, setVersion] = useState(''), [loaded, setLoaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<Text | 'invalid' | null>(null), [rejectedFields, setRejectedFields] = useState<readonly FieldError[]>([]);
   const [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false);
@@ -88,6 +93,9 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   // Whether the editor holds anything of the draft or the user: before that a failed read has nothing to withdraw or keep.
   const holdsInput = loaded !== null || textDirty || typed.length > 0;
   if (holdsInput && draft.response && draft.response !== refusedDraft && isLostRead(draft.response)) { setRefusedDraft(draft.response); withhold(); }
+  // The recovery choice and the comparison stand on one release answer: a refusal takes the choice and what was copied from the release.
+  const releaseLost = isLostRead(publication.response);
+  if ((recovery || fromRelease) && releaseLost && publication.status === 'done') { withhold(); if (conflict) setProblem(specMessages.draftWriteConflict); }
   const isShown = (field: DraftField) => !withheld?.includes(field);
   const data = draft.response?.outcome === 'ok' && !withheld ? draft.response.data : null;
   const publicationData = withheld ? undefined : publication.response?.outcome === 'ok' ? publication.response.data : undefined;
@@ -109,27 +117,32 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     const body = specText(data), ref = sourceOf(data.revision.sourceDocRef);
     // A draft created here answers with the source the user typed for it; it stays theirs.
     if (loaded !== null) setTyped([]);
+    setEdited([]); setFromRelease(false);
     setText(body); setSavedText(body); setRows(specRows(data)); setTextDirty(false); setSource(ref); setSavedSource(ref); setVersion(String(data.revision.version)); setLoaded(data.revision.id);
   }, [data, loaded, conflict, revisionId]);
   const dirty = text !== savedText || JSON.stringify(source) !== JSON.stringify(savedSource);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
-  const pending = create.pending || save.pending || publish.pending || reject.pending || recovering;
-  // An open draft that was never read into the editor must not be overwritten by it either.
-  const unread = !!revisionId && loaded !== revisionId && draft.response !== null && !isAnswered(draft.response.outcome);
+  const pending = create.pending || save.pending || publish.pending || reject.pending || recovering || (recovery !== null && releaseLost);
+  // The editor holds another draft, or none, until this one is read into it: nothing of it may be sent under this id.
+  const unread = !!revisionId && loaded !== revisionId;
   const editable = !pending && !conflict && !withheld && !unread;
-  const deciding = recovery !== null;
+  const draftFailure = draft.response && !isAnswered(draft.response.outcome) ? draft.response : null;
+  const deciding = recovery !== null && !releaseLost;
   /** A read was refused: drop every value it had answered. What the user typed or pasted stays; the rest is not shown and cannot be sent. */
   function withhold() {
-    setRecovery(null); setConfirm(false); setRejectOpen(false); setRows(null); setSavedText(''); setSavedSource(NO_SOURCE);
+    setRecovery(null); setFromRelease(false); setConfirm(false); setRejectOpen(false); setRows(null); setSavedText(''); setSavedSource(NO_SOURCE);
     if (withheld) return;
     const fields: DraftField[] = loaded === null ? [] : (['docLabel', 'docVersion', 'link'] as const).filter(field => !typed.includes(field));
     if (revisionId && !textDirty) { fields.push('text'); setText(''); }
     setSource(current => ({ ...current, ...Object.fromEntries(fields.filter(field => field !== 'text').map(field => [field, ''])) }));
     setWithheld(fields);
   }
-  const typeSource = (field: keyof Source, value: string) => { setSource({ ...source, [field]: value }); if (!typed.includes(field)) setTyped([...typed, field]); };
-  /** The user's source, with every withheld field taken from an answer they can read. */
-  const sourceWith = (read: Source): Source => ({ ...source, ...Object.fromEntries((withheld ?? []).filter(field => field !== 'text').map(field => [field, read[field]])) });
+  const markEdited = (field: DraftField) => setEdited(held => held.includes(field) ? held : [...held, field]);
+  const typeSource = (field: keyof Source, value: string) => { setSource({ ...source, [field]: value }); markEdited(field); if (!typed.includes(field)) setTyped([...typed, field]); };
+  const typeText = (value: string, format: 'paste' | 'tsv') => { setText(value); setTextDirty(true); markEdited('text'); setFileFormat(format); };
+  const editedSource = edited.filter(field => field !== 'text');
+  /** The answer the person can read, with the fields they edited kept over it. */
+  const sourceWith = (read: Source): Source => ({ ...read, ...Object.fromEntries(editedSource.map(field => [field, source[field]])) });
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
   function failure(result: ActionResult<unknown>): boolean {
     if (result.outcome === 'ok' && result.data) { setProblem(null); setRejectedFields([]); return false; }
@@ -172,7 +185,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     if (!('text' in body) && new TextEncoder().encode(JSON.stringify(body)).length > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.draftTooLarge); return; }
     if ('text' in body && new TextEncoder().encode(body.text).length > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.draftTooLarge); return; }
     const result = await save.run(body, { expectedVersion: version });
-    if (!failure(result) && result.outcome === 'ok' && result.data) { setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText(text); setSavedSource(source); setTextDirty('text' in body);
+    if (!failure(result) && result.outcome === 'ok' && result.data) { setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText(text); setSavedSource(source); setEdited([]); setFromRelease(false); setTextDirty('text' in body);
       // The snapshot follows the content that was just saved: a text save leaves no structured copy of it, so the next save sends the saved text, never the draft that was loaded first.
       if ('text' in body) setRows(null);
       setPage({ revision: result.data.revisionId }, { replace: true }); }
@@ -203,16 +216,16 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   }
   /** The user's pick after recovery: `replace` takes the shown content into the editor, `keep` leaves the typed text; either way the shown content becomes the saved state. */
   async function choose(pick: 'replace' | 'keep') {
-    if (!recovery) return;
-    // Withheld text was never the user's input, so keeping theirs takes the content shown here for it.
-    const takeText = pick === 'replace' || !isShown('text');
+    if (!recovery || pending) return;
+    // Text the person did not edit is not their input, so keeping theirs takes the content shown here for it.
+    const takeText = pick === 'replace' || !edited.includes('text');
     setRecovering(true);
     try {
       if (recovery.kind === 'draft') {
         const d = recovery.draft, ref = sourceOf(d.revision.sourceDocRef);
         setLoaded(d.revision.id); setVersion(String(d.revision.version)); setSavedText(recovery.text); setSavedSource(ref);
-        if (takeText) { setText(recovery.text); setRows(specRows(d)); setTextDirty(false); } else if (textDirty) setRows(null);
-        if (pick === 'replace') { setSource(ref); setTyped([]); } else setSource(sourceWith(ref));
+        if (takeText) { setText(recovery.text); setRows(specRows(d)); setTextDirty(false); } else setRows(null);
+        if (pick === 'replace') { setSource(ref); setTyped([]); setEdited([]); } else { setSource(sourceWith(ref)); setTyped(editedSource); }
         // The screen's own read of this draft may still hold the refusal.
         if (draft.response && !isAnswered(draft.response.outcome)) draft.refetch();
         setWithheld(null); setConflict(false); setRecovery(null); setPage({ revision: d.revision.id }, { replace: true });
@@ -226,8 +239,10 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
         // The new draft is empty on the server: its saved state stays empty, so either pick must be saved before 발행 (never publish an empty draft).
         setLoaded(result.data.revisionId); setVersion(String(result.data.version)); setSavedText('');
         // The chosen content keeps its structured snapshot (stored tabs/newlines never pass through the unquoted preview) until the text is edited.
-        if (takeText) { setText(recovery.text); setRows(recovery.rows); setTextDirty(false); } else if (textDirty) setRows(null);
-        setSource(nextSource); setWithheld(null); setConflict(false); setRecovery(null); setPage({ revision: result.data.revisionId }, { replace: true });
+        if (takeText) { setText(recovery.text); setRows(recovery.rows); setTextDirty(false); } else setRows(null);
+        if (pick === 'replace') setEdited(editedSource);
+        setTyped(editedSource);
+        setSource(nextSource); setSavedSource(nextSource); setFromRelease(true); setWithheld(null); setConflict(false); setRecovery(null); setPage({ revision: result.data.revisionId }, { replace: true });
       }
     } finally { setRecovering(false); }
   }
@@ -236,11 +251,16 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     ? [tx(Object.keys(fieldErrors).length ? specMessages.checkTheHighlightedFields : specMessages.checkYourInput), ...rest].join('\n')
     : problem && tx(problem);
   const textError = fieldErrors['text'] ?? fieldErrors['input'] ?? fieldErrors['format'];
+  // A pressed check, Retry or pick can leave with its answer: focus goes to the choice, the state's own control or the heading.
+  const keepFocus = useFocusKeeper(area => pending ? null
+    : area.querySelector<HTMLElement>('[data-recovery-choice]') ?? area.querySelector<HTMLElement>('[data-outcome-retry]') ?? area.querySelector<HTMLElement>('[data-recheck]') ?? area.querySelector('h2'));
   const editorFields = <div className="grid min-w-0 content-start gap-4" aria-busy={pending || undefined}>
     {problemText && <Callout tone="red" title={tx(specMessages.actionDidNotComplete)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
     {recheckFailure && <OutcomeView response={recheckFailure} onRetry={() => { void recover().catch(() => setRecovering(false)); }} compact>{() => null}</OutcomeView>}
-    {(conflict || withheld) && !deciding && <Button variant="secondary" disabled={pending} aria-busy={recovering || undefined} onClick={() => { void recover().catch(() => setRecovering(false)); }}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
-    {recovery && <div role="group" aria-label={recovery.kind === 'published' ? tx(specMessages.currentRelease(recovery.revisionNo)) : tx(specMessages.openDraftByAnotherUser(recovery.revisionNo))} className="grid gap-2 rounded-md border p-3">
+    {/* With the draft withheld there is no comparison to carry the release's refusal. */}
+    {withheld && publication.response && releaseLost && !draftFailure && !recheckFailure && <OutcomeView response={publication.response} onRetry={publication.refetch} compact>{() => null}</OutcomeView>}
+    {(conflict || withheld) && !deciding && <Button data-recheck variant="secondary" disabled={pending} aria-busy={recovering || undefined} onClick={() => { void recover().catch(() => setRecovering(false)); }}>{recovering ? tx(specMessages.checking) : tx(specMessages.checkTheLatestRelease)}</Button>}
+    {recovery && deciding && <div role="group" data-recovery-choice tabIndex={-1} aria-label={recovery.kind === 'published' ? tx(specMessages.currentRelease(recovery.revisionNo)) : tx(specMessages.openDraftByAnotherUser(recovery.revisionNo))} className="grid gap-2 rounded-md border p-3">
       <p className="text-sm font-medium">{recovery.kind === 'published' ? tx(specMessages.currentRelease(recovery.revisionNo)) : tx(specMessages.openDraftByAnotherUser(recovery.revisionNo))}</p>
       <pre className="max-h-60 overflow-auto whitespace-pre text-xs">{recovery.text}</pre>
       <p className="text-sm">{tx(specMessages.chooseRecoveryInput)}</p>
@@ -256,12 +276,12 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     {isShown('link') && <SpecField id={`${id}-link`} label={tx(specMessages.sourceLinkOptional)} value={source.link} onChange={link => typeSource('link', link)} disabled={!editable} error={fieldErrors['sourceDocRef.link']} />}
     </form>
     {revisionId && isShown('text') && <>
-      <SpecField id={`${id}-text`} label={tx(specMessages.specificationTsv)} value={text} onChange={value => { setText(value); setTextDirty(true); setFileFormat('paste'); }} multiline disabled={!editable} error={textError}
+      <SpecField id={`${id}-text`} label={tx(specMessages.specificationTsv)} value={text} onChange={value => typeText(value, 'paste')} multiline disabled={!editable} error={textError}
         hint={tx(specMessages.tsvHint)} />
       <label className="grid gap-1 text-sm">{tx(specMessages.readATsvTxtFile)}<Input type="file" accept=".txt,text/plain" disabled={!editable} onChange={event => {
         const file = event.target.files?.[0]; if (!file) return;
         if (file.size > SPEC_SAVE_LIMITS.bodyBytes) { setProblem(specMessages.tsvFileTooLarge); return; }
-        void file.text().then(value => { setText(value); setTextDirty(true); setFileFormat('tsv'); }).catch(() => setProblem(commonMessages.fileReadFailed));
+        void file.text().then(value => typeText(value, 'tsv')).catch(() => setProblem(commonMessages.fileReadFailed));
       }} /></label>
     </>}
   </div>;
@@ -278,7 +298,6 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
     <div className="grid min-w-0 content-start gap-4">{editorFields}</div>
     <SpecChangeSummary summary={summary} failure={publicationFailure} revisionId={revisionId} baseRevisionText={baseRevisionText} />
   </div>;
-  const draftFailure = draft.response && !isAnswered(draft.response.outcome) ? draft.response : null;
   // Once the editor holds the user's work, a failed read of the draft shows its state beside it instead of replacing it.
   let loadedForm: ReactNode;
   if (!revisionId) loadedForm = form;
@@ -287,9 +306,9 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
   </div>;
   else loadedForm = <QueryView widgetName={tx(specMessages.specDraft)} query={draft}>{value => value ? form : <div role="alert" className="grid gap-3"><p>{tx(specMessages.draftAlreadyClosed)}</p>{form}</div>}</QueryView>;
   return <>
-    <section aria-labelledby={`${id}-heading`} className="grid min-w-0 gap-4">
+    <section {...keepFocus} aria-labelledby={`${id}-heading`} className="grid min-w-0 gap-4">
       <header className="grid gap-1 border-b border-border-subtle pb-3">
-        <h2 id={`${id}-heading`} className="text-lg font-semibold">{tx(specMessages.editSpecDraft)}</h2>
+        <h2 id={`${id}-heading`} tabIndex={-1} className="text-lg font-semibold">{tx(specMessages.editSpecDraft)}</h2>
         <p className="text-sm text-text-secondary">{tx(commonMessages.model)}: {modelLabel} · {tx(specMessages.baseRevision)}: {baseRevisionText}</p>
       </header>
       {loadedForm}
@@ -304,9 +323,9 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
         <p>{tx(specMessages.baseRevision)}: {baseRevisionText}</p><SummaryCounts summary={summary} />
       </div>
       <p className="text-sm">{tx(specMessages.releaseRevalidationExplanation)}</p>
-      <DialogFooter><Button variant="secondary" onClick={() => setConfirm(false)}>{t('cancel')}</Button><Button aria-busy={publish.pending || undefined} disabled={pending} onClick={() => { if (revisionId) void publish.run({ revisionId }, { expectedVersion: version }).then(r => { if (!failure(r)) onClose(); }).catch(() => undefined); }}>{publish.pending ? tx(specMessages.publishing) : tx(specMessages.confirmPublish)}</Button></DialogFooter>
+      <DialogFooter><Button variant="secondary" onClick={() => setConfirm(false)}>{t('cancel')}</Button><Button aria-busy={publish.pending || undefined} disabled={!editable} onClick={() => { if (revisionId && editable) void publish.run({ revisionId }, { expectedVersion: version }).then(r => { if (!failure(r)) onClose(); }).catch(() => undefined); }}>{publish.pending ? tx(specMessages.publishing) : tx(specMessages.confirmPublish)}</Button></DialogFooter>
     </DialogContent></Dialog>
     <Dialog open={discard} onOpenChange={setDiscard}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.yourInputHasNotBeenSaved)}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{tx(specMessages.keepEditing)}</Button><Button onClick={onClose}>{tx(specMessages.discardAndClose)}</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={rejectOpen} onOpenChange={setRejectOpen}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.rejectDraft)}</DialogTitle><DialogDescription>{tx(specMessages.aRejectedDraftCannotBeEdited)}</DialogDescription></DialogHeader><SpecField id={`${id}-reason`} label={tx(specMessages.draftRejectionReason)} value={reason} onChange={setReason} multiline error={fieldErrors['reason']} /><DialogFooter><Button variant="secondary" onClick={() => setRejectOpen(false)}>{t('cancel')}</Button><Button aria-busy={reject.pending || undefined} disabled={pending || !reason.trim() || [...reason].length > 500} onClick={() => { if (revisionId) void reject.run({ revisionId, reason }, { expectedVersion: version }).then(r => { if (!failure(r)) onClose(); }).catch(() => undefined); }}>{reject.pending ? tx(specMessages.rejecting) : tx(specMessages.confirmRejection)}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={rejectOpen} onOpenChange={setRejectOpen}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.rejectDraft)}</DialogTitle><DialogDescription>{tx(specMessages.aRejectedDraftCannotBeEdited)}</DialogDescription></DialogHeader><SpecField id={`${id}-reason`} label={tx(specMessages.draftRejectionReason)} value={reason} onChange={setReason} multiline error={fieldErrors['reason']} /><DialogFooter><Button variant="secondary" onClick={() => setRejectOpen(false)}>{t('cancel')}</Button><Button aria-busy={reject.pending || undefined} disabled={!editable || !reason.trim() || [...reason].length > 500} onClick={() => { if (revisionId && editable) void reject.run({ revisionId, reason }, { expectedVersion: version }).then(r => { if (!failure(r)) onClose(); }).catch(() => undefined); }}>{reject.pending ? tx(specMessages.rejecting) : tx(specMessages.confirmRejection)}</Button></DialogFooter></DialogContent></Dialog>
   </>;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
-import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useUnsavedGuard, type PageProps } from '@ap/kernel';
+import { formatListTime, formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useQueryContext, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { ActorName, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldList, FieldRow, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { isUuid, conceptMappingsEndpoint, conceptSuggestionsEndpoint, modelProfileEndpoint, modelSpecEndpoint, modelSpecRevisionsEndpoint, softwareVersionsEndpoint, specChangesEndpoint, SPEC_PUBLISH_PERMISSION, type SoftwareRow, type SpecChangeRow } from '../../endpoints';
@@ -15,6 +15,8 @@ import { ChangeDrawer } from './ChangeDrawer';
 import { ChangeComparison } from './ChangeComparison';
 import { SpecCoverageBadge } from './SpecCoverageBadge';
 import { shortId, isAnswered } from '@ap/contracts';
+import { isLostRead } from '../lostRead';
+import { pageHeading, useFocusKeeper } from '../useFocusKeeper';
 const TABS = ['spec', 'changes', 'history', 'concept'], DRAWERS = ['event', 'draft', 'add', 'retire', 'confirm'];
 const RULES = [
   { key: 'event', label: specMessages.eventKind, valid: (v: string) => v.length > 0 && v.length <= 4096 && !/[\u0000-\u001f]/u.test(v) },
@@ -148,19 +150,28 @@ function SpecPage({ params }: PageProps) {
   const revisionData = history.response?.outcome === 'ok' ? history.response.data : null;
   // The history's rows (the same answer the tab draws): each publisher's first name is the tab stop to the id.
   // The add form opens over a readable specification and then stays: a conflict re-reads that specification, and a failed answer must not take the
-  // user's typed change with it (#3930).
-  const addAsked = drawer === 'add' && canWrite, [addOpen, setAddOpen] = useState(false);
-  if (addOpen ? !addAsked : addAsked && !!current) setAddOpen(!addOpen);
+  // user's typed change with it (#3930). It stays for this model, software and Scope only.
+  const { scopeId } = useQueryContext(), addKey = JSON.stringify([modelId, softwareId, scopeId]);
+  const addAsked = drawer === 'add' && canWrite, [addOpenFor, setAddOpenFor] = useState<string | null>(null);
+  if (!addAsked) { if (addOpenFor !== null) setAddOpenFor(null); }
+  else if (current && addOpenFor !== addKey) setAddOpenFor(addKey);
+  const addOpen = enabled && addAsked && addOpenFor === addKey;
   const openDraft = () => navigate({ drawer: 'draft', change: null, revision: revisionData?.rows.find(r => r.state === 'draft')?.id ?? null });
   const close = () => { writePage({ event: null, drawer: null, change: null, revision: null }); setEpoch(v => v + 1); spec.refetch(); history.refetch(); };
   const tabsList = <TabsList aria-label={tx(specMessages.modelSpecificationTabs)}><TabsTrigger value="spec">{tx(modelsMessages.spec)}</TabsTrigger><TabsTrigger value="changes">{tx(specMessages.changes)}</TabsTrigger><TabsTrigger value="concept" aria-label={conceptTabLabel}><span className="inline-block min-w-40 tabular">{conceptTabLabel}</span></TabsTrigger><TabsTrigger value="history">{tx(specMessages.revisionHistory)}</TabsTrigger></TabsList>;
+  // Retry leaves with the failure it was pressed for; the heading stays.
+  const keepFocus = useFocusKeeper(area => (spec.response && !isAnswered(spec.response.outcome) ? area.querySelector<HTMLElement>('[data-outcome-retry]') : null) ?? pageHeading(area));
   let content;
   if (!enabled) content = <StateMessage icon={<AlertTriangle aria-hidden />} title={tx(specMessages.checkTheModelUrl)} />;
   else if (editingDraft) content = <Tabs value="spec" onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
     {tabsList}<TabsContent value="spec"><DraftEditor key={`draft:${discardEpoch}`} modelLabel={modelLabel} modelId={modelId} revisionId={revision} onClose={close} onDirtyChange={onDirtyChange} /></TabsContent>
   </Tabs>;
   else if (!spec.response) content = <StateMessage icon={<Loader2 aria-hidden />} title={tx(specMessages.loadingSpecification)} />;
-  else if (!isAnswered(spec.response.outcome)) content = <OutcomeView response={spec.response} onRetry={spec.refetch}>{() => null}</OutcomeView>;
+  else if (!isAnswered(spec.response.outcome)) {
+    content = <OutcomeView response={spec.response} onRetry={spec.refetch}>{() => null}</OutcomeView>;
+    // The open add form shows and announces this refusal; the page behind keeps its look only.
+    if (addOpen && isLostRead(spec.response)) content = <div inert>{content}</div>;
+  }
   else content = <Tabs value={tab} onValueChange={value => navigate({ tab: value, event: null, drawer: null, change: null, revision: null })}>
     {tabsList}
     {tab !== 'changes' && changes.response && changes.response.outcome !== 'ok' &&
@@ -179,7 +190,7 @@ function SpecPage({ params }: PageProps) {
     <TabsContent value="history"><QueryView widgetName={tx(specMessages.revisionHistory)} query={history} emptyText={tx(specMessages.noSpecRevisions)}>{data => <div className="grid gap-3"><ul className="grid gap-2">{data.rows.map(r => <li key={r.id} className="grid min-h-8 gap-1 border-b border-border-subtle py-2 text-sm"><div className="flex items-center gap-2">r{r.revisionNo} · {tx(specMessages.revisionState[r.state])} · {tx(specMessages.eventCount(r.eventCount))} {canWrite && r.state === 'draft' && <Button size="sm" variant="secondary" onClick={() => navigate({ drawer: 'draft', revision: r.id })}>{tx(specMessages.editDraft)}</Button>}</div><p><ActorName id={r.publishedBy} /> · {r.publishedAt ? formatListTime(r.publishedAt) : '—'}</p><p className="t-mono break-all">{r.contentSha256 ?? tx(specMessages.notSealed)}</p></li>)}</ul><Pager page={revisionPage} size={50} total={data.total} onChange={setRevisionPage} /></div>}</QueryView></TabsContent>
   </Tabs>;
   return <PlatformPage title={tx(specMessages.title)} crumbs={model ? [{ label: modelLabel, href: linkTo('log-knowledge-model', { params: { modelId } }) }] : []} secondaryActions={<ReturnLink />} primaryAction={enabled && canWrite && !editingDraft && history.response?.outcome === 'ok' ? <Button size="sm" onClick={openDraft}>{tx(specMessages.editDraft)}</Button> : undefined}>
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+    <div {...keepFocus} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       {!canWrite && <p role="status" className="text-sm text-text-muted">{tx(specMessages.specReadOnly)}</p>}
       {enabled && profile.response && profile.response.outcome !== 'ok' &&
         <QueryView query={profile} widgetName={tx(modelsMessages.profile)} compact>{() => null}</QueryView>}
@@ -200,7 +211,7 @@ function SpecPage({ params }: PageProps) {
       {enabled && editingDraft && <SpecCoverageBadge modelId={modelId} softwareId={null} enabled={enabled} />}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : content}
       {enabled && !editingDraft && eventOpen && current && <EventDrawer spec={current} modelId={modelId} identity={eventKey} count={conceptReady ? conceptCounts.get(eventKey)?.proposed ?? 0 : boundedCount === 0 ? 0 : null} reload={reloadConcepts} onClose={close} connectedChanges={<QueryView widgetName={tx(specMessages.connectedChanges)} query={eventChanges}>{data => <ConnectedChanges rows={data.rows} spec={current} identity={eventKey} onChange={id => navigate({ tab: 'changes', event: null, review: null, drawer: canWrite ? 'retire' : null, change: id })} />}</QueryView>} />}
-      {enabled && addAsked && addOpen && <ChangeDrawer key={`add:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} />}
+      {addOpen && <ChangeDrawer key={`add:${addKey}:${discardEpoch}`} basis={spec} modelId={modelId} software={software} selectedSoftware={softwareId} mode="add" onClose={close} onDirtyChange={onDirtyChange} />}
       {enabled && (drawer === 'retire' || drawer === 'confirm') && canWrite && <QueryView widgetName={tx(specMessages.changeDetail)} query={allChanges}>{() => changeRow ? <ChangeDrawer key={`${drawer}:${change}:${discardEpoch}`} modelId={modelId} software={software} selectedSoftware={softwareId} row={changeRow} mode={drawer} onClose={close} onDirtyChange={onDirtyChange} /> : <p role="status">{tx(specMessages.changeNotFound)}</p>}</QueryView>}
       {leavePatch && <Dialog open onOpenChange={value => { if (!value) setLeavePatch(null); }}><DialogContent closeLabel={t('close')}>
         <DialogHeader><DialogTitle>{tx(specMessages.discardUnsavedInput)}</DialogTitle><DialogDescription>{tx(specMessages.navigatingAwayDiscardsYourEdits)}</DialogDescription></DialogHeader>

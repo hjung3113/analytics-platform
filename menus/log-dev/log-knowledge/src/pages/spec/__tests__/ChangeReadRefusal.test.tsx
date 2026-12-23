@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Failed re-checks of a change after a conflict (#3930): their own state, no value copied from the earlier row, the person's edits stay.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, MenuAction, MenuQuery } from '@ap/contracts';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -116,4 +116,92 @@ it.each(CASES)('keeps the typed new change when the screen re-reads its specific
   expect(await screen.findByText(CONFLICT, {}, slow)).toBeTruthy();
   await screen.findAllByText(TITLE[kind]!, {}, slow);
   expect(screen.getByLabelText<HTMLTextAreaElement>(/대상 \(JSON\)/).value).toContain('Typed');
+});
+
+/** Opens the add form of the screen and types into it. */
+async function adding() {
+  mount('&tab=changes&drawer=add', <SpecScreen params={{ modelId }} />);
+  fireEvent.change(await screen.findByLabelText<HTMLTextAreaElement>(/대상 \(JSON\)/, {}, slow), { target: { value: '{"module":"Typed","event":"MOVE"}' } });
+  fireEvent.change(screen.getByLabelText(/메모/), { target: { value: 'typed note' } });
+}
+const UNKNOWN = '결과를 확인하지 못했습니다. 최신 상태를 확인해 주세요.';
+const noteValue = () => screen.getByLabelText<HTMLTextAreaElement>(/메모/).value;
+const submitForm = () => fireEvent.submit(screen.getByLabelText(/메모/).closest('form')!);
+
+it('keeps Add closed while the specification is read again after an unknown result, until it can be read', async () => {
+  await adding();
+  let release = () => {};
+  outcome = 'unknown'; fail = { modelSpec: 'error' };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const add = button('추가');
+  fireEvent.click(add); hold = held;
+  await screen.findByText(UNKNOWN, {}, slow);
+  expect(button('추가').disabled).toBe(true);
+  submitForm();
+  release(); hold = null;
+  const retry = await screen.findByRole('button', { name: '다시 시도' }, slow);
+  expect(button('추가').disabled).toBe(true);
+  submitForm();
+  expect(writes).toHaveLength(1);
+  fail = {};
+  fireEvent.click(retry);
+  await waitFor(() => expect(button('추가').disabled).toBe(false), slow);
+  expect(noteValue()).toBe('typed note');
+  expect(writes).toHaveLength(1);
+  outcome = 'ok';
+  fireEvent.click(button('추가'));
+  await waitFor(() => expect(writes).toHaveLength(2), slow);
+});
+
+it.each(['forbidden', 'too_large'])('shows a %s specification once, in the open Add drawer, and keeps Add closed', async kind => {
+  await adding();
+  outcome = 'unknown'; fail = { modelSpec: kind };
+  fireEvent.click(button('추가'));
+  const inDrawer = await within(screen.getByRole('dialog')).findByText(TITLE[kind]!, {}, slow);
+  expect(screen.getAllByText(TITLE[kind]!).filter(el => !el.closest('[inert]'))).toEqual([inDrawer]);
+  expect(button('추가').disabled).toBe(true);
+  submitForm();
+  expect(writes).toHaveLength(1);
+  expect(noteValue()).toBe('typed note');
+});
+
+it('shows two different refusals once each', async () => {
+  await adding();
+  fail = { modelSpec: 'forbidden' };
+  fireEvent.click(button('추가'));
+  await screen.findAllByText(TITLE['forbidden']!, {}, slow);
+  fail = { modelSpec: 'too_large' };
+  fireEvent.click(await screen.findByRole('button', { name: '최신 확인 후 다시 검토' }, slow));
+  await screen.findByText(TITLE['too_large']!, {}, slow);
+  for (const kind of ['forbidden', 'too_large']) expect(screen.getAllByText(TITLE[kind]!).filter(el => !el.closest('[inert]'))).toHaveLength(1);
+});
+
+it('does not keep the add form open over the specification of another software that cannot be read', async () => {
+  mount('&tab=changes&drawer=add', <SpecScreen params={{ modelId }} />);
+  await screen.findByLabelText(/대상 \(JSON\)/, {}, slow);
+  fail = { modelSpec: 'forbidden' };
+  act(() => {
+    window.history.pushState(null, '', `${window.location.pathname}?v=1&tab=changes&drawer=add&software=${sw}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await screen.findAllByText(TITLE['forbidden']!, {}, slow);
+  expect(screen.queryByLabelText(/대상 \(JSON\)/)).toBeNull();
+});
+
+it('moves focus from a pressed page Retry to the page heading', async () => {
+  fail = { modelSpec: 'error' };
+  mount('', <SpecScreen params={{ modelId }} />);
+  const retry = await screen.findByRole('button', { name: '다시 시도' }, slow);
+  fail = {};
+  retry.focus(); fireEvent.click(retry);
+  await screen.findByRole('tab', { name: '변경점' }, slow);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+});
+it('keeps focus in the drawer when the pressed re-check disappears', async () => {
+  drawer('retire');
+  fireEvent.click(await screen.findByRole('button', { name: '확인' }, slow));
+  const check = await screen.findByRole('button', { name: '최신 확인 후 다시 검토' }, slow);
+  check.focus(); fireEvent.click(check);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '최신 확인 후 다시 검토' })).toBeNull(), slow);
+  await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
 });

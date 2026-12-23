@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import type { ActionResult, ApiResponse, FieldError, Text } from '@ap/contracts';
-import { useI18n, useMenuAction, useMenuFetch } from '@ap/kernel';
+import { isAnswered, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
+import { useI18n, useMenuAction, useMenuFetch, type QueryState } from '@ap/kernel';
 import { DetailDrawer, OutcomeView } from '@ap/components';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { modelSpecEndpoint, specChangeAdd, specChangeConfirm, specChangeRetire, specChangesEndpoint, SPEC_CHANGE_LIMITS, type SoftwareRow, type SpecChangeAddInput, type SpecChangeKind, type SpecChangeRow, type SpecTargetKind } from '../../endpoints';
@@ -38,7 +38,10 @@ const inputOf = (row: SpecChangeRow): ChangeInput => ({ softwareId: row.software
 /** What a withheld field holds: never shown, and nothing is sent while a field is withheld. */
 const EMPTY_INPUT: ChangeInput = { softwareId: '', end: 'none', targetKind: 'event', changeKind: 'behavior', target: '', before: '', after: '', note: '', evidenceRef: '' };
 const pickFields = (from: ChangeInput, fields: readonly ChangeField[]): Partial<ChangeInput> => Object.fromEntries(fields.map(field => [field, from[field]]));
-export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+/** Whether two failed answers say the same thing, so one of them is enough. */
+const sameFailure = (a: ApiResponse<unknown>, b: ApiResponse<unknown>) => a.outcome === b.outcome && a.message === b.message;
+/** `basis` = the screen's read of the specification a new change is written for: nothing is added while it is lost or not confirmed again. */
+export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, basis, onClose, onDirtyChange }: { modelId: string; software: SoftwareRow[]; row?: SpecChangeRow; mode: 'add' | 'retire' | 'confirm'; selectedSoftware: string | null; basis?: Pick<QueryState<unknown>, 'response' | 'status' | 'refetch'>; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t, tx, lang } = useI18n(), uid = useId(), ime = useImeEnterGuard();
   const add = useMenuAction(specChangeAdd), retire = useMenuAction(specChangeRetire), confirm = useMenuAction(specChangeConfirm);
   const latest = useMenuFetch(modelSpecEndpoint), changes = useMenuFetch(specChangesEndpoint);
@@ -55,7 +58,11 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const dirty = replace || edited.some(field => input[field] !== initial[field]);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const pending = add.pending || retire.pending || confirm.pending || recovering;
-  const disabled = pending || conflict || withheld !== null || !!shownRow?.retiredAt;
+  // The basis answer held when a write came back unknown: only a newer readable one opens Add again.
+  const [unsureBasis, setUnsureBasis] = useState<ApiResponse<unknown> | null>(null);
+  if (unsureBasis && basis?.response && basis.status === 'done' && basis.response !== unsureBasis && isAnswered(basis.response.outcome)) setUnsureBasis(null);
+  const basisLost = basis?.response && isLostRead(basis.response) ? basis.response : null;
+  const disabled = pending || conflict || basisLost !== null || unsureBasis !== null || withheld !== null || !!shownRow?.retiredAt;
   const noSoftware = mode === 'add' && !input.softwareId;
   const change = <K extends keyof ChangeInput>(key: K, value: ChangeInput[K]) => { setInput({ ...input, [key]: value }); if (!edited.includes(key)) setEdited([...edited, key]); check.clearError(key); };
   const isShown = (field: ChangeField) => !withheld?.includes(field);
@@ -64,6 +71,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   function settle(result: ActionResult<unknown>) {
     if (result.outcome === 'ok' && result.data) { onClose(); return; }
     if (result.outcome === 'conflict') setConflict(true);
+    if (result.outcome === 'unknown' && basis?.response) setUnsureBasis(basis.response);
     const errors = result.outcome === 'invalid' ? result.fieldErrors : [];
     setRejectedFields(errors);
     // Rejected fields show on their editors and the first one takes focus (#2574 variant d).
@@ -172,6 +180,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
       }}>
         {problemText && <Callout tone="amber" title={tx(specMessages.reviewRequired)}><p role="alert" className="whitespace-pre-wrap text-sm">{problemText}</p></Callout>}
         {recheckFailure && <OutcomeView response={recheckFailure} onRetry={() => { void recover().catch(() => setRecovering(false)); }} compact>{() => null}</OutcomeView>}
+        {basisLost && basis && !(recheckFailure && sameFailure(recheckFailure, basisLost)) && <OutcomeView response={basisLost} onRetry={basis.refetch} compact>{() => null}</OutcomeView>}
         {conflict && <Button type="button" disabled={pending} variant="secondary" onClick={() => { void recover().catch(() => setRecovering(false)); }}>{tx(specMessages.recoverChange)}</Button>}
         {shownRow && <><p className="text-sm">{shownRow.softwareLabel}{tx(specMessages.onward)} · r{shownRow.basedOnRevNo} · {shownRow.needsRevalidation ? tx(specMessages.needsRevalidation) : tx(specMessages.reviewed)}</p><ChangeComparison row={shownRow} /></>}
         {mode === 'confirm' ? <p className="text-sm">{tx(specMessages.revalidationExplanation)}</p> : <>
