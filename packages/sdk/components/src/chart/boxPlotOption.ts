@@ -71,8 +71,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [
           { type: 'boxplot', boxWidth: [24, 24], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
-            markLine: referenceLineOption(theme, marks),
-            ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
+            markLine: { ...referenceLineOption(theme, marks), fitText: 'reference' },
+            ...(bands.length ? { markArea: { silent: true, fitText: 'reference', data: bands } } : {}),
             data: groups.map((g, i) => ({ value: g.stats ? [g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max] : ['-', '-', '-', '-', '-'], itemStyle: { color: token(itemAt(fills, i % 4)), borderColor: token(strokeToken(itemAt(fills, i % 4))), borderWidth: chosen.has(itemAt(rows, i).key) ? 3 : 1.5 } })), // A box is drawn by its outline, so selection thickens it instead of a ring that would hide its colour (#2736).
           },
           { type: 'scatter', symbolSize: 5, data: outliers.map(o => ({ value: [o.group, o.value], itemStyle: { color: token(strokeToken(itemAt(fills, o.group % 4))) } })) },

@@ -19,6 +19,7 @@ exports[`Pareto 1`] = `
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
         data: [ { name: '80%', yAxis: 80 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -99,6 +100,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
         data: [ { name: '90%', yAxis: 90 }, { name: 'Half', yAxis: 50 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -173,6 +175,7 @@ exports[`box plot 1`] = `
       itemStyle: { borderColor: 'rgb(46,107,217)' },
       markLine: {
         data: undefined,
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -285,10 +288,12 @@ exports[`box plot: selection and marks 1`] = `
             { yAxis: 2 }
           ]
         ],
+        fitText: 'reference',
         silent: true
       },
       markLine: {
         data: [ { name: 'Limit', yAxis: 21.337 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -1953,6 +1958,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
       itemStyle: { opacity: 1 },
       markLine: {
         data: [ { name: 'Change', xAxis: 1 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,
@@ -3818,6 +3824,7 @@ exports[`top N: selection, other and marks 1`] = `
       label: { formatter: { calls: [ { args: 'datum', result: '337.5 min' }, { args: 'datum', result: '8.0 min' } ] }, position: 'insideRight', show: true },
       markLine: {
         data: [ { name: 'Limit', xAxis: 400 } ],
+        fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
         precision: -1,

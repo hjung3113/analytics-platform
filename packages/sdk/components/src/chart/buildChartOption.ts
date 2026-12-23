@@ -29,7 +29,7 @@ import { chartTextLineHeight, createTextWidths, type TextWidths } from './chartT
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
 import { labelFitsSegment } from './chartTextFit';
-import type { FitNames, FitValue } from './chartTextLayout';
+import type { FitNames, FitText, FitValue } from './chartTextLayout';
 // The names and values an option declares are written there, so whoever draws an option has the writer too.
 import './chartTextLayout';
 import { insideLabelStyle, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
@@ -751,7 +751,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           const border = mark
             ? { borderColor: s.color === MIN_MAX_TOKENS[mark] ? palette.minMax.neutral : palette.minMax[mark], borderWidth: MIN_MAX_OUTLINE_WIDTH, borderType: mark === 'min' ? MIN_MAX_DASH : 'solid' }
             : ordinaryBorder;
-          const pointLabel = marker ? { ...marker, position: 'insideRight' } : valueLabel;
+          const pointLabel = marker ? { ...marker, position: 'insideRight', fitText: 'status' satisfies FitText } : valueLabel;
           // Leave room for the status ring and highlight inside the native border.
           if (highlightBar || (isSelected && kind === 'bar') || (marker && mark)) nativeBarBorders.set(key, border.borderWidth);
           // The active row keeps a series-coloured glow where a min/max outline takes its place.
@@ -783,6 +783,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             label: { show: true, position: 'inside', fontSize: markFontSize, ...insideLabel(n), formatter: (p: { value: unknown }) => (typeof p.value === 'number' ? formatSegment(p.value) : '') },
           } : {}),
           ...(segments && kind === 'bar' ? {
+            fitText: 'segment' satisfies FitText,
             // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
             labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
@@ -822,7 +823,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       }] : []),
       {
         id: helperSeriesId('__overlay', takenSeriesIds), type: 'line', data: [], silent: true, symbol: 'none',
-        markArea: { silent: true, data: [...areas, ...(references.markArea?.data ?? [])] },
+        markArea: { silent: true, fitText: 'reference' satisfies FitText, data: [...areas, ...(references.markArea?.data ?? [])] },
         markLine: lanes ? laneMarkLine(lanes, theme, i.chartWidth - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : 52)) - gridRight)
           : references.markLine,
       },

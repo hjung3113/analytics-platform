@@ -13,7 +13,7 @@ import { buildHeatmapOption, type HeatmapSpec } from '../heatmapOption';
 import { paretoData } from '../paretoOption';
 import type { ChartReferenceMark } from '../referenceMarks';
 import { topNData } from '../topNBar';
-import { engineFor, installTestMeasure, overlaps, rooted } from './drawnText';
+import { engineFor, installTestMeasure, overlaps, rooted, type Box } from './drawnText';
 import { lineStarts, markBoxes, NOTE, textOwners, type Owner, type Role } from './textOwners';
 
 installTestMeasure();
@@ -101,6 +101,7 @@ const cases: Case[] = [
   ['segments under a total on three lines', [340, 127], frame([[100, 10], [100, 1]], { ...totals, valueFormat: v => v === 11 ? '11\nsec\ntotal' : `${v}` }), 'NTUSO'],
   ['a selected segment under a total on three lines', [340, 127], frame([[100, 10], [100, 1]], { ...totals, picked: [[0, 0]], valueFormat: v => v === 11 ? '11\nsec\ntotal' : `${v}` }), 'NTUSIO'],
   ['a chip above a declared end on three lines', [340, 123], frame([[1, 10], [1, 1]], { ...segments, picked: [[0, 0]], ...ends('Tag\nlong\nline', 'R1'), ...marks(band(0, 100)) }), 'NTUSCDB'],
+  ['a chip below a declared end on three lines', [340, 123], frame([[10, 1], [1, 1]], { ...segments, picked: [[0, 1]], ...ends('T\nlong\nlast', 'R0'), ...marks(band(200, 400)) }), 'NTUSCDB'],
   ['segments above an empty row on three lines', [340, 127], frame([[100, null], [100, null]], { ...segments, emptyCategoryLabel: 'Empty\nlong\nline', ...marks(band(0, 500)) }), 'NTUSEB'],
   ['a chip above an empty row on three lines', [340, 123], frame([[1, null], [1, null]], { ...segments, picked: [[0, 0]], emptyCategoryLabel: 'Empty\nlong\nline', ...marks(band(0, 100)) }), 'NTUSCEB'],
   ['segments above the range', [340, 103], frame([[100, 100], [100, 100]], { ...segments, ranged: true }), 'NTUSQ'],
@@ -154,7 +155,6 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['the same under a note and the range', 'A–Q', FIXED],
   ['the same under a note and the range', 'M–Q', FIXED],
   ['a line point on a limit', 'M–R', FIXED],
-  ['statuses on tiny pieces', 'K–K', FIXED],
   ['a long limit across grouped rows', 'O–U', LOW],
   ['a band at the edge of grouped rows', 'O–U', LOW],
   ['a pile of notes', 'A–N', PILE],
@@ -279,6 +279,58 @@ describe('every text clears every other text on its canvas', () => {
       for (const type of ['highlight', 'downplay']) chart.dispatchAction({ type, seriesIndex: 0, dataIndex: 1 });
       expect(textOwners(chart)).toEqual(before);
     } finally { chart.dispose(); }
+  });
+  /** The option without the marks of the SDK, so each text stays where the engine draws it. */
+  const unplaced = (option: EChartsCoreOption): EChartsCoreOption => {
+    const strip = (value: unknown): unknown => Array.isArray(value) ? value.map(strip)
+      : value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'fitText').map(([key, each]) => [key, strip(each)])) : value;
+    return strip(option) as EChartsCoreOption;
+  };
+  const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  /** The px² that statuses take of each other. */
+  const covered = (owners: readonly Owner[]) => {
+    const statuses = owners.filter(({ role }) => role === 'K');
+    return statuses.reduce((sum, a, i) => sum + statuses.slice(i + 1).reduce((more, b) => more + shared(a.box, b.box), 0), 0);
+  };
+  const tiny = (values: readonly number[], more: More = {}) => frame(values.map(value => [value]), { flagged: values.map((_, n) => [n, 0] as const), ...marks(band(0, 100)), ...more });
+  // Px² at 984318d50, where each status stood at the end of its piece.
+  it.each([['the listed pieces', tiny([1, 1]), 149.87], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 69.55]] as const)('covers no status with another one: %s', (_, option, before) => {
+    expect(covered(ownersOf(unplaced(option(340)), [340, 170])), 'where the engine draws them').toBeCloseTo(before, 1);
+    const owners = ownersOf(option(340), [340, 170]);
+    expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);
+    expect(covered(owners)).toBe(0);
+  });
+  it('moves a status only to a clear place, and leaves it where the engine drew it when there is none', () => {
+    const stays: number[] = [];
+    // The status of the longer piece leans over the edge by a few px only: when it stays there, the other one has to keep off it.
+    for (let width = 70; width <= 340; width += 6) for (const option of [tiny([1, 1]), tiny([1, 1], { ...totals }), tiny([1, 45])]) {
+      const [drawn, moved] = [ownersOf(unplaced(option(width)), [width, 170]), ownersOf(option(width), [width, 170])];
+      const [from, to] = [drawn, moved].map(owners => owners.filter(({ role }) => role === 'K')) as [Owner[], Owner[]];
+      expect(to).toHaveLength(from.length);
+      expect(covered(moved), `${width}px`).toBeLessThanOrEqual(covered(drawn) + 0.01);
+      to.forEach((status, i) => {
+        if (Math.abs(status.box.x - itemAt(from, i).box.x) < 0.01) { stays.push(width); return; }
+        expect(moved.filter(other => other !== status && overlaps(other.box, status.box)).map(({ role, text }) => `${role} ${text}`), `${width}px`).toEqual([]);
+      });
+    }
+    expect(stays.length, 'a panel without room for each status').toBeGreaterThan(0);
+  });
+  it('shortens a label of a reference line to the free length of that line, and of a band to the width of the plot', () => {
+    const drawnBy = (mark: ChartReferenceMark, role: Role) => ownersOf(frame([[5, 10, 15]], { ...plain, ...marks(mark) })(340), [340, 170]).find(each => each.role === role);
+    // The plot is wider than either text, and the line is as long as the plot is high.
+    const target = drawnBy(line(0, 'x', 'Threshold note'), 'R');
+    expect(target?.text).toBe('Threshold…');
+    expect(drawnBy(band(0, 15, 'x', 'Threshold note'), 'B')?.text).toBe('Threshold note');
+    const long = 'A band whose label is longer than all of the plot';
+    expect(drawnBy(band(0, 15, 'x', long), 'B')?.text).toMatch(/^A band whose .*…$/);
+  });
+  it('gives the room of a value to a label that is drawn already and gains its padding', () => {
+    const [, , option] = itemAt(cases.filter(([name]) => name === 'a selected bar above the range'), 0);
+    const at = (height: number) => {
+      const owners = ownersOf(option(340), [340, height]);
+      return [owners.find(({ role }) => role === 'Q')?.box.height, owners.some(({ role }) => role === 'V')];
+    };
+    expect([99, 100, 102, 103].map(at)).toEqual([[12, true], [14, false], [14, false], [14, true]]);
   });
   it('lists each exception once, with its chart and reason', () => {
     expect(EXCEPTIONS.filter(([chart]) => !cases.some(([name]) => name === chart))).toEqual([]);

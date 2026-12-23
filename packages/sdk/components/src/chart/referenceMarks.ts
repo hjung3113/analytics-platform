@@ -2,6 +2,7 @@ import type { ScatterSeriesOption } from 'echarts/charts';
 import { chartReferenceLineTheme, type chartTheme } from './EChart';
 import { chartMarkFontSize } from './chartMarks';
 import type { ScatterSpec } from './AnalysisChart';
+import type { FitText } from './chartTextLayout';
 import { statusColor, type ChartStatus } from './chartStatus';
 
 export type ChartReferenceAxis = 'x' | 'y';
@@ -36,8 +37,8 @@ export type ChartReferenceOptions = {
 };
 
 type Theme = ReturnType<typeof chartTheme>;
-type MarkLine = NonNullable<ScatterSeriesOption['markLine']>;
-type MarkArea = NonNullable<ScatterSeriesOption['markArea']>;
+type MarkLine = NonNullable<ScatterSeriesOption['markLine']> & { fitText?: FitText };
+type MarkArea = NonNullable<ScatterSeriesOption['markArea']> & { fitText?: FitText };
 
 export function isFiniteReferenceMark(mark: ChartReferenceMark) {
   return mark.type === 'line' ? Number.isFinite(mark.value) : Number.isFinite(mark.from) && Number.isFinite(mark.to);
@@ -113,7 +114,7 @@ export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferen
   const valid = marks?.filter(isFiniteReferenceMark);
   const bands = referenceBandData(theme, valid);
   return {
-    ...(valid?.some(mark => mark.type === 'line') ? { markLine: referenceLineOption(theme, valid) } : {}),
-    ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
+    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid), fitText: 'reference' as const } } : {}),
+    ...(bands.length ? { markArea: { silent: true, fitText: 'reference' as const, data: bands } } : {}),
   };
 }

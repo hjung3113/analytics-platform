@@ -177,17 +177,22 @@ export function leastParts(parts: ChartTextParts, others: OtherNames, font: Char
 }
 
 /** A name may go on to the next line after a space, `-`, `_` or `/`, and between two letters of a script that is written without spaces. */
-const breaksBetween = (before: string, after: string) => /[-_/\s]/u.test(before) || /\s/u.test(after) || (/[\u1100-\uffff]/u.test(before) && /[\u1100-\uffff]/u.test(after));
+const breaksAtMark = (before: string, after: string) => /[-_/\s]/u.test(before) || /\s/u.test(after);
+const breaksBetween = (before: string, after: string) => breaksAtMark(before, after) || (/[\u1100-\uffff]/u.test(before) && /[\u1100-\uffff]/u.test(after));
 
 const breakable = (name: string) => { const letters = [...name]; return letters.some((letter, i) => i > 0 && breaksBetween(letters[i - 1] ?? '', letter)); };
 
-/** The whole name on two lines; empty when it does not fit them. */
+/** The whole name on two lines, broken at a space or a mark where that fits, else between two letters; empty when it does not fit them. */
 function wrapName(name: string, width: number, font: ChartTextFont): string {
   const letters = [...name];
-  let count = longestFit(1, letters.length - 1, kept => letters.slice(0, kept).join('').trimEnd(), width, font);
-  while (count > 0 && !breaksBetween(letters[count - 1] ?? '', letters[count] ?? '')) count -= 1;
-  const rest = letters.slice(count).join('').trimStart();
-  return count && widthOf(rest, font) <= width ? `${letters.slice(0, count).join('').trimEnd()}\n${rest}` : '';
+  const most = longestFit(1, letters.length - 1, kept => letters.slice(0, kept).join('').trimEnd(), width, font);
+  for (const breaks of [breaksAtMark, breaksBetween]) {
+    let count = most;
+    while (count > 0 && !breaks(letters[count - 1] ?? '', letters[count] ?? '')) count -= 1;
+    const rest = letters.slice(count).join('').trimStart();
+    if (count && widthOf(rest, font) <= width) return `${letters.slice(0, count).join('').trimEnd()}\n${rest}`;
+  }
+  return '';
 }
 
 /** The place of one name on an axis. `column`: names stand side by side, `width` apart, in a strip of `height`. `row`: one above the other, `height` apart, in a gutter of `width`. */

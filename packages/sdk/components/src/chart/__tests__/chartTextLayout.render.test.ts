@@ -333,3 +333,51 @@ describe('a zoomed axis', () => {
     } finally { chart.dispose(); }
   });
 });
+
+describe('a label that a consumer declares', () => {
+  type Point = { name: string; value: number };
+  /** Drawn at 984318d50, before values were placed here. */
+  const BASE = [
+    ['with its name', ({ name, value }: Point) => `${name} count: ${value}`, [['Small count: 1', 93.5, 206.03], ['Large count: 100', 261.5, 11]]],
+    ['as a number', ({ value }: Point) => `${value}`, [['1', 139, 206.03], ['100', 307, 11]]],
+  ] as const;
+  const LAYOUTS = [['no layout', {}], ['hideOverlap', { labelLayout: { hideOverlap: true } }], ['a function', { labelLayout: () => ({}) }]] as const;
+  const stock = (formatter: (point: Point) => string, more: object = {}, axis: object = {}) => ({
+    grid: { left: 55, right: 35, top: 28, bottom: 35 }, xAxis: { type: 'category', data: ['Small', 'Large'], ...axis }, yAxis: { type: 'value', max: 100 },
+    series: [{ type: 'bar', data: [1, 100], label: { show: true, position: 'top', formatter }, ...more }],
+  }) as EChartsCoreOption;
+  const placesOf = (drawing: Drawing) => drawing.marks.filter(({ box }) => box.x > drawing.plot.x).map(({ text, box }) => [text, Number(box.x.toFixed(2)), Number(box.y.toFixed(2))]);
+  it.each(BASE.flatMap(([name, formatter, places]) => LAYOUTS.map(([layout, more]) => [name, layout, formatter, more, places] as const)))('stays where the engine drew it: %s, %s', (_, _layout, formatter, more, places) => {
+    expect(placesOf(draw(stock(formatter, more), 440, 260))).toEqual(places);
+  });
+  it('is no status of the SDK for its rich text', () => {
+    const rich = { status: { backgroundColor: 'red' } };
+    const option = { ...stock(() => '{status|a long mark of the consumer}', { data: [1, 1], label: { show: true, position: 'insideRight', formatter: () => '{status|a long mark of the consumer}', rich } }),
+      xAxis: { type: 'value', max: 100 }, yAxis: { type: 'category', data: ['Small', 'Large'] } };
+    const box = itemAt(draw(option, 440, 260).marks.filter(({ text }) => text.startsWith('a long')), 0).box;
+    // 5px before the end of its bar, over the edge of the plot.
+    expect(box.x + box.width).toBeCloseTo(55 + 3.5 - 5, 1);
+  });
+  it('keeps the whole label of its reference line, also beside names that are fitted, and after a chart of the SDK', () => {
+    const label = 'A limit of the consumer that is longer than the plot of the chart, by far';
+    const option = (axis: object) => stock(String, { markLine: { data: [{ yAxis: 50, name: label }], label: { formatter: '{b}', position: 'insideEndTop' } } }, axis);
+    const chart = engineFor(340, 200);
+    try {
+      for (const axis of [{}, { axisLabel: { fitNames: {} } }]) {
+        chart.setOption(rooted(pareto(['Etch', 'Polish'])), { notMerge: true });
+        chart.setOption(rooted(option(axis)), { notMerge: true });
+        expect(read(chart).marks.map(({ text }) => text)).toContain(label);
+      }
+    } finally { chart.dispose(); }
+  });
+  it('is taken room for the values of the SDK', () => {
+    const values = (more: object[]) => {
+      const option = topN(['Etch', 'Polish'], [90, 60]) as { series: object[] };
+      return draw({ ...option, series: [...option.series, ...more] } as EChartsCoreOption, 340, 120).marks.map(({ text }) => text);
+    };
+    const note = { type: 'scatter', symbolSize: 1, data: [[85, 'Etch']], label: { show: true, position: 'inside', formatter: 'Own note' } };
+    expect(values([])).toContain('90 %');
+    expect(values([note])).toContain('Own note');
+    expect(values([note])).not.toContain('90 %');
+  });
+});

@@ -97,6 +97,18 @@ describe('fitAxisNames', () => {
     expect(fitAxisNames(['Final inspection'], { axis: 'column', width: 114, height: 12 }, font)).toEqual(['Final insp…']);
     expect(fitAxisNames(['가나다라마바'], { axis: 'column', width: 44, height: 24 }, font)).toEqual(['가나다라\n마바']);
   });
+  it.each([
+    ['가람 공정 대기 시간', 104, '가람 공정 대기\n시간'],
+    ['다온 세정 반복 작업', 104, '다온 세정 반복\n작업'],
+    ['가나다-라마바사', 64, '가나다-\n라마바사'],
+    ['가나다_라마바사', 64, '가나다_\n라마바사'],
+    ['가나다/라마바사', 64, '가나다/\n라마바사'],
+    // What follows the space is longer than a line.
+    ['가 나다라마바사', 54, '가 나다라\n마바사'],
+    ['가나다라마바사', 54, '가나다라마\n바사'],
+  ])('breaks a name at a space or a mark before it breaks between two letters: %s', (name, width, text) => {
+    expect(fitAxisNames([name], { axis: 'column', width, height: 24 }, font)).toEqual([text]);
+  });
   it('thins columns under 36px evenly from the first, with a dot for each hidden name', () => {
     expect(fitAxisNames(ten, { axis: 'column', width: 35, height: 24 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name.replace(' cd', '\ncd')));
   });

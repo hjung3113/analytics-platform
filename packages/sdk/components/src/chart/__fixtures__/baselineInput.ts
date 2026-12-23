@@ -28,7 +28,7 @@ export const baselineInput = (extra: BaselineOverrides = {}): ChartOptionInput =
 
 /** Ignore the historical min/max chip room, labels and outline pattern, and the entry animation a rowPitch chart no longer has, when comparing to the baseline. */
 export function legacyBaselineShape(option: unknown): unknown {
-  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; yAxis: { axisLabel: Record<string, unknown> }; series: { type: string; stack?: string; markLine?: { precision?: unknown }; itemStyle?: { borderRadius?: unknown }; data: unknown[] }[] };
+  const shape = JSON.parse(JSON.stringify(option)) as { animationDuration?: number; grid: { right?: number }; yAxis: { axisLabel: Record<string, unknown> }; series: { type: string; stack?: string; markLine?: { precision?: unknown; fitText?: unknown }; markArea?: { fitText?: unknown }; itemStyle?: { borderRadius?: unknown }; data: unknown[] }[] };
   delete shape.grid.right;
   delete shape.animationDuration;
   // Row names go through the one fitting rule in place of the engine's own cut and thinning (#4604).
@@ -36,6 +36,8 @@ export function legacyBaselineShape(option: unknown): unknown {
   for (const series of shape.series) {
     // Reference lines stand at their exact value (#4604).
     if (series.markLine) delete series.markLine.precision;
+    // The SDK marks the labels it may shorten (#4604).
+    for (const marks of [series.markLine, series.markArea]) if (marks) delete marks.fitText;
     if (series.type !== 'bar') continue;
     if (series.stack === 'total' && series.itemStyle) series.itemStyle.borderRadius = 0;
     for (const [index, datum] of series.data.entries()) {

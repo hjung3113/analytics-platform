@@ -43,8 +43,8 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
     (renderItem as (params: unknown, api: unknown) => unknown)({}, { value: (d: number) => row[d], coord: ([x, y]: [number, number]) => [x / 3_600_000, y * 20], barLayout: () => undefined, size: () => [20, 20] })));
   // #4131 moves the unit above the plot and rounds the exposed ends of the bars and their status outlines.
   // #4577 adds the full-date `axisPointer` label to the time axis; nothing else in the option moved.
-  // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`, and nothing else.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('526d9effe619a1af9724d7595eb7fb5842f2a82a55360ed24b7b6372f7bd8661');
+  // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`. `fitText` marks the texts the SDK may fit, and nothing else moved.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('a4d3642f318d2649f9b00a2d42246f67102d8346289cfcfa02a7568ac48d0723');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {
