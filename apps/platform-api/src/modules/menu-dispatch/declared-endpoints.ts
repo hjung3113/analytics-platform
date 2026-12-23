@@ -8,7 +8,7 @@ import {
   declaredCapabilityProblems,
 } from '../permissions/check-service.js';
 import { holdsPlatformPermission, PLATFORM_PERMISSION_TABLE } from '../platform-port/permissions.js';
-import { legacyLimits, DeclarationBundleError, validateDeclarationBundle, type DeclarationBundle, type DeclarationBundleInput } from './declarations-file.js';
+import { legacyLimits, DeclarationBundleError, unimplementedEndpointProblems, validateDeclarationBundle, type DeclarationBundle, type DeclarationBundleInput } from './declarations-file.js';
 import type { MenuForwarder } from './forwarder.js';
 import { connectorFactories as defaultFactories } from './connectors/index.js';
 import type { ConnectorFactories, RoutingLog } from './connectors/types.js';
@@ -56,6 +56,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
   }
   if (bundle.actions.length > 0) problems.push('declared actions are refused: writes through a declaration bundle are not implemented (ADR-0148, deferred); the forwarder serves menu-query only');
 
+  problems.push(...unimplementedEndpointProblems(bundle));
   const ids = new Map<string, number>();
   for (const row of bundle.endpoints) ids.set(row.id, (ids.get(row.id) ?? 0) + 1);
   for (const [id, count] of ids) {
@@ -94,6 +95,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
     // Carried when the bundle has a `capabilities` field. Without it the server uses the platform-only registry and still
     // syncs the audit table (to nothing) on boot.
     ...(bundle.capabilities === undefined ? {} : { capabilities }),
+    ...(bundle.unimplementedEndpoints === undefined ? {} : { unimplementedEndpoints: bundle.unimplementedEndpoints, unimplementedMustStayAbsent: true as const }),
     endpoints: bundle.endpoints.map(({ limits, requiredContext, requiredAnyContext, ...spec }) => {
       const path = bundle.endpointOwners[spec.id];
       if (path === undefined) throw new DeclarationBundleError([`endpoint ${spec.id}: no owner-table row`]);

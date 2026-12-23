@@ -1043,4 +1043,19 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
     expect(await runWithCleanup(served)).toBeDefined();
   });
+
+  it('boots with a deliberately absent endpoint the bundle lists and answers endpoint_not_implemented; refuses a listed id a module serves (#4459)', async () => {
+    const listed = createHarness({ config: (await writeMenuFiles(['sample.demo.x'], { unimplementedEndpoints: ['sample.demo.x'] })).config });
+    const running = defined(await runWithCleanup(listed), 'running server');
+    const answer = await running.app.inject({
+      method: 'POST',
+      url: '/api/v1/menu-query',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+      payload: { endpoint: 'sample.demo.x', params: {}, context: {} },
+    });
+    expect(answer.json()).toMatchObject({ outcome: 'error', message: 'endpoint_not_implemented' });
+
+    const served = createHarness({ config: (await writeMenuFiles(['home.notices'], { unimplementedEndpoints: ['home.notices'] })).config });
+    await expect(runServer(served.deps)).rejects.toThrow(/home\.notices: .*this server implements it/);
+  });
 });

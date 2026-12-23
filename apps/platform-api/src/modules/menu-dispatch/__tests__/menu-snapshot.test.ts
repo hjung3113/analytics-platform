@@ -9,9 +9,9 @@ import type { z } from 'zod';
 import type { CheckService } from '../../permissions/check-service.js';
 import { defined } from '../../../test-support/defined.js';
 import { menuSnapshot, menuSnapshotFor } from '../../../test-support/menu-snapshot.js';
-import { DeclarationBundleError, type DeclaredAction, type DeclaredEndpoint } from '../declarations-file.js';
+import { DeclarationBundleError, type DeclaredAction, type DeclaredEndpoint, validateDeclarationBundle } from '../declarations-file.js';
 import { declaredContribution } from '../declared-endpoints.js';
-import { loadMenuSnapshot, menuOwnedEndpoint, menuSnapshotDigest, menuSnapshotProblems, menuSnapshotSchema, parseMenuSnapshot } from '../menu-snapshot.js';
+import { bundleSnapshotCheck, loadMenuSnapshot, menuOwnedEndpoint, menuSnapshotDigest, menuSnapshotProblems, menuSnapshotSchema, parseMenuSnapshot } from '../menu-snapshot.js';
 import { routedBundle } from './bundle-fixtures.js';
 
 // #1900 (ADR-0156): the server's local copy of the menu declaration snapshot schema and the comparison rules beyond the
@@ -235,6 +235,20 @@ describe('local schema copy is pinned to @ap/contract-schemas menuDeclarationSna
 
 describe('programmatic assembly takes the snapshot too', () => {
   const checkService = {} as CheckService;
+  it.each([
+    ['an id the snapshot lacks', ['sample.demo.gone'], /unimplementedEndpoints sample\.demo\.gone: not in the menu declarations/],
+    ['a duplicate', ['sample.demo.x', 'sample.demo.x'], /unimplementedEndpoints sample\.demo\.x: declared 2 times/],
+    ['an id the bundle also serves', ['syn.rows'], /unimplementedEndpoints syn\.rows: also in endpoints/],
+  ])('both assembly paths refuse %s in unimplementedEndpoints (#4459)', async (_name, unimplementedEndpoints, message) => {
+    // The string-owner bundle skips the full validation on the programmatic path, so it is the harder case.
+    const { targets: _targets, ...routed } = routedBundle();
+    const bundle = { ...routed, endpoints: routed.endpoints.map(({ paramTypes: _types, limits: _limits, ...row }) => row), endpointOwners: { 'syn.rows': '/upstream/syn/rows' }, unimplementedEndpoints };
+    const base = menuSnapshotFor(bundle);
+    const { digest: _digest, ...body } = base;
+    const snapshot = menuSnapshot({ ...body, endpoints: [...base.endpoints, { ...defined(base.endpoints[0]), id: 'sample.demo.x' }] });
+    expect(() => declaredContribution({ bundle: bundle as never, snapshot, forwarder: {} as never, checkService })).toThrow(message);
+    expect(() => validateDeclarationBundle(bundle, undefined, bundleSnapshotCheck(snapshot))).toThrow(message);
+  });
   it('declaredContribution refuses a bundle that differs from its snapshot and an invalid snapshot', () => {
     const bundle = routedBundle();
     const snapshot = menuSnapshotFor(bundle);

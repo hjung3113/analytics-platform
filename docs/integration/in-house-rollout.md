@@ -85,7 +85,7 @@
 ### 선언 묶음과 메뉴 선언 스냅샷
 
 - [ ] 웹 빌드(키트 `build:real`)가 빌드 출력에 쓴 `menu-declarations.snapshot.json`을 코어 서버가 읽는 위치에 둔다. 손으로 만들거나 고치지 않는다. 메뉴 선언이 바뀌면 웹을 다시 빌드하고 이 파일도 함께 바꾼다.
-- [ ] 코어 서버 설정 `MENU_DECLARATIONS_SNAPSHOT_FILE`에 그 경로를 준다. `MENU_DECLARATIONS_FILE`이 있으면 필수다. 묶음의 엔드포인트·동작이 이 스냅샷의 메뉴 선언과 다르면 서버가 뜨지 않고, 어느 행의 어느 필드인지 알려 준다. 스냅샷의 엔드포인트를 서버 모듈도 묶음도 제공하지 않을 때도 뜨지 않고 빠진 id를 모두 알려 주므로, 새 스냅샷과 묶음 행을 함께 올린다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)).
+- [ ] 코어 서버 설정 `MENU_DECLARATIONS_SNAPSHOT_FILE`에 그 경로를 준다. `MENU_DECLARATIONS_FILE`이 있으면 필수다. 묶음의 엔드포인트·동작이 이 스냅샷의 메뉴 선언과 다르면 서버가 뜨지 않고, 어느 행의 어느 필드인지 알려 준다. 스냅샷의 엔드포인트를 서버 모듈도 묶음도 제공하지 않을 때도 뜨지 않고 빠진 id를 모두 알려 주므로, 새 스냅샷과 묶음 행을 함께 올린다. **(제안 — 소유자 확인 전)** 일부러 제공하지 않을 id는 묶음의 `unimplementedEndpoints`에 적는다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)).
 - [ ] 웹 빌드 스냅샷과 해당 릴리스의 이미지 태그를 준비한다. 배포 전 검사와 이전 스냅샷 복원은 [업그레이드·롤백 절차](../../ops/platform-api/docs/release/backup-restore-upgrade.md#upgrade)를 따른다.
 - [ ] 묶음의 엔드포인트 행은 `{ id }`만 쓴다. 배포가 정하는 `paramTypes`·`limits`만 덧붙이고(`limits.maxEquipment`는 메뉴 선언에서 채우며, 적으면 낮추기만 한다), 메뉴 소유 필드(`menuId`·권한·Scope·Context·`paramKeys` 등)는 서버가 스냅샷에서 채운다. 그래서 메뉴 선언이 바뀌어도 묶음은 고치지 않는다. 새 엔드포인트에 남는 손 작업은 소유자 표(`endpointOwners`) 한 행이다. 동작 행은 모든 필드를 적는다.
 - [ ] **한계:** 실서버에서 선언 묶음의 쓰기 동작(`actions`)은 아직 안 된다(미구현, [ADR-0148](../adr/0148-minimal-forwarder-and-identity-token.md) 미룸). 스키마는 `actions`를 받지만 묶음에 동작이 한 줄이라도 있으면 코어 서버가 기동을 거부한다(`declared actions are refused … ADR-0148`). 쓰기는 mock에서만 동작하므로, 저장소 밖 메뉴의 쓰기는 실서버 통과로 세지 않는다. 다시 여는 조건과 추적은 `.planning/backlog.md`.

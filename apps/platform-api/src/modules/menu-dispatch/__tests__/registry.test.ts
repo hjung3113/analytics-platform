@@ -143,6 +143,19 @@ describe('snapshot endpoints nobody serves (#4459, ADR-0156 decision 4)', () => 
       .toEqual(['sample.demo.module', 'sample.demo.bundle']);
   });
 
+  it('accepts an id a contribution lists as unimplemented and names the list as the second way out for the others', () => {
+    const listed = { unimplementedEndpoints: ['sample.demo.absent'] };
+    expect(createMenuDispatchRegistry([listed], { snapshotEndpointIds: ['sample.demo.absent'] }).isUnimplementedEndpoint?.('sample.demo.absent')).toBe(true);
+    expect(refused(() => createMenuDispatchRegistry([listed], { snapshotEndpointIds: ['sample.demo.absent', 'sample.demo.x'] })))
+      .toMatch(/^menu dispatch registration refused:\n- endpoint sample\.demo\.x: .*unimplementedEndpoints/);
+  });
+
+  it.each(['before', 'after'])('refuses a bundle-listed id that a module registered %s it implements', (order) => {
+    const list = { unimplementedEndpoints: ['test.rows'], unimplementedMustStayAbsent: true as const };
+    const contributions = order === 'before' ? [served('test.rows'), list] : [list, served('test.rows')];
+    expect(refused(() => createMenuDispatchRegistry(contributions))).toMatch(/endpoint test\.rows: .*this server implements it/);
+  });
+
   it('checks nothing without a snapshot', () => {
     expect(() => createMenuDispatchRegistry([served('test.rows')])).not.toThrow();
   });

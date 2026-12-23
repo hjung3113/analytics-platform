@@ -234,6 +234,11 @@ export interface MenuDispatchContribution {
   endpoints?: readonly MenuEndpointDeclaration[];
   /** Client-declared endpoint ids intentionally not implemented on this server yet; answered with `endpoint_not_implemented` unless another contribution registers them. */
   unimplementedEndpoints?: readonly string[];
+  /**
+   * Set by the declaration-bundle contribution (#4459): registration is refused when any contribution implements an id of its
+   * `unimplementedEndpoints`, so an operator's list cannot go stale. A module's own list stays overridable.
+   */
+  unimplementedMustStayAbsent?: true;
   actions?: readonly MenuActionDeclaration[];
 
   replayJudges?: Readonly<Record<string, ReplayJudge>>;
