@@ -1,12 +1,13 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, type ContextType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineEndpoint, groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
+import { defineEndpoint, emptyGlobal, groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, useHostPlatform } from '../../platform/platform';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
+import { LentPanelQueryContext } from '../lent-panel-context';
 import { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from '../protected-read';
 
 type Params = { id: string };
@@ -39,7 +40,16 @@ const ok = (name: string): ApiResponse<Row> =>
 const failed = (outcome: 'forbidden' | 'too_large' | 'error' | 'timeout'): ApiResponse<Row> =>
   ({ outcome, data: null, assessments: [], trust: null, correlationId: outcome, message: outcome });
 
-type Inputs = ProtectedReadOptions & { id?: string };
+type Lent = NonNullable<ContextType<typeof LentPanelQueryContext>>;
+const lentPanel = (instanceId: string): Lent => ({
+  instanceId, context: emptyGlobal, signal: new AbortController().signal, current: () => true,
+  source: {
+    id: 'single', title: label, grain: 'row', menuId: 'home', permissions: ['platform:view'],
+    queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [endpoint], disabledReason: () => undefined,
+  },
+});
+
+type Inputs = ProtectedReadOptions & { id?: string; lent?: Lent };
 type Commit = { inputs: Inputs; read: ProtectedRead<Row> };
 
 function mount(answer: (call: number) => ApiResponse<Row> | Promise<ApiResponse<Row>>, {
@@ -59,7 +69,7 @@ function mount(answer: (call: number) => ApiResponse<Row> | Promise<ApiResponse<
   let platform!: ReturnType<typeof useHostPlatform>;
   function Probe({ inputs }: { inputs: Inputs }) {
     const host = useHostPlatform();
-    const { id = 'one', ...options } = inputs;
+    const { id = 'one', lent: _lent, ...options } = inputs;
     const read = useProtectedRead(spec, { id }, options);
     useLayoutEffect(() => {
       platform = host;
@@ -69,7 +79,9 @@ function mount(answer: (call: number) => ApiResponse<Row> | Promise<ApiResponse<
   }
   const tree = (inputs: Inputs) => (
     <I18nProvider>
-      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={equipmentAxes}><Probe inputs={inputs} /></PlatformProvider>
+      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={equipmentAxes}>
+        <LentPanelQueryContext.Provider value={inputs.lent ?? null}><Probe inputs={inputs} /></LentPanelQueryContext.Provider>
+      </PlatformProvider>
     </I18nProvider>
   );
   const view = render(tree(initial));
@@ -172,9 +184,65 @@ describe('protected single read', () => {
     await waitFor(() => expect(f.requests.at(-1)?.context.condition).toEqual({ team: ['T1'] }));
     await waitFor(() => expect(f.read().status).toBe('answered'));
     const sent = f.requests.length;
+    const before = f.commits.length;
     act(() => f.platform().setPage({ view: 'b' }));
+    expect(f.commits[before]!.read).toMatchObject({ status: 'loading', completedAt: null });
     await f.answered(`answer ${sent + 1}`);
     expect(f.requests.at(-1)?.context.condition).toEqual({ maker: ['M1'] });
+  });
+
+  it('hides the earlier answer and reads once more when only the lent panel instance changes', async () => {
+    const lent = lentPanel('one');
+    const f = mount(call => ok(`answer ${call}`), { initial: { lent } });
+    await f.answered('answer 1');
+    expect(f.show({ lent: { ...lent, instanceId: 'two' } })[0]).toMatchObject({ status: 'loading', completedAt: null });
+    await f.answered('answer 2');
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]!.context).toEqual(f.requests[0]!.context);
+  });
+
+  it.each([
+    { change: 'adds an endpoint', from: ['fixture.a'], to: ['fixture.a', 'fixture.b'] },
+    { change: 'removes an endpoint', from: ['fixture.a', 'fixture.b'], to: ['fixture.a'] },
+    { change: 'replaces an endpoint', from: ['fixture.a'], to: ['fixture.b'] },
+  ])('hides the earlier answer and reads once more when the watch list $change at the same count', async ({ from, to }) => {
+    const f = mount(call => ok(`answer ${call}`), { initial: { alsoInvalidatedBy: from } });
+    await f.answered('answer 1');
+    const { refreshEpoch } = f.read();
+    expect(f.show({ alsoInvalidatedBy: to })[0]).toMatchObject({ status: 'loading', completedAt: null, refreshEpoch });
+    await f.answered('answer 2');
+    expect(f.requests).toHaveLength(2);
+  });
+
+  it('keeps the answer when the watch list only changes order or repeats, and one bump still reads once', async () => {
+    const f = mount(call => ok(`answer ${call}`), { initial: { alsoInvalidatedBy: ['fixture.a', 'fixture.b'] } });
+    await f.answered('answer 1');
+    for (const alsoInvalidatedBy of [
+      ['fixture.a', 'fixture.b'], ['fixture.b', 'fixture.a'], ['fixture.b', 'fixture.a', 'fixture.b', endpoint.id],
+    ]) {
+      const commits = f.show({ alsoInvalidatedBy });
+      await act(async () => {});
+      expect(commits.map(read => read.status)).toEqual(commits.map(() => 'answered'));
+      expect(f.read().status).toBe('answered');
+    }
+    expect(f.requests).toHaveLength(1);
+    f.bump('fixture.b');
+    await f.answered('answer 2');
+    await act(async () => {});
+    expect(f.requests).toHaveLength(2);
+  });
+
+  it('does not accept a reply still pending for the earlier watch list', async () => {
+    const replies: ((response: ApiResponse<Row>) => void)[] = [];
+    const f = mount(() => new Promise(resolve => { replies.push(resolve); }), { initial: { alsoInvalidatedBy: ['fixture.a'] } });
+    await waitFor(() => expect(f.requests).toHaveLength(1));
+    f.show({ alsoInvalidatedBy: ['fixture.b'] });
+    await act(async () => replies[0]!(ok('old list')));
+    expect(f.read().status).toBe('loading');
+    expect(f.requests).toHaveLength(2);
+    await act(async () => replies[1]!(ok('new list')));
+    await f.answered('new list');
+    expect(f.commits.some(({ read }) => read.status === 'answered' && read.data?.name === 'old list')).toBe(false);
   });
 
   it('reads again when its own or an added endpoint is invalidated, and counts its own once', async () => {

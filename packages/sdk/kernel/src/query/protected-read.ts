@@ -5,7 +5,7 @@ import { useHostPlatform } from '../platform/platform';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useProtectedPlatformQuery } from './protected-query';
 import { classifyProtectedRead } from './protected-read-result';
-import { projectMenuContext, useEndpointRefreshEpoch, useMenuFetch } from './query';
+import { projectMenuContext, useEndpointRefreshEpoch, useEndpointWatchSnapshot, useMenuFetch } from './query';
 
 export type ProtectedReadOptions = {
   /** False sends nothing and hides the answer. Default `true`. */
@@ -44,12 +44,15 @@ export function useProtectedRead<P, T>(spec: EndpointSpec<P, T>, params: NoInfer
   const platform = useHostPlatform();
   const lent = useContext(LentPanelQueryContext);
   const { fetch, ready } = useMenuFetch(spec);
-  const refreshEpoch = useEndpointRefreshEpoch([...new Set([spec.id, ...alsoInvalidatedBy])]);
+  const watched = [...new Set([spec.id, ...alsoInvalidatedBy])];
+  const refreshEpoch = useEndpointRefreshEpoch(watched);
+  // Names the endpoints and their counts, so it alone starts the new read; the sum above can repeat across lists.
+  const watch = useEndpointWatchSnapshot(watched);
   const gateOpen = enabled && ready;
   // The Context `fetch` sends: a Condition preset narrows it without changing the global Context.
   const projected = projectMenuContext(spec, platform, { detached: true, lent });
   const query = useProtectedPlatformQuery(signal => fetch(params, signal), {
-    enabled: gateOpen, pageInputs: [spec.id, projected, lent?.instanceId ?? null, params, readKey], refreshEpoch,
+    enabled: gateOpen, pageInputs: [spec.id, projected, lent?.instanceId ?? null, params, readKey, watch],
   });
   const retry = useScreenReadRetry(query.refetch, gateOpen);
   const { completedAt, cancel, cancelled } = query;
