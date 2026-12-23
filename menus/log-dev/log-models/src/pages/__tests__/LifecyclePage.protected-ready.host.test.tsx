@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, spaceId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatform } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatform, type ProtectedReadOptions } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -24,6 +24,10 @@ vi.mock('@ap/kernel', async importOriginal => {
     useMenuFetch: <P, T>(spec: EndpointSpec<P, T>) => {
       const fetcher = actual.useMenuFetch(spec);
       return { ...fetcher, ready: fetcher.ready && !gate.closed };
+    },
+    useProtectedRead: <P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, options: ProtectedReadOptions = {}) => {
+      const read = actual.useProtectedRead(spec, params, { ...options, enabled: (options.enabled ?? true) && !gate.closed });
+      return { ...read, requestReady: read.requestReady && !gate.closed };
     },
   };
 });
