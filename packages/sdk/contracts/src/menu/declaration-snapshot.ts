@@ -196,12 +196,13 @@ export type MenuDeclarationSnapshotPluginOptions = {
 
 /**
  * Vite build plugin: writes `menu-declarations.snapshot.json` into the build output from the Registry input and the
- * declaration modules, and names the file's digest in every built HTML page (`<meta name="ap-declarations">`), which
- * `@ap/http-adapter` sends to the server. Add it to the build that produces the deployable web for a real server; the
- * file is never written by hand (ADR-0156). A plugin that wraps this one keeps all of its hooks (spread it).
+ * declaration modules, and names the file's digest (`<meta name="ap-declarations">`) in every page Vite processes, not in
+ * files copied as is from `public/`. `@ap/http-adapter` sends the digest to the server. Add the plugin to the build that
+ * produces the deployable web for a real server; the file is never written by hand (ADR-0156). A plugin
+ * that wraps this one keeps all of its hooks (spread it).
  *
  * Vite puts the tag right after the page's `<head>` tag, which the page must write itself; the adapter reads the first tag
- * of that name. The build fails when a page does not hold this build's tag exactly once.
+ * of that name. The build fails when a page Vite processes does not hold this build's tag exactly once.
  */
 export function menuDeclarationSnapshotPlugin(options: MenuDeclarationSnapshotPluginOptions) {
   // One snapshot per build, for the file and every page; whichever hook runs first starts it.
@@ -218,7 +219,7 @@ export function menuDeclarationSnapshotPlugin(options: MenuDeclarationSnapshotPl
     async transformIndexHtml() {
       return [{ tag: 'meta', attrs: { name: 'ap-declarations', content: (await snapshot()).digest }, injectTo: 'head-prepend' as const }];
     },
-    /** Checks the finished pages, after every plugin that changes them. Counts the tag's text; reads no HTML structure. */
+    /** Checks the pages Vite processed, after every plugin that changes them. Counts the tag's text; reads no HTML structure. */
     async writeBundle(_options: unknown, bundle: Readonly<Record<string, SnapshotBundleFile>>) {
       const tag = `<meta name="ap-declarations" content="${(await snapshot()).digest}">`;
       const problems = Object.values(bundle).filter((file) => file.fileName.endsWith('.html')).flatMap((file) => {
