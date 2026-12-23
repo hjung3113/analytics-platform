@@ -48,7 +48,7 @@ export * from './values/instant.js';
 export { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type MotionPreference } from './values/motion-preference.js';
 export {
   BUILT_IN_THEMES, DEFAULT_THEME, THEME_ACCENT_KEYS, THEME_CHART_MAX_BYTES, THEME_NAME_MAX, THEME_PREFERENCE_STORAGE_KEY,
-  builtInOf, chooseBuiltInTheme, decodeThemePreference, isBuiltInTheme, parseThemePreference, selectedThemeCard, themeValueProblems,
+  builtInOf, chooseBuiltInTheme, decodeThemePreference, isBuiltInTheme, isStorableTheme, parseThemePreference, selectedThemeCard, themeValueProblems,
   type BuiltInTheme, type OwnTheme, type ThemeAccent, type ThemePreference, type ThemeValueProblem,
 } from './values/theme-preference.js';
 export * from './menu/menu.js';

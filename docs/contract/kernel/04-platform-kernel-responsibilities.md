@@ -37,7 +37,7 @@ Platform Kernel이 소유해야 하는 UI 책임:
 그 1초 안에 탭을 닫으면 메뉴 항목은 남고 마지막 주소 변경은 남지 않는다(`pagehide` 전송 없음 — 포트에 keepalive가 없다).
 **계약(Decided, [ADR-0098](../../adr/0098-adapter-preferences-people-notices-ports.md))**: 즐겨찾기·최근·마지막 Scope·언어·움직임·테마·표 열(`favorites`·`recents`·`lastScope`·`lang`·`motion`·`theme`·`columns:<preferenceKey>`)은 서버가 사용자별로 보존한다. 움직임 설정은 브라우저의 `platform:motion` 또는 계정의 `motion`에 `follow`·`on`·`reduce`로 저장한다. 계정 값이 아직 없으면 브라우저 값을 사용한다.
 테마(#4639)는 브라우저의 `platform:theme` 또는 계정의 `theme`에 기본 제공 이름(`blue`·`violet`·`green`)이나 직접 만든 테마 객체(`version: 1`, `from`, `accent`·`name`·`chart`는 선택)로 저장한다. 값의 형태와 읽기 규칙은 `@ap/contracts`의 `parseThemePreference`가 정한다. 읽지 못하는 값은 기본 테마로 보이고, 사용자가 다시 고를 때까지 저장된 값을 바꾸지 않는다.
-첫 화면용 복사본 `platform:theme-last`에는 마지막으로 보인 테마와 사용자 id를 둔다. 계정으로 가져오지 않는다. 첫 화면은 세션을 알기 전이라 누구의 값이든 적용하고, 세션이 확인되면 다른 사용자의 테마를 바로 걷어낸다. 이 레포의 운영 빌드는 `apps/platform-web/scripts/last-theme.ts`가 넣는 스크립트로 이 값을 첫 화면 전에 적용한다.
+첫 화면용 복사본 `platform:theme-last`에는 서버가 확인했거나 브라우저에서 고른 테마를 사용자 id와 함께 둔다. 저장 중인 테마는 쓰지 않고, id가 없으면 읽지 않으며, 계정으로 가져오지 않는다. 운영 빌드는 `apps/platform-web/scripts/last-theme.ts`의 스크립트로 세션 확인 전에 누구의 값이든 적용하고, 확인되면 다른 사용자의 테마를 걷어낸다.
 설정 저장에 `revertOnFailure`를 주면 저장에 실패했을 때 서버가 마지막으로 확인한 값으로 되돌리고 알림을 띄운다. 없으면 화면 값을 유지하고 나중에 다시 보낸다.
 포트 `readPreferences`·`patchPreferences`(키 패치, `null`은 값·`remove`는 삭제, 겹침 거부)·`importPreferences`(1회 원자 가져오기: 서버 값이 이기고 없는 키만, `importedAt`이 완료 확인, 완료 뒤 영구 no-op)가 `PlatformAdapter`에 있고 mock·HTTP 어댑터가 구현한다.
 가져오기는 인증된 첫 읽기 성공 뒤 일반 쓰기 전에 하고, 확인 전에는 로컬 데이터를 지우지 않으며 다른 사용자 키를 가져오지 않는다.

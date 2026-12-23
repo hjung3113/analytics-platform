@@ -70,7 +70,7 @@ describe('the last theme before the first paint (#4639)', () => {
     expect(shown).toBe(root.outerHTML.slice(0, root.outerHTML.indexOf('>')));
   });
 
-  it.each([null, '{', 'null', '{"user":"u1","theme":"dark-violet"}', '{"user":"u1","theme":{"version":2,"from":"violet"}}', '{"user":"u1","theme":{"version":1,"from":"violet","accent":{"base":"red"}}}'])('leaves the root alone for %s', copy => {
+  it.each([null, '{', 'null', '{"theme":"green"}', '{"user":7,"theme":"green"}', '{"user":"u1","theme":"dark-violet"}', '{"user":"u1","theme":{"version":2,"from":"violet"}}', '{"user":"u1","theme":{"version":1,"from":"violet","accent":{"base":"red"}}}'])('leaves the root alone for %s', copy => {
     if (copy !== null) localStorage.setItem('platform:theme-last', copy);
     run();
     expect(root.attributes).toHaveLength(0);

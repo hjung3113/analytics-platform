@@ -1,4 +1,4 @@
-import { MOTION_PREFERENCE_STORAGE_KEY, THEME_PREFERENCE_STORAGE_KEY, decodeThemePreference, parseMotionPreference, type JsonValue } from '@ap/contracts';
+import { MOTION_PREFERENCE_STORAGE_KEY, THEME_PREFERENCE_STORAGE_KEY, decodeThemePreference, isStorableTheme, parseMotionPreference, type JsonValue } from '@ap/contracts';
 import { decodeFavorites, decodeRecent, decodeScopeId } from './preferences';
 
 export type LegacyCandidates = {
@@ -64,7 +64,8 @@ export async function collectLegacyPreferences(store: Storage, userId: string, t
     const motion = parseMotionPreference(store.getItem(MOTION_PREFERENCE_STORAGE_KEY));
     if (motion !== undefined) values.motion = motion;
     const theme = decodeThemePreference(store.getItem(THEME_PREFERENCE_STORAGE_KEY));
-    if (theme !== undefined) values.theme = theme as JsonValue;
+    // One value the server refuses would hold back the whole import, so such a theme stays in the browser.
+    if (theme !== undefined && isStorableTheme(theme)) values.theme = theme as JsonValue;
   } catch { /* unreadable storage: nothing to carry */ }
   const rawKeys: string[] = [];
   try {

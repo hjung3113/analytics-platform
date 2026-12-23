@@ -192,3 +192,199 @@ describe('a write that goes back when its save fails (#4639)', () => {
     expect(f.server().theme).toBe('violet');
   });
 });
+
+describe('one account model for every controller (#4639)', () => {
+  it.each(['update', 'hold'] as const)('applies an %s made over an unconfirmed value to the confirmed one after a refusal', async kind => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockImplementation(patch => patch.set?.theme === 'green');
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('theme', 'green', REVERT);
+    await settle();
+    const seen: unknown[] = [];
+    const apply = (current: JsonValue | undefined) => { seen.push(current); return `${String(current)}+`; };
+    if (kind === 'update') c.update('theme', apply); else c.hold('theme', apply, 0);
+    c.set('lang', 'en');
+    await settle();
+    expect(c.get('theme')).toBe('green+');
+    release();
+    await settle();
+    expect(c.get('theme')).toBe('blue+');
+    expect(f.server()).toEqual({ theme: 'blue+', lang: 'en' });
+    c.set('motion', 'reduce');
+    await settle();
+    expect(f.server()).toEqual({ theme: 'blue+', lang: 'en', motion: 'reduce' });
+    expect(f.patches.filter(patch => patch.set?.theme === 'green')).toHaveLength(1);
+    expect(c.state()).toMatchObject({ failure: null, reverted: 1 });
+  });
+
+  it('applies a relative edit to the saved value when the save succeeds', async () => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockReturnValue(false);
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('theme', 'green', REVERT);
+    await settle();
+    c.update('theme', current => `${String(current)}+`);
+    expect(f.patches).toHaveLength(1);
+    release();
+    await settle();
+    expect(f.patches).toEqual([{ set: { theme: 'green' } }, { set: { theme: 'green+' } }]);
+    expect(c.get('theme')).toBe('green+');
+  });
+
+  it.each(['update', 'hold'] as const)('keeps an %s relative when the controller stops before the answer', async kind => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockImplementation(patch => patch.set?.theme === 'green');
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('theme', 'green', REVERT);
+    await settle();
+    const apply = (current: JsonValue | undefined) => `${String(current)}+`;
+    if (kind === 'update') c.update('theme', apply); else c.hold('theme', apply, 60_000);
+    c.stop();
+    release();
+    await settle();
+    // Nobody mounted again: the edit is applied and saved for the account anyway.
+    expect(f.server()).toEqual({ theme: 'blue+' });
+    expect((await ready(f)).get('theme')).toBe('blue+');
+  });
+
+  it('tells the other live controller when a value goes back, without counting it there', async () => {
+    const f = oldServer({ theme: 'blue' });
+    const a = await ready(f);
+    const b = await ready(f);
+    a.set('theme', 'green', REVERT);
+    expect(b.get('theme')).toBe('green');
+    const seen: unknown[] = [];
+    b.subscribe(() => seen.push(b.get('theme')));
+    await settle();
+    expect(seen).toEqual(['blue']);
+    expect([a.state().reverted, b.state().reverted]).toEqual([1, 0]);
+  });
+
+  it('goes back to what another live controller of the account saved since', async () => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockImplementation(patch => patch.set?.theme === 'green');
+    const a = await ready(f);
+    const b = await ready(f);
+    b.set('theme', 'violet');
+    await settle();
+    expect(a.get('theme')).toBe('violet');
+    a.set('theme', 'green', REVERT);
+    await settle();
+    expect([a.get('theme'), b.get('theme'), f.server().theme]).toEqual(['violet', 'violet', 'violet']);
+    expect([a.state().reverted, b.state().reverted]).toEqual([1, 0]);
+    // The first owner leaves late; the other one still hears every answer.
+    a.stop();
+    b.set('theme', 'green', REVERT);
+    await settle();
+    expect(b.get('theme')).toBe('violet');
+    expect(b.state().reverted).toBe(1);
+  });
+
+  it('keeps the older controller informed when the newer one leaves', async () => {
+    const f = oldServer({ theme: 'blue' });
+    const a = await ready(f);
+    const b = await ready(f);
+    const release = f.hold();
+    b.set('lang', 'en');
+    b.stop();
+    const heard = vi.fn();
+    a.subscribe(heard);
+    release();
+    await settle();
+    expect(a.get('lang')).toBe('en');
+    expect(heard).toHaveBeenCalled();
+    a.set('theme', 'violet', REVERT);
+    await settle();
+    expect([a.get('theme'), a.state().reverted]).toEqual(['blue', 1]);
+  });
+
+  it('does not let an older read of one controller replace a newer save of another', async () => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockReturnValue(false);
+    const a = await ready(f);
+    const read = f.adapter.readPreferences;
+    let answer!: () => void;
+    const gate = new Promise<void>(resolve => { answer = resolve; });
+    f.adapter.readPreferences = async signal => { const old = await read(signal); await gate; return old; };
+    const b = f.controller();
+    b.start();
+    await settle();
+    a.set('theme', 'violet');
+    await settle();
+    answer();
+    await settle();
+    expect([a.get('theme'), b.get('theme')]).toEqual(['violet', 'violet']);
+  });
+
+  it('sends the other keys of a refused batch again when no controller is left', async () => {
+    const f = oldServer({ theme: 'blue' });
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('lang', 'en');
+    c.set('theme', 'green', REVERT);
+    c.set('motion', 'reduce');
+    c.stop();
+    release();
+    await settle();
+    expect(f.patches).toEqual([{ set: { lang: 'en' } }, { set: { theme: 'green', motion: 'reduce' } }, { set: { motion: 'reduce' } }]);
+    expect(f.server()).toEqual({ theme: 'blue', lang: 'en', motion: 'reduce' });
+  });
+
+  it.each(['in flight', 'waiting'])('sends them again once only when that is refused too, for a batch %s at the stop', async when => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockReturnValue(true);
+    const c = await ready(f);
+    const release = f.hold();
+    const answer = when === 'in flight' ? f.hold() : () => {};
+    f.refuses.mockReturnValueOnce(false);
+    c.set('lang', 'en');
+    c.set('theme', 'green', REVERT);
+    c.set('motion', 'reduce');
+    if (when === 'in flight') { release(); await settle(); }
+    c.stop();
+    release();
+    answer();
+    await settle();
+    expect(f.patches.filter(patch => patch.set?.motion === 'reduce')).toHaveLength(2);
+    // It still waits for the next controller.
+    f.refuses.mockReturnValue(false);
+    await ready(f);
+    await settle();
+    expect(f.server().motion).toBe('reduce');
+  });
+
+  it('sends nothing again once the session belongs to someone else', async () => {
+    const f = oldServer({ theme: 'blue' });
+    const c = await ready(f);
+    const release = f.hold();
+    c.set('lang', 'en');
+    c.set('theme', 'green', REVERT);
+    c.set('motion', 'reduce');
+    const second = f.hold();
+    c.stop();
+    release();
+    await settle();
+    f.session.id = 'u2';
+    second();
+    await settle();
+    expect(f.patches).toHaveLength(2);
+  });
+
+  it('tells the confirmed value apart from the one still being saved', async () => {
+    const f = oldServer({ theme: 'blue' });
+    f.refuses.mockReturnValue(false);
+    const c = f.controller();
+    expect(c.confirmed('theme')).toBeUndefined();
+    c.start();
+    await settle();
+    const release = f.hold();
+    c.set('theme', 'green', REVERT);
+    expect([c.get('theme'), c.confirmed('theme')]).toEqual(['green', 'blue']);
+    release();
+    await settle();
+    expect(c.confirmed('theme')).toBe('green');
+  });
+});

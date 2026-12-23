@@ -289,6 +289,34 @@ describe('legacy candidates', () => {
     c.stop();
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['a NUL in a part of a later version', { version: 1, from: 'green', later: 'a\u0000b' }],
+    ['a NUL in an extra accent field', { version: 1, from: 'green', accent: { base: '#2f6f8f', hover: '#255a75', soft: '#e6f0f4', row: '#dcebf1', later: '\u0000' } }],
+    ['an unpaired surrogate in a key', { version: 1, from: 'green', '\ud800': 1 }],
+    ['too many bytes', { version: 1, from: 'green', later: 'x'.repeat(65_536) }],
+    ['too many levels', { version: 1, from: 'green', later: Array.from({ length: 40 }).reduce(value => [value], 1) }],
+  ])('leaves a theme with %s in the browser and imports the rest (#4639)', async (_, theme) => {
+    const f = fixture();
+    f.store.setItem('platform:theme', JSON.stringify(theme));
+    f.store.setItem('platform:lang', 'en');
+    f.store.setItem('platform:table:a', JSON.stringify({ sizing: {}, visibility: {}, pinning: { left: [], right: [] } }));
+    const c = make(f);
+    c.start();
+    await flushAll();
+    expect(Object.keys(f.imports[0] ?? {})).toEqual(['lang', expect.stringMatching(/^columns:/)]);
+    expect(c.state()).toMatchObject({ status: 'ready', failure: null, partialImport: false });
+    expect(f.store.getItem('platform:theme')).toBe(JSON.stringify(theme));
+  });
+
+  it('still carries a theme whose unread parts the server can store (#4639)', async () => {
+    const f = fixture();
+    const theme = { version: 1, from: 'green', later: { n: [1, 'é'] } };
+    f.store.setItem('platform:theme', JSON.stringify(theme));
+    make(f).start();
+    await flushAll();
+    expect(f.imports[0]).toEqual({ theme });
+  });
+
   it('imports nothing from a first-paint copy alone, whoever it belongs to (#4639)', async () => {
     for (const user of ['u0', 'u1']) {
       const f = fixture();

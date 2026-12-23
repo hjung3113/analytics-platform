@@ -1,26 +1,33 @@
-import { useLayoutEffect } from 'react';
-import { DEFAULT_THEME, parseThemePreference } from '@ap/contracts';
+import { useLayoutEffect, useRef } from 'react';
+import { DEFAULT_THEME, parseThemePreference, type JsonValue } from '@ap/contracts';
 import { usePreferenceController, usePreferenceState } from '@ap/kernel';
-import { useHostPlatformSelector } from '@ap/kernel/host';
-import { applyTheme, readBrowserTheme, readRememberedTheme, rememberTheme } from '@ap/ui/theme';
+import { useConfirmedPreference, useHostPlatformSelector } from '@ap/kernel/host';
+import { applyTheme, hostTheme, readBrowserTheme, readRememberedTheme, rememberTheme } from '@ap/ui/theme';
 
 const WATCHED = ['theme'];
+const themeOf = (stored: JsonValue | undefined) => stored === undefined ? readBrowserTheme() : parseThemePreference(stored) ?? DEFAULT_THEME;
 
 /**
  * Shows the person's theme: the account's value, else the browser's own choice. Until the account answers, the theme this same person saw last
  * stays; another person's is taken off as soon as the session is known. A stored value this version cannot read shows the default and stays stored.
+ * A choice shows at once, but the copy for the next first paint takes only what the server confirmed.
  */
 export function ThemePreferenceHost() {
   const account = usePreferenceController();
   const { status } = usePreferenceState(account, WATCHED);
   const userId = useHostPlatformSelector(platform => platform.user.id);
   const stored = account?.get('theme');
-  const known = stored !== undefined || status === 'ready';
+  const confirmed = useConfirmedPreference('theme');
+  const latest = useRef(() => {});
   useLayoutEffect(() => {
-    const own = stored === undefined ? readBrowserTheme() : parseThemePreference(stored) ?? DEFAULT_THEME;
-    applyTheme(known ? own : readRememberedTheme(userId) ?? own);
-    if (known) rememberTheme(userId, own);
-  }, [stored, known, userId]);
-  useLayoutEffect(() => () => applyTheme(undefined), []);
+    if (status === 'ready' || confirmed !== undefined) rememberTheme(userId, themeOf(confirmed));
+  }, [confirmed, status, userId]);
+  useLayoutEffect(() => {
+    const known = stored !== undefined || status === 'ready';
+    const show = () => applyTheme((known ? undefined : readRememberedTheme(userId)) ?? themeOf(stored));
+    latest.current = show;
+    show();
+  }, [stored, status, userId]);
+  useLayoutEffect(() => hostTheme(() => latest.current()), []);
   return null;
 }

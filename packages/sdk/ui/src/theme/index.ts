@@ -2,7 +2,7 @@ import { THEME_COLOR_FALLBACK, THEME_COLOR_TOKENS, type ThemeColorToken } from '
 
 export { THEME_COLOR_TOKENS, type ThemeColorToken };
 export { getThemeRevision, subscribeThemeChange, useThemeRevision } from './themeRevision';
-export { applyTheme, readBrowserTheme, readRememberedTheme, rememberTheme, setBrowserTheme } from './themePreference';
+export { applyTheme, hostTheme, readBrowserTheme, readRememberedTheme, rememberTheme, setBrowserTheme } from './themePreference';
 export { THEME_STATUS_DISTANCE, checkTheme, type ThemeCheck, type ThemeProblem } from './checkTheme';
 
 const themeColorTokenSet = new Set<string>(THEME_COLOR_TOKENS);

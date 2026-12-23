@@ -44,24 +44,31 @@ export function colorDistance(a: Rgb, b: Rgb): number {
 }
 
 export const TEXT_CONTRAST = 4.5;
-/** The strongest tint of an accent that carries accent text (`bg-accent-primary/16`). */
-const LABEL_TINT = 0.16;
+/**
+ * The strongest tint of an accent that carries accent text (`bg-accent-primary/16`; DESIGN.md allows 10-16%). On a light surface it is the
+ * hardest one to read on: the accent is darker than the surface, so a weaker tint is lighter.
+ */
+export const LABEL_TINT = 0.16;
 const LIGHTNESS_STEP = 0.001;
 
-/** The surfaces an accent tint lies on, per base; the selected row is the theme's own. A test compares them with tokens.css. */
-export const TINTED_SURFACES = {
-  light: [[236, 239, 243], [255, 255, 255], [246, 248, 250]],
+/** The page surfaces an accent tint may lie on, per base: canvas, card, sunken, row hover (and sunken in a card). A test compares them with tokens.css. */
+export const SURFACES = {
+  light: [[236, 239, 243], [255, 255, 255], [248, 250, 252], [246, 248, 250]],
 } as const satisfies Record<'light', readonly Rgb[]>;
 
+/** Everything the label colour lies on (DESIGN.md, allowed pairs): the soft fill, the selected row, and the tint on every page surface and that row. */
+export const labelGrounds = (accent: Rgb, soft: Rgb, row: Rgb, base: keyof typeof SURFACES): Rgb[] =>
+  [soft, row, ...[...SURFACES[base], row].map(surface => channels(i => Math.round((accent[i] ?? 0) * LABEL_TINT + (surface[i] ?? 0) * (1 - LABEL_TINT))))];
+
 /**
- * The colour of accent text on a tint of the accent itself: the accent, darkened in OKLCH lightness alone until it reads at 4.5:1 on every
- * surface. An accent that already reads stays as it is.
+ * The colour of accent text on `labelGrounds`: the accent, darkened in OKLCH lightness alone until it reads at 4.5:1 on all of them. An accent
+ * that already reads stays as it is. `reads` is false when no such colour exists; `checkTheme` refuses that theme.
  */
-export function labelColor(accent: Rgb, selectedRow: Rgb, base: keyof typeof TINTED_SURFACES): Rgb {
-  const tints = [...TINTED_SURFACES[base], selectedRow].map(surface => channels(i => Math.round((accent[i] ?? 0) * LABEL_TINT + (surface[i] ?? 0) * (1 - LABEL_TINT))));
-  const reads = (color: Rgb) => tints.every(tint => contrast(color, tint) >= TEXT_CONTRAST);
+export function labelColor(accent: Rgb, soft: Rgb, row: Rgb, base: keyof typeof SURFACES): { color: Rgb; reads: boolean } {
+  const grounds = labelGrounds(accent, soft, row, base);
+  const reads = (color: Rgb) => grounds.every(ground => contrast(color, ground) >= TEXT_CONTRAST);
   const [lightness, a, b] = oklab(accent);
-  let label = accent;
-  for (let L = lightness - LIGHTNESS_STEP; !reads(label) && L > 0; L -= LIGHTNESS_STEP) label = fromOklab([L, a, b]);
-  return label;
+  let color = accent;
+  for (let L = lightness - LIGHTNESS_STEP; !reads(color) && L > 0; L -= LIGHTNESS_STEP) color = fromOklab([L, a, b]);
+  return { color, reads: reads(color) };
 }

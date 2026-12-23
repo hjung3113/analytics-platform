@@ -25,7 +25,7 @@ function server(accounts: Record<string, Record<string, JsonValue>>, options: { 
   const listeners = new Set<() => void>();
   const imports: Readonly<Record<string, JsonValue>>[] = [];
   const patches: unknown[] = [];
-  const control = { gate: null as Promise<void> | null, refuse: options.refuse ?? false };
+  const control = { gate: null as Promise<void> | null, save: null as Promise<void> | null, refuse: options.refuse ?? false };
   let importedAt = options.importedAt === undefined ? '2026-11-01T00:00:00Z' : options.importedAt;
   const answer = (id: string) => ({ outcome: 'ok' as const, data: { values: { ...accounts[id] }, importedAt }, assessments: [], trust: null, correlationId: 'c' });
   const adapter: PlatformAdapter = testAdapter({
@@ -35,6 +35,7 @@ function server(accounts: Record<string, Record<string, JsonValue>>, options: { 
     importPreferences: async ({ values }) => { imports.push(values); accounts[session.user.id] = { ...values, ...accounts[session.user.id] }; importedAt = '2026-11-01T00:00:00Z'; return answer(session.user.id); },
     patchPreferences: async patch => {
       patches.push(patch);
+      await control.save;
       if (control.refuse && patch.set && 'theme' in patch.set) return { ...answer(session.user.id), outcome: 'error' as const, data: null };
       accounts[session.user.id] = { ...accounts[session.user.id], ...patch.set };
       return answer(session.user.id);
@@ -135,6 +136,82 @@ describe('the theme of the person in this session (#4639)', () => {
   it('works under StrictMode', async () => {
     render(<StrictMode>{tree(server({ u1: { theme: 'violet' } }).adapter)}</StrictMode>);
     await waitFor(() => expect(root.dataset.theme).toBe('violet'));
+  });
+});
+
+describe('a first-paint copy holds only what the server confirmed (#4639)', () => {
+  const copy = () => JSON.parse(localStorage.getItem(COPY) ?? 'null')?.theme;
+
+  it('shows a choice at once and remembers it when it is saved', async () => {
+    const f = server({ u1: { theme: 'blue' } });
+    render(tree(f.adapter));
+    await ready();
+    let answer!: () => void;
+    f.control.save = new Promise(resolve => { answer = resolve; });
+    act(() => preferences?.set('theme', 'green', { revertOnFailure: true }));
+    expect(root.dataset.theme).toBe('green');
+    expect(copy()).toBe('blue');
+    answer();
+    await waitFor(() => expect(copy()).toBe('green'));
+  });
+
+  it('loses a refused choice even when its owner is gone and the next one cannot read the account', async () => {
+    const f = server({ u1: { theme: 'violet' } }, { refuse: true });
+    const first = render(tree(f.adapter));
+    await waitFor(() => expect(root.dataset.theme).toBe('violet'));
+    let answer!: () => void;
+    f.control.save = new Promise(resolve => { answer = resolve; });
+    act(() => preferences?.set('theme', 'green', { revertOnFailure: true }));
+    first.unmount();
+    f.control.gate = Promise.reject(new Error('down'));
+    render(tree(f.adapter));
+    answer();
+    await waitFor(() => expect(preferences?.state().status).toBe('failed'));
+    expect(root.dataset.theme).toBe('violet');
+    expect(copy()).toBe('violet');
+  });
+
+  it('keeps the browser\'s own choice in the copy while the first account choice is saved', async () => {
+    localStorage.setItem('platform:theme', '"violet"');
+    const f = server({ u1: {} }, { refuse: true });
+    render(tree(f.adapter));
+    await waitFor(() => expect(copy()).toBe('violet'));
+    act(() => preferences?.set('theme', 'green', { revertOnFailure: true }));
+    expect(root.dataset.theme).toBe('green');
+    expect(copy()).toBe('violet');
+    await waitFor(() => expect(root.dataset.theme).toBe('violet'));
+  });
+});
+
+describe('more than one shell on a page (#4639)', () => {
+  it.each(['first', 'second'])('keeps the theme when the %s leaves, and takes it off with the last', async leaving => {
+    const f = server({ u1: { theme: 'green' } });
+    const first = render(tree(f.adapter));
+    const second = render(tree(f.adapter));
+    await waitFor(() => expect(root.dataset.theme).toBe('green'));
+    const [gone, left] = leaving === 'first' ? [first, second] : [second, first];
+    gone.unmount();
+    expect(root.dataset.theme).toBe('green');
+    left.unmount();
+    expect(root.hasAttribute('data-theme')).toBe(false);
+  });
+
+  it('shows the theme of the one that stays', async () => {
+    const first = render(tree(server({ u1: { theme: 'green' } }).adapter));
+    await waitFor(() => expect(root.dataset.theme).toBe('green'));
+    const second = render(tree(server({ u1: { theme: 'violet' } }).adapter));
+    await waitFor(() => expect(root.dataset.theme).toBe('violet'));
+    second.unmount();
+    expect(root.dataset.theme).toBe('green');
+    first.unmount();
+    expect(root.hasAttribute('data-theme')).toBe(false);
+  });
+
+  it('counts a StrictMode mount once', async () => {
+    const first = render(<StrictMode>{tree(server({ u1: { theme: 'green' } }).adapter)}</StrictMode>);
+    await waitFor(() => expect(root.dataset.theme).toBe('green'));
+    first.unmount();
+    expect(root.hasAttribute('data-theme')).toBe(false);
   });
 });
 

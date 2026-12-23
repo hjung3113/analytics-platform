@@ -1,3 +1,4 @@
+import { PREFERENCE_VALUE_MAX_BYTES } from '../adapter/service-ports.js';
 import { isRecord } from '../guards.js';
 import type { JsonValue } from '../links/saved-view.js';
 import { isWellFormedText } from '../well-formed-text.js';
@@ -64,8 +65,8 @@ function isStorableJson(value: unknown, depth: number): boolean {
   if (typeof value !== 'object' || depth === 0) return false;
   return Object.entries(value).every(([key, child]) => isWellFormedText(key) && isStorableJson(child, depth - 1));
 }
-const isChart = (value: unknown) => isRecord(value) && isStorableJson(value, CHART_MAX_DEPTH)
-  && new TextEncoder().encode(JSON.stringify(value)).length <= THEME_CHART_MAX_BYTES;
+const fits = (value: unknown, depth: number, bytes: number) => isStorableJson(value, depth) && new TextEncoder().encode(JSON.stringify(value)).length <= bytes;
+const isChart = (value: unknown) => isRecord(value) && fits(value, CHART_MAX_DEPTH, THEME_CHART_MAX_BYTES);
 
 /** Every problem with the form of a value; colours are not judged here (`checkTheme` in `@ap/ui/theme` does that for a person's own). */
 export function themeValueProblems(value: unknown): ThemeValueProblem[] {
@@ -90,6 +91,15 @@ export function themeValueProblems(value: unknown): ThemeValueProblem[] {
  */
 export function parseThemePreference(value: unknown): ThemePreference | undefined {
   return themeValueProblems(value).every(problem => problem === 'unknown_key') ? value as ThemePreference : undefined;
+}
+
+/**
+ * Whether the server can store the whole theme, parts this version does not read included (ADR-0098 limits: text, levels, bytes). Reading a
+ * theme does not need it; carrying one from the browser to an account does, because the server refuses an import as a whole.
+ */
+export function isStorableTheme(theme: ThemePreference): boolean {
+  // 32 levels with the value itself and its innermost scalar.
+  return fits(theme, 31, PREFERENCE_VALUE_MAX_BYTES);
 }
 
 /** Reads the JSON text of a theme, as browser storage and an exported file hold it. */

@@ -12,13 +12,15 @@ import { labelColor, rgbOf, tokenValue } from './themeColors.js';
 export const THEME_COPY_STORAGE_KEY = 'platform:theme-last';
 /** Marks a theme this module put on the root, so that "no choice" never removes a `data-theme` the app set itself. */
 const CHOSEN = 'data-theme-chosen';
+/** The hosts mounted on this document, each as the function that shows its theme again. The marker is one per document, so they share it. */
+const hosts: (() => void)[] = [];
 
 /** Every variable a block of themes.css sets, with an own accent's value for it. */
 const OWN_VALUES = {
   '--color-neon-lime': accent => tokenValue(rgbOf(accent.base)),
   '--accent-primary-hover': accent => tokenValue(rgbOf(accent.hover)),
   '--accent-primary-soft': accent => tokenValue(rgbOf(accent.soft)),
-  '--accent-primary-label': (accent, from) => tokenValue(labelColor(rgbOf(accent.base), rgbOf(accent.row), BUILT_IN_THEMES[from].base)),
+  '--accent-primary-label': (accent, from) => tokenValue(labelColor(rgbOf(accent.base), rgbOf(accent.soft), rgbOf(accent.row), BUILT_IN_THEMES[from].base).color),
   '--surface-row-selected': accent => tokenValue(rgbOf(accent.row)),
   '--border-selected': () => 'var(--accent-primary)',
 } satisfies Record<`--${string}`, (accent: ThemeAccent, from: BuiltInTheme) => string>;
@@ -46,6 +48,17 @@ export function applyTheme(theme: ThemePreference | undefined): void {
   else root.setAttribute('data-theme', attribute);
 }
 
+/** Registers a mounted host. The returned function takes it off: another host shows its theme then, and the last one takes the theme off the root. */
+export function hostTheme(show: () => void): () => void {
+  hosts.push(show);
+  return () => {
+    hosts.splice(hosts.indexOf(show), 1);
+    const next = hosts.at(-1);
+    if (next) next();
+    else applyTheme(undefined);
+  };
+}
+
 export function readBrowserTheme(): ThemePreference | undefined {
   return readLocalStorage(THEME_PREFERENCE_STORAGE_KEY, decodeThemePreference, undefined);
 }
@@ -67,6 +80,6 @@ export function rememberTheme(userId: string, theme: ThemePreference | undefined
 export function readRememberedTheme(userId?: string): ThemePreference | undefined {
   return readLocalStorage(THEME_COPY_STORAGE_KEY, raw => {
     const copy: unknown = raw === null ? null : JSON.parse(raw);
-    return isRecord(copy) && (userId === undefined || copy.user === userId) ? parseThemePreference(copy.theme) : undefined;
+    return isRecord(copy) && typeof copy.user === 'string' && copy.user !== '' && (userId === undefined || copy.user === userId) ? parseThemePreference(copy.theme) : undefined;
   }, undefined);
 }

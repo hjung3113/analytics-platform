@@ -148,7 +148,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[compat.css](packages/sdk/ui/src/styles/compat.css)에 있다. [#2722 적용 당시 값과 대비](docs/design/design-system-history.md#표면선그림자-v3--decided-2722)
 
-**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`이나 `"green"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. 사람이 고른 테마는 `applyTheme`(`@ap/ui/theme`)만 루트에 쓴다. 직접 만든 강조색은 변수를 먼저 쓰고 `data-theme`을 마지막에 써서 한 번만 다시 그린다. 직접 만든 강조색은 저장하기 전에 `checkTheme`으로 대비와 상태 색과의 거리를 검사한다. hover·soft·label, `text-link`, 선택 행·선택 경계·focus·`scrim-palette`도 강조색 테마를 따른다. 표면·상태·정보 배경(`accent-info-soft`)과 차트 색은 그대로이고, 차트의 선택선 `chart-selection-outline`도 어느 테마에서나 같은 파랑이다(#4639). 강조색으로 채운 면 위의 글자는 흰색을 직접 쓰지 않고 `text-on-accent`를 쓴다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
+**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`이나 `"green"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. 사람이 고른 테마는 `applyTheme`(`@ap/ui/theme`)만 루트에 쓴다. 직접 만든 강조색은 변수를 먼저 쓰고 `data-theme`을 마지막에 써서 한 번만 다시 그린다. 직접 만든 강조색은 저장하기 전에 `checkTheme`으로 대비와 상태 색과의 거리를 검사한다. 선택 행 위의 본문 글자, 그리고 옅은 강조색 배경·선택 행·옅게 물든 모든 표면 위의 강조색 글자(label)도 검사한다. hover·soft·label, `text-link`, 선택 행·선택 경계·focus·`scrim-palette`도 강조색 테마를 따른다. 표면·상태·정보 배경(`accent-info-soft`)과 차트 색은 그대로이고, 차트의 선택선 `chart-selection-outline`도 어느 테마에서나 같은 파랑이다(#4639). 강조색으로 채운 면 위의 글자는 흰색을 직접 쓰지 않고 `text-on-accent`를 쓴다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
 
 ## Status & Badges
 

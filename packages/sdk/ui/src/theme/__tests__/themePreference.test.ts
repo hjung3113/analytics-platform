@@ -102,7 +102,7 @@ describe('what this browser remembers (#4639)', () => {
     expect(localStorage).toHaveLength(0);
   });
 
-  it.each(['{', 'null', '[]', '"violet"', '{"user":"u1"}', '{"user":"u1","theme":"dark-violet"}', '{"user":"u1","theme":{"version":2,"from":"violet"}}'])('reads the broken copy %s as none', copy => {
+  it.each(['{"theme":"green"}', '{"user":null,"theme":"green"}', '{"user":7,"theme":"green"}', '{"user":"","theme":"green"}', '{', 'null', '[]', '"violet"', '{"user":"u1"}', '{"user":"u1","theme":"dark-violet"}', '{"user":"u1","theme":{"version":2,"from":"violet"}}'])('reads the broken copy %s as none', copy => {
     localStorage.setItem('platform:theme-last', copy);
     expect(readRememberedTheme()).toBeUndefined();
   });

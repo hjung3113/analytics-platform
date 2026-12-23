@@ -609,6 +609,12 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
       if (keys.includes('motion') && breaks.has('prefs-motion-rejected')) return err('invalid patch');
       if (keys.includes('theme') && breaks.has('prefs-theme-rejected')) return err('invalid patch');
       if (breaks.has('prefs-motion-dropped')) delete set.motion;
+      if (set.theme) {
+        const { version, from, chart } = set.theme as { version: number; from: string; chart: Record<string, string> };
+        if (breaks.has('prefs-key-order')) set.theme = { from, chart: Object.fromEntries(Object.entries(chart).reverse()), version };
+        if (breaks.has('prefs-theme-chart-dropped')) set.theme = { version, from };
+        if (breaks.has('prefs-theme-chart-changed')) set.theme = { version, from, chart: { ...chart, set: 'other' } };
+      }
       const store = prefsOf();
       if (breaks.has('prefs-overwrite')) store.values = {};
       for (const k of remove) delete store.values[k];
@@ -1317,10 +1323,16 @@ describe('server conformance kit (#145)', () => {
     expect(await failing([broken])).toEqual(checks);
   });
 
+  it('accepts a server whose storage reorders the keys of a JSON object, as PostgreSQL jsonb does (#4639)', async () => {
+    expect(await failing(['prefs-key-order'])).toEqual([]);
+  });
+
   // ADR-0098: one break per preferences/people/notices rule; each must fail its own check(s).
   it.each([
     ['prefs-motion-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-theme-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-chart-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-chart-changed', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-motion-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overwrite', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overlap', ['port · patchPreferences rejects overlapping set/remove, bad keys and a forged identity, and writes nothing']],
