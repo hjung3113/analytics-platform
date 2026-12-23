@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { OutcomeView } from '@ap/components';
-import type { ActionResult, ApiResponse } from '@ap/contracts';
+import { isAnswered, type ActionResult, type ApiResponse } from '@ap/contracts';
 import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, handoffRoundModelEndpoint, isUuid, type EvidenceRef, type HandoffResult, type Investigation } from '../endpoints';
@@ -22,6 +22,16 @@ const STATUS_KEYS: Record<string, ExplorerMessageKey> = {
   changes_requested: 'draftStatusChangesRequested',
 };
 type Answer = ActionResult<HandoffResult>;
+type Mode = 'create' | 'append';
+/** The draft each target mode was refused for. A mode's conflict neither shows nor blocks in the other mode. */
+type Conflicts = Partial<Record<Mode, { draftId: string; version: string | undefined }>>;
+const NO_CONFLICTS: Conflicts = {};
+/** Reading the list again can help: it answered, or its failure offers Retry in `OutcomeView`. */
+function listRereadable(answer: ApiResponse<unknown> | null): boolean {
+  if (!answer) return false;
+  if (isAnswered(answer.outcome)) return true;
+  return (answer.outcome === 'error' || answer.outcome === 'timeout') && answer.recovery?.retryable === true;
+}
 type InvalidField = 'model' | 'software' | 'title' | 'observation' | 'draft';
 const FIELD_MESSAGE_KEYS: Record<'title' | 'observation' | 'draft' | 'owner', Record<string, ExplorerMessageKey>> = {
   title: { required: 'knowledgeTitleRequired', required_one: 'knowledgeTitleRequired', too_long: 'knowledgeTitleTooLong', malformed: 'knowledgeTitleMalformed', not_found: 'knowledgeTitleNotFound' },
@@ -101,7 +111,15 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   const observationRef = useRef<HTMLTextAreaElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
-  const [conflict, setConflict] = useState(false);
+  const [conflicts, setConflicts] = useState(NO_CONFLICTS);
+  const draftAnswer = drafts.cancelled ? null : drafts.response;
+  const [seenDraftAnswer, setSeenDraftAnswer] = useState(draftAnswer);
+  if (seenDraftAnswer !== draftAnswer) {
+    setSeenDraftAnswer(draftAnswer);
+    // A list that arrives after the conflict resolves it. A list that cannot be read withdraws the choice made from the earlier one.
+    if (draftAnswer && isAnswered(draftAnswer.outcome)) setConflicts(NO_CONFLICTS);
+    else if (draftAnswer && !listRereadable(draftAnswer)) setDraftId('');
+  }
   const [retry, setRetry] = useState<{ run: () => Promise<Answer>; mode: typeof mode; outcome: 'unknown' | 'error' } | null>(null);
   const pending = busy || send.pending;
   const locked = pending || retry !== null;
@@ -120,15 +138,18 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
   }, [checkHandoffForbidden, roundModelForbidden]);
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
-    if (pending || (errorRefs.length === 0 && !conflict)) return;
+    if (pending || errorRefs.length === 0) return;
     const invalid = formRef.current?.querySelector<HTMLElement>('button[aria-invalid="true"], input[aria-invalid="true"], textarea[aria-invalid="true"]');
-    (invalid ?? alertRef.current ?? conflictRef.current)?.focus();
-  }, [errorRefs, pending, fieldErrors, conflict]);
+    (invalid ?? alertRef.current)?.focus();
+  }, [errorRefs, pending, fieldErrors]);
+  // Only a new conflict takes focus: typing and mode changes leave it where the person is.
+  useEffect(() => {
+    if (!pending) conflictRef.current?.focus();
+  }, [conflicts, pending]);
   const checkNotice = !precheckDropped && Boolean(checkAnswer && checkAnswer.outcome !== 'ok');
   let checkOutcomeAnswer: ApiResponse<unknown> | null = null;
   if (checkNotice && checkAnswer) checkOutcomeAnswer = checkAnswer;
   else if (roundModelForbidden && roundModelAnswer) checkOutcomeAnswer = roundModelAnswer;
-  const draftAnswer = drafts.cancelled ? null : drafts.response;
   const draftNotice = draftAnswer && draftAnswer.outcome !== 'ok';
   const data = precheckDropped || effectiveRefusal !== 'none' ? null : (checkAnswer?.outcome === 'ok' ? checkAnswer.data : null);
   const suggested = roundModelEnabled && roundModelAnswer?.outcome === 'ok' ? roundModelAnswer.data?.roundModel : undefined;
@@ -139,8 +160,13 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     if (roundModelRead.loading) roundHint = 'roundModelChecking';
     else roundHint = roundDefault ? 'roundModelSelected' : 'roundModelUnavailable';
   }
-  const rows = !handoffOrReceiverRefused && drafts.response?.outcome === 'ok' ? drafts.response.data?.rows ?? [] : [];
+  const rows = !handoffOrReceiverRefused && draftAnswer?.outcome === 'ok' ? draftAnswer.data?.rows ?? [] : [];
   const selected = rows.find(row => row.draftId === draftId);
+  const canReloadDrafts = listRereadable(draftAnswer);
+  const appendConflict = conflicts.append;
+  const appendConflicted = appendConflict !== undefined && (!selected || (selected.draftId === appendConflict.draftId && selected.version === appendConflict.version));
+  // On a list that cannot be read again, its own state is the guidance.
+  const conflictShown = mode === 'append' ? appendConflicted && (drafts.loading || canReloadDrafts) : conflicts.create !== undefined;
   const statuses = new Map(data?.refs.map(ref => [`${ref.fileRef}:${ref.line}`, ref.status]));
   // A missing status is never guessed eligible (including stale or incomplete check responses).
   const eligible = data?.state === 'ok' ? targetEvidence.filter(({ ref }) => { const status = statuses.get(`${ref.fileRef}:${ref.line}`); return status === 'ok' || status === 'hash_mismatch'; }) : [];
@@ -196,7 +222,7 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
       return;
     }
     setRetry(null);
-    if (r.fieldErrors.some(field => field.path.join('.') === 'expectedVersion' && field.code === 'conflict')) { setConflict(true); return; }
+    if (r.fieldErrors.some(field => field.path.join('.') === 'expectedVersion' && field.code === 'conflict')) { setConflicts(previous => ({ ...previous, [submittedMode]: { draftId, version: selected?.version } })); return; }
     if (r.fieldErrors.some(field => field.path[0] === 'refs' && field.code === 'source_forbidden')) {
       setRefusal('source');
       onSourceDenied?.();
@@ -225,10 +251,17 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
     setErrorRefs(r.outcome === 'conflict' ? [msg('investigationChangedReopen')] : guidance.length ? guidance.map(field => field.message) : [msg('knowledgeCorrectInput')]);
   }
   const submitBlocked = !!detailRetry || !!investigationBlock || pending || check.loading || checkNotice || !!sourceError || handoffOrReceiverRefused
-    || (!retry && (!!reason || conflict));
+    || (!retry && (!!reason || (mode === 'append' && appendConflicted)));
+  function reloadDrafts() {
+    if (!canReloadDrafts) return;
+    conflictRef.current?.focus();
+    setDraftId('');
+    drafts.retry();
+  }
   function confirm() {
     if (submitBlocked) return;
     setBusy(true); setErrorRefs([]); setFieldErrors({});
+    if (conflicts.create && mode === 'create') setConflicts({ ...conflicts, create: undefined });
     const refs = eligible.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 }));
     const [first] = refs;
     const addPayload = freshLine && refs.length === 1 && first ? { add: first } : {};
@@ -278,7 +311,7 @@ export function KnowledgeHandoffDialog({ investigation, lineDraft, detailRefresh
       {visibleReason && <p id={`${uid}-reason`} className="text-xs text-text-secondary">{t(visibleReason.key, visibleReason.params)}</p>}
       {!reason && !handoffOrReceiverRefused && <p className="text-xs text-text-secondary">{mode === 'create' ? t(eligible.length === 1 ? 'knowledgeCreateReadyOne' : 'knowledgeCreateReady', { count: eligible.length }) : t('knowledgeAppendReady')}</p>}
       {error && <p ref={alertRef} role="alert" tabIndex={-1} className={errorOnFields && Object.keys(fieldErrors).length > 0 ? 'sr-only' : 'text-sm text-text-danger-label'}>{error}</p>}
-      {conflict && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => { drafts.retry(); setDraftId(''); setConflict(false); }}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
+      {conflictShown && <div ref={conflictRef} role="alert" tabIndex={-1}><Callout tone="amber" title={t('knowledgeConflictTitle')} action={(drafts.loading || canReloadDrafts) && <Button type="button" size="sm" variant="secondary" disabled={pending || drafts.loading} onClick={reloadDrafts}>{t('knowledgeReloadList')}</Button>}>{t('knowledgeConflictBody')}</Callout></div>}
       </div>
     </div>
     <DialogFooter><Button type="button" variant="ghost" disabled={closeBlocked} onClick={close}>{kt('cancel')}</Button><Button type="submit" disabled={submitBlocked} aria-describedby={submitDescription}>{pending ? t('handoffSending') : retry ? t('roundInvestigationRetry') : mode === 'create' ? t('knowledgeSubmitCreate') : t('knowledgeTabAppend')}</Button></DialogFooter>
