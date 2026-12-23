@@ -150,7 +150,7 @@ it('keeps the existing non-selectable histogram when the prop is omitted', async
   await screen.findByRole('img');
   clickMark(0);
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  expect(screen.getByRole('table')).toHaveTextContent('0 s1 s360%');
+  expect(screen.getByRole('table')).toHaveTextContent('01360%');
   expect(screen.queryByRole('region', { name: '선택 요약' })).toBeNull();
   expect(screen.queryByRole('button', { name: '초기화' })).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();

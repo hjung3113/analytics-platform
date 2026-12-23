@@ -388,7 +388,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(onSelect).toHaveBeenCalledWith({ x: 'A', seriesId: 'two', value: 2 });
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['A', 2]]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two (s)'], [['A', 2]]);
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     expect(screen.getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['A2']);
   });
@@ -401,9 +401,9 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it('renders controlled visibility from props and only requests changes', async () => {
     const onVisibleSeriesChange = vi.fn(); const view = await mount({ visibleSeriesIds: ['one'], onVisibleSeriesChange });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith(['one', 'two']);
-    expect((screen.getByRole('checkbox', { name: 'Two (s)' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Two' }) as HTMLInputElement).checked).toBe(false);
     view.rerender(frame({ visibleSeriesIds: ['two'], onVisibleSeriesChange }));
     await waitFor(() => expect((plot.option as any).series[0].id).toBe('two'));
   });
@@ -412,17 +412,17 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mount({ series: held, markLines: [{ y: 3, label: 'Target' }] });
     const host = () => (plot.option.series as { id?: string; markLine?: unknown }[]).find(s => s.markLine)?.id;
     expect(host()).toBe('__overlay~1');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Held (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Held' }));
     expect(host()).toBe('__overlay~1');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Held (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Held' }));
     expect(host()).toBe('__overlay~1');
   });
   it('keeps uncontrolled legend toggles and distinguishes all-off from empty data', async () => {
     await mount();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeTruthy();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
     expect(screen.queryByText('표시할 시리즈를 모두 껐습니다')).toBeNull();
   });
   it('does not activate points while brushing and leaves no delayed work after unmount', async () => {
@@ -471,8 +471,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('shows every series again from the all-off state: uncontrolled clears hidden and notifies', async () => {
     const onVisibleSeriesChange = vi.fn();
     await mount({ onVisibleSeriesChange });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     onVisibleSeriesChange.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '모두 보이기' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith(['one', 'two']);
@@ -482,8 +482,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it.each(['{Enter}', ' '])('moves focus to the plot when keyboard activation of 모두 보이기 removes it (%j)', async key => {
     const user = userEvent.setup();
     await mount({ pointActivation: { on: 'click', onActivate: vi.fn() } });
-    await user.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    await user.click(screen.getByRole('checkbox', { name: 'One' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Two' }));
     screen.getByRole('button', { name: '모두 보이기' }).focus();
     await user.keyboard(key);
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
@@ -523,7 +523,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mount({ orientation: 'horizontal', visibleSeriesIds: ['two'], trust: { source: 'Test source', updated: 'Test updated', coverage: 'Test coverage' } });
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['Row B | B1', 3], ['Row A | A1', 5]]);
+    expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two (s)'], [['Row B | B1', 3], ['Row A | A1', 5]]);
     fireEvent.click(screen.getByRole('button', { name: /^데이터 신뢰/ }));
     expect(screen.getByText(/Test source/)).toBeTruthy();
     expect(screen.getByText(/Test coverage/)).toBeTruthy();
@@ -565,7 +565,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '—', '7']);
       fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Target'], [['first', 2, ''], ['empty', '', 7]]);
+      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One (s)', 'Target (s)'], [['first', 2, ''], ['empty', '', 7]]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('hideEmptyCategories takes precedence over emptyCategoryLabel'));
     } finally {
       warn.mockRestore();
@@ -596,7 +596,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mountRowLabels();
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Runs and share'], [
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One (s)', 'Runs and share'], [
       ['first', 2, '2 · 50%'], ['empty', '', 'Unmeasured'], ['no label', 1, ''], ['기타 (1개 범주 묶음)', 1, ''],
     ]);
   });
@@ -665,20 +665,20 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('retains uncontrolled comparison visibility while toggling current series', async () => {
     await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }] });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous' }));
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    expect((screen.getByRole('checkbox', { name: 'Previous (s)' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Previous' }) as HTMLInputElement).checked).toBe(false);
   });
   it('drives comparison visibility from the same controlled ID set', async () => {
     const onVisibleSeriesChange = vi.fn();
     await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }], visibleSeriesIds: ['previous'], onVisibleSeriesChange });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     expect((plot.option as any).series[0].id).toBe('previous');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith([]);
-    expect((screen.getByRole('checkbox', { name: 'Previous (s)' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Previous' }) as HTMLInputElement).checked).toBe(true);
   });
 
 });
@@ -697,7 +697,7 @@ describe('not-applicable series points', () => {
     expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '—', '4']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One', 'Two'], [
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One (s)', 'Two (s)'], [
       ['Absent', '해당 없음', 3], ['Unmeasured', '', 4], ['No values', '해당 없음', ''], ['Zero', 0, ''],
     ]);
   });

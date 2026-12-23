@@ -11,7 +11,13 @@ import { CHART_MARKS, lineSymbolShown, selectionRing } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceMarkOptions } from './referenceMarks';
+import { GRID_TOP } from './analysisChartGeometry';
+import { valueWithUnit, withUnit } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
+
+const GRID_LEFT = 24;
+/** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
+const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 
 export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProjection {
   const source = unique(spec.items).filter(item => {
@@ -48,38 +54,40 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const text = valueWriter(spec.valueFormat, precision, lang);
   const shares = sharePrecision(cumulative.filter((_, i) => !isWhole(i)));
   const targetText = `${referenceText(percentOf(target), lang)}%`;
-  const tableRow = (row: typeof rows[number], i: number) => [row.groupLabel ?? row.label, `${text(row.value)} ${unit}`, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))];
-  const tableValues = writtenOnce(() => rows.map(tableRow));
+  const rowTexts = (row: typeof rows[number], i: number, value = text(row.value)) => [row.groupLabel ?? row.label, value, shareText(itemAt(cumulative, i), shares, lang, isWhole(i))];
+  const tableValues = writtenOnce(() => rows.map((row, i) => rowTexts(row, i)));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
     ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
     : formatText(COMPONENTS_MESSAGES.chartParetoItems, lang, { count: items.length });
   const valueHeader = formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
   const cumulativeLabel = formatText(COMPONENTS_MESSAGES.chartCumulativePct, lang);
+  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), withUnit(valueHeader, unit), cumulativeLabel];
   return {
     rows, total, empty: total === 0,
     // A menu format's digits are unknown here, so only the chart's own digits can be checked.
     tableRounds: !spec.valueFormat && !omits && roundingShows(values, total, precision, { madeBy: 'chart' }),
     summary: total
-      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: text(total), unit, reached, pct: targetText })
-      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: text(total), unit }),
-    headers: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), valueHeader, cumulativeLabel],
+      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: valueWithUnit(text(total), unit), reached, pct: targetText })
+      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: valueWithUnit(text(total), unit) }),
+    headers,
     get tableValues() { return tableValues(); },
-    csvHeaders: [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), `${valueHeader} (${unit})`, cumulativeLabel],
+    csvHeaders: headers,
     csvValues: rows.map((row, i) => [row.groupLabel ?? row.label, row.value, itemAt(cumulative, i)]),
     legend: [{ label: valueHeader, color: 'chart-series-1', symbol: 'rect' }, ...(grouped ? [{ label, color: REMAINDER_COLOR, symbol: 'rect' } satisfies KindProjection['legend'][number]] : []), { label: cumulativeLabel, color: 'chart-series-2-stroke', symbol: 'line' }],
     seriesKeys: [rows.map(row => row.key), []],
-    option: active => {
+    unitAxes: () => [{ unit, room: AXIS_NAME_ROOM }],
+    option: (active, _split, [unitName = ''] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
       return {
-        grid: { top: CHART_MARKS.barAxisNameTop, bottom: 24, left: 24, right: 48, containLabel: true },
+        grid: { top: unitName ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: 24, left: GRID_LEFT, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
           const row = rows[p.dataIndex];
-          return row && tableRow(row, p.dataIndex);
+          return row && rowTexts(row, p.dataIndex, valueWithUnit(text(row.value), unit));
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', min: 0, name: unit, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, name: '%', position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
+        yAxis: [{ type: 'value', min: 0, name: unitName, axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
         series: [
           { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },

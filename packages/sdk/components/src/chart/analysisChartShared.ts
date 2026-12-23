@@ -8,6 +8,7 @@ import type { ChartRow } from './chartRows';
 import { CHART_MARKS, rangeBandFill } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { token } from './EChart';
+import type { UnitAxis } from './chartUnit';
 import type { FittedSplit } from './valueAxisTicks';
 
 export const seriesColors: ThemeColorToken[] = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4'];
@@ -31,15 +32,17 @@ export type KindProjection = {
   rows: ChartRow[]; total: number; empty: boolean; summary: string; headers: string[]; csvHeaders: string[]; csvValues: (string | number)[][];
   /** Read it only for an open table: it calls the menu's format for every row. */
   readonly tableValues: string[][];
-  /** One row of `tableValues`, for a kind that builds on this one and shows a single row in its tooltip. */
-  tableRow?: (index: number) => string[];
+  /** One row for a kind that builds on this one: as `tableValues` has it, or as a tooltip reads it, with the unit on each value. */
+  rowTexts?: (index: number, as: 'cells' | 'reading') => string[];
   numericColumns?: readonly number[];
   /** Columns of unbounded free text (outlier lists, status reasons): the table view lets them wrap instead of widening the table. */
   wrapColumns?: readonly number[];
   legend: { label: string; color: ThemeColorToken | { resolved: string }; symbol: string; stroke?: ThemeColorToken; unknown?: boolean; dash?: string; opacity?: number; status?: ChartStatus }[];
   seriesKeys: (string | undefined)[][];
-  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. */
-  option: (active: string[], fittedSplit?: FittedSplit) => EChartsCoreOption;
+  /** The value axes whose name says a unit, the one of the chart's unit first. Absent = none, so the unit goes to the legend row. Asked only for a drawn plot: it may measure. */
+  unitAxes?: () => UnitAxis[];
+  /** `fittedSplit` is the tick count fitted to the drawn plot (undefined or null: ECharts' own count); a kind that fits its axes uses it, the others ignore it. `axisNames` names each of `unitAxes`. */
+  option: (active: string[], fittedSplit?: FittedSplit, axisNames?: readonly string[]) => EChartsCoreOption;
   /** topNBar: every valid, de-duplicated input item's label by id, drawn or not (the outside-top-N selection summary). */
   labels?: ReadonlyMap<string, string>;
   /** Rounding makes the parts, which only the table shows, miss the total. */

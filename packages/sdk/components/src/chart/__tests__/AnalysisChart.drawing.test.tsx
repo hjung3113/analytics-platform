@@ -81,24 +81,24 @@ type Drawing = {
 const lastDrawing = () => probe.options.at(-1) as Drawing;
 
 it.each([
-  { spec: heatmap, prefix: 'A · B: ', suffix: '', redraws: true },
-  { spec: donut(), prefix: 'A: ', suffix: ' · 100%', redraws: false },
-])('reads the live unit from the held $spec.kind tooltip', async ({ spec, prefix, suffix, redraws }) => {
+  { spec: heatmap, prefix: 'A · B: ', suffix: '' },
+  { spec: donut(), prefix: 'A: ', suffix: ' · 100%' },
+])('reads the live unit from the held $spec.kind tooltip', async ({ spec, prefix, suffix }) => {
   const { rerender, calls } = await mountDrawing(chart(spec));
   const { formatter } = lastDrawing().tooltip;
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 ms${suffix}`);
   rerender(chart({ ...spec }, { unit: 's' }));
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 s${suffix}`);
-  // A heatmap paints the unit in its cells, as a Top N bar does; a donut paints no text.
-  expect(probe.options.length > calls).toBe(redraws);
+  // Neither paints a unit: the unit line is beside the plot.
+  expect(probe.options.length).toBe(calls);
+  expect(screen.getByText('단위: s')).toBeVisible();
 });
 
-it('updates the unit in a drawn Top N row label', async () => {
+it('updates the unit a drawn Top N names on its value axis', async () => {
   const { rerender, calls } = await mountDrawing(chart(topN));
   rerender(chart(topN, { unit: 's' }));
   expect(probe.options.length).toBeGreaterThan(calls);
-  const [series] = lastDrawing().series;
-  expect(series?.label.formatter({ data: itemAt(series?.data, 0) })).toBe('3 s');
+  expect((probe.options.at(-1) as { xAxis: { name: string } }).xAxis.name).toBe('s');
 });
 
 it('rounds donut slices without padding the slice angles or changing tiny values', async () => {
@@ -111,7 +111,7 @@ it('rounds donut slices without padding the slice angles or changing tiny values
 
 it('gives fill swatches rounded corners', async () => {
   await mountDrawing(chart(donut()));
-  const swatch = screen.getByText('A · 3 ms · 100%').querySelector('span[aria-hidden]');
+  const swatch = screen.getByText('A · 3 · 100%').querySelector('span[aria-hidden]');
   expect(swatch).toHaveStyle({ borderRadius: '2px' });
 });
 

@@ -772,8 +772,8 @@ const chipOf = (drawn: Drawn) => {
 it.each([
   { name: 'zoom ends on the last selected row', to: 'R2', zoom: [0, 34] as [number, number] },
   { name: 'the last row without Zoom', to: 'R4', zoom: [0, 100] as [number, number] },
-])('bar-paint/selection-label/horizontal/$name: on the visible bottom edge, clear of a long unit', ({ to, zoom }) => {
-  const unit = 'Milliseconds';
+])('bar-paint/selection-label/horizontal/$name: on the visible bottom edge, clear of the unit', ({ to, zoom }) => {
+  const unit = 'ms';
   const drawn = horizontalRows(4, { unit, zoom, selection: { from: 'R1', to } });
   try {
     const chip = chipOf(drawn)!;
@@ -810,43 +810,39 @@ it.each([
   } finally { drawn.chart.dispose(); }
 });
 
-// Decided for #4522 (FIX5): the whole chip fits between the plot's start and the axis name as drawn, or there is no label. A 260px Frame.
+// The axis name stands before the plot (#4605), so no unit takes the room of the chip. A 260px Frame.
 it.each([
-  { name: 'a long unit that fits the canvas', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 34] as [number, number], shown: false },
-  { name: 'a shortened unit', unit: 'Cumulative elapsed processing time in milliseconds', to: 'R4', zoom: [0, 100] as [number, number], shown: false },
-  { name: 'a short unit', unit: 'ms', to: 'R4', zoom: [0, 100] as [number, number], shown: true },
-  { name: 'a long unit, boundary above the bottom edge', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 100] as [number, number], shown: true },
-])('bar-paint/selection-label/horizontal in a 260px Frame: $name', ({ unit, to, zoom, shown }) => {
+  { name: 'a long unit that fits the canvas', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 34] as [number, number], named: false },
+  { name: 'a unit wider than the canvas', unit: 'Cumulative elapsed processing time in milliseconds', to: 'R4', zoom: [0, 100] as [number, number], named: false },
+  { name: 'a short unit', unit: 'ms', to: 'R4', zoom: [0, 100] as [number, number], named: true },
+  { name: 'a long unit, boundary above the bottom edge', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 100] as [number, number], named: false },
+])('bar-paint/selection-label/horizontal in a 260px Frame: $name', ({ unit, to, zoom, named }) => {
   const drawn = horizontalRows(4, { unit, zoom, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to } });
   try {
-    const chip = chipOf(drawn);
+    const chip = chipOf(drawn)!;
     const plot = drawn.plot();
-    expect(!!chip).toBe(shown);
-    if (!chip) return;
     expect(chip.x).toBeGreaterThanOrEqual(plot.x);
     expect(chip.x + chip.width).toBeLessThanOrEqual(plot.x + plot.width + 0.5);
-    const name = drawnLabels(drawn).find(item => item.text === unit)!;
-    expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
+    const name = drawnLabels(drawn).find(item => item.text === unit);
+    expect(!!name).toBe(named);
+    if (name) expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
   } finally { drawn.chart.dispose(); }
 });
 
-// ECharts draws and shortens each line of the name on its own, so the widest drawn line takes the room (#4522).
 it.each([
-  { name: 'two lines that fit', unit: 'Elapsed time\nper completed batch', shown: true },
-  { name: 'a widest line that leaves no room', unit: 'ms\nMilliseconds per completed batch', shown: false },
-])('bar-paint/selection-label/horizontal in a 260px Frame with a two-line unit: $name', ({ unit, shown }) => {
+  { name: 'two lines that fit', unit: 'ms\nlot', named: true },
+  { name: 'a widest line that does not fit', unit: 'ms\nMilliseconds per completed batch', named: false },
+])('bar-paint/selection-label/horizontal in a 260px Frame with a two-line unit: $name', ({ unit, named }) => {
   // The renderer's own widths, not the wider estimate used without a canvas. Like a canvas, it measures a line break as a space.
   setChartTextMeasurer((text, font) => echarts.format.getTextRect(text.replaceAll('\n', ' '), font).width);
   onTestFinished(() => setChartTextMeasurer(undefined));
   const drawn = horizontalRows(4, { unit, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to: 'R4' } });
   try {
     const names = drawnLabels(drawn).filter(item => unit.split('\n').includes(item.text));
-    expect(names).toHaveLength(2);
-    const chip = chipOf(drawn);
-    expect(!!chip).toBe(shown);
-    if (!chip) return;
+    expect(names).toHaveLength(named ? 2 : 0);
+    const chip = chipOf(drawn)!;
     expect(chip.x).toBeGreaterThanOrEqual(drawn.plot().x);
-    for (const line of names) expect(chip.x + chip.width, line.text).toBeLessThanOrEqual(line.x);
+    for (const line of names) expect(overlaps(chip, line), line.text).toBe(false);
   } finally { drawn.chart.dispose(); }
 });
 
@@ -858,15 +854,15 @@ it('bar-paint/selection-label/horizontal paints the label in the font family it 
   } finally { drawn.chart.dispose(); }
 });
 
-// The Frame cuts the name to the width it built the option for, which can be narrower than the canvas it is drawn on.
-it('bar-paint/selection-label/horizontal stands left of a shortened unit when the wide plot has room for both', () => {
+// A unit is written whole or on the unit line, never shortened (#4605).
+it('bar-paint/selection-label/horizontal stands at the plot end of a wide chart whose unit is long', () => {
   const drawn = horizontalRows(4, { unit: 'Cumulative elapsed processing time in milliseconds '.repeat(8), chartWidth: 640, selection: { from: 'R1', to: 'R4' } });
   try {
     drawn.chart.resize({ width: 1400, height: HEIGHT });
     const chip = chipOf(drawn)!;
-    const name = drawnLabels(drawn).find(item => item.text.startsWith('Cumulative'))!;
-    expect(name.text.endsWith('…') || name.text.endsWith('...')).toBe(true);
-    expect(chip.x).toBeGreaterThanOrEqual(drawn.plot().x);
-    expect(chip.x + chip.width).toBeLessThanOrEqual(name.x);
+    expect(drawnLabels(drawn).some(item => item.text.startsWith('Cumulative'))).toBe(false);
+    const plot = drawn.plot();
+    expect(chip.x + chip.width).toBeLessThanOrEqual(plot.x + plot.width + 0.5);
+    expect(chip.x + chip.width).toBeGreaterThan(plot.x + plot.width - 8);
   } finally { drawn.chart.dispose(); }
 });

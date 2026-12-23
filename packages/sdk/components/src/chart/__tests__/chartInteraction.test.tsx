@@ -436,7 +436,7 @@ it('falls back to the frame unit and warns only in development when a series uni
     await screen.findByRole('img');
     const messages = warn.mock.calls.filter(([message]) => String(message).includes('has no unit'));
     expect(messages).toEqual(expectUnitWarning ? [[expect.stringContaining('series "missing" has no unit')]] : []);
-    expect(screen.getByRole('checkbox', { name: 'Jobs (ea)' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Jobs' })).toBeTruthy();
   } finally {
     warn.mockRestore();
   }

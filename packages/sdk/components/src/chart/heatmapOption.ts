@@ -9,6 +9,7 @@ import { chartDiagnostic as diagnostic, type ChartRow } from './chartRows';
 import { heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
 import { heatmapPlotWidthByGrid, heatmapSizeByGrid, type HeatmapGridSpec } from './heatmapGridContext';
 import { CHART_MARKS, chartFontFamily, rowAxisFont } from './chartMarks';
+import { valueWithUnit } from './chartUnit';
 import { sameDrawing } from './chartDrawing';
 import { ownDecimals } from './chartNumbers';
 import type { FitNames } from './chartTextLayout';
@@ -180,11 +181,13 @@ export function heatmapRamp({ scale, validThreshold, cells }: { scale: HeatmapSp
   return heatmapRampScale(domain, scale.lowerIsBetter === false ? [high, highMiddle, middle, lowMiddle, low] : diverging, decimals, scale.pivot);
 }
 
-export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText }: {
+export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec), cells, rows, scale, validThreshold, ramp, plotSize, heatmapGrid, rowFloor, effectiveControlledKey, isOutlinedKey, valueText, unit }: {
   spec: HeatmapSpec; columnTimes?: readonly number[] | null; cells: readonly HeatmapCell[]; rows: readonly ChartRow[];
   scale: HeatmapSpec['scale']; validThreshold: boolean; ramp: HeatmapRampScale | undefined;
   plotSize: { width: number; height: number }; heatmapGrid: HeatmapGridSpec | null; rowFloor: number | undefined;
   effectiveControlledKey: string | null; isOutlinedKey: (key: string) => boolean; valueText: (value: number | null) => string;
+  /** Read after the value in the tooltip. The cells leave it to the chart's one unit line. */
+  unit?: string;
 }): EChartsCoreOption {
   const theme = chartTheme();
   // One computed-style read per token for this option, not two per cell; index and selection lookups by map and set (#822).
@@ -309,7 +312,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
   return {
     tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
       const row = rows[params.dataIndex];
-      return row && [`${row.x} · ${row.y}: ${valueText(row.value)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
+      return row && [`${row.x} · ${row.y}: ${row.value === null ? valueText(null) : valueWithUnit(valueText(row.value), unit)}`, row.categoryLabel, statusText(row.status), heatmapReadingDetail(row)];
     }),
     grid: { top: PLOT_INSET, bottom: PLOT_INSET, left: PLOT_INSET, right: PLOT_INSET, containLabel: true },
     xAxis: { type: 'category', data: columns?.labels ?? spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, ...(columns ? { ...columns.axisLabel, hideOverlap: false } : { fitNames: {} }) }, splitLine: theme.splitLine },

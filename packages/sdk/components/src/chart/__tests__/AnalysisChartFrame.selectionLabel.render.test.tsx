@@ -48,7 +48,8 @@ afterEach(() => {
 /** The host sets the caption size on the chart's own element; the document root keeps 12px. */
 const chartCaption = (size: number) => { sheet.textContent = `:root { --text-caption: 12px } [role="img"] { --text-caption: ${size}px }`; };
 
-const UNIT = 'Elapsed time\nper completed batch';
+// Two lines, short enough to stand as the axis name (#4605).
+const UNIT = 'ms\nlot';
 
 async function mount({ rows = 4, to = rows, unit = UNIT, declared = false }: { rows?: number; to?: number; unit?: string; declared?: boolean } = {}) {
   const names = Array.from({ length: rows }, (_, n) => `R${n + 1}`);
@@ -123,23 +124,21 @@ it('keeps the selection label clear of the axis name in a web font that arrives 
   await act(async () => { await new Promise(requestAnimationFrame); });
   const after = drawn(chart);
   expectClear(after);
-  // The arrived face is wider, so the name now starts further left and the label moved with it.
-  const left = (scene: typeof after) => Math.min(...scene.name.map(line => line.x));
-  expect(left(after)).toBeLessThan(left(before));
-  expect(after.chip!.x).toBeLessThan(before.chip!.x);
+  // The name stands before the plot (#4605), so its width takes nothing from the label.
+  expect(after.chip!.x + after.chip!.width).toBeCloseTo(before.chip!.x + before.chip!.width);
 });
 
 // The name stands on the plot's bottom edge and reaches up by its lines, past the boundary above the last row of a dense chart.
 it.each([
   { name: 'a two-line name', size: 12, unit: UNIT, lines: 2 },
-  { name: 'a one-line name in a large chart-local size', size: 20, unit: 'Milliseconds', lines: 1 },
+  { name: 'a one-line name in a large chart-local size', size: 20, unit: 'ms', lines: 1 },
 ])('keeps the selection label on the boundary above the bottom edge clear of $name', async ({ size, unit, lines }) => {
   chartCaption(size);
   box.height = 256;
   expectClear(drawn(await mount({ rows: 7, to: 6, unit }), unit), lines);
 });
 
-it('keeps the selection label at the plot end beside the short line of a name whose long line is lower', async () => {
+it('keeps the selection label at the plot end whatever the length of the unit', async () => {
   chartCaption(12);
   box.height = 256;
   const end = async (unit: string) => {
