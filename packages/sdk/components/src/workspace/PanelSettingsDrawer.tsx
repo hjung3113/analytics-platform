@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link2, Palette, SlidersHorizontal } from 'lucide-react';
 import {
-  createChartPanel, invalidMenuViewPanels, panelOutputRef, readChartPanel, readChartPanelDraft, sameChartConfig,
+  createChartPanel, panelOutputRef, readChartPanel, readChartPanelDraft, sameChartConfig,
   type AnalysisSelection, type ChartConfig, type ChartPanelDraft, type ChartPanelProblem, type ChartPermissionCheck, type MenuChartFields,
   type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput, type Text,
 } from '@ap/contracts';
@@ -11,6 +11,8 @@ import { returnToGroupMenu } from '../dock/focusTab';
 import { DetailDrawer } from '../drawer/DetailDrawer';
 import { Inspector } from '../inspector/Inspector';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { graphRefusal } from './panels/model';
+import type { ConnectionChoice, PanelConnection } from './panels/projection';
 import { PanelMappingSection } from './PanelMappingSection';
 import { PanelShapeSection } from './PanelShapeSection';
 
@@ -61,7 +63,7 @@ type RejectedEdit = {
   problem?: ChartPanelProblem;
 };
 
-function changesConnectedOutput(panel: PanelInstance, candidate: MenuViewPanels): boolean {
+export function changesConnectedOutput(panel: PanelInstance, candidate: MenuViewPanels): boolean {
   const outputs = candidate.instances.find(instance => instance.id === panel.id)?.outputs;
   return panel.outputs.some(output => {
     const replacement = outputs?.find(item => item.key === output.key);
@@ -88,8 +90,14 @@ function Segments<T extends string>({ label, options, value, disabled, text, onC
   </div>;
 }
 
-/** Edits one instance in a v1 panel configuration. The caller supplies the live selection and owns the saved-view slot. */
-export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandidate, validateCandidate, onValidationChange, declaredInputs = [], sourceReference, sourceTitle, outputLabel, selectionOf, trigger, onChange, onClose }: PanelSettingsDrawerProps) {
+/** One row of «연결»: what the panel receives, and what each choice stores. A choice that is absent cannot be made. */
+export type PanelSettingsRow = Pick<PanelConnection, 'key' | 'use' | 'mode' | 'held' | 'to'> & { readonly label: string; readonly title?: Text };
+/** The drawer itself: draws finished rows and the chart sections, and hands an edit back. `onEdit` answers why it was refused. */
+export function PanelSettingsView({ title, panel, rows, publishes, mapping, onValidationChange, trigger, onEdit, onClose }: {
+  title: Text; panel: PanelInstance; rows: readonly PanelSettingsRow[]; publishes: readonly string[]; mapping?: PanelSettingsMapping;
+  onValidationChange?: (reason: Text | undefined) => void; trigger?: HTMLButtonElement;
+  onEdit: (next: PanelInstance, section: PanelSettingsSection, mapped: boolean) => Text | undefined; onClose: () => void;
+}) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { tx } = useI18n();
   const platform = usePlatformOptional();
@@ -123,12 +131,6 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
     const groupPanel = trigger?.closest<HTMLElement>('[data-dock-group-actions]')?.dataset.dockActive;
     return trigger && layout && groupPanel !== undefined ? () => returnToGroupMenu(trigger, layout, groupPanel) : undefined;
   }, [trigger]);
-  const inputKeys = new Set([...declaredInputs.filter(input => input.selection).map(input => input.key), ...panel.inputs.map(input => input.key)]);
-  const sources = value.instances.filter(instance => instance.id !== panel.id).flatMap(instance => instance.outputs.map(output => ({ panel: instance, output })));
-  const labelOf = (source: Source) => {
-    const label = outputLabel?.(source) ?? mapping?.fields.breakdowns.find(field => field.dimension === source.output.dimension)?.label;
-    return label ? tx(label) : source.output.dimension;
-  };
   const save = (updated: PanelInstance, section: PanelSettingsSection, nextDraft?: ChartPanelDraft) => {
     const reject = (reason: Text, problem?: ChartPanelProblem) => setEdit({ key: editKey, config, draft: nextDraft, section, reason, problem });
     if (nextDraft && mapping) {
@@ -142,31 +144,15 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
       reject(savedProblem.reason);
       return;
     }
-    const candidate = projectCandidate?.(updated)
-      ?? { ...value, instances: value.instances.map(instance => {
-        if (instance.id !== panel.id) return instance;
-        return nextDraft ? updated : { ...instance, inputs: updated.inputs };
-      }) };
-    let reason = validateCandidate?.(candidate);
-    if (!reason && nextDraft && changesConnectedOutput(panel, candidate)) reason = COMPONENTS_MESSAGES.panelMappingDisconnectReaders;
-    if (!reason) {
-      const problem = invalidMenuViewPanels(candidate);
-      if (problem) {
-        if (problem === 'panels connections must not contain a filter cycle') reason = COMPONENTS_MESSAGES.panelFilterCycle;
-        else reason = COMPONENTS_MESSAGES[nextDraft ? 'panelMappingInvalid' : 'panelConnectionInvalid'];
-      }
-    }
+    const reason = onEdit(updated, section, nextDraft !== undefined);
     if (reason) reject(reason);
-    else {
-      setEdit(null);
-      onChange(candidate, { section });
-    }
+    else setEdit(null);
   };
-  const update = (key: string, next?: PanelInstanceInput) => {
-    const inputs = [...panel.inputs];
-    const index = inputs.findIndex(input => input.key === key);
-    if (index < 0 && next) inputs.push(next);
-    if (index >= 0) inputs.splice(index, 1, ...(next ? [next] : []));
+  const choose = (row: PanelSettingsRow, choice: ConnectionChoice) => {
+    const next = row.to[choice];
+    if (next === undefined) return;
+    const inputs = [...panel.inputs], at = inputs.findIndex(({ key }) => key === row.key);
+    if (at >= 0) inputs.splice(at, 1, ...(next ? [next] : [])); else if (next) inputs.push(next);
     save({ ...panel, inputs }, 'connections', pendingDraft);
   };
   const chartSections = mapping && config && draft ? [
@@ -186,42 +172,58 @@ export function PanelSettingsDrawer({ title, panel, value, mapping, projectCandi
   const content = <Inspector key={chartSections.length > 0 ? panel.id : undefined} form="stack" label={COMPONENTS_MESSAGES.panelSettings} sections={[...chartSections, {
     id: 'connections', title: COMPONENTS_MESSAGES.panelConnections, icon: Link2,
     render: () => <div className="grid gap-3 break-keep">
-      {[...inputKeys].map(key => {
-        const input = panel.inputs.find(item => item.key === key);
-        const declared = declaredInputs.find(item => item.key === key);
-        const from = input?.from ?? sourceReference?.(key);
-        const source = sources.find(item => reference(item) === from);
-        const mode = input ? (input.use ?? declared?.selection ?? 'filter') : 'ignore';
-        const live = source && selectionOf(source);
-        const held = input?.mode === 'hold' ? input.value : null;
-        const publisher = source && sourceTitle?.(source.panel);
-        const fallbackLabel = declared?.label ? tx(declared.label) : key;
-        const inputLabel = source ? labelOf(source) : fallbackLabel;
-        return <div key={key} role="group" aria-label={inputLabel} className="grid gap-2">
-          <p className="text-xs text-text-secondary">{m('panelReceives')} · {publisher && <>{tx(publisher)} · </>}{inputLabel}</p>
-          <Segments label={m('panelReceivingMode')} options={receivingModes} value={mode} disabled={choice => !source && choice !== 'ignore'}
-            text={choice => m(receivingLabels[choice])}
-            onChange={use => {
-              if (use === 'ignore') update(key);
-              else if (source) update(key, { ...(input ?? { key, from: reference(source), mode: 'follow' }), use });
-            }} />
-          <Segments label={m('panelFollowMode')} options={followModes} value={input?.mode ?? 'follow'}
-            disabled={choice => !input || (choice === 'hold' && !held && !live)} text={choice => m(choice === 'follow' ? 'panelFollow' : 'panelHold')}
-            onChange={mode => {
-              if (!input) return;
-              const base = { key, from: input.from, ...(input.use ? { use: input.use } : {}) };
-              if (mode === 'follow') update(key, { ...base, mode });
-              if (mode === 'hold' && live) update(key, { ...base, mode, value: live });
-            }} />
-          {!source && <p className="text-xs text-text-secondary">{m('panelMissingSource')}</p>}
+      {rows.map(row => {
+        const { key, label, title: publisher, use, mode, held, to } = row;
+        return <div key={key} role="group" aria-label={label} className="grid gap-2">
+          <p className="text-xs text-text-secondary">{m('panelReceives')} · {publisher && <>{tx(publisher)} · </>}{label}</p>
+          <Segments label={m('panelReceivingMode')} options={receivingModes} value={use} disabled={choice => to[choice] === undefined}
+            text={choice => m(receivingLabels[choice])} onChange={choice => choose(row, choice)} />
+          <Segments label={m('panelFollowMode')} options={followModes} value={mode} disabled={choice => to[choice] === undefined}
+            text={choice => m(choice === 'follow' ? 'panelFollow' : 'panelHold')} onChange={choice => choose(row, choice)} />
+          {!to.filter && <p className="text-xs text-text-secondary">{m('panelMissingSource')}</p>}
           {held && <p className="text-xs text-text-secondary break-words">{m('panelHeldValue')} · <span>{held.shape === 'set' ? held.values.join(', ') : `${held.from} – ${held.to}`}</span></p>}
         </div>;
       })}
-      <p className="text-xs text-text-secondary">{m('panelPublishes')} · {panel.outputs.length
-        ? panel.outputs.map(output => labelOf({ panel, output })).join(', ') : m('panelNoOutputs')}</p>
+      <p className="text-xs text-text-secondary">{m('panelPublishes')} · {publishes.length ? publishes.join(', ') : m('panelNoOutputs')}</p>
       {rejection?.section === 'connections' && <p role="alert" className="text-xs text-text-danger-label">{tx(rejection.reason)}</p>}
     </div>,
   }]} />;
   return <DetailDrawer title={tx(title)} focusOnOpen closeOnSuperseded copyPage={null} returnFocusRef={returnFocusRef} returnFocus={returnFocus} onClose={onClose}
     tabs={[{ id: 'settings', label: m('panelSettings'), content }]} />;
+}
+
+/** Edits one instance in a v1 panel configuration. The caller supplies the live selection and owns the saved-view slot. */
+export function PanelSettingsDrawer({ panel, value, projectCandidate, validateCandidate, declaredInputs = [], sourceReference, sourceTitle, outputLabel, selectionOf, onChange, ...view }: PanelSettingsDrawerProps) {
+  const { tx } = useI18n();
+  const { mapping } = view;
+  const inputKeys = new Set([...declaredInputs.filter(input => input.selection).map(input => input.key), ...panel.inputs.map(input => input.key)]);
+  const sources = value.instances.filter(instance => instance.id !== panel.id).flatMap(instance => instance.outputs.map(output => ({ panel: instance, output })));
+  const labelOf = (source: Source) => {
+    const label = outputLabel?.(source) ?? mapping?.fields.breakdowns.find(field => field.dimension === source.output.dimension)?.label;
+    return label ? tx(label) : source.output.dimension;
+  };
+  const rows = [...inputKeys].map((key): PanelSettingsRow => {
+    const input = panel.inputs.find(item => item.key === key), declared = declaredInputs.find(item => item.key === key);
+    const from = input?.from ?? sourceReference?.(key), source = sources.find(item => reference(item) === from);
+    const live = source && selectionOf(source), held = input?.mode === 'hold' ? input.value : null;
+    const base = input && { key, from: input.from, ...(input.use ? { use: input.use } : {}) };
+    const next: PanelInstanceInput | undefined = source && (input ?? { key, from: reference(source), mode: 'follow' });
+    return {
+      key, label: source ? labelOf(source) : declared?.label ? tx(declared.label) : key, title: source && sourceTitle?.(source.panel),
+      use: input ? input.use ?? declared?.selection ?? 'filter' : 'ignore', mode: input?.mode ?? 'follow', held,
+      to: { ignore: null, ...(next && { filter: { ...next, use: 'filter' }, highlight: { ...next, use: 'highlight' } }), ...(base && { follow: { ...base, mode: 'follow' } }),
+        ...(held ? { hold: input } : base && live && { hold: { ...base, mode: 'hold', value: live } }) },
+    };
+  });
+  return <PanelSettingsView {...view} panel={panel} rows={rows} publishes={panel.outputs.map(output => labelOf({ panel, output }))} onEdit={(updated, section, mapped) => {
+    const candidate = projectCandidate?.(updated)
+      ?? { ...value, instances: value.instances.map(instance => instance.id !== panel.id ? instance : mapped ? updated : { ...instance, inputs: updated.inputs }) };
+    const reason = validateCandidate?.(candidate);
+    if (reason) return reason;
+    if (mapped && changesConnectedOutput(panel, candidate)) return COMPONENTS_MESSAGES.panelMappingDisconnectReaders;
+    const refused = graphRefusal(candidate);
+    if (refused) return refused === 'cycle' ? COMPONENTS_MESSAGES.panelFilterCycle : COMPONENTS_MESSAGES[mapped ? 'panelMappingInvalid' : 'panelConnectionInvalid'];
+    onChange(candidate, { section });
+    return undefined;
+  }} />;
 }

@@ -128,11 +128,8 @@ export const HW_TIME_WORKSPACE_MESSAGES = {
   pickModule: { ko: 'Module을 고르세요', en: 'Select a Module' },
   pickMotion: { ko: 'Motion을 고르세요', en: 'Select a Motion' },
   activeRow: { ko: '선택한 막대 행', en: 'Selected bar row' },
-  unreadablePanels: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
   missingPanel: { ko: '이 패널은 더 이상 없습니다: {id}', en: 'This panel is no longer available: {id}' },
   heldPanel: { ko: '붙잡음 · 설비 {count}대 — 원래 차트의 선택이 바뀌거나 차트가 빠져도 그대로', en: 'Held · {count} equipment — stays when the original chart changes or leaves' },
-  followInstead: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
-  heldSource: { ko: '이 차트에서 붙잡은 패널이 있습니다', en: 'A panel holds this chart’s selection' },
   heldRejected: { ko: '붙잡은 설비 선택을 적용할 수 없습니다.', en: 'The held equipment selection could not be applied.' },
   followUnavailable: { ko: '연결한 차트의 선택을 읽을 수 없습니다.', en: 'The connected chart selection is unavailable.' },
   heldEquipmentOnly: { ko: '설비 선택만 붙잡을 수 있습니다.', en: 'Only equipment selections can be held.' },
@@ -142,7 +139,6 @@ export const HW_TIME_WORKSPACE_MESSAGES = {
   heldTitle: { ko: '{panel} · 붙잡음', en: '{panel} · held' },
   samePanelMax: { ko: '같은 패널은 {max}개까지 함께 엽니다. 이 패널은 저장된 뷰에만 있습니다.', en: 'Up to {max} of the same panel open together. This one stays in the saved view only.' },
   secondTitle: { ko: '{panel} 2', en: '{panel} 2' },
-  unsupportedPanel: { ko: '이 저장된 패널을 열 수 없습니다: {id}', en: 'This saved panel cannot be opened: {id}' },
   /** The minimized 표시 조건 chip: the current conditions in one line. */
   filterSummary: { ko: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}', en: '{type} · Module {modules}/{moduleTotal} · Motion {motions}/{motionTotal}' },
 } satisfies Record<string, Text>;
