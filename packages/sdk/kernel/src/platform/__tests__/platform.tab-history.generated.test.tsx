@@ -165,9 +165,9 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     },
     /** Closing the shown tab gives its entry to another one. */
     close(tab: string, content: Content, side: Side | null): Late {
-      const { activate } = tabs!, session = model.session();
+      const { activate } = tabs!, session = model.session(), linkedFrom = model.shown().first;
       return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, tab, side, how: 'replace' }) },
+        attempt: { owns: () => model.session() === session, guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
         call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
     },
     open(tab: string, content: Content): Late {
