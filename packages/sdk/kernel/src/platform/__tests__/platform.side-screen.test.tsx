@@ -4,7 +4,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
+import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { useMainMetadata, useScreenMetadata } from '../subscriptions';
@@ -575,16 +575,21 @@ describe('what counts as a move under a write (#4523)', () => {
   const reported = vi.fn();
   const adapter = testAdapter({ session: () => session, reportClientError: reported });
   const unavailable = async () => ({ ok: false, reason: 'unavailable' }) as const;
-  const filled = createRegistry({
+  const filled = (id: string) => createRegistry({
     spaces: registry.spaces, groups: registry.groups,
-    menus: registry.menus.map(menu => (menu.id === 'first' ? { ...menu, context: { ...noContext, time: 'apply' as const }, defaultPeriodHours: 1 } : menu)),
+    menus: registry.menus.map(menu => (menu.id === id ? { ...menu, context: { ...noContext, time: 'apply' as const }, defaultPeriodHours: 1 } : menu)),
+  });
+  const retired = createRegistry({
+    spaces: [testSpace({ homeMenuId: 'third' })], groups: registry.groups,
+    menus: registry.menus.filter(({ id }) => id !== 'first').map(menu => ({ ...menu, primary: menu.id === 'third' })), retiredMenus: [{ id: 'first', successor: 'third' }],
   });
   const tree = (host: Host) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs {...host}><Frame /></PlatformProvider></I18nProvider>;
   beforeEach(() => { reported.mockClear(); });
 
   it.each<[string, Host]>([
     ['spelled the address anew', { addressMode: 'state', addressStates: { put: unavailable, open: unavailable } }],
-    ['filled in the default period', { registry: filled }],
+    ['filled in the default period', { registry: filled('first') }],
+    ['gave the menu that is shown a successor', { registry: retired }],
   ])('follows a link though what its host committed %s', (_name, host) => {
     window.history.replaceState(null, '', '/mars/first?q=one');
     const view = render(tree({}));
@@ -593,6 +598,41 @@ describe('what counts as a move under a write (#4523)', () => {
     act(() => { moved = left().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree(host))); between = here(); return true; } }); });
     expect(between).not.toBe(before);
     expect([moved, left().route?.menu.id, reported.mock.calls]).toEqual([true, 'second', []]);
+  });
+
+  it('follows a link though what its host committed filled in the default period of the side screen', () => {
+    window.history.replaceState({ apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+    const view = render(tree({}));
+    let moved: boolean | undefined, between: string | null = null;
+    act(() => { moved = left().navigate('/mars/second', { run: () => { flushSync(() => view.rerender(tree({ registry: filled('third') }))); between = right().global.from; return true; } }); });
+    expect(between).not.toBeNull();
+    expect([moved, left().route?.menu.id, reported.mock.calls]).toEqual([true, 'second', []]);
+  });
+
+  it('refuses a link when its host opened an entry that reads the same, at a boundary without entry state', () => {
+    window.history.replaceState(null, '', '/mars/first');
+    const { readState: _state, ...location } = createBrowserLocation();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} location={location}><Probe at="left" /></PlatformProvider></I18nProvider>);
+    const { length } = window.history;
+    let moved: boolean | undefined, nested: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second', { run: () => { nested = left().navigate('/mars/first?'); return true; } }); });
+    expect([nested, window.history.length, moved, here(), reported.mock.calls.length]).toEqual([true, length + 1, false, '/mars/first', 1]);
+  });
+
+  it.each<[string, () => object]>([
+    ['a BigInt', () => ({ legacy: 1n })],
+    ['a cycle', () => { const state: Record<string, unknown> = {}; state.legacy = state; return state; }],
+  ])('leaves an entry whose state holds %s of another script, and keeps that state', async (_name, foreign) => {
+    window.history.replaceState(foreign(), '', '/mars/first?v=1');
+    render(tree({}));
+    let moved: boolean | undefined;
+    act(() => { moved = left().navigate('/mars/second'); });
+    expect([moved, here(), left().route?.menu.id]).toEqual([true, '/mars/second', 'second']);
+    act(() => { tabs.setSide(third); });
+    expect([right().route?.menu.id, reported.mock.calls]).toEqual(['third', []]);
+    await go(-2);
+    expect(left().route?.menu.id).toBe('first');
+    expect(window.history.state).toHaveProperty('legacy');
   });
 
   it('follows a link though the browser dropped the move of its host', () => {

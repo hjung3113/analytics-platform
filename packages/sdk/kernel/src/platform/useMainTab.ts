@@ -30,7 +30,7 @@ export function useMainTab() {
   const { writeSide } = tabs;
   const side = useSyncExternalStore(tabs.subscribe, tabs.side);
   const screenKey = useTabKey();
-  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { replace, onWritten }),
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide(screenKey, screen, { kind: 'navigate', replace, onWritten }),
     [writeSide, screenKey]);
   return { screenKey, activate: tabs.activate, side, setSide };
 }

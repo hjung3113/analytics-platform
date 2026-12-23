@@ -31,7 +31,14 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   authority?: () => boolean;
 };
 type WriteMode = 'push' | 'replace';
-export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions };
+type WriteKind = NonNullable<MainCommitOptions['kind']>;
+export type WriteRequest = { next: string; how: WriteMode; options: MainCommitOptions & { kind: WriteKind } };
+/** Whether a write brings another history entry to the screen, or the same one is spelled anew or filled in. */
+export type Shows = 'another' | 'same';
+const SHOWS: Record<WriteKind, Shows> = {
+  navigate: 'another', 'scope-change': 'another', 'address-open': 'another', 'confirmed-leave': 'another', 'failed-pop': 'another',
+  materialize: 'same', redirect: 'same',
+};
 export type BrowserEntry = { url: string | null; state: unknown };
 export type HistoryWrite =
   | { kind: 'push'; url: string; keepFragment?: boolean; state?: unknown }
@@ -159,6 +166,8 @@ export type Plan =
     focus?: Focus;
     memos: MemoChange[];
     scroll: boolean;
+    /** Asked once the calls are done: `same` also for a push that the browser dropped. */
+    shows: (written: BrowserEntry) => Shows;
     nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
   }
   | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable' }
@@ -174,7 +183,7 @@ export type Plan =
     tab?: TabStamp;
   }
   | { kind: 'undo'; event: KeyboardEvent }
-  | { kind: 'rewrite'; call: HistoryWrite; redirect?: string };
+  | { kind: 'rewrite'; call: HistoryWrite; redirect?: string; shows: Shows };
 
 export function planWrite(entry: MainAddressEntry, request: WriteRequest, admission: WriteAdmission): Plan {
   if (admission.kind === 'refused') return admission;
@@ -185,7 +194,7 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
   return {
     kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
-    scroll: request.how === 'push' && !target.changes,
+    scroll: request.how === 'push' && !target.changes, shows: showsAfter(request, history),
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
@@ -199,6 +208,10 @@ function planPosition(entry: MainAddressEntry, { browser, stamping, here, hereSe
   return { idx: 1, seg: newSegment, ...(browser.url !== null && {
     before: { kind: 'replace', url: browser.url, keepFragment: true, state: withHistoryIdx(withTabStamp(browser.state, entry.stamp), 0, newSegment) },
   }) };
+}
+/** A write of the first screen and one of the side screen are judged alike. Only the entry's number tells a dropped push: a boundary without entry state numbers none, so each push counts there. */
+function showsAfter({ how, options }: WriteRequest, { idx }: PushedPosition) {
+  return ({ state }: BrowserEntry): Shows => (how === 'push' && readHistoryIdx(state) !== idx ? 'same' : SHOWS[options.kind]);
 }
 const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolean) => (stamping && idx !== null ? withHistoryIdx(state, idx, seg) : state);
 
@@ -218,7 +231,7 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping) });
   }
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false,
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, shows: showsAfter(request, position),
     nextEntry: () => ({ entry: { ...entry, ...position }, memos: [], move: { kind: 'stamp' } }),
   };
 }
@@ -379,9 +392,9 @@ export function planRewrite(entry: MainAddressEntry, operation: RewriteOperation
   if (!isCurrentRewrite(entry, operation)) return { kind: 'none' };
   const { url, hidden } = operation.arrival;
   if (operation.kind === 'rewrite-arrival') {
-    return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), entry.stamp) }, redirect: url };
+    return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(withHiddenState(state, hidden), entry.stamp) }, redirect: url, shows: 'same' };
   }
-  return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(state, entry.stamp) } };
+  return { kind: 'rewrite', call: { kind: 'replace', url, keepFragment: true, state: withTabStamp(state, entry.stamp) }, shows: 'same' };
 }
 
 export function planPopArrival(entry: MainAddressEntry, browser: Position & { stamp?: TabStamp }, arrived: ReadArrival, record: OriginRecord | undefined, env: ArrivalEnvironment): Acceptance {

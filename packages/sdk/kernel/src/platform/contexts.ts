@@ -85,8 +85,10 @@ export type MainTabs = {
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
   /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. */
-  writeSide: (screenKey: string, screen: PaneScreen | null, options?: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind?: 'scope-change'; authority?: () => boolean }) => boolean;
+  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean }) => boolean;
 };
+/** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
+export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */

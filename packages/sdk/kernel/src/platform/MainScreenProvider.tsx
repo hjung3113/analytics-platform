@@ -69,7 +69,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
     readAddress() !== null && mainAddress.dispatch({
       kind: 'write',
-      request: { next, how, options: { ...options, authority: options.authority ?? isCurrentGeneration } },
+      request: { next, how, options: { ...options, kind: options.kind ?? 'navigate', authority: options.authority ?? isCurrentGeneration } },
     }), [mainAddress, readAddress, isCurrentGeneration]);
 
   // A render draws one session, so its screen key is that person's. Asking whose entries count now would answer nobody
@@ -81,7 +81,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       activate: (tab, href, side = []) => commit(href, 'push', { tab: { owner: tabOwner.id, tab, side } }),
       side: () => mainAddress.side(tabOwner),
-      writeSide: (key, screen, { replace, authority, ...options } = {}) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+      writeSide: (key, screen, { replace, authority, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, side: screen ? [screen] : [], via: null, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };

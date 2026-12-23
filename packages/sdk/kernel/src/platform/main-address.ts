@@ -8,7 +8,7 @@ import { createEntryMemos } from './entry-memos';
 import {
   isCurrentRewrite, isSameWrite, planPop, planPopArrival, planRewrite, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
   type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
-  type OriginProofs, type Plan, type RewriteOperation, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
+  type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
 import type { OriginRecord } from './return-origin';
@@ -81,10 +81,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   let environment: AddressEnvironment | undefined;
   let traversal: Traversal = { kind: 'idle' };
   /**
-   * How often another entry came to be shown (#4523). A write that waits for a callback is overtaken when this changed. An address that is
-   * spelled anew or gets its defaults still shows the same entry, and so does a write that the browser dropped.
+   * How often another entry came to be shown (#4523). A write that waits for a callback is overtaken when this changed. The plan of each
+   * write says what it shows, so nothing is read back from an entry's state but the Kernel's own number.
    */
   let moves = 0;
+  const countMove = (shows: Shows) => { if (shows === 'another') moves++; };
   let reporter: ((error: unknown) => string) | undefined;
   const earlyRefusals: Error[] = [];
   const listeners = new Set<() => void>();
@@ -282,13 +283,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           requestFocus(pageNavigation, plan.focus);
         }
         applyMemos(plan.memos, env.originProofs);
-        const read = () => ({ url: location.read(), state: location.readState?.() });
-        let left = read();
-        // The last call is the write; one before it only numbers the entry that is left.
-        for (const call of plan.calls) { left = read(); executeHistory(location, call); }
-        const written = read();
-        const respelled = plan.focus?.kind === 'materialize' || plan.focus?.kind === 'redirect';
-        if (!respelled && JSON.stringify(left) !== JSON.stringify(written)) moves++;
+        for (const call of plan.calls) executeHistory(location, call);
+        const written = { url: location.read(), state: location.readState?.() };
+        countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll });
@@ -312,7 +309,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const record = idx === null || step === undefined ? undefined : memos.origin(step, { url: arrived.url, owner: env.originProofs });
         const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
         holdStamp(shown);
-        moves++;
+        countMove('another');
         accept(arrival, env);
         return false;
       }
@@ -348,6 +345,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'rewrite':
         if (plan.redirect !== undefined) pageNavigation.redirect(plan.redirect);
         executeHistory(location, plan.call);
+        countMove(plan.shows);
         return false;
     }
   }
@@ -403,7 +401,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         // It would also take back what happened in the side screen since, so the first screen's part is written as a step of its own.
         operation.event.preventDefault();
         return decide({ kind: 'write', request: { next: before.url, how: 'push', options: {
-          restoreHidden: before.hidden, amends: true, undo: { earlier: memos.selection(before.step) }, authority: env.originProofs.isCurrentGeneration,
+          kind: 'navigate', restoreHidden: before.hidden, amends: true, undo: { earlier: memos.selection(before.step) }, authority: env.originProofs.isCurrentGeneration,
         } } }, env);
       }
       case 'rewrite-arrival':

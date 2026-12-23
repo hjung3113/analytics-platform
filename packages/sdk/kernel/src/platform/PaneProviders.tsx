@@ -8,7 +8,7 @@ import { createDraftStore, type DraftStore } from '../query/draft-state';
 import { withPagePreset } from '../registry/registry';
 import { routeKey } from './tab-stamp';
 import { useMainTab } from './useMainTab';
-import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -101,7 +101,7 @@ export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel
 
 /** `admit` records the accepted proposal in the pane and runs once: before a parent gets it, or after the history write. False: nothing was written now. */
 type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
-  kind?: 'scope-change'; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
+  kind: PaneWriteKind; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
 }) => boolean;
 type PaneProps = {
   paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
@@ -158,12 +158,12 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
       else if (options.kind !== 'materialize') navigation.cancel();
       return false;
     }
-    const { run, onWritten, kind, focus, amends } = options;
+    const { run, onWritten, kind = 'navigate', focus, amends } = options;
     // Before the write asks its host, so a request made by a move of that host stays.
     if (kind !== 'materialize') navigation.cancel();
     const q = next.indexOf('?');
     return write({ menuId, params, query: q === -1 ? '' : next.slice(q) }, how, {
-      kind: kind === 'scope-change' ? kind : undefined, amends, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
+      kind, amends, run: run && (() => run({ from: current.accepted, to: next })), onWritten,
       admit: () => {
         if (kind === 'materialize') navigation.materialize(next);
         else navigation.advance(next, focus);
@@ -198,7 +198,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, onLeave, c
       const proposalUrl = paneHref(registry, next);
       navigation.cancel();
       // The parent owns pathname changes. Only proposals for the rendered pathname compose.
-      return write(next, how, { run: options?.run, onWritten: options?.onWritten, admit: () => {
+      return write(next, how, { kind: 'navigate', run: options?.run, onWritten: options?.onWritten, admit: () => {
         if (proposalUrl.split('?')[0] === renderedPath) current.url = proposalUrl;
         navigation.advance(path + query, options?.focus);
       } });
