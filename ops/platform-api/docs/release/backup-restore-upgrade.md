@@ -187,24 +187,20 @@ override when using the env file to select the release. The script checks the
 selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
 The backend checks the full snapshot, digest and bundle when it starts.
 
-**Prepare the endpoint decisions before the stop.** The new backend names every snapshot endpoint it does not serve in one
-log line that ends in a JSON array. No command lists them against the running installation: the check runs only while the new
-backend starts, after it has connected to a migrated database, synced the declared systems and started the jobs. So do not
-start the new image against the production database to get the list. Rehearse on a disposable Docker host instead (not the
-production host: the `:local` tags and the default volume names are shared):
+**Prepare the endpoint decisions before the stop.** Decide about the endpoints the new backend does not serve in the
+declaration-backed rehearsal of the target release (next paragraph), before the service is stopped. Do not start the new
+image against the production database to get the list: the check runs only after that start has already synced systems and
+started jobs there. The rehearsal uses its own credentials and targets, never copies of production secret files; the paths
+the bundle names must exist there with rehearsal values. The backend reaches this check only after the database, the OIDC
+discovery and the bundle files are in order, so another error comes first and is fixed first. For each attempt recreate the
+backend, so that the log of the old container is gone, and once it has tried to start read the line that ends in a JSON
+array of the missing ids:
 
-1. Load the new release's images there and tag all three `:local`. Copy the target snapshot, the target bundle and any secret files the
-   bundle names, and set the same `MENU_*` variables. Use throwaway passwords and a throwaway Ed25519 identity key.
-2. Start a fresh stack with steps 1–6 of [run-guide.md](run-guide.md#운영-production). `up -d` fails while the backend refuses to
-   start. That is expected. In the same Bash window, read the line:
+    docker compose -p <project> --env-file <env> -f <compose> up -d --force-recreate backend
+    docker compose -p <project> --env-file <env> -f <compose> logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
 
-       $P logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
-
-   No such line and a different error means the bundle has an earlier problem: fix that one first.
-3. Decide for each id. An endpoint users need gets an `endpoints` row and an `endpointOwners` row in the target bundle. Only an id that is absent
-   on purpose goes into `unimplementedEndpoints`; requests for it are answered with `endpoint_not_implemented`.
-4. Run `$P restart backend`, then `$P up -d`, and repeat until the backend is healthy. Use that bundle for the upgrade, then remove the
-   rehearsal stack.
+Give each id an `endpoints` row and an `endpointOwners` row, or list it in `unimplementedEndpoints` only when it is absent on
+purpose (requests for it are answered with `endpoint_not_implemented`). Carry these decisions over to the production bundle.
 
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
 (or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server
