@@ -134,7 +134,8 @@ describe('P2 the unit never moves the plot, and never moves', () => {
   });
 });
 
-describe('P3 a mark in a cell of a heatmap takes no number from another cell', () => {
+/** A sweep draws 80 cells at 86 sizes: 3 s here, and over the 5 s of a test on a shared CI machine. */
+describe('P3 a mark in a cell of a heatmap takes no number from another cell', { timeout: 30_000 }, () => {
   const [COLUMNS, ROWS] = [8, 10];
   const status = { tone: 'danger', label: 'Check' } as const;
   /** Each cell has a value of its own, so a number on the canvas says which cell wrote it. */
