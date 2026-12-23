@@ -23,12 +23,14 @@ export function useWriteAttemptContext() {
   return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
 }
 
-/** Marks what the analysis board draws, so a failure of its own is recorded as the board's whatever screen the address shows (#4641). */
+/**
+ * Says whose failure a boundary below contains (#4641): the board marks what it draws (`value`), and the one outlet that mounts menu screens
+ * clears the mark (`value={false}`). Nothing else decides it, so neither the address nor a pane's provider can be mistaken for the owner.
+ */
 export const BoardFailureScope = BoardFailureContext.Provider;
-/** Where a boundary's failure belongs: `board` in the board itself, undefined on a screen, a board pane's screen included. */
+/** Where a boundary's failure belongs: `board` in what the board draws, undefined in a menu screen (a pane's too) and in the shell's own regions. */
 export function useFailurePlace(): FailurePlace | undefined {
-  const inPane = usePanePresent();
-  return useContext(BoardFailureContext) && !inPane ? 'board' : undefined;
+  return useContext(BoardFailureContext) ? 'board' : undefined;
 }
 
 /** Provider generation for host state that can retain screen data. */

@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry, type PlatformMenuEntry } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, type PlatformMenuEntry, type PlatformSlots } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PlatformPage } from '@ap/components';
 import { groupId, spaceId, type ClientErrorReport } from '@ap/contracts';
@@ -47,13 +47,13 @@ function Probe() {
   const { floating } = useBoardDisplay();
   return <button type="button" data-floating={floating} onClick={() => board.toWindow('')}>probe-window</button>;
 }
-function mountBoard(before?: string) {
+function mountBoard(before?: string, slots?: PlatformSlots) {
   seedLegacy(legacyBoard([legacySheet('a', { panes: [{ menuId: 'inside', params: {}, query: '' }] })]));
   if (before === undefined) window.history.replaceState(null, '', '/board?v=1');
   else { window.history.replaceState(null, '', before); window.history.pushState(null, '', '/board?v=1'); }
-  const session = testSession(['platform:view']);
+  const session = { ...testSession(['platform:view']), requestableScopes: [{ id: 'SITE-C', label: 'SITE-C', totalRooms: 4 }] };
   const adapter = testAdapter({ session: () => session, reportClientError: async report => { reports.push(report); return { accepted: true }; } });
-  return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
+  return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={slots}><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
 }
 const SHOWN = /client-[0-9a-f-]{36}/;
 const shownId = async () => SHOWN.exec((await screen.findByText(SHOWN, {}, { timeout: 10_000 })).textContent ?? '')?.[0];
@@ -92,6 +92,27 @@ describe('a board failure is recorded under the number the person sees (#4641)',
     mountBoard();
     await waitFor(() => expect(reports).toHaveLength(1));
     expect(reports[0]).toMatchObject({ menuId: 'inside', path: '/mars/inside' });
+  });
+
+  // The board's Context bar reads the selected pane's screen, but the board draws it.
+  it('the board\'s own Scope list is the board\'s failure, not the selected pane\'s', async () => {
+    const Broken = () => { throw new Error('fixture request row failure'); };
+    mountBoard(undefined, { accessRequest: { Pending: Broken, Dialog: () => null } });
+    await screen.findByText('inside body', {}, { timeout: 10_000 });
+    const row = document.querySelector<HTMLElement>('[data-board-context-row]')!;
+    const trigger = within(row).getByRole('button', { name: /^Scope:/ });
+    act(() => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); });
+    await waitFor(() => expect(reports).toEqual([{ correlationId: expect.stringMatching(SHOWN), menuId: 'board', spaceId: null, path: '/board', name: 'Error' }]));
+  });
+
+  it('a rail part that fails beside the open board is not recorded as the board\'s', async () => {
+    const Broken = () => { throw new Error('fixture notifications failure'); };
+    mountBoard(undefined, { notifications: { menuId: 'inside', UnreadCount: ({ children }) => <>{children(0)}</>, Recent: Broken } });
+    await screen.findByText('inside body', {}, { timeout: 10_000 });
+    const bell = screen.getAllByRole('button', { name: 'inside' }).find(button => button.getAttribute('aria-haspopup') === 'dialog')!;
+    fireEvent.click(bell);
+    expect(await within(await screen.findByRole('dialog', { name: 'inside' })).findByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    expect(reports).toEqual([]);
   });
 
   it('the whole open board: the number, a retry that brings the board back, and the way home', async () => {

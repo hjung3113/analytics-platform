@@ -95,6 +95,7 @@ type RefState = { permissions: Set<Permission>; console: boolean; /** The action
 function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set()): PlatformAdapter {
   const listeners = new Set<() => void>();
   const envelope = { correlationId: 'ref', data: null, assessments: [] as Assessment[], trust: null };
+  const seenTraces = new Set<string>();
   const consoleGate = <T>(method: string, okData: T): ApiResponse<T> =>
     (state.console
       ? { ...envelope, outcome: breaks.has(`console-${method}-ok`) ? 'forbidden' : 'ok', data: okData }
@@ -460,7 +461,12 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         || (breaks.has('client-error-rejects-board') && report.menuId === 'board')
         || !(report.spaceId === null || (typeof report.spaceId === 'string' && (token(report.spaceId, 80) || breaks.has('client-error-accepts-malformed-space'))))
         || typeof name !== 'string' || (!breaks.has('client-error-allows-any-name') && !/^[A-Za-z_$][\w$]{0,79}$/.test(name));
-      return invalidReport ? { accepted: false } : { accepted: true };
+      if (invalidReport) return { accepted: false };
+      if (!breaks.has('client-error-replays-then-rejects-board')) return { accepted: true };
+      // A server that keeps one row per trace: a trace it already took is answered as before, whatever else the report says. A new board report is refused.
+      const accepted = seenTraces.has(report.correlationId) || report.menuId !== 'board';
+      if (accepted) seenTraces.add(report.correlationId);
+      return { accepted };
     },
     listAnnotations: async (ref) => {
       if (!state.permissions.has(menuPermission('analytics:view'))) {
@@ -1459,6 +1465,7 @@ describe('server conformance kit (#145)', () => {
     ['usage-aggregates-by-client-at', 'port · usageSummary counts by receive time, not the client at'],
     // client-error-rejects-all fails every positive report, including the global-menu sample — asserted below.
     ['client-error-rejects-board', 'port · reportClientError accepts a failure of the analysis board (menuId board)'],
+    ['client-error-replays-then-rejects-board', 'port · reportClientError accepts a failure of the analysis board (menuId board)'],
     ['client-error-ignores-unknown', 'port · reportClientError: an unknown key (free-text message) is rejected'],
     ['client-error-allows-absolute-path', 'port · reportClientError: an absolute URL path is rejected'],
     ['client-error-allows-query', 'port · reportClientError: a path with a query is rejected'],

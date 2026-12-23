@@ -593,10 +593,10 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const returnOrigin = derive('returnOrigin', [resolveReturnOrigin], () => (): ReturnOrigin => resolveReturnOrigin());
 
   // One serialization for both reports; only the screen failure cancels the pending arrival (a shell region failing beside a healthy screen must not).
-  // The board has no menu, so it reports under its own reserved id, also as a window over another screen; an address that names no screen sends nothing.
-  const sendClientError = derive('sendClientError', [adapter, registry, route, platformScreen], () => (error: unknown, place?: FailurePlace): string => {
+  // The board has no menu, so what it marks as its own goes out under its reserved id. The address never stands in for that mark; without a menu nothing is sent.
+  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown, place?: FailurePlace): string => {
     const correlationId = clientCorrelationId();
-    const failed = place === 'board' || (!route && platformScreen === 'board') ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH }
+    const failed = place === 'board' ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH }
       : route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path } : null;
     if (failed === null) return correlationId;
     try {

@@ -62,10 +62,11 @@ declareStartDownloads(RouteOutlet, menu => [
 /**
  * Renders whatever the nearest screen state points at — the matched menu page, or the kernel's not-found / contract-error /
  * permission / planned states (docs/06 §17, §19). Inside a board pane (`PaneScreenProvider`, ADR-0049) it runs the same gate
- * chain for that pane's menu, so a denied pane shows its own permission state.
+ * chain for that pane's menu, so a denied pane shows its own permission state. Every menu screen is mounted here, so here a failure becomes
+ * that screen's, also inside the board (#4641).
  */
 export function ScreenOutlet(): React.JSX.Element | null {
-  return <ScreenOutletBody />;
+  return <BoardFailureScope value={false}><ScreenOutletBody /></BoardFailureScope>;
 }
 
 const ScreenOutletBody = memo(function ScreenOutletBody() {
