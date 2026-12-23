@@ -133,3 +133,17 @@ describe('global utility menus (06 §9.1)', () => {
       .toThrow(/registry declares no spaces/);
   });
 });
+
+describe('error report at an address without a menu (#4641)', () => {
+  it('reports a failure on the analysis board under the board\'s own reserved id and path', () => {
+    const { reports } = mountAt('/board?v=1&sheet=2', WITH_SPACE);
+    act(() => screen.getByTestId('report').click());
+    expect(reports).toEqual([{ correlationId: expect.stringMatching(/^client-/), menuId: 'board', spaceId: null, path: '/board', name: 'Error' }]);
+  });
+
+  it.each(['/nowhere/at-all', '/share/abc'])('sends nothing for %s, whose address names no screen of the platform', url => {
+    const { reports } = mountAt(url, WITH_SPACE);
+    act(() => screen.getByTestId('report').click());
+    expect(reports).toEqual([]);
+  });
+});

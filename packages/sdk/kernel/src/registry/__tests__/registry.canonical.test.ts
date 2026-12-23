@@ -153,6 +153,12 @@ describe('canonical path validation', () => {
     expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/x', { aliases: ['/board'] })] })).toThrow(/reserved for the analysis board/);
   });
 
+  it('keeps the board\'s id out of the menu ids, so an error report of the board never reads as a menu (#4641)', () => {
+    expect(() => createRegistry({ ...base, menus: [catalog, menu('board', '/x')] })).toThrow(/Menu id "board" is reserved for the analysis board/);
+    expect(() => createRegistry({ ...base, menus: [catalog], retiredMenus: [{ id: 'board', successor: 'catalog' }] })).toThrow(/Retired menu id "board" is reserved for the analysis board/);
+    expect(() => createRegistry({ ...base, menus: [catalog, menu('boards', '/x')] })).not.toThrow();
+  });
+
   it('reserves share as a space id and a menu path root', () => {
     expect(() => createRegistry({ ...base, menus: [catalog], spaces: [{ ...mars, id: spaceId('share') }] })).toThrow(/reserved platform root/);
     expect(() => createRegistry({ ...base, menus: [catalog, menu('a', '/share/x')] })).toThrow(/reserved.*share/);

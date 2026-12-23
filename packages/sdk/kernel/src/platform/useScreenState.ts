@@ -4,7 +4,7 @@ import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems } from '../stable';
-import { isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
+import { BOARD_PATH, BOARD_REPORT_ID, isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
@@ -593,16 +593,17 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const returnOrigin = derive('returnOrigin', [resolveReturnOrigin], () => (): ReturnOrigin => resolveReturnOrigin());
 
   // One serialization for both reports; only the screen failure cancels the pending arrival (a shell region failing beside a healthy screen must not).
-  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown): string => {
+  // The board has no menu, so it reports under its own reserved id; an address that names no screen sends nothing.
+  const sendClientError = derive('sendClientError', [adapter, registry, route, platformScreen], () => (error: unknown): string => {
     const correlationId = clientCorrelationId();
-    if (!route) return correlationId;
+    const failed = route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path }
+      : platformScreen === 'board' ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH } : null;
+    if (failed === null) return correlationId;
     try {
       // Only an identifier-shaped Error.name leaves the client; the message is free text and stays out (see ClientErrorReport).
       const rawName = error instanceof Error ? error.name : '';
       const name = typeof rawName === 'string' && /^[A-Za-z_$][\w$]{0,79}$/.test(rawName) ? rawName : 'Error';
-      void adapter.reportClientError({
-        correlationId, menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path, name,
-      }).catch(() => { /* silent */ });
+      void adapter.reportClientError({ correlationId, ...failed, name }).catch(() => { /* silent */ });
     } catch { /* silent */ }
     return correlationId;
   });

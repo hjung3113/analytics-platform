@@ -10,9 +10,9 @@ import { ScreenLoading } from '../frame/ScreenLoading';
 import { screenPartFromModule, ScreenPartBody } from '../frame/screenPart';
 import { declareStartDownloads } from '../frame/startDownloads';
 import { contextBarModule, GlobalContextBar, loadContextBar, menuUsesContextBar } from '../context/LazyGlobalContextBar';
-import { ShellBoundary } from '../frame/ShellBoundary';
+import { RegionRetry, ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
-import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { RouteErrorBoundary, RouteErrorView } from './RouteErrorBoundary';
 import { useBoardDisplay, useBoardPresentationSync } from '../board/boardPresentation';
 import { useSessionKey } from '../frame/sessionKey';
 
@@ -47,8 +47,8 @@ const RouteOutletBody = memo(function RouteOutletBody() {
   // has its own: a lazy screen that suspends under a shared boundary makes React hide the mounted board sibling and re-run its layout effects (ECharts disposed).
   return <>
     {!maximized && <Suspense fallback={<><ScreenLoading /><ScreenContentLoading /></>}><ScreenOutlet key={tabKey} /></Suspense>}
-    {/* A stale board chunk (or a board render throw) shows a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
-    {mounted && <ShellBoundary fallback={maximized || floating ? undefined : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
+    {/* A stale board chunk (or a board render throw) shows the trace number and a retry in place of the open or windowed board; only a really minimized board draws nothing. The rail and the screen stay (#1876). */}
+    {mounted && <ShellBoundary fallback={({ retry, correlationId }) => maximized ? <RouteErrorView correlationId={correlationId} onRetry={retry} /> : floating ? <RegionRetry correlationId={correlationId} onRetry={retry} /> : null}><Suspense fallback={maximized ? <ScreenLoading /> : null}><ScreenPartBody module={boardModule} pending={maximized ? <ScreenLoading /> : null}>
       {({ BoardHost }) => <BoardHost Outlet={ScreenOutlet} display={maximized ? 'maximized' : floating ? 'window' : 'minimized'} />}
     </ScreenPartBody></Suspense></ShellBoundary>}
   </>;

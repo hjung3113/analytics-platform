@@ -6,8 +6,8 @@ import { isChunkLoadFailure } from '@ap/kernel/host';
 import { reloadApp } from './reload';
 
 type Props = {
-  /** What a failed region renders instead: absent = one compact line with a retry button; `null` = nothing (rail buttons, collapsed sidebar); any other node = that node (e.g. the menu list without counts). */
-  fallback?: ReactNode | ((recovery: { retry: () => void; reloadRequired: boolean }) => ReactNode);
+  /** What a failed region renders instead (a function also gets the report's correlation id, absent until it was sent): absent = one compact line with a retry button; `null` = nothing (rail buttons, collapsed sidebar); any other node = that node (e.g. the menu list without counts). */
+  fallback?: ReactNode | ((recovery: { retry: () => void; reloadRequired: boolean; correlationId: string | undefined }) => ReactNode);
   children: ReactNode;
 };
 
@@ -22,7 +22,7 @@ export function ShellBoundary({ fallback, children }: Props) {
 }
 
 type InnerProps = Props & { onError: (error: unknown) => string; resetKey: string };
-type State = { failed: boolean; reloadRequired: boolean };
+type State = { failed: boolean; reloadRequired: boolean; correlationId?: string };
 
 /** A demanded screen-part import is cached by the module store, including evaluation errors. */
 export class ScreenPartImportError extends Error {
@@ -34,23 +34,25 @@ class ShellBoundaryInner extends Component<InnerProps, State> {
   static getDerivedStateFromError(error: unknown): State {
     return { failed: true, reloadRequired: error instanceof ScreenPartImportError || isChunkLoadFailure(error) };
   }
-  componentDidCatch(error: unknown) { this.props.onError(error instanceof ScreenPartImportError ? error.cause : error); }
+  componentDidCatch(error: unknown) { this.setState({ correlationId: this.props.onError(error instanceof ScreenPartImportError ? error.cause : error) }); }
   componentDidUpdate(prev: InnerProps, prevState: State) {
     if (prevState.failed && this.state.failed && prev.resetKey !== this.props.resetKey) this.reset();
   }
-  reset = () => this.setState({ failed: false, reloadRequired: false });
+  reset = () => this.setState({ failed: false, reloadRequired: false, correlationId: undefined });
   retry = () => { if (this.state.reloadRequired) reloadApp(); else this.reset(); };
   render() {
     if (!this.state.failed) return this.props.children;
     const { fallback } = this.props;
-    if (typeof fallback === 'function') return fallback({ retry: this.retry, reloadRequired: this.state.reloadRequired });
+    if (typeof fallback === 'function') return fallback({ retry: this.retry, reloadRequired: this.state.reloadRequired, correlationId: this.state.correlationId });
     return fallback === undefined ? <RegionRetry onRetry={this.retry} /> : fallback;
   }
 }
 
-function RegionRetry({ onRetry }: { onRetry: () => void }) {
+/** The compact failure line. A region with no other place for the trace number passes it; the small shell regions leave it out. */
+export function RegionRetry({ onRetry, correlationId }: { onRetry: () => void; correlationId?: string }) {
   const { t } = useI18n();
   return <div role="status" data-shell-boundary className="px-3 py-1 text-xs leading-4 text-text-muted break-keep">
     {t('hierarchyError')}<Button type="button" variant="navigation" size="toolbar" onClick={onRetry}>{t('retry')}</Button>
+    {correlationId !== undefined && <span className="break-all">{t('correlationId')}: <span className="t-mono select-text">{correlationId}</span></span>}
   </div>;
 }

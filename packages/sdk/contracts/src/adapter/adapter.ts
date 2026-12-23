@@ -123,10 +123,11 @@ export type MainUsageVia = Exclude<UsageVia, typeof PANE_USAGE_VIAS[number]>;
 export type ClientErrorReport = {
   /** Client-generated `client-…`, the same id the person sees on the error screen. */
   correlationId: string;
+  /** The menu that failed, or `board` when the analysis board itself did (`path: '/board'`, `spaceId: null`). No menu can have the id `board`: the Registry refuses it. */
   menuId: string;
-  /** The menu's space, or null when its group is a global utility (06 §9.1). */
+  /** The menu's space, or null when its group is a global utility (06 §9.1) or the board failed. */
   spaceId: SpaceId | null;
-  /** Manifest route pattern (`menu.path`), never the concrete pathname or search. */
+  /** Manifest route pattern (`menu.path`) or `/board`, never the concrete pathname or search. */
   path: string;
   /** `Error.name` when it is identifier-shaped (`/^[A-Za-z_$][\w$]{0,79}$/`), else `Error`. */
   name: string;
