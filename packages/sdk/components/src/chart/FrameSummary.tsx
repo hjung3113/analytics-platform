@@ -37,7 +37,7 @@ const SUMMARY_TEXT = 'w-max max-w-full wrap-break-word tabular';
 
 export function FrameSummary({
   actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
-  statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, formatBound, selectedSeries,
+  statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, readBound, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, averageOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
   confirmPeriod, canAnnotate, editor, annotationAlert, omittedAnnotations, priorResult, t, m,
@@ -58,8 +58,8 @@ export function FrameSummary({
   resolvedStatus: (point: ChartPoint) => ChartStatus | undefined;
   bounds: BoundProjection | undefined;
   previousIds: Set<string>;
-  /** Writes a declared bound. */
-  formatBound: (value: number) => string;
+  /** A declared bound with its unit. */
+  readBound: (value: number) => string;
   selectedSeries: ChartSeries | undefined;
   equalIds: Set<string> | undefined;
   allEqualText: string;
@@ -100,10 +100,10 @@ export function FrameSummary({
   )}>
     {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
     {(rowGroups || statusEnabled) && selectedPoint && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{pointStatus && <>: <ChartStatusText status={pointStatus} /></>}</p>}
-    {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, formatBound) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, formatBound) })}</p>}
+    {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, readBound) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, readBound) })}</p>}
     {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
-      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {fmtOf(selectedSeries)(selectedExtremes.min.value)} · {m('chartMax')} {selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
+      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · {m('chartMax')} {selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
     </p>}
     {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
       {/* Its basis is the longest item's full line: the stats move to a second line first, then the actions, then a line wraps in place (#4522). */}
@@ -112,7 +112,7 @@ export function FrameSummary({
           ? <><span className="whitespace-nowrap">{fmt(selection.from)} –</span> <span className="whitespace-nowrap">{fmt(selection.to)}</span></>
           : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
         {selectionCounts.length > 0 && <SelectionStats label={t('selectedRange')}>
-          {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${averageOf(c.s)(c.avg)} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}`}</span>)}
+          {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${valueWithUnit(averageOf(c.s)(c.avg), unitOf(c.s))} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}`}</span>)}
           {selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
         </SelectionStats>}
       </div>

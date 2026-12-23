@@ -18,10 +18,13 @@ import { createTextWidths, getChartFontGeneration, type ChartTextFont, type Text
 import { drawnTickLabels, shortestLabelPitch, timeLabelsFit } from './chartTimeLabels';
 import { itemAt } from '../itemAt';
 import { heatmapRampScale, type HeatmapRampScale } from './heatmapScale';
-import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
+import { chartColorContrast, heatmapMissingOutlines, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusGlyph, statusMarker, statusRing, statusText, type ChartStatus } from './chartStatus';
 import { kindItemTooltip } from './kindItemTooltip';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 import { referenceMarkOptions, type ChartReferenceOptions } from './referenceMarks';
+
+/** The value above its mark, beside it, or marks alone. */
+type ValueForm = 'above' | 'beside' | 'none';
 
 const HEATMAP_TEXT_CONTRAST = 4.5;
 /** Between the axis labels and the canvas edge, in px. */
@@ -220,26 +223,31 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
     // eslint-disable-next-line shadcn/no-raw-colors -- SDK theme token for a light label on the darkest chart fills
     const valueLight = tone('text-on-accent');
     const labelFontSize = theme.referenceLine.label.fontSize;
-    let labelFont: ChartTextFont | undefined;
-    let widthOf: TextWidthOf | undefined;
-    /** Read when a cell is first drawn, so an option that never is keeps the widths of the one that was. */
-    const labelBox = (text: string | undefined, glyph: ChartStatus | undefined) => heatmapStatusLabelSize(text, glyph,
-      labelFont ??= { fontFamily: chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 }, widthOf ??= textWidths.pass());
+    let measured: { generation: number; font: ChartTextFont; widthOf: TextWidthOf } | undefined;
+    /** The font is read when a cell is first drawn, so an option that never is keeps the widths of the one that was, and again when one arrives. */
+    const labelBox = (text: string | undefined, glyph: ChartStatus | undefined, inline = false) => {
+      const generation = getChartFontGeneration();
+      if (measured?.generation !== generation) measured = { generation, font: { fontFamily: chartFontFamily(), fontSize: labelFontSize, fontWeight: 400 }, widthOf: textWidths.pass() };
+      return heatmapStatusLabelSize(text, glyph, measured.font, measured.widthOf, inline);
+    };
     type StatusPaint = ReturnType<typeof paint.status>;
     const labelPadding = (cell: { width: number; height: number }, statusPaint: StatusPaint | undefined) => {
       const ring = statusRing(Math.min(cell.width, cell.height));
       return CHART_MARKS.heatmapLabelPadding + (statusPaint ? ring.border + (statusPaint.backing ? ring.backing : 0) : 0);
     };
-    /** Each different value the plot draws, and the ring that narrows its cell. */
-    const drawnValues = new Map<string, { text: string; statusPaint: StatusPaint | undefined }>();
-    let decided: { size: readonly [number, number]; generation: number; fit: boolean } | undefined;
-    const valuesFit = (size: readonly [number, number]) => {
+    /** Each different value the plot draws, with its mark and the ring that narrows its cell. */
+    const drawnValues = new Map<string, { text: string; mark: ChartStatus | undefined; statusPaint: StatusPaint | undefined }>();
+    let decided: { size: readonly [number, number]; generation: number; form: ValueForm } | undefined;
+    /** The first form in which every cell holds its value and its mark, so the values of a grid are all there or none is. */
+    const valueForm = (size: readonly [number, number]): ValueForm => {
       const generation = getChartFontGeneration();
       if (decided?.size !== size || decided.generation !== generation) {
         const cell = { width: size[0], height: size[1] };
-        decided = { size, generation, fit: cellValuesFit(Array.from(drawnValues.values(), ({ text, statusPaint }) => ({ ...labelBox(text, undefined), padding: labelPadding(cell, statusPaint) })), cell) };
+        const values = Array.from(drawnValues.values(), value => ({ ...value, padding: labelPadding(cell, value.statusPaint) }));
+        const fits = (inline: boolean) => cellValuesFit(values.map(({ text, mark, padding }) => ({ ...labelBox(text, mark, inline), padding })), cell);
+        decided = { size, generation, form: fits(false) ? 'above' : fits(true) ? 'beside' : 'none' };
       }
-      return decided.fit;
+      return decided.form;
     };
     const textByFill = new Map<string, { color: string; backgroundColor?: string }>();
     const categoryText = new Map<ThemeColorToken, { color: string; backgroundColor?: string }>();
@@ -287,22 +295,23 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
       const label = valueText(cell.value);
       const combined = marker ? `${label}\n{statusGap| }\n${marker.formatter}` : label;
       if (cell.value !== null && x >= 0 && y >= 0) {
-        const drawn = JSON.stringify([label, !!statusPaint, !!statusPaint?.backing]);
-        if (!drawnValues.has(drawn)) drawnValues.set(drawn, { text: label, statusPaint });
+        const drawn = JSON.stringify([label, !!statusPaint, !!statusPaint?.backing, markerStatus && statusGlyph(markerStatus)]);
+        if (!drawnValues.has(drawn)) drawnValues.set(drawn, { text: label, mark: markerStatus, statusPaint });
       }
       const formatter = () => {
         const next = (heatmapGrid && heatmapSizeByGrid.get(heatmapGrid)) ?? size;
         // SSR and engine substitutes can provide their own symbol size without the visual stage.
         if (!next[0] && !next[1] && !(heatmapGrid && heatmapSizeByGrid.has(heatmapGrid))) return combined;
-        // The word for a missing reading is no value, so it stands for its own cell alone.
-        const written = cell.value === null || valuesFit(next);
-        if (!marker && cell.value !== null) return written ? label : '';
         const box = { width: next[0], height: next[1] };
-        const padding = labelPadding(box, statusPaint);
-        const fits = (text: string | undefined, glyph: ChartStatus | undefined) => cellValuesFit([{ ...labelBox(text, glyph), padding }], box);
-        if (written && fits(label, markerStatus)) return combined;
-        if (marker && fits(undefined, markerStatus)) return marker.formatter;
-        return written && fits(label, undefined) ? label : '';
+        const fits = (text: string | undefined, glyph: ChartStatus | undefined) => cellValuesFit([{ ...labelBox(text, glyph), padding: labelPadding(box, statusPaint) }], box);
+        const markAlone = () => marker && fits(undefined, markerStatus) ? marker.formatter : '';
+        if (cell.value !== null) {
+          const form = valueForm(next);
+          if (form === 'none') return markAlone();
+          return marker && form === 'beside' ? `${label}{markGap| }${marker.formatter}` : combined;
+        }
+        // The word for a missing reading is no value, so it stands for its own cell alone.
+        return fits(label, markerStatus) ? combined : markAlone() || (fits(label, undefined) ? label : '');
       };
       return {
         value,
@@ -311,7 +320,7 @@ export function buildHeatmapOption({ spec, columnTimes = heatmapColumnTimes(spec
         itemStyle: { color: fill, borderWidth: 0 },
         label: {
           ...marker, show: true, position: 'inside', fontSize: labelFontSize, formatter,
-          ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap } } }),
+          ...(marker && { rich: { ...marker.rich, statusGap: { height: CHART_MARKS.heatmapStatusLabelGap, lineHeight: CHART_MARKS.heatmapStatusLabelGap }, markGap: { width: CHART_MARKS.heatmapStatusInlineGap } } }),
           ...(category ? categoryLabelPaint(category) : labelPaint(fill ?? surface)),
           textBorderWidth: 0,
         },

@@ -109,14 +109,23 @@ export function fitName(name: string, width: number, others: OtherNames, font: C
   return namesNothing(head + tail) || ambiguous(name, others, head, tail) ? '' : `${head}${ELLIPSIS}${tail}`;
 }
 
-/** The name in the middle of an axis, and the unit that is said with it; '' = none, or one that stands on the unit line. */
+/** Free px between a centred axis name and each side of the canvas. */
+export const CANVAS_INSET = 4;
+/** Least free px between a horizontal axis's unit and its first number: closer, the two read as one phrase. */
+export const TICK_CLEARANCE = 8;
+/** What the name of an axis is made of: a label, a unit or both. */
 export type FitTitle = { name: string; unit: string };
-/** Such a name in `width`: whole, else the name loses letters and never the unit, else the unit alone. */
+/** Such a name in `width`: whole, else the label loses letters, else the unit alone, else the unit cut to what fits. */
 export function fitTitle({ name, unit }: FitTitle, width: number, font: ChartTextFont): string {
-  const whole = withUnit(name, unit);
+  const whole = name ? withUnit(name, unit) : unit;
   if (fitsLine(whole, width, font)) return whole;
-  const head = fitName(name, width - (widthOf(whole, font) - widthOf(name, font)), [], font);
-  return head ? withUnit(head, unit) : unit;
+  const head = name && fitName(name, width - (widthOf(whole, font) - widthOf(name, font)), [], font);
+  if (head) return withUnit(head, unit);
+  if (!unit || fitsLine(unit, width, font)) return unit;
+  // One letter still tells which unit it is. The mark alone tells that there is one.
+  const letters = [...unit];
+  const words = (count: number) => startOf(letters, count) + ELLIPSIS;
+  return words(longestFit(1, letters.length - 1, words, width, font));
 }
 
 /** The first three letters of a name with an ellipsis, or the whole of one that has no more: the least there is of it, whatever else is called so. */

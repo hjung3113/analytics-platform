@@ -42,8 +42,8 @@ describe('Frame bounds and line status reading aids (#2333)', () => {
 
   it('adds bounds to table, selector, summary and CSV with an empty missing side', async () => {
     mount({ vertical: { bounds } }); await screen.findByRole('img');
-    expect(screen.getByRole('combobox', { name: '차트 지점 선택' })).toHaveTextContent('하한: 1 · 상한: 4');
-    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('하한: 1 · 상한: 4');
+    expect(screen.getByRole('combobox', { name: '차트 지점 선택' })).toHaveTextContent('하한: 1 s · 상한: 4 s');
+    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('하한: 1 s · 상한: 4 s');
     const t = await table();
     expect(within(t).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'Current (s)', '하한 (s)', '상한 (s)']);
     expect(within(t).getAllByRole('row')[2]?.textContent).toBe('B58');

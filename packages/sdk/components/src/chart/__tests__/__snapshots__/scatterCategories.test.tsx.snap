@@ -2,6 +2,25 @@
 
 exports[`preserves the complete legacy projection without opt-in fields 1`] = `
 {
+  "columns": [
+    {
+      "name": "ID",
+    },
+    {
+      "name": "Name",
+    },
+    {
+      "name": "Group",
+    },
+    {
+      "name": "Cell",
+      "unit": "ignored",
+    },
+    {
+      "name": "Duration",
+      "unit": "s",
+    },
+  ],
   "csvHeaders": [
     "ID",
     "Name",
@@ -154,6 +173,10 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
         "lineStyle": {
           "color": "rgb(102,112,131)",
         },
+      },
+      "fitTitle": {
+        "name": "Duration",
+        "unit": "",
       },
       "name": "Duration",
       "scale": true,

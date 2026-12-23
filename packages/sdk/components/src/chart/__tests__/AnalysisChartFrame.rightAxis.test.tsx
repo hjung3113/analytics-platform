@@ -236,8 +236,8 @@ describe('AnalysisChartFrame right axis (#1657)', () => {
     if (!brushEnd) throw new TypeError('Missing brushEnd handler');
     brushEnd({ areas: [{ coordRange: [Date.parse('2026-08-31T00:00:00Z'), Date.parse('2026-09-03T00:00:00Z')] }] }, { dispatchAction: () => {} } as never);
     const summary = await screen.findByRole('region', { name: '선택 요약' });
-    expect(summary.textContent).toContain('Time: n=2 · avg 15 · max 20 s');
-    expect(summary.textContent).toContain('Rate: n=2 · avg 63 · max 75 %');
+    expect(summary.textContent).toContain('Time: n=2 · avg 15 s · max 20 s');
+    expect(summary.textContent).toContain('Rate: n=2 · avg 63 % · max 75 %');
     expect(summary.textContent).not.toMatch(/합계|total/i);
   });
 });

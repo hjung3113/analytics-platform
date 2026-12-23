@@ -245,14 +245,14 @@ describe('one number text per Frame (#4578)', () => {
   it('a selection average keeps its own digits and its maximum the chart digits; an invalid reading is not counted', async () => {
     await mount({ series: [bar('a', [12, 13, NaN])] });
     act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: [0, 2] }] }, { dispatchAction: () => {} } as never));
-    expect(screen.getByText(/n=2/)).toHaveTextContent('avg 12.5 · max 13 s');
+    expect(screen.getByText(/n=2/)).toHaveTextContent('avg 12.5 s · max 13 s');
   });
 
   it.each([[[1000, 1001], '1,000.5', '1,001'], [[1000.1, 1001.2], '1,000.65', '1,001'], [[1000, 1000, 1001], '1,000.3', '1,001']])(
     'an average of %j differs from the readings around it', async (values, avg, max) => {
       await mount({ series: [bar('a', values)] });
       act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: [0, values.length - 1] }] }, { dispatchAction: () => {} } as never));
-      expect(screen.getByText(new RegExp(`n=${values.length}`))).toHaveTextContent(`avg ${avg} · max ${max} s`);
+      expect(screen.getByText(new RegExp(`n=${values.length}`))).toHaveTextContent(`avg ${avg} s · max ${max} s`);
     });
 
   it('exponent parts that miss the written total get the note; an upstream difference does not', async () => {

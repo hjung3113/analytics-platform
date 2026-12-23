@@ -297,7 +297,7 @@ describe('a low panel', () => {
 
 describe('what a redraw measures', () => {
   // The Frame decides the unit's place once and hands it to each option.
-  const UNIT_PLACES = { names: ['s'], line: '', startGap: 8 };
+  const UNIT_PLACES = { places: [{ unit: 's', room: 48, onAxis: true }], startGap: 8 };
   it.each([['Top N', (picked: string[]) => topNData({ kind: 'topNBar', topN: 10, items: names(10).map((label, i) => ({ id: String(i), label, value: itemAt(VALUES, i), colorToken: 'chart-series-1' as const })) }, 'en', '%').option(picked)],
     ['pareto', () => pareto(names(600))], ['box plot', () => boxPlot(names(100))], ['heatmap', () => heatmap(names(30), names(20))],
     ['vertical bars', (picked: string[]) => frame(names(20), VALUES, { horizontal: false, unitPlaces: UNIT_PLACES, highlightedValues: picked.length ? [itemAt(names(20), 3)] : [] })]] as const)('is nothing for equal inputs and for a change of emphasis: %s', (_, build) => {

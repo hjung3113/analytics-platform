@@ -17,7 +17,7 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { chartDiagnostic } from './chartRows';
 import { AnalysisChartPart, ChartHeading, ChartLegendLayout, ChartTrustFooter } from './analysisChartFrameParts';
 import { ChartUnitLine } from './ChartUnitLine';
-import { placeUnits } from './chartUnit';
+import { bareUnit, placeUnits, unitLineText, unitTexts } from './chartUnit';
 import { KindLegend } from './KindLegend';
 import type { KindProjection } from './analysisChartShared';
 import { IntervalTable, type IntervalTableColumn } from './canvasChartTable';
@@ -326,7 +326,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const rows = useMemo(() => text.rows(), [text]);
   function exportCsv() {
     try {
-      downloadChartCsv({ ...p, context: platform?.global ?? {} }, text.csvHeaders, [...rows.paths, ...rows.items, ...rows.flows].map(row => row.csv));
+      downloadChartCsv({ ...p, unit: bareUnit(p.unit), context: platform?.global ?? {} }, text.csvHeaders, [...rows.paths, ...rows.items, ...rows.flows].map(row => row.csv));
     } catch {
       exportGate.say(c('chartExportCsvFailed', { chartId: p.chartId }), 'warning');
       return;
@@ -366,7 +366,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const legend = useMemo(() => legendItems(graph, spec, colorOf, c('chartOther')), [graph, spec, colorOf, c]);
   const showLegend = !(empty && p.emptyContent != null) && legend.length > 0;
   // No value axis: the whole picture says its unit once, at the head of the legend.
-  const unitLine = useMemo(() => empty ? '' : placeUnits([{ unit: p.unit, room: 0 }], lang).line, [empty, p.unit, lang]);
+  const unitParts = useMemo(() => empty ? [] : unitTexts(placeUnits([{ unit: p.unit, room: 0 }]), lang).line, [empty, p.unit, lang]);
   const noteLines = notes.map(note => <p key={note}>{note}</p>);
 
   const stepsLeft = graph.columns.length > firstSteps ? { shown: Math.min(steps ?? firstSteps, lastStep), all: lastStep } : null;
@@ -389,7 +389,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
         <Button ref={stepsToggle} type="button" size="toolbar" variant={chartToolVariant(false)} onClick={toggleSteps}><span className="t-chart-tool">{stepsName}</span></Button>
       </div>);
 
-  const capture = () => echartImageBlob(chart.current, unitLine);
+  const capture = () => echartImageBlob(chart.current, unitLineText(unitParts));
   useDockChartHead(titleId, { mounted: !preview, acceptsHead: false });
   const toolSize = compactChrome ? 'icon-xs' : 'toolbar';
   const toolbar = <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
@@ -449,7 +449,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : <>{toolbar}
         {/* The swatch stands 2px inside its box; this puts its edge on the edge of the title. */}
-        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} unitLine={unitLine} label={c('chartLegend')} /></div>}
+        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} unitParts={unitParts} label={c('chartLegend')} /></div>}
         {!compactChrome && <div id={summaryId} className="px-4 py-2 text-xs text-text-secondary"><p>{summary}</p>{noteLines}</div>}
       </>}
       {compactChrome ? <>
@@ -459,8 +459,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       </> : <ImageActionStatus text={exportGate.status} />}
     </AnalysisChartPart>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
-      {(chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend))) && <ChartUnitLine text={unitLine} compact={compact} row />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} keys={showLegend} fill={size === 'fill'} placement={p.legendPlacement} legend={<><ChartUnitLine text={unitLine} />{showLegend && <KindLegend compact singleLine items={legend} />}</>} caption={showLegend && p.legendCaption}>
+      {(chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend))) && <ChartUnitLine parts={unitParts} compact={compact} place="row" />}
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || unitParts.length > 0)} keys={showLegend} fill={size === 'fill'} placement={p.legendPlacement} legend={<><ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />{showLegend && <KindLegend compact singleLine items={legend} />}</>} caption={showLegend && p.legendCaption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
