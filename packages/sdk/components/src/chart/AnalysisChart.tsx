@@ -893,8 +893,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: tableSelectionLabel(row) })} checked={activeSet.has(row.key)}
             disabled={!markKeys.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
-        </div></td>}</tr>)}
-        {spec.kind === 'heatmap' && <HeatmapEmptyNames spec={spec} rows={rows} columnCount={headers.length + Number(selectionEnabled)} />}</tbody>
+        </div></td>}</tr>)}</tbody>
+        {spec.kind === 'heatmap' && <HeatmapEmptyNames spec={spec} rows={rows} columnCount={headers.length + Number(selectionEnabled)} />}
       </table></div>}
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>

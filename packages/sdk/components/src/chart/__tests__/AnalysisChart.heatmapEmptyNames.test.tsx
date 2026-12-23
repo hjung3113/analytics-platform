@@ -13,6 +13,15 @@ vi.mock('../HeatmapEmptyNames', async importOriginal => {
   const actual = await importOriginal<typeof import('../HeatmapEmptyNames')>();
   return { HeatmapEmptyNames: vi.fn(actual.HeatmapEmptyNames) };
 });
+/** The key of every table row element that is built, so a skipped rebuild is a count and not a time. */
+const builtRows = vi.hoisted((): string[] => []);
+vi.mock('react/jsx-dev-runtime', async importOriginal => {
+  const actual = await importOriginal<typeof import('react/jsx-dev-runtime')>();
+  return { ...actual, jsxDEV: (...args: Parameters<typeof actual.jsxDEV>) => {
+    if (args[0] === 'tr' && args[2] !== undefined) builtRows.push(String(args[2]));
+    return actual.jsxDEV(...args);
+  } };
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); });
 
 /** B has only a zero, C only a null, D and Row 2 have no cell; three empty pairs of the other names stay in the count only. */
@@ -29,8 +38,94 @@ const chart = (spec: HeatmapSpec, props: Partial<AnalysisChartProps> = {}) => <I
   <AnalysisChart chartId="heat" title="Heat" unit="s" exportActions={{ exportAllowed: true }} {...props} spec={spec} />
 </I18nProvider>;
 const openTable = () => fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-const bodyRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1);
+/** The lines under the header, without the headings of the row groups. */
+const bodyRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1).filter(row => !row.querySelector('th'));
 const texts = () => bodyRows().map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+/** Every row group under the header: its heading, if it has one, and its lines. */
+const groups = () => within(screen.getByRole('table')).getAllByRole('rowgroup').slice(1).map(group => {
+  const [first, ...rest] = [...group.querySelectorAll('tr')];
+  const heading = first?.querySelector('th') ?? null;
+  const lines = heading ? rest : [first, ...rest].filter(row => row !== undefined);
+  return { heading: heading?.textContent ?? null, lines: lines.map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent)) };
+});
+
+it('keeps the cells in a group of their own, then heads the columns and the rows without a cell', () => {
+  render(chart(heat));
+  openTable();
+  expect(groups()).toEqual([
+    { heading: null, lines: [['A', 'Row 1', '5 s', ''], ['B', 'Row 1', '0 s', ''], ['C', 'Row 3', '미측정', '']] },
+    { heading: '칸이 없는 열 1개', lines: [['D', '', '비어 있음', '']] },
+    { heading: '칸이 없는 행 1개', lines: [['', 'Row 2', '비어 있음', '']] },
+  ]);
+  const headings = [...screen.getByRole('table').querySelectorAll<HTMLTableCellElement>('tbody th')];
+  expect(headings.map(({ scope, colSpan }) => ({ scope, colSpan }))).toEqual([{ scope: 'rowgroup', colSpan: 4 }, { scope: 'rowgroup', colSpan: 4 }]);
+});
+
+it('tells a null cell whose nullLabel is the missing word from a column without a cell', () => {
+  render(chart({ ...heat, xLabels: ['Alpha', 'Beta'], yLabels: [''], nullLabel: 'Missing', cells: [{ x: 'Alpha', y: '', value: null }] }));
+  openTable();
+  fireEvent.click(screen.getByRole('button', { name: 'english' }));
+  expect(groups()).toEqual([
+    { heading: null, lines: [['Alpha', '', 'Missing', '']] },
+    { heading: 'Columns without cells: 1', lines: [['Beta', '', 'Missing', '']] },
+  ]);
+});
+
+it('tells which axis a blank name without a cell belongs to', () => {
+  render(chart({ ...heat, xLabels: [''], yLabels: ['', ' \t'], cells: [] }));
+  openTable();
+  expect(groups()).toEqual([
+    { heading: null, lines: [] },
+    { heading: '칸이 없는 열 1개', lines: [['', '', '비어 있음', '']] },
+    { heading: '칸이 없는 행 2개', lines: [['', '', '비어 있음', ''], ['', ' \t', '비어 있음', '']] },
+  ]);
+});
+
+it.each([
+  { missing: 'columns', xLabels: heat.xLabels, yLabels: ['Row 1', 'Row 3'], headings: [null, '칸이 없는 열 1개'] },
+  { missing: 'rows', xLabels: ['A', 'B', 'C'], yLabels: heat.yLabels, headings: [null, '칸이 없는 행 1개'] },
+  { missing: 'nothing', xLabels: ['A', 'B', 'C'], yLabels: ['Row 1', 'Row 3'], headings: [null] },
+])('heads only a group that has names, with $missing missing', ({ xLabels, yLabels, headings }) => {
+  render(chart({ ...heat, xLabels, yLabels }));
+  openTable();
+  expect(groups().map(({ heading }) => heading)).toEqual(headings);
+});
+
+it('counts and translates the headings on a language switch', () => {
+  render(chart({ ...heat, cells: [] }));
+  openTable();
+  expect(groups().map(({ heading }) => heading)).toEqual([null, '칸이 없는 열 4개', '칸이 없는 행 3개']);
+  fireEvent.click(screen.getByRole('button', { name: 'english' }));
+  expect(groups().map(({ heading }) => heading)).toEqual([null, 'Columns without cells: 4', 'Rows without cells: 3']);
+});
+
+it('builds the lines again only when a name, an accepted cell, the language or the headers change', () => {
+  const lines = () => builtRows.splice(0).filter(key => /^(x:|y:)?(D|Row 2|Row 4)$/.test(key));
+  // New arrays and a new callback on every render, as a menu passes them.
+  const spec = (change: Partial<HeatmapSpec> = {}): HeatmapSpec => ({
+    ...heat, xLabels: [...heat.xLabels], yLabels: [...heat.yLabels], cells: heat.cells.map(cell => ({ ...cell })), onCellClick: () => {}, ...change,
+  });
+  const view = render(chart(spec()));
+  openTable();
+  expect(lines()).not.toEqual([]);
+  view.rerender(chart(spec()));
+  expect(lines()).toEqual([]);
+  fireEvent.click(screen.getAllByRole('checkbox')[0]!);
+  expect(lines()).toEqual([]);
+
+  view.rerender(chart(spec({ yLabels: [...heat.yLabels, 'Row 4'] })));
+  expect(lines().map(key => key.replace(/^y:/, ''))).toEqual(['Row 2', 'Row 4']);
+  view.rerender(chart(spec({ cells: [...heat.cells, { x: 'D', y: 'Row 2', value: 1 }] })));
+  expect(groups()).toHaveLength(1);
+  builtRows.length = 0;
+  view.rerender(chart(spec()));
+  expect(lines()).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'english' }));
+  expect(lines()).toHaveLength(2);
+  view.rerender(chart(spec({ categories: [] })));
+  expect(lines()).toHaveLength(2);
+  expect(groups()[1]!.lines).toEqual([['D', '', 'Missing', '', '']]);
+});
 
 it('names every column and row without a cell once, apart from 0 and null', () => {
   render(chart(heat));

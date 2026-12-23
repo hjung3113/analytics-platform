@@ -1043,7 +1043,8 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.
     await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
-    const firstRows = table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`);
+    // The cells are the first row group; columns and rows without a cell follow in groups of their own.
+    const firstRows = table.locator(`tbody:first-of-type > tr:nth-child(-n+${FIRST_ROWS})`);
     await expect(firstRows).toHaveCount(FIRST_ROWS);
     // Reproduction conditions first: the detail drawer is open and the table sits in a narrow panel (~270px).
     const scroller = table.locator('..');
